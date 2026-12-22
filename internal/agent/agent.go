@@ -706,7 +706,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	var lastToolSig string
 	repeatRuns := 0
 	var stuckErr error
-	overflowCompacted := false
+	overflowCompacted, lastReq := false, assemble.Request{}
 	ceiling := profile.PlanLoopCeiling
 	if ceiling <= 0 {
 		ceiling = 5
@@ -731,7 +731,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			}
 			if len(result.ToolTrace) > 0 {
 				salCtx, salCancel := context.WithTimeout(context.Background(), 30*time.Second)
-				if final, ferr := a.synthesizeFinal(salCtx, planner, profile, asm, queryEmbedding, goalHeader); ferr == nil && strings.TrimSpace(final) != "" {
+				if final, ferr := a.synthesizeFinal(salCtx, planner, asm, lastReq, now, err); ferr == nil && strings.TrimSpace(final) != "" {
 					result.Response = final
 					result.Truncated = true
 					a.emit(Event{Kind: EventFinal, Iter: iter, Text: final})
@@ -770,7 +770,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			iterTools = a.scriptStubs(a.buildLazyTools(availableTools, loaded, profile), profile)
 		}
 
-		assembled, err := asm.Assemble(ctx, assemble.Request{
+		lastReq = assemble.Request{
 			Profile:       profile,
 			Soul:          a.soul(),
 			SystemPrompt:  sysPrompt,
@@ -783,7 +783,8 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			SemanticStore: a.cfg.Semantic,
 			Query:         assemble.RetrievalQuery{Embedding: queryEmbedding},
 			AgentID:       a.cfg.AgentID,
-		})
+		}
+		assembled, err := asm.Assemble(ctx, lastReq)
 		if err != nil {
 			return nil, fmt.Errorf("agent: assemble iter=%d: %w", iter, err)
 		}
@@ -848,7 +849,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		if len(resp.ToolCalls) == 0 {
 			if strings.TrimSpace(resp.Text) == "" && len(result.ToolTrace) > 0 {
 				EmptyFinal.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "tools_called", len(result.ToolTrace))
-				final, ferr := a.synthesizeFinal(ctx, planner, profile, asm, queryEmbedding, goalHeader)
+				final, ferr := a.synthesizeFinal(ctx, planner, asm, lastReq, now, nil)
 				if ferr == nil && strings.TrimSpace(final) != "" {
 					result.Response = final + a.judgeForced(ctx, jt, iter, result.ToolTrace, final, span)
 					a.emit(Event{Kind: EventFinal, Iter: iter, Text: result.Response})
@@ -957,11 +958,8 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	}
 
 	a.feedNotRun(ctx, notRun)
-	loopErr := ErrLoopCeilingReached
-	if stuckErr != nil {
-		loopErr = stuckErr
-	}
-	final, err := a.synthesizeFinal(ctx, planner, profile, asm, queryEmbedding, goalHeader)
+	loopErr := cmp.Or(stuckErr, ErrLoopCeilingReached)
+	final, err := a.synthesizeFinal(ctx, planner, asm, lastReq, now, loopErr)
 	if err != nil {
 		result.Error = fmt.Errorf("%w; forced synthesis also failed: %v", loopErr, err)
 		a.emit(Event{Kind: EventError, Text: result.Error.Error()})
@@ -1236,40 +1234,47 @@ func (a *Agent) embedQuery(ctx context.Context, e model.Embedder, q string) ([]f
 	return vecs[0], nil
 }
 
-func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, profile model.Profile, asm *assemble.Assembler, queryEmbedding []float32, goalHeader string) (string, error) {
-	final, err := asm.Assemble(ctx, assemble.Request{
-		Profile:    profile,
-		Soul:       a.soul(),
-		GoalHeader: goalHeader,
-		SystemPrompt: a.systemPrompt() + "\n\n" +
-			"== FINAL ANSWER MODE — NO TOOLS ==\n" +
-			"Tool usage is COMPLETE. No tools are available this turn. Write your final\n" +
-			"answer DIRECTLY as plain markdown prose, using ONLY information already in\n" +
-			"this conversation (from earlier tool results above).\n\n" +
-			"CRITICAL: Do NOT emit ANY tool-call markup. This includes:\n" +
-			"  - <tool_call>...</tool_call> blocks (any shape)\n" +
-			"  - <function=NAME>...</function> tags\n" +
-			"  - <parameter=KEY>...</parameter> tags\n" +
-			"  - ```tool_code fenced blocks\n" +
-			"  - `tool_name(args)` function-call prose\n" +
-			"Any tool-call markup will be discarded as garbage. Write prose only.",
-		UserProfile:   a.cfg.UserProfile.Render(),
-		ProjectSME:    a.projectSME(),
-		Tools:         nil,
-		Working:       a.cfg.Working,
-		EpisodicStore: a.cfg.Episodic,
-		SemanticStore: a.cfg.Semantic,
-		Query:         assemble.RetrievalQuery{Embedding: queryEmbedding},
-		AgentID:       a.cfg.AgentID,
-	})
-	if err != nil {
-		return "", err
+const finalAnswerRule = "== FINAL ANSWER MODE: NO MORE TOOLS ==\n" +
+	"Tool usage is COMPLETE. A tool call you make now will not run. Answer the user's\n" +
+	"request above DIRECTLY as plain markdown prose, using ONLY information already in\n" +
+	"this conversation (from earlier tool results above).\n\n" +
+	"CRITICAL: Do NOT emit ANY tool-call markup. This includes:\n" +
+	"  - <tool_call>...</tool_call> blocks (any shape)\n" +
+	"  - <function=NAME>...</function> tags\n" +
+	"  - <parameter=KEY>...</parameter> tags\n" +
+	"  - ```tool_code fenced blocks\n" +
+	"  - `tool_name(args)` function-call prose\n" +
+	"Any tool-call markup will be discarded as garbage. Write prose only."
+
+func (a *Agent) finalReply(ctx context.Context, planner model.LLM, asm *assemble.Assembler, req assemble.Request) (*model.GenerateResponse, error) {
+	req.UserQuery = finalAnswerRule
+	ask := func() (*model.GenerateResponse, error) {
+		final, err := asm.Assemble(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		return planner.Generate(ctx, model.GenerateRequest{
+			Messages:      final.Messages,
+			Tools:         req.Tools,
+			ToolChoice:    model.ToolChoice{Mode: "none"},
+			StopSequences: []string{"<tool_call", "<function=", "<parameter=", "```tool_code"},
+		})
 	}
+	resp, err := ask()
+	if err == nil || ctx.Err() != nil || len(req.Tools) == 0 {
+		return resp, err
+	}
+	FinalAnswerRetry.Log(a.ev(ctx), "agent", a.cfg.AgentID, "err", err)
+	if span := runtrace.SpanFromContext(ctx); span != nil {
+		span.AddRetry()
+	}
+	req.Tools, req.SystemPrompt = nil, a.systemPrompt()
+	return ask()
+}
+
+func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *assemble.Assembler, last assemble.Request, since time.Time, cause error) (string, error) {
 	thinkStart := a.thinking(0)
-	resp, err := planner.Generate(ctx, model.GenerateRequest{
-		Messages:      final.Messages,
-		StopSequences: []string{"<tool_call", "<function=", "<parameter=", "```tool_code"},
-	})
+	resp, err := a.finalReply(ctx, planner, asm, last)
 	a.thought(ctx, 0, thinkStart, err)
 	if err != nil {
 		return "", err
@@ -1278,8 +1283,10 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, profile 
 		span.AddUsage(resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
 	}
 	text := strings.TrimSpace(resp.Text)
-	if text == "" || looksLikeToolCallMarkup(text) {
-		text = summarizeToolMemory(a.cfg.Working.Messages())
+	if onlyToolCalls(text, last) {
+		text = unfinishedAnswer(cause, a.cfg.Working.Messages(), since)
+	} else {
+		text += callsNotRunNote(text, last.Profile.ToolFormat, resp.ToolCalls)
 	}
 	now := time.Now().UTC()
 	a.cfg.Working.Append(working.Message{
@@ -1290,6 +1297,62 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, profile 
 		Role: "assistant", Content: text,
 	})
 	return text, nil
+}
+
+var invokeBlockRE = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>.*?(?:</[^<>\s]*invoke>|\z)|</?[^<>\s]*(?:function_calls|tool_calls)>`)
+
+func onlyToolCalls(text string, req assemble.Request) bool {
+	if text == "" || looksLikeToolCallMarkup(text) {
+		return true
+	}
+	format := toolfmt.AdapterFor(req.Profile.ToolFormat)
+	if strings.TrimSpace(invokeBlockRE.ReplaceAllString(format.StripToolCalls(text), "")) == "" {
+		return true
+	}
+	calls, _ := format.ParseToolCalls(text)
+	for _, line := range strings.Split(text, "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if len(calls) == 0 || !slices.ContainsFunc(req.Tools, func(t model.ToolSpec) bool { return t.Name == calls[0].Name }) {
+			return false
+		}
+		calls = calls[1:]
+	}
+	return true
+}
+
+func callsNotRunNote(text, format string, calls []model.ToolCall) string {
+	inText, _ := toolfmt.AdapterFor(format).ParseToolCalls(text)
+	if len(calls) == 0 || len(inText) > 0 {
+		return ""
+	}
+	var names []string
+	for _, c := range calls {
+		if !slices.Contains(names, c.Name) {
+			names = append(names, c.Name)
+		}
+	}
+	return "\n\n(Not run, because this turn's tool use was over: " + strings.Join(names, ", ") + ".)"
+}
+
+func unfinishedAnswer(cause error, msgs []working.Message, since time.Time) string {
+	why := "I was interrupted before I could finish this."
+	switch {
+	case cause == nil:
+		why = "I stopped without writing an answer."
+	case errors.Is(cause, ErrLoopCeilingReached):
+		why = "I ran out of steps before I could finish this."
+	case errors.Is(cause, ErrOscillationDetected):
+		why = "I kept repeating the same tool call, so I stopped before I could finish this."
+	}
+	found := slices.DeleteFunc(slices.Clone(msgs), func(m working.Message) bool {
+		return m.Role != "tool" || m.ToolError || m.Timestamp.Before(since) || strings.TrimSpace(m.Content) == ""
+	})
+	if len(found) == 0 {
+		return why + " No tool gave me a result to report."
+	}
+	return why + " " + summarizeToolMemory(found[max(0, len(found)-5):])
 }
 
 func looksLikeToolCallMarkup(s string) bool {
@@ -1315,15 +1378,15 @@ func looksLikeToolCallMarkup(s string) bool {
 
 func summarizeToolMemory(msgs []working.Message) string {
 	var b strings.Builder
-	b.WriteString("Tool results gathered:\n")
+	b.WriteString("Tool results gathered:\n\n")
 	count := 0
 	for _, m := range msgs {
 		if m.Role != "tool" || strings.TrimSpace(m.Content) == "" {
 			continue
 		}
 		body := strings.TrimSpace(m.Content)
-		if len(body) > 800 {
-			body = body[:800] + "…"
+		if len(body) > 300 {
+			body = strings.ToValidUTF8(body[:300], "") + "…"
 		}
 		fmt.Fprintf(&b, "- %s\n", body)
 		count++

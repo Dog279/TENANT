@@ -8158,6 +8158,7 @@ Writes the `turns` log.
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
 | [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
 | [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
+| [2114](#turns-2114) | warning | Turn | `The final-answer request failed; asking once more without the tool list: {err}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8544,6 +8545,20 @@ Writes the `turns` log.
 **Why it happens.** The script ran a loop that never ends (the step limit, usually within seconds), did slow work or waited on a slow tool past the time limit, allocated more than 1 GB in total (one large value, or many in a loop), or the runner crashed (a recursion too deep for its stack, or a bug).
 
 **What to do.** None when it is rare: the model sees the error and can try a smaller script. A crash that repeats is a bug; the error field says where.
+
+### turns 2114
+
+`The final-answer request failed; asking once more without the tool list: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Turn · **Log:** turns
+- **Fields:** `agent`, `err`
+- **Find it:** `provider:turns id:2114`
+
+**What it means.** A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. That request failed, so it was sent once more without the tools (TEN-710).
+
+**Why it happens.** The server refuses tool choice none, the prompt was too long, or the server failed.
+
+**What to do.** None when the turn answers. If every forced answer does this, the server does not take tool choice none, and each one costs a refused request.
 
 ### turns 2201
 

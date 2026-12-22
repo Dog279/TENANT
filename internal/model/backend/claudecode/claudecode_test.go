@@ -433,3 +433,19 @@ func TestStreamJSON_ReadsArgumentsWhereverTheCallPutsThem(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildPromptToolChoiceNoneKeepsTheSystemText(t *testing.T) {
+	req := model.GenerateRequest{
+		Messages: []model.Message{{Role: "system", Content: "rules"}, {Role: "user", Content: "hi"}},
+		Tools:    []model.ToolSpec{{Name: "search", Description: "web search", Parameters: json.RawMessage(`{"type":"object"}`)}},
+	}
+	auto, _, err := buildPrompt(req, toolfmt.AdapterFor("qwen"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ToolChoice = model.ToolChoice{Mode: "none"}
+	none, _, err := buildPrompt(req, toolfmt.AdapterFor("qwen"))
+	if err != nil || none != auto || !strings.Contains(none, "search") {
+		t.Errorf("the system text changed under none (err %v):\n%s\n%s", err, auto, none)
+	}
+}

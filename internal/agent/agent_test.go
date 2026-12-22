@@ -768,7 +768,7 @@ func TestAgent_Turn_LoopCeilingForcesSynthesis(t *testing.T) {
 	}
 	original := fake.GenerateFn
 	fake.GenerateFn = func(ctx context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(req.Tools) == 0 {
+		if req.ToolChoice.Mode == "none" {
 			return &model.GenerateResponse{Text: "best-effort final answer", FinishReason: "stop"}, nil
 		}
 		return original(ctx, req)

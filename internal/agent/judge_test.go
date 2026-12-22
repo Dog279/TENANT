@@ -140,7 +140,7 @@ func TestJudge_ForcedAnswerGetsTheNote(t *testing.T) {
 		func(c *agent.Config) { c.Judge = j })
 	n := 0
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(req.Tools) == 0 {
+		if req.ToolChoice.Mode == "none" {
 			return &model.GenerateResponse{Text: "partial findings"}, nil
 		}
 		n++

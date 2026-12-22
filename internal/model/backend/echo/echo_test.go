@@ -163,3 +163,15 @@ func contains(s, sub string) bool {
 	}
 	return false
 }
+
+func TestGenerate_ToolChoiceNoneAnswersInText(t *testing.T) {
+	llm, _ := mk(t)
+	resp, err := llm.Generate(context.Background(), model.GenerateRequest{
+		Messages:   []model.Message{{Role: "user", Content: "hello"}},
+		Tools:      []model.ToolSpec{{Name: "search"}},
+		ToolChoice: model.ToolChoice{Mode: "none"},
+	})
+	if err != nil || resp.Text == "" || len(resp.ToolCalls) != 0 {
+		t.Errorf("reply %+v, err %v", resp, err)
+	}
+}

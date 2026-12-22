@@ -242,3 +242,30 @@ func TestTokenCount_Estimates(t *testing.T) {
 		t.Fatalf("TokenCount = %d, %v; want 2", n, err)
 	}
 }
+
+func TestGenerate_ToolChoiceNoneKeepsTheTools(t *testing.T) {
+	var tools, choices []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Tools  json.RawMessage `json:"tools"`
+			Choice json.RawMessage `json:"tool_choice"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		tools, choices = append(tools, string(body.Tools)), append(choices, string(body.Choice))
+		_, _ = io.WriteString(w, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"}`)
+	}))
+	defer ts.Close()
+	llm := newBackend(t, ts)
+	for _, mode := range []string{"", "none"} {
+		if _, err := llm.Generate(context.Background(), model.GenerateRequest{
+			Messages:   []model.Message{{Role: "user", Content: "hi"}},
+			Tools:      []model.ToolSpec{{Name: "search", Description: "web search", Parameters: json.RawMessage(`{"type":"object"}`)}},
+			ToolChoice: model.ToolChoice{Mode: mode},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if choices[0] != `{"type":"auto"}` || choices[1] != `{"type":"none"}` || tools[0] != tools[1] || !strings.Contains(tools[1], "search") {
+		t.Errorf("choices %v, tools %v", choices, tools)
+	}
+}
