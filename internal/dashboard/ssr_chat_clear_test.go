@@ -378,7 +378,7 @@ func TestChatRedrawKeepsTheJudgesWarning(t *testing.T) {
 	s.SetTranscript(set.Messages)
 	set.Append(working.Message{Role: "user", Content: "send it"})
 	set.Append(working.Message{Role: "assistant", Content: "Sent."})
-	set.NoteAnswer("Sent.", note)
+	set.NoteAnswer("Sent.", set.Messages()[1].Timestamp, note)
 	ch := make(chan agent.Event, 8)
 	final := agent.Event{Kind: agent.EventFinal, Text: "Sent." + note}
 	for _, queued := range []bool{true, false} {

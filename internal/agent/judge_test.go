@@ -7,11 +7,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"tenant/internal/agent"
 	"tenant/internal/memory/archive"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/episodic"
+	"tenant/internal/memory/working"
 	"tenant/internal/model"
 )
 
@@ -23,6 +25,7 @@ type fakeJudge struct {
 	max      int
 	triaged  int
 	checked  []agent.Exchange
+	during   func(answer string)
 }
 
 func (j *fakeJudge) Triage(context.Context, string) (bool, agent.JudgeUsage, error) {
@@ -39,6 +42,9 @@ func (j *fakeJudge) Check(_ context.Context, ex agent.Exchange) (agent.Verdict, 
 		return agent.Verdict{}, j.checkErr
 	}
 	j.checked = append(j.checked, ex)
+	if j.during != nil {
+		j.during(ex.Answer)
+	}
 	v := j.verdicts[min(len(j.checked), len(j.verdicts))-1]
 	v.Use = agent.JudgeUsage{Model: "judge", InputTokens: 200}
 	return v, nil
@@ -119,6 +125,37 @@ func TestJudge_NotConfirmedAfterMaxRounds(t *testing.T) {
 	res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "do both things"})
 	if err != nil || *calls != 4 || !strings.HasSuffix(res.Response, "— judge: not confirmed (every_part 0.09)") {
 		t.Fatalf("response %q, planner calls %d, err %v", res.Response, *calls, err)
+	}
+}
+
+func TestJudge_TheNoteStaysOffAnotherTurnsSameAnswer(t *testing.T) {
+	for _, forced := range []bool{false, true} {
+		look := model.ToolSpec{Name: "look", Description: "look", Parameters: []byte(`{"type":"object","properties":{}}`)}
+		j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}}
+		a, fake, set, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{look},
+			agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "saw", false, nil }), nil, nil,
+			func(c *agent.Config) { c.Judge = j })
+		j.during = func(answer string) {
+			set.Append(working.Message{Role: "assistant", Content: answer, Timestamp: time.Now().UTC().Add(time.Millisecond)})
+		}
+		fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+			if forced && len(req.Tools) > 0 && req.ToolChoice.Mode != "none" {
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: "look", Arguments: []byte(`{}`)}}}, nil
+			}
+			return &model.GenerateResponse{Text: "Done."}, nil
+		}
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "send the mail", LoopCeiling: 1}); err != nil {
+			t.Fatal(err)
+		}
+		var noted []bool
+		for _, m := range set.Messages() {
+			if m.Content == "Done." {
+				noted = append(noted, m.JudgeNote() != "")
+			}
+		}
+		if len(noted) != 2 || !noted[0] || noted[1] {
+			t.Errorf("forced %v: the judged answer and the other turn's carry a note: %v, want [true false]", forced, noted)
+		}
 	}
 }
 

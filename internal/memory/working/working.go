@@ -43,11 +43,11 @@ func (s *Set) Append(m Message) {
 	s.messages = append(s.messages, m)
 }
 
-func (s *Set) NoteAnswer(answer, note string) {
+func (s *Set) NoteAnswer(answer string, at time.Time, note string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i := len(s.messages) - 1; i >= 0; i-- {
-		if m := &s.messages[i]; m.Role == "assistant" && m.Content == answer {
+		if m := &s.messages[i]; m.Role == "assistant" && m.Content == answer && m.Timestamp.Equal(at) {
 			meta := map[string]any{}
 			maps.Copy(meta, m.Meta)
 			meta[metaJudgeNote] = note

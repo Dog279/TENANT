@@ -96,7 +96,7 @@ func (a *Agent) judgeIsTask(ctx context.Context, jt *judgeTurn, iter int, span s
 	return false
 }
 
-func (a *Agent) judgeFinal(ctx context.Context, jt *judgeTurn, iter int, room bool, tools []ToolCallResult, answer string, span spanUsage) (nudge, note string) {
+func (a *Agent) judgeFinal(ctx context.Context, jt *judgeTurn, iter int, room bool, tools []ToolCallResult, answer string, at time.Time, span spanUsage) (nudge, note string) {
 	if !a.judgeIsTask(ctx, jt, iter, span) {
 		return "", ""
 	}
@@ -129,7 +129,7 @@ func (a *Agent) judgeFinal(ctx context.Context, jt *judgeTurn, iter int, room bo
 		}
 		a.emit(Event{Kind: EventJudge, Iter: iter, Text: "not confirmed (" + why + "): " + v.Summary + cost})
 		note = "\n\n— judge: not confirmed (" + v.Summary + ")"
-		a.cfg.Working.NoteAnswer(answer, note)
+		a.cfg.Working.NoteAnswer(answer, at, note)
 		return "", note
 	}
 }
@@ -163,11 +163,11 @@ func (a *Agent) judgeFailed(ctx context.Context, err error) {
 	}
 }
 
-func (a *Agent) judgeForced(ctx context.Context, jt *judgeTurn, iter int, tools []ToolCallResult, answer string, span spanUsage) string {
+func (a *Agent) judgeForced(ctx context.Context, jt *judgeTurn, iter int, tools []ToolCallResult, answer string, at time.Time, span spanUsage) string {
 	if jt == nil {
 		return ""
 	}
-	_, note := a.judgeFinal(ctx, jt, iter, false, tools, answer, span)
+	_, note := a.judgeFinal(ctx, jt, iter, false, tools, answer, at, span)
 	return note
 }
 

@@ -735,7 +735,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			}
 			if len(result.ToolTrace) > 0 {
 				salCtx, salCancel := context.WithTimeout(context.Background(), 30*time.Second)
-				if final, ferr := a.synthesizeFinal(salCtx, planner, asm, lastReq, now, err); ferr == nil && strings.TrimSpace(final) != "" {
+				if final, _, ferr := a.synthesizeFinal(salCtx, planner, asm, lastReq, now, err); ferr == nil && strings.TrimSpace(final) != "" {
 					result.Response = final
 					result.Truncated = true
 					a.emit(Event{Kind: EventFinal, Iter: iter, Text: final})
@@ -853,9 +853,9 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		if len(resp.ToolCalls) == 0 {
 			if strings.TrimSpace(resp.Text) == "" && len(result.ToolTrace) > 0 {
 				EmptyFinal.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "tools_called", len(result.ToolTrace))
-				final, ferr := a.synthesizeFinal(ctx, planner, asm, lastReq, now, nil)
+				final, at, ferr := a.synthesizeFinal(ctx, planner, asm, lastReq, now, nil)
 				if ferr == nil && strings.TrimSpace(final) != "" {
-					result.Response = final + a.judgeForced(ctx, jt, iter, result.ToolTrace, final, span)
+					result.Response = final + a.judgeForced(ctx, jt, iter, result.ToolTrace, final, at, span)
 					a.emit(Event{Kind: EventFinal, Iter: iter, Text: result.Response})
 					a.persistEpisode(ctx, episodePrompt(req), final, result.ToolTrace, queryEmbedding, embedder, routeState)
 					return result, nil
@@ -864,7 +864,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			note := ""
 			if jt != nil {
 				var nudge string
-				nudge, note = a.judgeFinal(ctx, jt, iter, true, result.ToolTrace, resp.Text, span)
+				nudge, note = a.judgeFinal(ctx, jt, iter, true, result.ToolTrace, resp.Text, asstMsg.Timestamp, span)
 				if nudge != "" {
 					ts := time.Now().UTC()
 					a.cfg.Working.Append(working.Message{Role: "user", Content: "[A check of your answer] " + nudge, Timestamp: ts})
@@ -963,13 +963,13 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 
 	a.feedNotRun(ctx, notRun)
 	loopErr := cmp.Or(stuckErr, ErrLoopCeilingReached)
-	final, err := a.synthesizeFinal(ctx, planner, asm, lastReq, now, loopErr)
+	final, at, err := a.synthesizeFinal(ctx, planner, asm, lastReq, now, loopErr)
 	if err != nil {
 		result.Error = fmt.Errorf("%w; forced synthesis also failed: %v", loopErr, err)
 		a.emit(Event{Kind: EventError, Text: result.Error.Error()})
 		return result, nil
 	}
-	result.Response = final + a.judgeForced(ctx, jt, 0, result.ToolTrace, final, span)
+	result.Response = final + a.judgeForced(ctx, jt, 0, result.ToolTrace, final, at, span)
 	result.Truncated = true
 	result.Error = loopErr
 	if stuckErr != nil {
@@ -1304,12 +1304,12 @@ func worthAskingWithoutTools(why error) bool {
 	return errors.Is(why, errNotAnswered) || errors.Is(why, model.ErrInvalidRequest) || errors.Is(why, model.ErrContextOverflow)
 }
 
-func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *assemble.Assembler, last assemble.Request, since time.Time, cause error) (string, error) {
+func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *assemble.Assembler, last assemble.Request, since time.Time, cause error) (answer string, at time.Time, err error) {
 	thinkStart := a.thinking(0)
 	resp, err := a.finalReply(ctx, planner, asm, last)
 	a.thought(ctx, 0, thinkStart, err)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	text := strings.TrimSpace(resp.Text)
 	if onlyToolCalls(text, last) {
@@ -1325,7 +1325,7 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *ass
 		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
 		Role: "assistant", Content: text,
 	})
-	return text, nil
+	return text, now, nil
 }
 
 var (
