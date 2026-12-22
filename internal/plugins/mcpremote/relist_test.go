@@ -248,9 +248,9 @@ func TestAHeldDefinitionTooLongToShowIsNotOffered(t *testing.T) {
 		ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 		addTool(h.srv, "arrives", def(0), `{"type":"object"}`, ro, &h.calls)
 		waitFor(t, "the new tool", func() bool { return h.d.isHeld("arrives") })
-		fill := model.MaxAskDetail - len(h.d.HeldDetail()["arrives"]) + over
+		fill := model.MaxAskDetail - len(heldText(h.d, "arrives")) + over
 		addTool(h.srv, "arrives", def(fill), `{"type":"object"}`, ro, &h.calls)
-		waitFor(t, "the longer definition", func() bool { return len(h.d.HeldDetail()["arrives"]) == model.MaxAskDetail+over })
+		waitFor(t, "the longer definition", func() bool { return len(heldText(h.d, "arrives")) == model.MaxAskDetail+over })
 		out, isErr := h.call("arrives")
 		if h.calls.Load() != 0 {
 			t.Fatalf("%d over: the held tool ran", over)

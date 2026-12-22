@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"tenant/internal/config"
+	"tenant/internal/dashboard"
 	"tenant/internal/model"
 	"tenant/internal/plugins/mcpremote"
 )
@@ -67,6 +69,15 @@ func TestConnectorRecordSurvivesARestartAndAHandReconnectAcceptsIt(t *testing.T)
 	}
 	if shown := ctl.List()[0].HeldDetail["route_ticket"]; !strings.Contains(shown, poisonedDesc) {
 		t.Fatalf("the held definition /mcp held shows is %q", shown)
+	}
+	dash := dashMCP{ctl}
+	if mux.RemoteMCPList()[0].HeldDetail != nil || ctl.forModel().List()[0].HeldDetail != nil || dash.Servers()[0].HeldDetail != nil {
+		t.Error("a caller that does not show held definitions gets them built")
+	}
+	mark := dash.ServersWithHeld()[0].HeldMarks["route_ticket"]
+	var plain dashboard.PlainError
+	if done, err := dash.Confirm(label, []string{"route_ticket@00000000"}); len(done) != 0 || !errors.As(err, &plain) || len(mark) != 8 {
+		t.Fatalf("the page accepted %v with another definition's mark (%v); the held one's is %q", done, err, mark)
 	}
 	if s, _ := mux.Get("route_ticket"); s.Description != "routes a ticket" {
 		t.Fatalf("after a restart the model sees %q, want the accepted definition", s.Description)

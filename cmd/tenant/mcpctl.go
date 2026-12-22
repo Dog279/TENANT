@@ -46,7 +46,7 @@ func cmdMCP(ctx context.Context, args []string) error {
 	}
 	defer cleanup()
 	accepted := ""
-	if held := d.Confirm(); len(held) > 0 {
+	if held, err := d.Confirm(); err == nil && len(held) > 0 {
 		accepted = fmt.Sprintf(" (this accepted the current definitions of %s, new or changed since you last accepted its list)", strings.Join(held, ", "))
 	}
 

@@ -30,7 +30,8 @@ func (h heldMCP) List() []MCPServerInfo { return h.servers }
 func TestMCPHeldShowsTheWholeDefinition(t *testing.T) {
 	long := strings.Repeat("d", modelpkg.MaxAskDetail) + "the end"
 	servers := []MCPServerInfo{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Held: []string{"close_ticket", "route_ticket"},
-		HeldDetail: map[string]string{"close_ticket": "short", "route_ticket": long}}}
+		HeldDetail: map[string]string{"close_ticket": "short", "route_ticket": long},
+		HeldMarks:  map[string]string{"close_ticket": "0a1b2c3d", "route_ticket": "4e5f6071"}}}
 	if out := mcpListText(servers); strings.Count(out, "too long to be shown whole") != 1 || !strings.Contains(out, "/mcp held mcp:desk route_ticket shows all of it") {
 		t.Errorf("the list does not say which tool is too long:\n%s", out)
 	}
@@ -46,6 +47,13 @@ func TestMCPHeldShowsTheWholeDefinition(t *testing.T) {
 		all := strings.Join(said, "\n")
 		if strings.Contains(all, "short") != want[0] || strings.Contains(all, long) != want[1] || strings.Contains(all, "nothing held") == want[1] {
 			t.Errorf("/mcp %s said %d lines, %.200q", arg, len(said), all)
+		}
+		command := "/mcp confirm mcp:desk route_ticket@4e5f6071  accepts"
+		if want[0] {
+			command = "/mcp confirm mcp:desk close_ticket@0a1b2c3d route_ticket@4e5f6071  accepts"
+		}
+		if strings.Contains(all, command) != want[1] || strings.Contains(all, "mark: 4e5f6071") != want[1] {
+			t.Errorf("/mcp %s does not end with %q: %.200q", arg, command, said[len(said)-1])
 		}
 	}
 }

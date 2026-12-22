@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"html/template"
 	"net/http"
 	"net/url"
 	"slices"
@@ -22,7 +23,8 @@ type fakeMCPCtl struct {
 	connectCalls int
 }
 
-func (f *fakeMCPCtl) Servers() []MCPServerView { return f.servers }
+func (f *fakeMCPCtl) Servers() []MCPServerView         { return f.servers }
+func (f *fakeMCPCtl) ServersWithHeld() []MCPServerView { return f.servers }
 func (f *fakeMCPCtl) Connect(url string) error {
 	f.mu.Lock()
 	f.connectURL = url
@@ -57,7 +59,7 @@ func (f *fakeMCPCtl) Confirm(target string, tools []string) ([]string, error) {
 		}
 		var done, kept []string
 		for _, h := range f.servers[i].Held {
-			if slices.Contains(tools, h) {
+			if slices.Contains(tools, h+"@"+f.servers[i].HeldMarks[h]) {
 				done = append(done, h)
 			} else {
 				kept = append(kept, h)
@@ -246,7 +248,7 @@ func TestMCP_InlineTrustAndDisconnect(t *testing.T) {
 }
 
 func TestMCP_HeldToolsShowAndAreAccepted(t *testing.T) {
-	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, ToolCount: 2, Trust: "ask", Held: []string{"route_ticket", "new_tool"}}}}
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, ToolCount: 2, Trust: "ask", Held: []string{"route_ticket", "new_tool"}, HeldMarks: map[string]string{"route_ticket": "0a1b2c3d", "new_tool": "4e5f6071"}}}}
 	s := mcpServer(fc)
 	body := get(t, s, "/mcp").Body.String()
 	if !strings.Contains(body, "Held until you accept them: <strong>route_ticket, new_tool</strong>") || !strings.Contains(body, `action="/mcp/confirm"`) {
@@ -255,7 +257,7 @@ func TestMCP_HeldToolsShowAndAreAccepted(t *testing.T) {
 	if rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk"); rec.Code != http.StatusPreconditionRequired || len(fc.confirmCalls) != 0 {
 		t.Fatalf("accepting without the second click = %d, calls %v", rec.Code, fc.confirmCalls)
 	}
-	rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk&tools=route_ticket%2C+new_tool&confirm=yes")
+	rec := submitForm(t, s, "/mcp/confirm", "target=mcp:desk&tools=route_ticket%2C+new_tool&marks=0a1b2c3d%2C+4e5f6071&confirm=yes")
 	if len(fc.confirmCalls) != 1 || fc.confirmCalls[0] != "mcp:desk" {
 		t.Fatalf("confirm calls = %v (status %d)", fc.confirmCalls, rec.Code)
 	}
@@ -265,7 +267,7 @@ func TestMCP_HeldToolsShowAndAreAccepted(t *testing.T) {
 }
 
 func TestMCP_AcceptTakesOnlyTheToolsThePageShowed(t *testing.T) {
-	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Trust: "ask", Held: []string{"route_ticket"}, HeldUnasked: []string{"route_ticket"}}}}
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Trust: "ask", Held: []string{"route_ticket"}, HeldUnasked: []string{"route_ticket"}, HeldMarks: map[string]string{"route_ticket": "0a1b2c3d"}}}}
 	s := mcpServer(fc)
 	body := get(t, s, "/mcp").Body.String()
 	if !strings.Contains(body, `name="tools" value="route_ticket"`) || !strings.Contains(body, "route_ticket mark themselves read-only, so once accepted they run without asking you, scheduled jobs included.") {
@@ -274,15 +276,32 @@ func TestMCP_AcceptTakesOnlyTheToolsThePageShowed(t *testing.T) {
 	fc.mu.Lock()
 	fc.servers[0].Held = append(fc.servers[0].Held, "late_tool")
 	fc.mu.Unlock()
-	submitForm(t, s, "/mcp/confirm", "target=mcp:desk&tools=route_ticket&confirm=yes")
-	if len(fc.confirmTools) != 1 || !slices.Equal(fc.confirmTools[0], []string{"route_ticket"}) {
+	submitForm(t, s, "/mcp/confirm", "target=mcp:desk&tools=route_ticket&marks=0a1b2c3d&confirm=yes")
+	if len(fc.confirmTools) != 1 || !slices.Equal(fc.confirmTools[0], []string{"route_ticket@0a1b2c3d"}) {
 		t.Fatalf("the form accepted %v, want only what the page showed", fc.confirmTools)
 	}
 	if fc.servers[0].Held[0] != "late_tool" {
 		t.Fatalf("a tool held after the page was rendered was accepted: %v", fc.servers[0].Held)
 	}
-	submitForm(t, s, "/mcp/confirm", "target=mcp:desk&confirm=yes")
-	if len(fc.confirmTools) != 1 {
-		t.Fatal("a form with no tools accepted something")
+	for _, form := range []string{"", "&tools=late_tool", "&tools=late_tool&marks=", "&tools=late_tool%2C+b&marks=0a1b2c3d"} {
+		submitForm(t, s, "/mcp/confirm", "target=mcp:desk&confirm=yes"+form)
+		if len(fc.confirmTools) != 1 {
+			t.Fatalf("a form with %q accepted something", form)
+		}
+	}
+}
+
+func TestMCP_TheWholeHeldDefinitionIsOnThePage(t *testing.T) {
+	long := strings.Repeat("d", 40<<10) + ` "<script>x</script>" the end`
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Trust: "ask", Held: []string{"route_ticket"},
+		HeldDetail: map[string]string{"route_ticket": long}, HeldMarks: map[string]string{"route_ticket": "0a1b2c3d"}}}}
+	body := get(t, mcpServer(fc), "/mcp").Body.String()
+	for _, want := range []string{template.HTMLEscapeString(long), "route_ticket · mark 0a1b2c3d", `name="marks" value="0a1b2c3d"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the page does not hold %.80q", want)
+		}
+	}
+	if strings.Contains(body, "<script>x") {
+		t.Error("the definition is not escaped")
 	}
 }

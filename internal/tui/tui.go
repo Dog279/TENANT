@@ -346,6 +346,7 @@ type MCPServerInfo struct {
 	Held        []string
 	HeldUnasked []string
 	HeldDetail  map[string]string
+	HeldMarks   map[string]string
 }
 
 type GitHubRepoInfo struct {
