@@ -289,6 +289,8 @@ func TestMCP_AcceptTakesOnlyTheToolsThePageShowed(t *testing.T) {
 			t.Fatalf("a form with %q accepted something", form)
 		}
 	}
+	inlineError(t, s, "/mcp/confirm", url.Values{"target": {"mcp:desk"}, "tools": {"a,b"}, "marks": {"0a1b2c3d"}, "confirm": {"yes"}}, "mcp-body",
+		"Nothing was accepted: the page did not say which definitions it showed. Refresh it and read them again. If a tool has a comma in its name, accept it in the terminal: /mcp held mcp:desk shows it and prints the /mcp confirm command.")
 }
 
 func TestMCP_TheWholeHeldDefinitionIsOnThePage(t *testing.T) {

@@ -80,7 +80,7 @@ func (s *Server) handleMCPConfirmForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(marks) != len(tools) {
-		s.mcpDone(w, r, "", "Nothing was accepted: the page did not say which definitions it showed. Refresh it and read them again.")
+		s.mcpDone(w, r, "", "Nothing was accepted: the page did not say which definitions it showed. Refresh it and read them again. If a tool has a comma in its name, accept it in the terminal: /mcp held "+target+" shows it and prints the /mcp confirm command.")
 		return
 	}
 	for i := range tools {
