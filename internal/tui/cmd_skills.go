@@ -561,18 +561,19 @@ func (m *model) renderToolList() (string, string) {
 			if u.Plugin != t.Plugin {
 				continue
 			}
-			name := cName.Render(u.Name)
+			shown := toolNames([]string{u.Name})
+			name := cName.Render(shown)
 			if u.Enabled {
 				on++
 			} else {
-				name = cDim.Render(u.Name)
+				name = cDim.Render(shown)
 			}
 			note, styledNote := "", ""
 			if u.Note != "" {
 				note = " (" + u.Note + ")"
 				styledNote = cDim.Render(note)
 			}
-			tools = append(tools, listLine{"    " + mark(u.Enabled) + " " + u.Name + note, "    " + markStyled(u.Enabled) + " " + name + styledNote})
+			tools = append(tools, listLine{"    " + mark(u.Enabled) + " " + shown + note, "    " + markStyled(u.Enabled) + " " + name + styledNote})
 		}
 		count := fmt.Sprintf("(%d/%d on)", on, len(tools))
 		head := listLine{t.Plugin + " " + count, cKey.Render(t.Plugin) + " " + cDim.Render(count)}
