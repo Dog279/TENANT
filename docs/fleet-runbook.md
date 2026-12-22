@@ -374,6 +374,10 @@ saves a rule for that machine alone. It does not carry to another machine or to 
 A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the dashboard's
 headline says "on your fleet machine <name>".
 
+A request over 8,188 bytes is refused without asking, by the machine or, for a machine on an
+older version, by the master: its end could not be shown, and no rule could read it. The
+tool's answer says so. Put a long script in a file first (`fleet_write`) and run the file.
+
 ```
 tenant fleet permissions web1                               # the machine's scheme
 tenant fleet permissions web1 add "os_exec(systemctl status *)" allow

@@ -607,7 +607,10 @@ func Confirm(ctx context.Context, action, detail string) bool {
 	if a == nil {
 		return false
 	}
-	detail, _ = cut(detail, maxDetailLen)
+	detail, long := cut(detail, maxDetailLen)
+	if long {
+		return false
+	}
 	params, _ := encode(confirmParams{CallID: a.id, Action: action, Detail: detail, Note: cutNote(model.AskNote(ctx))})
 	raw, err := a.sess.Call(ctx, methodConfirm, params)
 	var res confirmResult

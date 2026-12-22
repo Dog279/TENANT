@@ -73,7 +73,7 @@ const (
 	frameReserve    = 1 << 10
 	maxCallIDLen    = 64
 	maxActionLen    = 64
-	maxDetailLen    = 8 << 10
+	maxDetailLen    = 8<<10 - utf8.UTFMax
 	maxNoteLen      = 2 << 10
 	maxConfirmFrame = 64 << 10
 	maxConfirms     = 16
@@ -303,6 +303,8 @@ type confirmParams struct {
 type confirmResult struct {
 	Allow bool `json:"allow"`
 }
+
+const tooLongToAsk = "the request is over 8,188 bytes, too long to be shown whole for approval: make it shorter, for example by putting the script in a file first and running that"
 
 var emptyObject = json.RawMessage(`{}`)
 

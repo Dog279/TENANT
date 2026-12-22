@@ -66,11 +66,12 @@ func TestConfirmRoundTrip(t *testing.T) {
 	if len(seen) != 0 {
 		t.Errorf("the master was asked about %v", seen)
 	}
-	if got := ask(decide(true), "os_exec", strings.Repeat("é", maxDetailLen)); got != "allowed" {
-		t.Errorf("a confirm with a long detail = %q", got)
+	if got := ask(decide(true), "os_exec", strings.Repeat("a", maxDetailLen+1)); got != "denied" || len(seen) != 0 {
+		t.Errorf("a request one byte too long to show = %q, and the master was asked %d times", got, len(seen))
 	}
-	if d := seen[0].detail; len(d) > maxDetailLen || len(d) < maxDetailLen-4 || !utf8.ValidString(d) {
-		t.Errorf("the detail arrived as %d bytes, valid=%v", len(d), utf8.ValidString(d))
+	longest := strings.Repeat("é", maxDetailLen/2)
+	if got := ask(decide(true), "os_exec", longest); got != "allowed" || len(seen) != 1 || seen[0].detail != longest {
+		t.Errorf("the longest request that is shown whole = %q, asked %d times", got, len(seen))
 	}
 
 	if Confirm(context.Background(), "os_exec", "ls") {
@@ -212,7 +213,10 @@ func TestHostileConfirm(t *testing.T) {
 	}
 
 	answers := make(chan mcp.Message, 4)
-	go func() { answers <- confirm(30, mine, "os_exec_dangerous", strings.Repeat("x", 100<<10)+"\xff") }()
+	if got := confirm(29, mine, "os_exec", strings.Repeat("x", 100<<10)); got.Error != nil || string(got.Result) != `{"allow":false}` || len(questions) != 0 {
+		t.Errorf("a request of 100 KiB: %+v, and %d questions", got, len(questions))
+	}
+	go func() { answers <- confirm(30, mine, "os_exec_dangerous", strings.Repeat("x", maxDetailLen)) }()
 	q := soon(t, questions, "the caller to be asked")
 	if q.action != "os_exec_dangerous" || len(q.detail) != maxDetailLen || !utf8.ValidString(q.detail) {
 		t.Errorf("the caller was asked about %q with %d bytes of detail", q.action, len(q.detail))
@@ -230,7 +234,7 @@ func TestHostileConfirm(t *testing.T) {
 	if got := <-answers; got.Error != nil || string(got.Result) != `{"allow":true}` {
 		t.Errorf("an allowed confirm: %+v", got)
 	}
-	for n := 2; n < maxConfirms; n++ {
+	for n := 3; n < maxConfirms; n++ {
 		go func() { answers <- confirm(40+n, mine, "os_exec", "again") }()
 		q = soon(t, questions, "the caller to be asked")
 		q.answer <- false
@@ -371,5 +375,65 @@ func TestConfirmNoteAndOlderPeers(t *testing.T) {
 		l.mu.Lock()
 		delete(l.calls, "c1")
 		l.mu.Unlock()
+	}
+}
+
+func TestARequestAnOlderMachineCutIsRefused(t *testing.T) {
+	const olderCut = 8 << 10
+	for name, detail := range map[string]string{
+		"cut at one byte":    strings.Repeat("a", olderCut),
+		"cut at two bytes":   strings.Repeat("é", olderCut/2),
+		"cut at three bytes": strings.Repeat("€", olderCut/3),
+		"cut at four bytes":  "abc" + strings.Repeat("😀", olderCut/4-1),
+	} {
+		r := newRig(t)
+		mach := r.up(t, "box").mach
+		asked := 0
+		c := &call{ctx: ctxFor(t), confirm: func(context.Context, string, string) bool { asked++; return true }}
+		l := r.link(t, mach.ID)
+		l.mu.Lock()
+		l.calls["c1"] = c
+		l.mu.Unlock()
+		if len(detail) > olderCut || len(detail) < olderCut-3 {
+			t.Fatalf("%s: %d bytes is not what an older machine sends", name, len(detail))
+		}
+		got, err := l.HandleRequest(ctxFor(t), "fleet/confirm", json.RawMessage(`{"call_id":"c1","action":"os_exec","detail":"`+detail+`"}`))
+		if err != nil || string(got) != `{"allow":false}` || asked != 0 || !c.tooLong {
+			t.Errorf("%s: %s, %v, asked %d times, noted %v", name, got, err, asked, c.tooLong)
+		}
+		l.mu.Lock()
+		delete(l.calls, "c1")
+		l.mu.Unlock()
+	}
+}
+
+func TestTheMasterSaysWhyItRefusedAnOlderMachine(t *testing.T) {
+	h := newHostile(t)
+	c, id := h.raw(t, "older")
+	asked := make(chan string, 1)
+	done := make(chan Result, 1)
+	go func() {
+		res, err := h.mgr.Call(ctxFor(t), id, Call{Tool: "echo", Confirm: func(_ context.Context, _, detail string) bool {
+			asked <- detail
+			return true
+		}})
+		if err != nil {
+			t.Error(err)
+		}
+		done <- res
+	}()
+	var req mcp.Message
+	for req = c.next(); req.Method != methodToolsCall; req = c.next() {
+	}
+	var p callParams
+	if err := json.Unmarshal(req.Params, &p); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ask(1, "fleet/confirm", `{"call_id":"`+p.CallID+`","action":"os_exec","detail":"`+strings.Repeat("a", 8<<10)+`"}`); string(got.Result) != `{"allow":false}` {
+		t.Errorf("the older machine was told %+v", got)
+	}
+	c.reply(req, `{"text":"blocked: this command wasn't approved","is_error":true}`)
+	if res := soon(t, done, "the call to end"); !strings.HasPrefix(res.Text, "blocked: ") || !strings.Contains(res.Text, "too long to be shown whole for approval") || len(asked) != 0 {
+		t.Errorf("the result is %q, and the operator was asked %d times", res.Text, len(asked))
 	}
 }

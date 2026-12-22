@@ -109,7 +109,10 @@ func (g *Gate) Confirm(ctx context.Context, action, detail string) bool {
 	serving := why == ""
 	runs := !serving || g.commands == nil || g.commands(action)
 	allowed := false
+	_, long := cut(detail, maxDetailLen)
 	switch m := leaveToMaster(serving, cur.Ceiling, runs); {
+	case m != nil && long:
+		ask.Why = tooLongToAsk
 	case m != nil:
 		allowed = gateAnswer(m, g.ask(ctx, action, detail))
 		if ask.Answer = AskDenied; allowed {
