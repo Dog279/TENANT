@@ -153,6 +153,26 @@ func TestGate_DDLAllowedWithConfirm(t *testing.T) {
 	}
 }
 
+func TestAStatementTooLongToShowIsRefusedUnasked(t *testing.T) {
+	asked := 0
+	d := sqlp.NewDispatcher(mkStore(t), sqlp.Policy{AllowWrite: true,
+		Confirm: func(context.Context, string, string) bool { asked++; return true }})
+	stmt := func(table string, size int) string {
+		s := "CREATE TABLE " + table + " (a TEXT) --"
+		return s + strings.Repeat("x", size-len(s))
+	}
+	out, isErr, _ := d.Dispatch(context.Background(), call("sql_exec", stmt("over", model.MaxAskDetail+1)))
+	if !isErr || asked != 0 || !strings.Contains(out, "too long to be shown whole") {
+		t.Fatalf("one byte over: isErr=%v asked=%d %q", isErr, asked, out)
+	}
+	if out, isErr, _ := d.Dispatch(context.Background(), call("sql_exec", "\n"+stmt("fits", model.MaxAskDetail)+"\n")); isErr || asked != 1 {
+		t.Fatalf("at the bound: isErr=%v asked=%d %q", isErr, asked, out)
+	}
+	if out, _, _ := d.Dispatch(context.Background(), call("sql_schema", "")); strings.Contains(out, "TABLE over") || !strings.Contains(out, "TABLE fits") {
+		t.Fatalf("the tables: %q", out)
+	}
+}
+
 func TestQueryToolRefusesNonRead(t *testing.T) {
 	st := mkStore(t)
 	d := sqlp.NewDispatcher(st, sqlp.Policy{AllowWrite: true})
