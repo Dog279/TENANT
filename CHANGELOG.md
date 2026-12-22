@@ -33,7 +33,8 @@ Releases page.
   again in the terminal and `tenant mcp connect` still accept the server's whole current
   list, and so does `/mcp confirm` with no mark. A tool whose name has a space in it is
   left out of the printed command and accepted on the dashboard, and a tool's name can no
-  longer add a line of its own to `/mcp`. On Discord, Telegram and iMessage a held
+  longer add a line of its own to `/mcp` or `/tools`: line breaks, hidden characters and
+  long runs of spaces in it are shown as such. On Discord, Telegram and iMessage a held
   definition is offered for approval only when all of it fits the message; otherwise the
   message says where to read and accept it (TEN-751).
 - **Security: commands in the macOS sandbox can no longer read the machine's keychains.**
@@ -53,8 +54,7 @@ Releases page.
   can reuse its prompt cache. If the reply is only a tool call or empty, or the server
   refuses that request, or the reply makes a tool call after a sentence, Tenant asks once
   more without the tools (`turns/2114`); a server that is down or rate limited is asked
-  once. A reply that is only a tool call is no longer shown as the answer, and a call at
-  the end of an answer is cut from it. With no answer at all, Tenant says the turn ran
+  once. A reply that is only a tool call is no longer shown as the answer: Tenant says the turn ran
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
