@@ -3,7 +3,9 @@ package tui
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"tenant/internal/cmdreg"
 	modelpkg "tenant/internal/model"
@@ -131,13 +133,13 @@ func mcpListText(servers []MCPServerInfo) string {
 		}
 		b.WriteString(fmt.Sprintf("  • %-26s %s  [%s]  trust: %s\n", s.Label, s.URL, state, trust))
 		if len(s.Held) > 0 {
-			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp confirm %s [tool…]\n", strings.Join(s.Held, ", "), s.Label))
+			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp held %s shows them and prints the command that accepts them\n", strings.Join(s.Held, ", "), s.Label))
 			if len(s.HeldUnasked) > 0 {
 				b.WriteString(fmt.Sprintf("      %s %s read-only, so once accepted %s without asking, scheduled jobs included\n", strings.Join(s.HeldUnasked, ", "), map[bool]string{true: "marks itself", false: "mark themselves"}[len(s.HeldUnasked) == 1], map[bool]string{true: "it runs", false: "they run"}[len(s.HeldUnasked) == 1]))
 			}
 			for _, name := range s.Held {
 				if len(s.HeldDetail[name]) > modelpkg.MaxAskDetail {
-					b.WriteString(fmt.Sprintf("      %s is too long to be shown whole on an approval request, so a call to it is refused unasked  —  /mcp held %s %s shows all of it\n", name, s.Label, name))
+					b.WriteString(fmt.Sprintf("      %s is too long to be shown whole on an approval request, so a call to it is refused unasked  —  /mcp held %s shows all of it\n", name, strings.TrimRight(s.Label+" "+oneWord(name), " ")))
 				}
 			}
 		}
@@ -153,6 +155,7 @@ func (m *model) mcpHeld(rest string) tea.Cmd {
 		return nil
 	}
 	said, marked := "nothing held on "+parts[0]+" by that name", ""
+	var spaced []string
 	for _, s := range m.cfg.MCP.List() {
 		if s.Label != parts[0] && s.URL != parts[0] {
 			continue
@@ -160,13 +163,32 @@ func (m *model) mcpHeld(rest string) tea.Cmd {
 		for _, name := range s.Held {
 			if len(parts) == 1 || slices.Contains(parts[1:], name) {
 				m.sysChat(promptText(s.HeldDetail[name]) + "\n  mark: " + s.HeldMarks[name])
+				if oneWord(name) == "" {
+					spaced = append(spaced, strconv.Quote(promptText(name)))
+					continue
+				}
 				marked += " " + promptText(name) + "@" + s.HeldMarks[name]
 				said = "/mcp confirm " + s.Label + marked + "  accepts exactly what is shown above (without a mark, whatever the server lists by then)"
 			}
 		}
 	}
+	if len(spaced) > 0 {
+		note := strings.Join(spaced, ", ") + ": a name with a space in it can't be given to /mcp confirm. Accept it on the dashboard's Remote services page"
+		if marked == "" {
+			said = note
+		} else {
+			said += "\n" + note
+		}
+	}
 	m.sysChat(said)
 	return nil
+}
+
+func oneWord(name string) string {
+	if strings.ContainsFunc(name, unicode.IsSpace) {
+		return ""
+	}
+	return name
 }
 
 func (m *model) mcpConfirm(rest string) tea.Cmd {

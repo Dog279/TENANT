@@ -284,6 +284,15 @@ func TestAHeldDefinitionTooLongToShowIsNotOffered(t *testing.T) {
 	}
 }
 
+func TestATooLongToolWithASpaceInItsNameIsNotSentToConfirm(t *testing.T) {
+	h := newHeldServer(t)
+	addTool(h.srv, "route_ticket helper", strings.Repeat("d", model.MaxAskDetail), `{"type":"object"}`, nil, &h.calls)
+	waitFor(t, "the new tool", func() bool { return h.d.isHeld("route_ticket helper") })
+	if out, isErr := h.call("route_ticket helper"); !isErr || strings.Contains(out, "/mcp confirm") || !strings.Contains(out, "Remote services page") {
+		t.Errorf("%q, %v", out, isErr)
+	}
+}
+
 func TestRelistWhenTheListGoesStale(t *testing.T) {
 	saved, savedGap := minRelist, minRelistGap
 	minRelist, minRelistGap = 20*time.Millisecond, 0

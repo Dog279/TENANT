@@ -153,6 +153,10 @@ func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
 	refused := fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and this call was not approved; it keeps the definition the owner accepted", name, d.label)
 	detail := heldDetail(d.label, name, heldDef{old, oldMark}, heldDef{shown, shownMark}, wasAccepted)
 	if len(detail) > model.MaxAskDetail {
+		if strings.ContainsFunc(name, unicode.IsSpace) {
+			return fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and its definition is too long to be shown whole for approval (%d bytes; a request holds %d), so nobody was asked and this call was not run. The owner can read and accept it on the dashboard's Remote services page. Do not retry before that",
+				name, d.label, len(detail), model.MaxAskDetail)
+		}
 		return fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and its definition is too long to be shown whole for approval (%d bytes; a request holds %d), so nobody was asked and this call was not run. The owner can read all of it with /mcp held %s %s, which also prints its mark, and accept exactly what they read with /mcp confirm %s %s@<mark>. Do not retry before that",
 			name, d.label, len(detail), model.MaxAskDetail, d.label, name, d.label, name)
 	}

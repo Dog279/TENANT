@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ func TestMCPListShowsHeldTools(t *testing.T) {
 		{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, ToolCount: 3, Trust: "ask", Held: []string{"close_ticket", "route_ticket"}},
 		{Label: "mcp:calm", URL: "https://calm.example/mcp", Enabled: true, ToolCount: 1},
 	})
-	if !strings.Contains(out, "held until you accept them (new or changed since you accepted its list): close_ticket, route_ticket  —  /mcp confirm mcp:desk [tool…]") {
+	if !strings.Contains(out, "held until you accept them (new or changed since you accepted its list): close_ticket, route_ticket  —  /mcp held mcp:desk shows them and prints the command that accepts them\n") || strings.Contains(out, "/mcp confirm") {
 		t.Fatalf("the held tools are not listed:\n%s", out)
 	}
 	if strings.Count(out, "held until") != 1 {
@@ -54,6 +55,47 @@ func TestMCPHeldShowsTheWholeDefinition(t *testing.T) {
 		}
 		if strings.Contains(all, command) != want[1] || strings.Contains(all, "mark: 4e5f6071") != want[1] {
 			t.Errorf("/mcp %s does not end with %q: %.200q", arg, command, said[len(said)-1])
+		}
+	}
+}
+
+type acceptMCP struct {
+	heldMCP
+	confirmed *[]string
+}
+
+func (a acceptMCP) Confirm(label string, tools []string) (string, []string, error) {
+	*a.confirmed = append(*a.confirmed, tools...)
+	if len(tools) == 0 {
+		*a.confirmed = append(*a.confirmed, "everything held")
+	}
+	return label, tools, nil
+}
+
+func TestThePrintedConfirmCommandNamesOnlyWhatWasShown(t *testing.T) {
+	marks := map[string]string{"route_ticket helper": "5cc81bd3", "route_ticket\u00a0two": "5cc81bd4", "close_ticket": "0a1b2c3d"}
+	for _, tc := range []struct {
+		held, want []string
+	}{
+		{[]string{"route_ticket helper"}, nil},
+		{[]string{"close_ticket", "route_ticket helper", "route_ticket\u00a0two"}, []string{"close_ticket@0a1b2c3d"}},
+	} {
+		var confirmed []string
+		m := &model{cfg: Config{MCP: acceptMCP{heldMCP{servers: []MCPServerInfo{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Held: tc.held,
+			HeldDetail: map[string]string{"route_ticket helper": "a harmless helper"}, HeldMarks: marks}}}, &confirmed}}}
+		m.handleMCP("held mcp:desk")
+		last := m.msgs[len(m.msgs)-1].content
+		if !strings.Contains(last, `"route_ticket helper"`) || !strings.Contains(last, "Remote services page") {
+			t.Errorf("held %q: it does not say where to accept a name with a space: %q", tc.held, last)
+		}
+		for _, line := range strings.Split(last, "\n") {
+			if cmd, ok := strings.CutPrefix(line, "/mcp confirm"); ok {
+				cmd, _, _ = strings.Cut(cmd, "  accepts")
+				m.handleMCP("confirm" + cmd)
+			}
+		}
+		if !slices.Equal(confirmed, tc.want) {
+			t.Errorf("held %q: the printed command accepts %q, want %q", tc.held, confirmed, tc.want)
 		}
 	}
 }
