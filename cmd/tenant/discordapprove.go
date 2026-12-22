@@ -405,12 +405,14 @@ func askText(ctx context.Context, detail string) string { return joinAsk(askPart
 func joinAsk(detail, note string) string { return strings.TrimSpace(detail + "\n" + note) }
 
 func askParts(ctx context.Context, detail string) (shown, note string) {
-	return clipDetail(detail, chatDetailMax), clipDetail(model.AskNote(ctx), chatNoteMax)
+	return clipDetail(detail, chatDetailMax), clipLine(model.AskNote(ctx), chatNoteMax)
 }
 
 func actionText(action string) string {
-	return strings.ReplaceAll(clipDetail(strings.ReplaceAll(action, "\n", "⏎"), chatActionMax), "\n", " ")
+	return clipLine(strings.ReplaceAll(action, "\n", "⏎"), chatActionMax)
 }
+
+func clipLine(s string, max int) string { return strings.ReplaceAll(clipDetail(s, max), "\n", " ") }
 
 func clipDetail(s string, max int) string {
 	s = padding.ReplaceAllStringFunc(strings.TrimSpace(control.VisibleText(s)), func(run string) string {
