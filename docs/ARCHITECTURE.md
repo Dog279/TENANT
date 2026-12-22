@@ -251,7 +251,7 @@ agent.Turn(ctx, {UserQuery})
        │     all invalid 2x → bail (ErrTooManyValidationFailures)
        └─ dispatchBatch(valid, profile.MaxParallelTools) → feed results back
 
-      ceiling hit → synthesize final (Tools=nil), Truncated=true
+      ceiling hit → synthesize final (same tools, tool choice none), Truncated=true
 
 [later, scheduled]  improve.Scheduler → DistillJob → distill.Run(cursor)
   → episodes since cursor → summarizer LLM → atomic facts
@@ -567,7 +567,7 @@ something.
 
 **Invariants:** loop bounded by `Profile.PlanLoopCeiling`; tool fan-out
 bounded by `Profile.MaxParallelTools` (semaphore); 2 consecutive
-all-invalid tool batches → bail; ceiling → forced synthesis (Tools=nil),
+all-invalid tool batches → bail; ceiling → forced synthesis (tool choice none),
 `Truncated=true`; archive best-effort (warn, don't fail turn); episode
 persisted at end of turn (one row/pair, query embedding). **17 tests**
 (incl. streaming token emission + streaming tool-call handling).
