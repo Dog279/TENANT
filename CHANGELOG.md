@@ -19,7 +19,8 @@ Releases page.
   from a fleet machine was cut to 8,192 bytes before allow rules and the approver saw it,
   and the machine then ran all of it: with an allow rule on the harmless start of a long
   command, its end ran with no prompt. A request over 8,188 bytes is now refused without
-  asking, by the machine, or by the master for an older machine, and the tool's answer
+  asking, even when a rule or mode would have allowed it, by the machine, or by the
+  master for an older machine, and the tool's answer
   says why and what to do (put the script in a file, then run the file). A
   schema-changing SQL statement, and a `fleet_call` to a tool Tenant does not ship, are
   now shown whole when they ask for approval; they were cut to 200 and 1,024 bytes.
@@ -32,7 +33,7 @@ Releases page.
   events (4101 to 4105), the approvals feed and the run record now hold the line shown
   beside a request; `runs.redact_tool_bodies` drops it from the run record. Text typed
   into a process is the exception: it is on the card and not in those records, which say
-  how many bytes, how many lines and into which process.
+  how many bytes, how many lines and into which process and end `[more was shown]`.
 - **Approval cards on chat services are harder to mislead.** On Discord the request and
   Tenant's own line are shown in code blocks, so markdown in a command cannot hide or
   restyle part of it. On Discord, Telegram and iMessage a long request now shows its
