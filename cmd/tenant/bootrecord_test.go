@@ -82,7 +82,7 @@ func bootHelper(mode, root string) {
 		stage := map[string]lifecycle.Stage{"hung-intake": lifecycle.Intake, "hung-drain": lifecycle.Drain, "hung-release": lifecycle.Release}[mode]
 		life.AddFunc(lifecycle.Release, "stores", func() { fmt.Println("stores closed") })
 		life.AddFunc(stage, "hangs", func() { select {} })
-		err := life.ShutdownWithin(time.Second)
+		err := life.ShutdownWithin(5 * time.Second)
 		fmt.Println(err)
 		_ = hub.Close()
 	}
