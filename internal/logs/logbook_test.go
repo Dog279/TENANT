@@ -69,7 +69,7 @@ func TestWriteFailuresRunOnTheMirrorThenRecover(t *testing.T) {
 			})
 
 			lost := time.Now()
-			h.Logf("x", slog.LevelInfo, "during the outage")
+			h.Log(Entry{At: lost, Source: "x", Level: slog.LevelInfo, Msg: "during the outage"})
 			waitFor(t, 5*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return len(alerts) > 0 })
 			mu.Lock()
 			n := downAfter
@@ -97,7 +97,7 @@ func TestWriteFailuresRunOnTheMirrorThenRecover(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("the outage's lines were never imported")
 			}
-			if w.keyword != "recovered" || w.from.After(lost.Add(time.Millisecond)) || w.to.Before(w.from) {
+			if w.keyword != "recovered" || w.from.After(lost) || w.to.Before(w.from) {
 				t.Errorf("imported %v to %v as %q; the first lost event was at %v", w.from, w.to, w.keyword, lost)
 			}
 			waitFor(t, 5*time.Second, func() bool {
