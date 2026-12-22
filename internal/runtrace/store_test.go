@@ -154,7 +154,7 @@ func TestRedactionDropsToolBodies(t *testing.T) {
 	now := time.Now().UTC()
 	r := Run{TraceID: "redacted", Source: "relay", StartedAt: now, CompletedAt: &now, Outcome: "success",
 		ToolCalls: []ToolCall{{Name: "secret", Arguments: `{"token":"secret"}`, Result: "private body", Outcome: "success"}},
-		Approvals: []Approval{{ID: "ap-1", Action: "os_exec", Detail: "os_process write p1", Note: "Types 6 bytes: \"secret\"", Outcome: "approved"}}}
+		Approvals: []Approval{{ID: "ap-1", Action: "os_exec", Detail: "DROP TABLE secret", Note: "Types 6 bytes: \"secret\"", Outcome: "approved"}}}
 	if err := s.Start(ctx, r); err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +168,12 @@ func TestRedactionDropsToolBodies(t *testing.T) {
 	if got.ToolCalls[0].Arguments != "" || got.ToolCalls[0].Result != "" {
 		t.Fatalf("tool bodies retained: %+v", got.ToolCalls[0])
 	}
-	if a := got.Approvals[0]; a.Note != "" || a.Detail != "os_process write p1" || r.Approvals[0].Note == "" {
+	if a := got.Approvals[0]; a.Note != "" || a.Detail != "" || a.Action != "os_exec" || a.Outcome != "approved" || r.Approvals[0].Note == "" || r.Approvals[0].Detail == "" {
 		t.Fatalf("the approval: %+v", a)
+	}
+	var out bytes.Buffer
+	if err := s.ExportJSONL(ctx, &out); err != nil || strings.Contains(out.String(), "DROP TABLE") {
+		t.Fatalf("the export: %v, %s", err, out.String())
 	}
 	if got.ToolCalls[0].Name != "secret" || got.ToolCalls[0].Outcome != "success" {
 		t.Fatalf("tool metadata lost: %+v", got.ToolCalls[0])
