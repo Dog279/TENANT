@@ -217,6 +217,7 @@ func TestInvestigationIsReadOnly(t *testing.T) {
 }
 
 func TestInvestigationStaysWithinItsBudget(t *testing.T) {
+	const forcedAnswer = 2
 	for _, c := range []struct {
 		name    string
 		budgets orchestra.Budgets
@@ -224,9 +225,9 @@ func TestInvestigationStaysWithinItsBudget(t *testing.T) {
 		calls   int
 		outcome string
 	}{
-		{"tool calls", orchestra.Budgets{MaxToolCallsPerRun: 3}, 10, 3 + 2, "tool calls per run"},
-		{"tokens", orchestra.Budgets{MaxTokensPerRun: 1000}, 600, 2 + 1, "tokens per run"},
-		{"steps", orchestra.Budgets{}, 10, investigationSteps + 1, "step limit"},
+		{"tool calls", orchestra.Budgets{MaxToolCallsPerRun: 3}, 10, 3 + 1 + forcedAnswer, "tool calls per run"},
+		{"tokens", orchestra.Budgets{MaxTokensPerRun: 1000}, 600, 2 + forcedAnswer, "tokens per run"},
+		{"steps", orchestra.Budgets{}, 10, investigationSteps + forcedAnswer, "step limit"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			evs := captureChannelEvents(t)
