@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -406,6 +407,18 @@ func TestWikiSave_RefusesToOverwriteAHardLink(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(other); string(b) != "original" {
 		t.Errorf("the file outside the wiki was changed: %q", b)
+	}
+}
+
+func TestWikiSave_AFailedLinkCountIsRefusedWithItsReason(t *testing.T) {
+	if err := onlyName("note.md", 0, errors.New("no such call")); err == nil || strings.Contains(err.Error(), "hard link") || !strings.Contains(err.Error(), "no such call") {
+		t.Errorf("a failed link count: %v", err)
+	}
+	if err := onlyName("note.md", 2, nil); err == nil || !strings.Contains(err.Error(), "hard link") {
+		t.Errorf("two names: %v", err)
+	}
+	if err := onlyName("note.md", 1, nil); err != nil {
+		t.Errorf("one name: %v", err)
 	}
 }
 

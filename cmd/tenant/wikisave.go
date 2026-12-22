@@ -211,7 +211,15 @@ func (d *wikiSaveDispatcher) vetOpened(root *os.Root, f *os.File, rel, name stri
 	if !exists {
 		return nil
 	}
-	if n, err := linkCount(f); err != nil || n > 1 {
+	n, err := linkCount(f)
+	return onlyName(rel, n, err)
+}
+
+func onlyName(rel string, names uint64, err error) error {
+	if err != nil {
+		return fmt.Errorf("could not check that note %q has no other name on the disk (%w) — nothing written", rel, err)
+	}
+	if names > 1 {
 		return fmt.Errorf("note %q is one file under several names (a hard link), and overwriting it would change them all — nothing written", rel)
 	}
 	return nil
