@@ -19,6 +19,7 @@ type restToolView struct {
 	Plugin      string `json:"plugin"`
 	Enabled     bool   `json:"enabled"`
 	Destructive bool   `json:"destructive"`
+	Note        string `json:"note,omitempty"`
 }
 
 type restStatus struct {
@@ -243,6 +244,7 @@ func (s *Server) handleTools(w http.ResponseWriter, _ *http.Request) {
 			Plugin:      t.Plugin,
 			Enabled:     t.Enabled,
 			Destructive: t.Gated,
+			Note:        t.Note,
 		})
 	}
 	writeJSON(w, http.StatusOK, views)

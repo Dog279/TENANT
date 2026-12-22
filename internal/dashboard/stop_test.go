@@ -2,11 +2,19 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gobwas/ws"
+	"github.com/gobwas/ws/wsutil"
+
+	"tenant/internal/agent"
 )
 
 func serveStoppable(t *testing.T, serve func(context.Context, net.Listener) error) (url string, stop func() error) {
@@ -87,3 +95,42 @@ func TestStopClosesWhatOutlivesTheGrace(t *testing.T) {
 		t.Fatal("the held request was not ended")
 	}
 }
+
+func TestStopClosesTheWebSocket(t *testing.T) {
+	turn := &heldRunner{started: make(chan struct{}), ended: make(chan struct{})}
+	s := New(Config{Addr: "127.0.0.1:0", Auth: "tok"}, turn, nil, nil, nil, nil)
+	url, stop := serveStoppable(t, s.Serve)
+	d := ws.Dialer{Header: ws.HandshakeHeaderHTTP{"Authorization": {"Bearer tok"}}}
+	conn, _, _, err := d.Dial(context.Background(), "ws"+strings.TrimPrefix(url, "http")+"/ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := wsutil.WriteClientText(conn, []byte(`{"type":"turn","text":"hi"}`)); err != nil {
+		t.Fatal(err)
+	}
+	<-turn.started
+	if err := stop(); err != nil {
+		t.Fatalf("stop with the socket open: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := io.Copy(io.Discard, conn); errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("the socket is still open after the stop")
+	}
+	select {
+	case <-turn.ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the socket's turn goes on after the stop")
+	}
+}
+
+type heldRunner struct{ started, ended chan struct{} }
+
+func (r *heldRunner) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
+	close(r.started)
+	<-ctx.Done()
+	close(r.ended)
+	return nil, ctx.Err()
+}
+
+func (*heldRunner) Interject(string) {}

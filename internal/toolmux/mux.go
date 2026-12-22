@@ -1022,7 +1022,7 @@ func (m *Mux) ToolList() []control.ToolInfo {
 	out := make([]control.ToolInfo, 0, len(m.order))
 	for _, n := range m.order {
 		e := m.byName[n]
-		out = append(out, control.ToolInfo{Name: n, Plugin: e.Plugin, Enabled: e.enabled, Gated: e.spec.Gated})
+		out = append(out, control.ToolInfo{Name: n, Plugin: e.Plugin, Enabled: e.enabled, Gated: e.spec.Gated, Gate: e.spec.Gate})
 	}
 	return out
 }

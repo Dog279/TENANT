@@ -9,6 +9,7 @@ import (
 	"html"
 	"html/template"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,15 +25,32 @@ import (
 
 type chatPageData struct {
 	layoutData
-	Transcript []template.HTML
-	CanClear   bool
+	Conversation string
+	Transcript   []template.HTML
+	CanClear     bool
+	Msg, Err     string
 }
 
 type conversationClearer interface{ ClearIdle() bool }
 
-func (s *Server) handleChatPage(w http.ResponseWriter, _ *http.Request) {
-	_, can := s.agent.(conversationClearer)
-	s.render(w, s.tmpl.chat, chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Transcript: s.transcriptHTML(20), CanClear: can})
+func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	d := chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Conversation: s.conversation(), Msg: q.Get("msg"), Err: q.Get("err")}
+	d.Transcript = s.transcriptHTML(20)
+	_, d.CanClear = s.agent.(conversationClearer)
+	s.render(w, s.tmpl.chat, d)
+}
+
+func (s *Server) conversation() string {
+	if c, ok := s.agent.(interface{ ConversationID() string }); ok {
+		return c.ConversationID()
+	}
+	return ""
+}
+
+func clearedChat(id string) []byte {
+	return patchElements("#chat-log:not(:has(#conv-"+id+"))", "inner",
+		`<div class="msg sys" id="conv-`+id+`"><div class="dim">New conversation. Your agent no longer sees the earlier messages; its memory is kept.</div></div>`)
 }
 
 func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn }
@@ -78,9 +96,9 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 	card := func(d toolCardData) {
 		if h, ok := componentCard(d); ok {
 			add(h)
-			return
+		} else if d.done {
+			run = append(run, d)
 		}
-		run = append(run, d)
 	}
 	summarized := false
 	for _, m := range msgs[start:] {
@@ -128,13 +146,10 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	cs := newChatStream()
 	stream := time.NewTicker(streamEvery)
 	defer stream.Stop()
-	if !onlyApprovals {
-		for _, p := range cs.start() {
-			if _, err := w.Write(p); err != nil {
-				return
-			}
-		}
-		flush(w)
+	if onlyApprovals {
+		stream.Stop()
+	} else if !writeAll(w, append(cs.start(), recount(r.Header.Get("Last-Event-ID"))...)) {
+		return
 	}
 	for {
 		select {
@@ -153,11 +168,8 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 			}
 			flush(w)
 		case <-stream.C:
-			if p := cs.flush(); p != nil {
-				if _, err := w.Write(p); err != nil {
-					return
-				}
-				flush(w)
+			if !writeAll(w, cs.tick(s.conversation())) {
+				return
 			}
 		case ev, ok := <-ch:
 			if !ok {
@@ -169,6 +181,9 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 			}
 			if onlyApprovals {
 				continue
+			}
+			if !writeAll(w, cs.sync(s.conversation())) {
+				return
 			}
 			switch {
 			case ev.Agent != "":
@@ -185,14 +200,23 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			for _, p := range append(cs.railPatches(ev), cs.patches(ev)...) {
-				if _, err := w.Write(p); err != nil {
-					return
-				}
+			if !writeAll(w, cs.live(ev)) {
+				return
 			}
-			flush(w)
 		}
 	}
+}
+
+func writeAll(w http.ResponseWriter, patches [][]byte) bool {
+	for _, p := range patches {
+		if _, err := w.Write(p); err != nil {
+			return false
+		}
+	}
+	if len(patches) > 0 {
+		flush(w)
+	}
+	return true
 }
 
 func (s *Server) approvalEvent(ctx context.Context, w http.ResponseWriter, ev agent.Event) bool {
@@ -223,6 +247,8 @@ type chatStream struct {
 	rail    int
 	run     *toolRun
 	runs    int
+	conv    string
+	mark    string
 }
 
 const deadRuns = ".toolrun:has(details.tool.running):not(:has(details.tool:not(.running)))"
@@ -239,6 +265,61 @@ func (cs *chatStream) start() [][]byte {
 		patchElements("details.tool.running", "remove", ""),
 		patchElements(".toolrun-fold .pill.run", "remove", ""),
 	}
+}
+
+func (cs *chatStream) sync(conv string) [][]byte {
+	if conv == cs.conv {
+		return nil
+	}
+	cs.conv = conv
+	cs.cur.Reset()
+	cs.open, cs.dirty, cs.run = false, false, nil
+	return [][]byte{clearedChat(conv)}
+}
+
+func (cs *chatStream) tick(conv string) [][]byte {
+	out := cs.sync(conv)
+	if p := cs.flush(); p != nil {
+		out = append(out, p)
+	}
+	return out
+}
+
+func (cs *chatStream) live(ev agent.Event) [][]byte {
+	out := append(cs.railPatches(ev), cs.patches(ev)...)
+	mark := ""
+	if cs.run != nil {
+		mark = cs.run.mark()
+	}
+	if len(out) > 0 && mark != cs.mark {
+		cs.mark = mark
+		last := len(out) - 1
+		out[last] = append([]byte("id: "+mark+"\n"), out[last]...)
+	}
+	return out
+}
+
+var runMark = regexp.MustCompile(`^(run-[a-z0-9]{8}-[0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$`)
+
+func (r *toolRun) mark() string {
+	return r.id + "." + strconv.Itoa(r.n-len(r.open)) + "." + strconv.Itoa(r.failed)
+}
+
+func recount(mark string) [][]byte {
+	m := runMark.FindStringSubmatch(mark)
+	if m == nil {
+		return nil
+	}
+	n, _ := strconv.Atoi(m[2])
+	failed, _ := strconv.Atoi(m[3])
+	r := &toolRun{id: m[1], n: n, failed: failed}
+	switch n {
+	case 0:
+		return nil
+	case 1:
+		return [][]byte{patchElements("", "", r.fold())}
+	}
+	return [][]byte{patchElements("", "", r.summary())}
 }
 
 func (cs *chatStream) cardID(id string) string {
@@ -391,6 +472,9 @@ func (cs *chatStream) settle() [][]byte {
 	text := cs.cur.String()
 	cs.cur.Reset()
 	cs.open, cs.dirty = false, false
+	if strings.TrimSpace(text) == "" {
+		return [][]byte{patchElements("#chat-cur", "remove", "")}
+	}
 	return [][]byte{patchElements("#chat-cur", "replace", answerBubble(text, ""))}
 }
 
@@ -678,8 +762,7 @@ func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
 	}
 	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", ok) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
-		_, _ = w.Write(patchElements("#chat-log", "inner", sysRow("New conversation. Your agent no longer sees the earlier messages; its memory is kept.")))
-		flush(w)
+		writeAll(w, [][]byte{clearedChat(s.conversation())})
 	}
 }
 

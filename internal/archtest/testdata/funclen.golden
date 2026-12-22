@@ -108,9 +108,9 @@ internal/dashboard/agents.go:Server.handleAgentEdit 74
 internal/dashboard/overview.go:ovChartOf 73
 internal/dashboard/overview.go:ovSummarize 66
 internal/dashboard/rest_logs.go:Server.handleLogWrite 70
-internal/dashboard/ssr_chat.go:Server.handleEventsSSE 88
+internal/dashboard/ssr_chat.go:Server.handleEventsSSE 80
 internal/dashboard/ssr_chat.go:Server.transcriptHTML 70
-internal/dashboard/ssr_chat.go:chatStream.chatPatches 89
+internal/dashboard/ssr_chat.go:chatStream.chatPatches 74
 internal/dashboard/ssr_fact.go:Server.memFactView 106
 internal/dashboard/ssr_fact.go:Server.mountFactInspectorREST 66
 internal/dashboard/ssr_logs.go:Server.logsDetailView 69

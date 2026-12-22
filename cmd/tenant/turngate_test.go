@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -136,7 +137,8 @@ type clearFakeRunner struct {
 	cleared int
 }
 
-func (r *clearFakeRunner) ClearContext() int { r.cleared++; return 1 }
+func (r *clearFakeRunner) ClearContext() int      { r.cleared++; return 1 }
+func (r *clearFakeRunner) ConversationID() string { return "c" + strconv.Itoa(r.cleared) }
 
 func TestTurnGate_ClearsOnlyWhenIdle(t *testing.T) {
 	r := &clearFakeRunner{gateFakeRunner: newGateFakeRunner()}
@@ -149,7 +151,7 @@ func TestTurnGate_ClearsOnlyWhenIdle(t *testing.T) {
 	}
 	close(release)
 	awaitTurn(t, active)
-	if !g.ClearIdle() || r.cleared != 1 {
+	if !g.ClearIdle() || r.cleared != 1 || g.ConversationID() != "c1" {
 		t.Errorf("idle: cleared %d times, want 1", r.cleared)
 	}
 }

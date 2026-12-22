@@ -1864,7 +1864,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	life.AddFunc(lifecycle.Record, "tool stats", tstats.StartPersist(time.Minute))
 	wireFleetTools()
 	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux),
-		router: router, scriptsSomewhere: scriptToolsSomewhere(c.lc)}
+		router: router, scriptsSomewhere: c.scriptsSomewhereNow}
 
 	go func() {
 		cursor := 0

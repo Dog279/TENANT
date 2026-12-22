@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -229,7 +230,8 @@ type Agent struct {
 
 	router atomic.Pointer[model.Router]
 
-	turnTrace atomic.Pointer[string]
+	turnTrace      atomic.Pointer[string]
+	conversationID atomic.Pointer[string]
 
 	warnedGates map[string]bool
 
@@ -1205,12 +1207,22 @@ func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages
 
 func (a *Agent) ClearContext() int {
 	n := a.cfg.Working.Len()
+	a.takeInjections()
 	a.cfg.Working.Reset()
 	a.stickyTools = nil
 	if a.compaction != nil {
 		a.compaction.armed = false
 	}
+	id := strings.ToLower(rand.Text()[:8])
+	a.conversationID.Store(&id)
 	return n
+}
+
+func (a *Agent) ConversationID() string {
+	if id := a.conversationID.Load(); id != nil {
+		return *id
+	}
+	return ""
 }
 
 func (a *Agent) embedQuery(ctx context.Context, e model.Embedder, q string) ([]float32, error) {

@@ -104,3 +104,24 @@ func TestInterjectWithImages(t *testing.T) {
 		t.Fatalf("interjected image missing from the working set: %+v", w.Messages())
 	}
 }
+
+func TestClearContextDropsAQueuedInterjection(t *testing.T) {
+	a, fake, w, _ := buildAgent(t, model.Profile{}, nil, agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil }))
+	fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		return &model.GenerateResponse{Text: "ok"}, nil
+	}
+	was := a.ConversationID()
+	a.Interject("the old message")
+	a.ClearContext()
+	if id := a.ConversationID(); id == was || id == "" {
+		t.Errorf("the conversation is %q after a clear, was %q", id, was)
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range w.Messages() {
+		if strings.Contains(m.Content, "the old message") {
+			t.Fatalf("a message queued before the clear is in the new conversation: %+v", w.Messages())
+		}
+	}
+}

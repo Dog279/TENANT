@@ -59,7 +59,7 @@ func TestRESTTools(t *testing.T) {
 		tools: []ToolInfo{
 			{Name: "web.search", Plugin: "web", Enabled: true, Gated: true},
 			{Name: "gmail.send", Plugin: "gmail", Enabled: true},
-			{Name: "calendar.read", Plugin: "cal", Enabled: true},
+			{Name: "calendar.read", Plugin: "cal", Enabled: true, Note: "needs a key"},
 		},
 		plugins: []string{"web", "gmail", "cal"},
 	}
@@ -95,6 +95,9 @@ func TestRESTTools(t *testing.T) {
 		} else if v.Destructive != exp {
 			t.Errorf("%s destructive = %v, want %v", v.Name, v.Destructive, exp)
 		}
+	}
+	if got[2].Note != "needs a key" || strings.Count(rec.Body.String(), `"note"`) != 1 {
+		t.Errorf("the one note is not in the reply: %s", rec.Body.String())
 	}
 	if got[0].Plugin != "web" || !got[0].Enabled {
 		t.Errorf("tool[0] = %+v, want plugin=web enabled=true", got[0])

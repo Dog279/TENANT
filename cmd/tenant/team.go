@@ -237,7 +237,7 @@ type composite struct {
 	refresh func()
 
 	router           *model.Router
-	scriptsSomewhere bool
+	scriptsSomewhere func() bool
 }
 
 var _ agent.RankingReporter = composite{}
@@ -351,25 +351,43 @@ func (c composite) ToolList() []tui.ToolInfo {
 	if c.shared != nil {
 		out = append(out, c.shared.ToolList()...)
 	}
-	c.noteScriptGate(out)
+	c.noteGates(out)
 	return out
 }
 
-const scriptGateNote = "this model needs script_tools on in config.json"
+func gateNote(gate string) string {
+	switch gate {
+	case script.Gate:
+		return "this model needs script_tools on in config.json"
+	case recallGate:
+		return "this model's context is too small for it"
+	}
+	return "not offered to this model"
+}
 
-func (c composite) noteScriptGate(list []tui.ToolInfo) {
+func (c composite) gateOpenElsewhere(gate string) bool {
+	if gate == script.Gate && c.scriptsSomewhere != nil && c.scriptsSomewhere() {
+		return true
+	}
+	big, err := c.router.ForRole(plannerBigRole)
+	return err == nil && big.AllowsTool(gate)
+}
+
+func (c composite) noteGates(list []tui.ToolInfo) {
 	if c.router == nil {
 		return
 	}
 	p, err := c.router.ForRole(model.RolePlanner)
-	if err != nil || p.AllowsTool(script.Gate) {
+	if err != nil {
 		return
 	}
 	for i := range list {
-		if list[i].Name == script.ToolName {
-			list[i].Enabled = list[i].Enabled && c.scriptsSomewhere
-			list[i].Note = scriptGateNote
+		gate := list[i].Gate
+		if gate == "" || p.AllowsTool(gate) {
+			continue
 		}
+		list[i].Enabled = list[i].Enabled && c.gateOpenElsewhere(gate)
+		list[i].Note = gateNote(gate)
 	}
 }
 

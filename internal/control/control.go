@@ -12,6 +12,7 @@ type ToolInfo struct {
 	Enabled bool
 	Gated   bool
 	Note    string
+	Gate    string
 }
 
 type ApprovalDecision int

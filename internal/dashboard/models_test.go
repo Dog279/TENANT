@@ -38,7 +38,10 @@ func (f *fakeModelCtl) AddCloud(kind, key string) (string, error) {
 	return "added " + kind, nil
 }
 
-func (f *fakeModelCtl) AddServer(_ context.Context, req ServerRequest) (ServerAdded, error) {
+func (f *fakeModelCtl) AddServer(ctx context.Context, req ServerRequest) (ServerAdded, error) {
+	if ctx.Err() != nil {
+		return ServerAdded{}, ctx.Err()
+	}
 	f.serverCalls = append(f.serverCalls, req.Address+"|"+req.Model+"|"+req.Name+"|"+req.APIKey)
 	if f.serverErr != nil {
 		return ServerAdded{}, f.serverErr
@@ -249,6 +252,16 @@ func TestModels_AddServerPassesTheForm(t *testing.T) {
 	rec := submitForm(t, modelServer(fc), "/models/add-server", "address=+&model=qwen")
 	if loc, _ := url.QueryUnescape(rec.Header().Get("Location")); len(fc.serverCalls) != 0 || !strings.Contains(loc, "Enter the server's address") {
 		t.Errorf("no address: calls %q, answer %q", fc.serverCalls, loc)
+	}
+}
+
+func TestModels_AddServerOutlivesItsConnection(t *testing.T) {
+	fc := &fakeModelCtl{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sendForm(modelServer(fc).Handler(), http.MethodPost, "/models/add-server", url.Values{"address": {"http://my-server:8080"}}, func(r *http.Request) { *r = *r.WithContext(ctx) })
+	if len(fc.serverCalls) != 1 {
+		t.Error("a server being added is dropped when its connection closes")
 	}
 }
 

@@ -657,6 +657,13 @@ func scriptToolsSomewhere(lc *launchConfig) bool {
 	return false
 }
 
+func (c *commonFlags) scriptsSomewhereNow() bool {
+	if lc, err := loadLaunchConfig(c.cfgDir); err == nil {
+		return scriptToolsSomewhere(lc)
+	}
+	return scriptToolsSomewhere(c.lc)
+}
+
 func echoProfilesFor(c *commonFlags) []model.Profile {
 	ps := echoProfiles()
 	for i := range ps {
