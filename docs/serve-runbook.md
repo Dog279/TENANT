@@ -122,7 +122,8 @@ for the Windows task) has two speeds (TEN-499):
    store, and using one that has been closed crashes the process. serve then exits non-zero and
    the `system` log names each abandoned (2021) and skipped (2022) step, with no "stopped
    cleanly" line, but the next start does not report the run as ended unexpectedly: it was asked
-   to stop. The data is safe either way: the budget only decides how tidy the end is.
+   to stop. If an abandoned step crashes the process after that record is made, the next start does
+   not report it: events 2021 and 2022 and the failed exit are the trace. The data is safe either way: the budget only decides how tidy the end is.
 
 `tenant serve` and `tenant child run` outlive a closed standard output or error (a dead `tee`,
 a restarted log collector): what they print there is dropped, and they run on until they are
