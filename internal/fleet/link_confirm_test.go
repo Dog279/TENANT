@@ -398,6 +398,12 @@ func TestConfirmNoteAndOlderPeers(t *testing.T) {
 	}
 }
 
+func TestTheRefusalNamesTheLimit(t *testing.T) {
+	if maxDetailLen != 8188 || !strings.Contains(tooLongToAsk, " 8,188 bytes") {
+		t.Errorf("the limit is %d and the refusal says %q", maxDetailLen, tooLongToAsk)
+	}
+}
+
 func TestARequestAnOlderMachineCutIsRefused(t *testing.T) {
 	const olderCut = 8 << 10
 	for name, detail := range map[string]string{
