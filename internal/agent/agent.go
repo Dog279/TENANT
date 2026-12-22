@@ -1329,12 +1329,13 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *ass
 }
 
 var (
-	invokeBlockRE = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>.*?</[^<>\s]*invoke>|</?[^<>\s]*(?:function_calls|tool_calls)>`)
+	invokeBlockRE = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>.*?</[^<>\s]*invoke>`)
+	callsTagRE    = regexp.MustCompile(`</?[^<>\s]*(?:function_calls|tool_calls)>`)
 	invokeCutRE   = regexp.MustCompile(`(?s)<[^<>\s]*invoke name=[^<>]*>(?:.*</[^<>\s]*parameter>)?`)
 )
 
 func stripInvokes(text string) string {
-	text = invokeBlockRE.ReplaceAllString(text, "")
+	text = callsTagRE.ReplaceAllString(invokeBlockRE.ReplaceAllString(text, ""), "")
 	if at := invokeCutRE.FindStringIndex(text); at != nil {
 		if rest := strings.TrimSpace(text[at[1]:]); rest == "" || rest[0] == '<' {
 			return text[:at[0]]

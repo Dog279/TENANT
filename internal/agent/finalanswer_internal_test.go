@@ -1,11 +1,43 @@
 package agent
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"tenant/internal/memory/assemble"
 	"tenant/internal/model"
 )
+
+func TestAReplyFullOfCallMarkersIsReadQuickly(t *testing.T) {
+	for _, marker := range []string{
+		"[TOOL_CALLS]", "<|python_tag|>", "<tool_call>", "<function=x>", "<parameter=x>", "```tool_code\n",
+		`<invoke name="x">`, "<function_calls>", `<invoke name="x"></parameter>`, `<invoke name="x"></function_calls>`,
+	} {
+		text := "x " + strings.Repeat(marker, 128<<10/len(marker)) + " end"
+		for what, read := range map[string]func(){
+			"holdsCallMarkup":         func() { holdsCallMarkup(text) },
+			"stripInvokes":            func() { stripInvokes(text) },
+			"looksLikeToolCallMarkup": func() { looksLikeToolCallMarkup(text) },
+			"onlyToolCalls, openai":   func() { onlyToolCalls(text, markedRequest("openai")) },
+			"onlyToolCalls, qwen":     func() { onlyToolCalls(text, markedRequest("qwen")) },
+			"onlyToolCalls, glm":      func() { onlyToolCalls(text, markedRequest("glm")) },
+			"onlyToolCalls, mistral":  func() { onlyToolCalls(text, markedRequest("mistral")) },
+			"onlyToolCalls, llama":    func() { onlyToolCalls(text, markedRequest("llama")) },
+			"onlyToolCalls, gemma":    func() { onlyToolCalls(text, markedRequest("gemma")) },
+		} {
+			start := time.Now()
+			read()
+			if took := time.Since(start); took > 4*time.Second {
+				t.Errorf("%s took %v on 128 KB of %q", what, took, marker)
+			}
+		}
+	}
+}
+
+func markedRequest(format string) assemble.Request {
+	return assemble.Request{Profile: model.Profile{ToolFormat: format}, Tools: []model.ToolSpec{{Name: "x"}}}
+}
 
 func TestOnlyToolCalls_EveryFamily(t *testing.T) {
 	for _, tc := range []struct {
