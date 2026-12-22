@@ -84,7 +84,9 @@ func serverInfos(servers []mcpServerStatus) []tui.MCPServerInfo {
 	return out
 }
 
-func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) {
+func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) { return a.connect(url, !a.model) }
+
+func (a mcpTUIControl) connect(url string, acceptHeld bool) (tui.MCPServerInfo, error) {
 	if a.model {
 		if err := mcpremote.SeedHostRecord(filepath.Join(a.cfgDir, "mcp"), url); err != nil {
 			return tui.MCPServerInfo{}, fmt.Errorf("not connected: the tools accepted from this server's host could not be read: %w", err)
@@ -94,7 +96,7 @@ func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) {
 	if err != nil {
 		return tui.MCPServerInfo{}, err
 	}
-	if !a.model {
+	if acceptHeld {
 		_, _ = a.mux.ConfirmMCPTools(label)
 	}
 	if err := a.persist(url, true); err != nil {

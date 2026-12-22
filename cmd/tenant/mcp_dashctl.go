@@ -41,7 +41,7 @@ func serverViews(in []tui.MCPServerInfo) []dashboard.MCPServerView {
 }
 
 func (d dashMCP) Connect(url string) error {
-	_, err := d.m.Add(url)
+	_, err := d.m.connect(url, false)
 	return err
 }
 

@@ -266,6 +266,14 @@ func TestMCP_HeldToolsShowAndAreAccepted(t *testing.T) {
 	}
 }
 
+func TestMCP_ReconnectDoesNotOfferToAccept(t *testing.T) {
+	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "https://desk.example/mcp", NeedsReauth: true, Trust: "ask", Held: []string{"route_ticket"}, HeldMarks: map[string]string{"route_ticket": "0a1b2c3d"}}}}
+	body := get(t, mcpServer(fc), "/mcp").Body.String()
+	if !strings.Contains(body, `<button type="submit" class="btn sm">Reconnect</button>`) || !strings.Contains(body, `action="/mcp/confirm"`) {
+		t.Errorf("a service with held tools that needs a sign-in has no plain Reconnect beside Accept:\n%s", body)
+	}
+}
+
 func TestMCP_AcceptTakesOnlyTheToolsThePageShowed(t *testing.T) {
 	fc := &fakeMCPCtl{servers: []MCPServerView{{Label: "mcp:desk", URL: "stdio:desk", Enabled: true, Trust: "ask", Held: []string{"route_ticket"}, HeldUnasked: []string{"route_ticket"}, HeldMarks: map[string]string{"route_ticket": "0a1b2c3d"}}}}
 	s := mcpServer(fc)

@@ -40,7 +40,7 @@
       </form>{{end}}
       {{if .NeedsReauth}}<form method="POST" action="/mcp/connect" class="inline">
         <input type="hidden" name="target" value="{{.Label}}">
-        <button type="submit" class="btn sm">{{if .Held}}Reconnect and accept held tools{{else}}Reconnect{{end}}</button>
+        <button type="submit" class="btn sm">Reconnect</button>
       </form>{{end}}
       {{if .Held}}{{template "ui-confirm" (inline (confirm "/mcp/confirm" "Accept" .AcceptText "target" .Label "tools" .HeldList "marks" .MarkList))}}{{end}}
       {{template "ui-confirm" (inline (confirm "/mcp/remove" "Disconnect" (printf "Your agent can no longer use %s. To use it again you connect it again, and sign in again if it needs one." .Label) "target" .Label))}}
