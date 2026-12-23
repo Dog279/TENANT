@@ -24,6 +24,7 @@ tenant serve --self-improve=false # disable background distill/consolidate/profi
 | Federation peer listener | if `peer.listen` set | paired peers reach this instance |
 | Discord relay | if a token is configured **and** `relay.enabled` | drive the hub from your phone |
 | Nightly eval / soul-nudge | config-gated, off by default | `improve.eval_every` / `improve.soul_nudge_every` |
+| Grading of the day's turns | config-gated, off by default | `improve.grade_every` (for example `"24h"`): was each task done; the verdict is kept with the turn's run record |
 
 While the model is **degraded to echo** (endpoint unreachable / misconfigured), all
 autonomous work (cron, self-improve, relay turns) is suspended automatically — exactly

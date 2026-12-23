@@ -58,6 +58,30 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **Tenant can grade its own turns, and a verdict is kept with each turn.** With
+  `improve.grade_every` set (for example `"24h"`; off by default), a self-improvement job
+  goes through the turns not graded yet, at most 40 a run, and asks a model the four
+  questions the judge asks: is the request done, is every part done, does the answer
+  claim an action no tool call shows, did it hand the work back. The verdict (done or
+  not, and what is missing) is stored on the turn's run record, shows in
+  `tenant runs export` and in `tenant improve evidence`, and the soul nudge reads it. A
+  chat or a plain question is marked as no task. The judge's own verdict on a turn is now
+  stored the same way, and such a turn is not graded again. The grader is the agent's
+  own model. A quality model (`/eval model`) grades real turns only when the saved
+  `egress` permission is allow; otherwise the agent's own model does and the job says so.
+  With `runs.redact_tool_bodies` on, the verdict is kept without its reason.
+  `tenant improve grade` runs it once by hand.
+- **Fixed: the self-improvement jobs read the newest turns, and the soul nudge sees how
+  they went.** Skill induction, the soul nudge and reflection asked for a number of
+  episodes and were given the oldest ones, so once an agent had more turns than a job
+  scans, its new work was never looked at. They now read the newest. The soul nudge's
+  proposer used to get the first 100 characters of each marked prompt. It now gets cases
+  from recent work, the most troubled first: the request, the steps and how each ended,
+  the answer, and what is known about the turn (marked good or bad, the run failed or was
+  cut short, tool calls failed or were denied, sub-agents failed, and the steps that
+  failed inside them). When `improve.profile` names a model other than the agent's own,
+  the cases leave out what the tools were given and what they returned. The new
+  `tenant improve evidence` prints the same cases.
 - **Fixed: on a self-hosted model, a tool that returned nothing could end the turn with
   `400 'content'`.** A tool result with no text was sent to the server without its
   `content` field, and a server that checks the chat format refused the request. The

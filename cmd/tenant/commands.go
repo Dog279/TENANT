@@ -2387,14 +2387,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		if evalDue != nil {
 			log.Info("nightly eval armed", "schedule", evalDesc, "clock_seed", seed.Format(time.RFC3339))
 		}
-		soulCadence := resolveEvalCadence(false, 0, improveCfg.SoulNudgeEvery, log)
-		if soulCadence > 0 {
-			sched.Register(&improve.SoulNudgeJob{
-				Episodic: st.episodic, AgentID: c.agent, BaseDir: c.cfgDir,
-				Proposer: improve.NewLLMSoulProposer(proposerRouter),
-				Scorer:   evalSoulScorer{c: c, pf: pf, baselinePath: resolveBaselinePath(filepath.Join(c.dataDir, "eval-artifacts"), "fitness"), log: log},
-			}, soulCadence)
-		}
+		soulCadence := evidenceJobs{c: c, pf: pf, stores: st, meta: meta, router: router, proposer: proposerRouter, cfg: improveCfg, log: log}.register(sched)
 		reflectCadence := resolveEvalCadence(false, 0, improveCfg.ReflectEvery, log)
 		if reflectCadence > 0 && smeStore != nil {
 			sched.Register(&improve.ReflectionJob{

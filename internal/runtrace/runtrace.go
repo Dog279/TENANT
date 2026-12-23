@@ -30,6 +30,15 @@ type Run struct {
 	Approvals        []Approval `json:"approvals"`
 	Outcome          string     `json:"outcome"`
 	ErrorClass       string     `json:"error_class,omitempty"`
+	Verdict          *Verdict   `json:"verdict,omitempty"`
+}
+
+type Verdict struct {
+	Task    bool      `json:"task"`
+	Done    bool      `json:"done"`
+	Summary string    `json:"summary,omitempty"`
+	By      string    `json:"by,omitempty"`
+	At      time.Time `json:"at"`
 }
 
 type Fallback struct {
@@ -80,9 +89,22 @@ type Span struct {
 	fallbacks           []Fallback
 	tools               []ToolCall
 	approvals           []Approval
+	verdict             *Verdict
 }
 
 func NewSpan(traceID string) *Span { return &Span{traceID: traceID} }
+
+func (s *Span) SetVerdict(v Verdict) {
+	if s == nil {
+		return
+	}
+	if v.At.IsZero() {
+		v.At = time.Now().UTC()
+	}
+	s.mu.Lock()
+	s.verdict = &v
+	s.mu.Unlock()
+}
 
 func WithSpan(ctx context.Context, span *Span) context.Context {
 	return context.WithValue(ctx, spanKey{}, span)
@@ -207,4 +229,8 @@ func (s *Span) Apply(r *Run) {
 	r.Fallbacks = append([]Fallback(nil), s.fallbacks...)
 	r.ToolCalls = append([]ToolCall(nil), s.tools...)
 	r.Approvals = append([]Approval(nil), s.approvals...)
+	if s.verdict != nil {
+		v := *s.verdict
+		r.Verdict = &v
+	}
 }

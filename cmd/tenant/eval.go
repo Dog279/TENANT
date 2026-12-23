@@ -638,18 +638,9 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		return cleanup, nil
 	}
 
-	kind := strings.TrimSpace(jOpts.kind)
-	if kind == "" {
-		kind = "anthropic"
-	}
-	key, kerr := resolveJudgeKey(kind, jOpts.keyEnv)
-	if kerr != nil {
+	if err := attachQualityModel(router, jOpts); err != nil {
 		cleanup()
-		return nil, kerr
-	}
-	if err := attachJudge(router, kind, jOpts.endpoint, jOpts.model, key); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("eval: configure override judge: %w", err)
+		return nil, err
 	}
 	judgeLLM, judgeProf, jerr := router.LLMForRole(ctx, model.RoleJudge)
 	if jerr != nil {
@@ -661,6 +652,21 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	}
 	h.Grader = &eval.LLMJudge{LLM: judgeLLM, Profile: judgeProf}
 	return cleanup, nil
+}
+
+func attachQualityModel(router *model.Router, jOpts qualityOpts) error {
+	kind := strings.TrimSpace(jOpts.kind)
+	if kind == "" {
+		kind = "anthropic"
+	}
+	key, err := resolveJudgeKey(kind, jOpts.keyEnv)
+	if err != nil {
+		return err
+	}
+	if err := attachJudge(router, kind, jOpts.endpoint, jOpts.model, key); err != nil {
+		return fmt.Errorf("eval: configure override judge: %w", err)
+	}
+	return nil
 }
 
 type evalTask struct {

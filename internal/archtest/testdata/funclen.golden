@@ -21,7 +21,7 @@ cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
 cmd/tenant/commands.go:cmdOrchestrate 131
 cmd/tenant/commands.go:cmdSQL 66
-cmd/tenant/commands.go:cmdTUI 784
+cmd/tenant/commands.go:cmdTUI 781
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 95
@@ -32,7 +32,7 @@ cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
 cmd/tenant/doctorfleet.go:checkFleetMachine 74
 cmd/tenant/eval.go:cmdEval 125
-cmd/tenant/eval.go:wireLiveHarness 129
+cmd/tenant/eval.go:wireLiveHarness 120
 cmd/tenant/eval_diff.go:renderBaselineDiff 97
 cmd/tenant/fleet_dashctl.go:dashFleet.View 134
 cmd/tenant/fleetctl.go:fleetPermissionsCmd 80
@@ -78,7 +78,7 @@ cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
 cmd/tenant/serve.go:serveOnce 526
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
-cmd/tenant/serve_subsystems.go:buildServeImprove 83
+cmd/tenant/serve_subsystems.go:buildServeImprove 80
 cmd/tenant/serve_subsystems.go:buildServeRelay 68
 cmd/tenant/service.go:cmdService 65
 cmd/tenant/sessionend_windows.go:watchSessionEnd 64
@@ -92,7 +92,7 @@ cmd/tenant/team.go:TeamRuntime.Spawn 119
 cmd/tenant/update.go:runUpdate 229
 cmd/tenant/wiring.go:buildRouter 62
 cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
-internal/agent/agent.go:Agent.turn 413
+internal/agent/agent.go:Agent.turn 411
 internal/agent/logentry.go:EntryFor 228
 internal/approval/broker.go:Broker.Confirm 130
 internal/approval/broker.go:Broker.askDecision 63
@@ -130,7 +130,6 @@ internal/fleet/store.go:parseStore 79
 internal/improve/consolidatejob.go:ConsolidationJob.Run 117
 internal/improve/reflectjob.go:ReflectionJob.Run 75
 internal/improve/skilljob.go:SkillInductionJob.Run 94
-internal/improve/souljob.go:llmSoulProposer.Propose 79
 internal/logs/alerts/alerts.go:Evaluator.Run 75
 internal/logs/housekeeper.go:Hub.housekeep 61
 internal/logs/logapi/api.go:API.Change 64

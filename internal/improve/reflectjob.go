@@ -202,7 +202,7 @@ func (j *ReflectionJob) recentEpisodes(ctx context.Context) []*episodic.Episode 
 	if j.Episodic == nil {
 		return nil
 	}
-	eps, err := j.Episodic.List(ctx, episodic.ListFilter{AgentIDs: []string{j.AgentID}, Limit: reflectRecentEpisodes})
+	eps, err := j.Episodic.Recent(ctx, j.AgentID, reflectRecentEpisodes)
 	if err != nil {
 		j.logger().Debug("reflect: recent episodes failed", "err", err)
 		return nil
