@@ -58,6 +58,11 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **Fixed: on a self-hosted model, a tool that returned nothing could end the turn with
+  `400 'content'`.** A tool result with no text was sent to the server without its
+  `content` field, and a server that checks the chat format refused the request. The
+  field is now always sent, empty when there is no text; only a reply that is nothing
+  but tool calls still leaves it out (TEN-757).
 - **Fixed: `/clear` could empty the conversation under a turn started from the
   dashboard.** A clear is refused while any turn or `/compress` is running, and says so.
   The Chat page's **New conversation** button is now in the terminal app's own dashboard
