@@ -299,6 +299,9 @@ func TestChatPositionIsOnlyWhatThePageWasSent(t *testing.T) {
 func TestChatQuestionNotYetInTheLogIsKept(t *testing.T) {
 	s, l := liveChatServer()
 	l.add(working.Message{Role: "user", Content: "old"}, working.Message{Role: "assistant", Content: "older answer"})
+	for i := range l.msgs {
+		l.msgs[i].Timestamp = l.msgs[i].Timestamp.Add(-time.Minute)
+	}
 	s.coord.active, s.coord.started, s.coord.query = true, time.Now(), "my <question>"
 	ch := make(chan agent.Event, 8)
 	log := func() string { return string(bytes.Join(s.openChat(newChatStream(), ch, "stale"), nil)) }
