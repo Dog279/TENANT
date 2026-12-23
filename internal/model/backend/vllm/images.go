@@ -20,7 +20,13 @@ type imageURL struct {
 func (w wireMsg) MarshalJSON() ([]byte, error) {
 	type plain wireMsg
 	if len(w.Parts) == 0 {
-		return json.Marshal(plain(w))
+		if w.Content != "" || (w.Role == "assistant" && len(w.ToolCalls) > 0) {
+			return json.Marshal(plain(w))
+		}
+		return json.Marshal(struct {
+			plain
+			Content string `json:"content"`
+		}{plain(w), ""})
 	}
 	return json.Marshal(struct {
 		plain

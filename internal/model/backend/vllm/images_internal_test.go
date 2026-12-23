@@ -36,6 +36,39 @@ func TestWire_TextOnlyIsByteIdentical(t *testing.T) {
 	}
 }
 
+func TestWire_ContentIsLeftOutOnlyBesideToolCalls(t *testing.T) {
+	calls := []wireToolCall{{ID: "c1", Type: "function", Function: wireToolFunc{Name: "look", Arguments: "{}"}}}
+	cases := []struct {
+		name string
+		msg  wireMsg
+		want string
+	}{
+		{"tool, empty", wireMsg{Role: "tool", ToolCallID: "c1"}, `""`},
+		{"user, empty", wireMsg{Role: "user"}, `""`},
+		{"assistant with tool calls, empty", wireMsg{Role: "assistant", ToolCalls: calls}, ""},
+		{"assistant without tool calls, empty", wireMsg{Role: "assistant"}, `""`},
+		{"tool with text", wireMsg{Role: "tool", ToolCallID: "c1", Content: "result"}, `"result"`},
+		{"parts", wireMsg{Role: "user", Parts: []contentPart{{Type: "text", Text: "hi"}}}, `[{"type":"text","text":"hi"}]`},
+	}
+	msgs := make([]wireMsg, len(cases))
+	for i, c := range cases {
+		msgs[i] = c.msg
+	}
+	raw, err := json.Marshal(msgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &wire); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cases {
+		if got := string(wire[i]["content"]); got != c.want {
+			t.Errorf("%s: content = %q, want %q: %s", c.name, got, c.want, raw)
+		}
+	}
+}
+
 func TestWire_UserImagesAndToolImages(t *testing.T) {
 	a, b := savedImage(t, "a.png"), savedImage(t, "b.png")
 	gone := model.Image{Path: filepath.Join(t.TempDir(), "gone.png"), MIME: "image/png", Name: "gone.png"}
