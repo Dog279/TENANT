@@ -62,7 +62,11 @@ func bootHelper(mode, root string) {
 	}
 	life := lifecycle.New(nil)
 	defer life.Shutdown()
-	onPanic := startBootRecord(hub, life, "helper")
+	toolStats := func() {}
+	if mode == "hung-stats" {
+		toolStats = func() { select {} }
+	}
+	onPanic := startBootRecord(hub, life, "helper", toolStats)
 	defer onPanic()
 	switch mode {
 	case "panic":
@@ -75,6 +79,9 @@ func bootHelper(mode, root string) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 	case "clean":
 		life.Shutdown()
+	case "hung-stats":
+		fmt.Println(life.ShutdownWithin(time.Second))
+		_ = hub.Close()
 	case "hung-intake", "hung-drain", "hung-release":
 		prev := logs.Default()
 		logs.Install(hub)
@@ -320,6 +327,21 @@ func TestBootRecordIsWrittenWhenAStepHangs(t *testing.T) {
 	}
 }
 
+func TestBootRecordIsWrittenWhenTheToolStatsHang(t *testing.T) {
+	root := t.TempDir()
+	out, err := bootHelperCmd("hung-stats", root).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "record/tool stats: timed out") || strings.Contains(string(out), "skipped") {
+		t.Fatalf("the stop said: %v\n%s", err, out)
+	}
+	assertEmptyDir(t, filepath.Join(root, "boots"))
+	hub := openBootTestHub(t, root)
+	_ = hub.CheckBoots(context.Background())
+	time.Sleep(300 * time.Millisecond)
+	if got := criticalEntries(hub); len(got) != 0 {
+		t.Errorf("the next start reports %+v", got)
+	}
+}
+
 func TestBootRecordLogBookReleasedLast(t *testing.T) {
 	root := t.TempDir()
 	hub := openBootTestHub(t, root)
@@ -327,11 +349,11 @@ func TestBootRecordLogBookReleasedLast(t *testing.T) {
 	logs.Install(hub)
 	t.Cleanup(func() { logs.Install(prev) })
 	life := lifecycle.New(nil)
-	defer startBootRecord(hub, life, "tui")()
+	defer startBootRecord(hub, life, "tui", func() {})()
 	life.AddFunc(lifecycle.Release, "stores", func() {})
 	life.AddFunc(lifecycle.Release, "tool mux", func() {})
 	steps := life.Steps()
-	if want := []string{"release/tool mux", "release/stores", "record/boot record", "record/log book"}; !slices.Equal(steps[len(steps)-4:], want) {
+	if want := []string{"release/tool mux", "release/stores", "record/boot record", "record/log book", "record/tool stats"}; !slices.Equal(steps[len(steps)-5:], want) {
 		t.Fatalf("steps = %v, want them to end %v", steps, want)
 	}
 	_ = life.Shutdown()

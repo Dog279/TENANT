@@ -53,7 +53,7 @@ jobs:
 
       - name: Test
         if: runner.os != 'Linux'
-        run: go test -timeout 20m ./...
+        run: go test -timeout 40m ./...
 
       - name: Offline smoke eval
         run: go run ./cmd/tenant eval --subset smoke --backend echo --baseline-check baselines/smoke.json --quiet

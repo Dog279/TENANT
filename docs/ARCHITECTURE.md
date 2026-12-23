@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-22; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-23; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 112 |
-| Go files | 1,818 |
-| Test files | 938 |
-| Production Go LOC | 200,012 |
-| Test Go LOC | 203,336 |
+| Go files | 1,826 |
+| Test files | 944 |
+| Production Go LOC | 200,857 |
+| Test Go LOC | 205,762 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -251,7 +251,7 @@ agent.Turn(ctx, {UserQuery})
        │     all invalid 2x → bail (ErrTooManyValidationFailures)
        └─ dispatchBatch(valid, profile.MaxParallelTools) → feed results back
 
-      ceiling hit → synthesize final (Tools=nil), Truncated=true
+      ceiling hit → synthesize final (same tools, tool choice none), Truncated=true
 
 [later, scheduled]  improve.Scheduler → DistillJob → distill.Run(cursor)
   → episodes since cursor → summarizer LLM → atomic facts
@@ -567,7 +567,7 @@ something.
 
 **Invariants:** loop bounded by `Profile.PlanLoopCeiling`; tool fan-out
 bounded by `Profile.MaxParallelTools` (semaphore); 2 consecutive
-all-invalid tool batches → bail; ceiling → forced synthesis (Tools=nil),
+all-invalid tool batches → bail; ceiling → forced synthesis (tool choice none),
 `Truncated=true`; archive best-effort (warn, don't fail turn); episode
 persisted at end of turn (one row/pair, query embedding). **17 tests**
 (incl. streaming token emission + streaming tool-call handling).

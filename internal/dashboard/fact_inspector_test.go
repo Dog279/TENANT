@@ -213,7 +213,7 @@ func TestFactPageForms(t *testing.T) {
 		t.Fatalf("restore-version redirect = %s", rec.Header().Get("Location"))
 	}
 	rec = memDoForm(s, "/memory/facts/valid", url.Values{"fact": {"7"}, "valid": {"false"}})
-	if loc := rec.Header().Get("Location"); !reflect.DeepEqual(f.invalidated, []int64{7}) || loc != "/memory/facts/7?msg=Marked+no+longer+true." {
+	if loc := plainLoc(rec); !reflect.DeepEqual(f.invalidated, []int64{7}) || loc != "/memory/facts/7?msg=Marked+no+longer+true." {
 		t.Fatalf("invalidated %v, then to %s", f.invalidated, loc)
 	}
 	memDoForm(s, "/memory/facts/valid", url.Values{"fact": {"7"}, "valid": {"true"}})

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -9,7 +10,6 @@ import (
 	"html"
 	"html/template"
 	"net/http"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,9 +34,9 @@ type chatPageData struct {
 type conversationClearer interface{ ClearIdle() bool }
 
 func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	d := chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Conversation: s.conversation(), Msg: q.Get("msg"), Err: q.Get("err")}
-	d.Transcript = s.transcriptHTML(20)
+	d := chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Conversation: s.conversation()}
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
+	d.Transcript = s.transcriptHTML(chatExchanges)
 	_, d.CanClear = s.agent.(conversationClearer)
 	s.render(w, s.tmpl.chat, d)
 }
@@ -55,11 +55,33 @@ func clearedChat(id string) []byte {
 
 func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn }
 
-func (s *Server) transcriptHTML(n int) []template.HTML {
+func (s *Server) messages() []working.Message {
 	if s.transcript == nil {
 		return nil
 	}
-	msgs := s.transcript()
+	return s.transcript()
+}
+
+func (s *Server) transcriptHTML(n int) []template.HTML { return transcriptCards(s.messages(), n) }
+
+func openCalls(msgs []working.Message) (at int, open map[string]bool) {
+	done := map[string]bool{}
+	open = map[string]bool{}
+	for at = len(msgs) - 1; at >= 0 && msgs[at].Role == "tool"; at-- {
+		done[msgs[at].ToolCallID] = true
+	}
+	if at < 0 || msgs[at].Role != "assistant" {
+		return -1, open
+	}
+	for _, tc := range msgs[at].ToolCalls {
+		if !done[tc.ID] {
+			open[tc.ID] = true
+		}
+	}
+	return at, open
+}
+
+func transcriptCards(msgs []working.Message, n int) []template.HTML {
 	start := len(msgs)
 	for users := 0; start > 0 && users < n; {
 		start--
@@ -101,7 +123,8 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 		}
 	}
 	summarized := false
-	for _, m := range msgs[start:] {
+	last, open := openCalls(msgs)
+	for i, m := range msgs[start:] {
 		switch {
 		case m.Kind != "":
 			if !summarized {
@@ -111,10 +134,13 @@ func (s *Server) transcriptHTML(n int) []template.HTML {
 		case m.Role == "user":
 			add(userBubble(m.Content, uicomp.Via(m.Meta)))
 		case m.Role == "assistant":
-			if strings.TrimSpace(m.Content) != "" {
-				add(answerBubble(m.Content, ""))
+			if text := m.Content + m.JudgeNote(); strings.TrimSpace(text) != "" {
+				add(answerBubble(text, ""))
 			}
 			for _, tc := range m.ToolCalls {
+				if start+i == last && open[tc.ID] {
+					continue
+				}
 				r, ok := results[tc.ID]
 				card(toolCardData{id: tc.ID, name: tc.Name, args: string(tc.Arguments), done: ok, result: r.Content, isErr: r.ToolError})
 			}
@@ -134,21 +160,24 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 	ch, unsub := s.broker.Subscribe()
 	defer unsub()
 	onlyApprovals := r.URL.Query().Get("only") == "approvals"
+	cs := newChatStream()
+	var opening [][]byte
+	if !onlyApprovals {
+		opening = s.openChat(cs, ch, r.Header.Get("Last-Event-ID"))
+	}
 	if !s.patchApprovals(ctx, w) {
 		return
 	}
 	resync := time.NewTicker(queueResync)
 	defer resync.Stop()
 	lagged := false
-	var think time.Time
 	tick := time.NewTicker(thinkingEvery)
 	defer tick.Stop()
-	cs := newChatStream()
 	stream := time.NewTicker(streamEvery)
 	defer stream.Stop()
 	if onlyApprovals {
 		stream.Stop()
-	} else if !writeAll(w, append(cs.start(), recount(r.Header.Get("Last-Event-ID"))...)) {
+	} else if !writeAll(w, opening) {
 		return
 	}
 	for {
@@ -160,15 +189,11 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-tick.C:
-			if think.IsZero() {
-				continue
-			}
-			if _, err := w.Write(patchElements("", "", thinkingRow(time.Since(think)))); err != nil {
+			if !cs.think.IsZero() && !writeAll(w, [][]byte{patchElements("", "", thinkingRow(time.Since(cs.think)))}) {
 				return
 			}
-			flush(w)
 		case <-stream.C:
-			if !writeAll(w, cs.tick(s.conversation())) {
+			if !writeAll(w, s.chatTick(cs, ch)) {
 				return
 			}
 		case ev, ok := <-ch:
@@ -182,25 +207,7 @@ func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
 			if onlyApprovals {
 				continue
 			}
-			if !writeAll(w, cs.sync(s.conversation())) {
-				return
-			}
-			switch {
-			case ev.Agent != "":
-			case ev.Kind == agent.EventThinking:
-				if think.IsZero() {
-					if _, err := w.Write(patchElements("#chat-log", "append", thinkingRow(0))); err != nil {
-						return
-					}
-				}
-				think = time.Now()
-			case (ev.Kind == agent.EventThought || ev.Kind == agent.EventTurnEnd) && !think.IsZero():
-				think = time.Time{}
-				if _, err := w.Write(patchElements("#chat-thinking", "remove", "")); err != nil {
-					return
-				}
-			}
-			if !writeAll(w, cs.live(ev)) {
+			if !writeAll(w, s.chatEvent(cs, ch, ev)) {
 				return
 			}
 		}
@@ -233,7 +240,10 @@ func (s *Server) approvalEvent(ctx context.Context, w http.ResponseWriter, ev ag
 
 var streamEvery = 100 * time.Millisecond
 
-const railCap = 200
+const (
+	railCap       = 200
+	chatExchanges = 20
+)
 
 type chatStream struct {
 	cur     strings.Builder
@@ -248,78 +258,201 @@ type chatStream struct {
 	run     *toolRun
 	runs    int
 	conv    string
-	mark    string
-}
+	think   time.Time
 
-const deadRuns = ".toolrun:has(details.tool.running):not(:has(details.tool:not(.running)))"
+	stale   bool
+	lost    bool
+	unseen  bool
+	turns   map[string]bool
+	backlog int
+	settled map[string]bool
+	redrawn map[string]bool
+	answer  string
+}
 
 func newChatStream() *chatStream {
-	return &chatStream{tag: strings.ToLower(rand.Text()[:8]), sent: map[string]bool{}}
+	return &chatStream{tag: strings.ToLower(rand.Text()[:8]), sent: map[string]bool{}, turns: map[string]bool{}}
 }
 
-func (cs *chatStream) start() [][]byte {
-	return [][]byte{
-		patchElements("#chat-cur", "remove", ""),
-		patchElements("#chat-thinking", "remove", ""),
-		patchElements(deadRuns, "remove", ""),
-		patchElements("details.tool.running", "remove", ""),
-		patchElements(".toolrun-fold .pill.run", "remove", ""),
+func (cs *chatStream) reset() {
+	cs.cur.Reset()
+	cs.open, cs.dirty, cs.run, cs.think = false, false, nil, time.Time{}
+	cs.settled, cs.redrawn, cs.answer, cs.unseen = nil, nil, "", false
+}
+
+func (cs *chatStream) log() string { return "#chat-log:has(#conv-" + cs.conv + ")" }
+
+func chatMark(conv string, msgs []working.Message) string {
+	if len(msgs) == 0 {
+		return conv + ".0"
 	}
+	return conv + "." + strconv.Itoa(len(msgs)) + "." + strconv.FormatInt(msgs[len(msgs)-1].Timestamp.UnixNano(), 36)
 }
 
-func (cs *chatStream) sync(conv string) [][]byte {
+func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) [][]byte {
+	cs.reset()
+	if cs.lost {
+		clear(cs.turns)
+	}
+	cs.conv, cs.stale, cs.lost = s.conversation(), false, false
+	if s.transcript == nil {
+		if cs.conv == "" {
+			return nil
+		}
+		return [][]byte{clearedChat(cs.conv)}
+	}
+	var msgs []working.Message
+	for n := -1; n != len(ch); {
+		n = len(ch)
+		msgs = s.messages()
+		cs.backlog = n
+	}
+	if seen != "" && seen == chatMark(cs.conv, msgs) {
+		cs.backlog = 0
+		return [][]byte{patchElements("#chat-cur", "remove", ""), patchElements("#chat-thinking", "remove", "")}
+	}
+	var b strings.Builder
+	b.WriteString(`<span id="conv-` + cs.conv + `" hidden></span>`)
+	for _, h := range transcriptCards(msgs, chatExchanges) {
+		b.WriteString(string(h))
+	}
+	var last time.Time
+	if len(msgs) > 0 {
+		last = msgs[len(msgs)-1].Timestamp
+	}
+	if q, meta := s.coord.asked(last); q != "" {
+		b.WriteString(userBubble(q, uicomp.Via(meta)))
+	}
+	out := [][]byte{patchElements("#chat-log", "inner", b.String())}
+	cs.settled = map[string]bool{}
+	for _, m := range msgs {
+		if m.Role == "tool" {
+			cs.settled[m.ToolCallID] = true
+		}
+	}
+	at, open := openCalls(msgs)
+	cs.redrawn = open
+	for i := 0; at >= 0 && i < len(msgs[at].ToolCalls); i++ {
+		if tc := msgs[at].ToolCalls[i]; open[tc.ID] {
+			delete(cs.settled, tc.ID)
+			out = append(out, cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: tc.Name, ToolCallID: tc.ID, Args: string(tc.Arguments)})...)
+		}
+	}
+	if n := len(msgs); n > 0 && msgs[n-1].Role == "assistant" && len(msgs[n-1].ToolCalls) == 0 {
+		cs.answer = msgs[n-1].Content + msgs[n-1].JudgeNote()
+	}
+	return out
+}
+
+func (cs *chatStream) sync(conv string, queued int) [][]byte {
 	if conv == cs.conv {
 		return nil
 	}
-	cs.conv = conv
-	cs.cur.Reset()
-	cs.open, cs.dirty, cs.run = false, false, nil
+	cs.reset()
+	cs.conv, cs.stale, cs.backlog = conv, true, queued
 	return [][]byte{clearedChat(conv)}
 }
 
-func (cs *chatStream) tick(conv string) [][]byte {
-	out := cs.sync(conv)
+func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
+	out := cs.sync(s.conversation(), len(ch))
+	if cs.lost && len(ch) == 0 {
+		return append(out, s.openChat(cs, ch, "")...)
+	}
 	if p := cs.flush(); p != nil {
 		out = append(out, p)
 	}
 	return out
 }
 
-func (cs *chatStream) live(ev agent.Event) [][]byte {
-	out := append(cs.railPatches(ev), cs.patches(ev)...)
-	mark := ""
-	if cs.run != nil {
-		mark = cs.run.mark()
+func (cs *chatStream) skip(ev agent.Event) bool {
+	queued := cs.backlog > 0
+	if queued {
+		cs.backlog--
 	}
-	if len(out) > 0 && mark != cs.mark {
-		cs.mark = mark
-		last := len(out) - 1
-		out[last] = append([]byte("id: "+mark+"\n"), out[last]...)
+	if ev.Agent != "" {
+		return false
+	}
+	if cs.stale {
+		if ev.Kind == agent.EventTurnStart {
+			cs.stale, cs.backlog = false, 0
+			return false
+		}
+		return queued || ev.Kind != agent.EventError
+	}
+	switch ev.Kind {
+	case agent.EventTurnStart, agent.EventThinking, agent.EventToken, agent.EventFinal, agent.EventTruncated, agent.EventStuck:
+		return queued
+	case agent.EventToolCall:
+		return cs.redrawn[ev.ToolCallID] || queued && cs.settled[ev.ToolCallID]
+	case agent.EventToolResult:
+		delete(cs.redrawn, ev.ToolCallID)
+		return queued && cs.settled[ev.ToolCallID]
+	}
+	return false
+}
+
+func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event) [][]byte {
+	out := cs.sync(s.conversation(), len(ch)+1)
+	cs.lost = cs.lost || len(ch) >= cap(ch)-1
+	started, ended := ev.Agent == "" && ev.Kind == agent.EventTurnStart, ev.Agent == "" && ev.Kind == agent.EventTurnEnd
+	whole := false
+	switch {
+	case started:
+		q, _ := s.coord.asked(time.Time{})
+		q, _ = agent.ParseRoutePrefix(q)
+		cs.turns[ev.TraceID], cs.unseen = true, cs.unseen || q != ev.Text
+	case ended:
+		whole = !cs.lost && !cs.unseen && cs.turns[ev.TraceID] && len(cs.turns) == 1
+		delete(cs.turns, ev.TraceID)
+	}
+	id := ""
+	if cs.skip(ev) {
+		out, whole = append(out, cs.railPatches(ev)...), false
+	} else {
+		if ended && (cs.lost || len(cs.redrawn) > 0) {
+			out = append(out, s.openChat(cs, ch, "")...)
+		}
+		out = append(out, cs.live(ev)...)
+	}
+	if whole {
+		id = chatMark(cs.conv, s.messages())
+	}
+	if last := len(out) - 1; last >= 0 && (started || id != "" && len(ch) == 0) {
+		out[last] = append([]byte("id: "+id+"\n"), out[last]...)
 	}
 	return out
 }
 
-var runMark = regexp.MustCompile(`^(run-[a-z0-9]{8}-[0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$`)
-
-func (r *toolRun) mark() string {
-	return r.id + "." + strconv.Itoa(r.n-len(r.open)) + "." + strconv.Itoa(r.failed)
+func (cs *chatStream) live(ev agent.Event) [][]byte {
+	if ev.Agent == "" {
+		switch ev.Kind {
+		case agent.EventTurnStart, agent.EventToken, agent.EventToolCall:
+			cs.answer = ""
+		case agent.EventFinal, agent.EventTruncated, agent.EventStuck:
+			ev.Text = strings.TrimPrefix(ev.Text, cs.answer)
+			cs.answer = ""
+		}
+	}
+	out := append(cs.thinking(ev), cs.railPatches(ev)...)
+	return append(out, cs.patches(ev)...)
 }
 
-func recount(mark string) [][]byte {
-	m := runMark.FindStringSubmatch(mark)
-	if m == nil {
+func (cs *chatStream) thinking(ev agent.Event) [][]byte {
+	if ev.Agent != "" {
 		return nil
 	}
-	n, _ := strconv.Atoi(m[2])
-	failed, _ := strconv.Atoi(m[3])
-	r := &toolRun{id: m[1], n: n, failed: failed}
-	switch n {
-	case 0:
-		return nil
-	case 1:
-		return [][]byte{patchElements("", "", r.fold())}
+	started := !cs.think.IsZero()
+	switch {
+	case ev.Kind == agent.EventThinking:
+		cs.think = time.Now()
+		if !started {
+			return [][]byte{patchElements(cs.log(), "append", thinkingRow(0))}
+		}
+	case (ev.Kind == agent.EventThought || ev.Kind == agent.EventTurnEnd) && started:
+		cs.think = time.Time{}
+		return [][]byte{patchElements("#chat-thinking", "remove", "")}
 	}
-	return [][]byte{patchElements("", "", r.summary())}
+	return nil
 }
 
 func (cs *chatStream) cardID(id string) string {
@@ -405,7 +538,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		if !cs.open {
 			cs.open = true
 			cs.run = nil
-			return [][]byte{patchElements("#chat-log", "append", streamingBubble(cs.cur.String()))}
+			return [][]byte{patchElements(cs.log(), "append", streamingBubble(cs.cur.String()))}
 		}
 		cs.dirty = true
 		return nil
@@ -428,7 +561,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 			cs.open = false
 			return [][]byte{patchElements("#chat-cur", "replace", answerBubble(text, ""))}
 		}
-		return [][]byte{patchElements("#chat-log", "append", answerBubble(text, ""))}
+		return [][]byte{patchElements(cs.log(), "append", answerBubble(text, ""))}
 	case agent.EventToolCall:
 		id := ev.ToolCallID
 		if id == "" {
@@ -442,10 +575,10 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 		out := cs.settle()
 		cid := cs.cardID(id)
 		cs.sent[cid] = true
-		d := toolCardData{id: cid, name: ev.Tool, args: ev.Args, trace: ev.TraceID}
+		d := toolCardData{id: cid, call: ev.ToolCallID, name: ev.Tool, args: ev.Args, trace: ev.TraceID}
 		if h, ok := componentCard(d); ok {
 			cs.run = nil
-			return append(out, patchElements("#chat-log", "append", h))
+			return append(out, patchElements(cs.log(), "append", h))
 		}
 		return append(out, cs.runCard(d)...)
 	case agent.EventToolResult:
@@ -460,7 +593,7 @@ func (cs *chatStream) chatPatches(ev agent.Event) [][]byte {
 			return [][]byte{patchElements("#"+cs.run.id+"-body", "append", b)}
 		}
 		cs.run = nil
-		return append(out, patchElements("#chat-log", "append", b))
+		return append(out, patchElements(cs.log(), "append", b))
 	}
 	return out
 }
@@ -485,7 +618,7 @@ func (cs *chatStream) resultPatches(ev agent.Event) [][]byte {
 			id, cs.pending[ev.Tool] = ids[0], ids[1:]
 		}
 	}
-	d := toolCardData{name: ev.Tool, args: ev.Args, result: ev.Result, dur: ev.Duration, done: true, isErr: ev.IsErr, trace: ev.TraceID}
+	d := toolCardData{call: ev.ToolCallID, name: ev.Tool, args: ev.Args, result: ev.Result, dur: ev.Duration, done: true, isErr: ev.IsErr, trace: ev.TraceID}
 	if id != "" {
 		d.id = cs.cardID(id)
 	}
@@ -495,7 +628,7 @@ func (cs *chatStream) resultPatches(ev agent.Event) [][]byte {
 	cs.sent[d.id] = id != ""
 	if h, ok := componentCard(d); ok {
 		cs.run = nil
-		return [][]byte{patchElements("#chat-log", "append", h)}
+		return [][]byte{patchElements(cs.log(), "append", h)}
 	}
 	return cs.runCard(d)
 }
@@ -521,7 +654,7 @@ func (cs *chatStream) runCard(d toolCardData) [][]byte {
 		cs.runs++
 		cs.run = &toolRun{id: "run-" + cs.tag + "-" + strconv.Itoa(cs.runs)}
 		cs.run.add(d)
-		return [][]byte{patchElements("#chat-log", "append", cs.run.html(toolCard(d)))}
+		return [][]byte{patchElements(cs.log(), "append", cs.run.html(toolCard(d)))}
 	}
 	r := cs.run
 	r.add(d)
@@ -757,8 +890,10 @@ func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case !ok:
 		msg, errMsg = "", "This Tenant's conversation can't be cleared from here. In the terminal app, use /clear."
-	case busy || !c.ClearIdle():
+	case busy:
 		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
+	case !c.ClearIdle():
+		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done."
 	}
 	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", ok) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
@@ -824,9 +959,9 @@ func streamingBubble(text string) string {
 }
 
 type toolCardData struct {
-	id, name, args, result, trace string
-	dur                           time.Duration
-	done, isErr                   bool
+	id, call, name, args, result, trace string
+	dur                                 time.Duration
+	done, isErr                         bool
 }
 
 func toolCard(d toolCardData) string {
@@ -892,7 +1027,7 @@ func componentCard(d toolCardData) (string, bool) {
 	if d.id != "" {
 		b.WriteString(` id="tool-` + html.EscapeString(d.id) + `"`)
 	}
-	b.WriteString(`>` + uicomp.HTML(c, d.id, visibleText) + `</div>`)
+	b.WriteString(`>` + uicomp.HTML(c, cmp.Or(d.call, d.id), visibleText) + `</div>`)
 	return b.String(), true
 }
 

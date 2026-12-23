@@ -21,7 +21,7 @@ cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
 cmd/tenant/commands.go:cmdOrchestrate 131
 cmd/tenant/commands.go:cmdSQL 66
-cmd/tenant/commands.go:cmdTUI 785
+cmd/tenant/commands.go:cmdTUI 784
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 95
@@ -76,7 +76,7 @@ cmd/tenant/sandboxredteam.go:sandboxRedteam 83
 cmd/tenant/securityaudit.go:evaluateSecurityAudit 107
 cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
-cmd/tenant/serve.go:serveOnce 527
+cmd/tenant/serve.go:serveOnce 526
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
 cmd/tenant/serve_subsystems.go:buildServeImprove 83
 cmd/tenant/serve_subsystems.go:buildServeRelay 68
@@ -90,7 +90,6 @@ cmd/tenant/skills_cli.go:cmdSkillsLibrary 106
 cmd/tenant/skills_setup.go:configureSkillCatalog 84
 cmd/tenant/team.go:TeamRuntime.Spawn 119
 cmd/tenant/update.go:runUpdate 229
-cmd/tenant/wikisave.go:wikiSaveDispatcher.Dispatch 65
 cmd/tenant/wiring.go:buildRouter 62
 cmd/tenant/wiring.go:commonFlags.applyLaunchConfig 61
 internal/agent/agent.go:Agent.turn 413
@@ -108,9 +107,9 @@ internal/dashboard/agents.go:Server.handleAgentEdit 74
 internal/dashboard/overview.go:ovChartOf 73
 internal/dashboard/overview.go:ovSummarize 66
 internal/dashboard/rest_logs.go:Server.handleLogWrite 70
-internal/dashboard/ssr_chat.go:Server.handleEventsSSE 80
-internal/dashboard/ssr_chat.go:Server.transcriptHTML 70
+internal/dashboard/ssr_chat.go:Server.handleEventsSSE 61
 internal/dashboard/ssr_chat.go:chatStream.chatPatches 74
+internal/dashboard/ssr_chat.go:transcriptCards 70
 internal/dashboard/ssr_fact.go:Server.memFactView 106
 internal/dashboard/ssr_fact.go:Server.mountFactInspectorREST 66
 internal/dashboard/ssr_logs.go:Server.logsDetailView 69
@@ -222,7 +221,7 @@ internal/tui/cmd_models.go:model.handleModel 216
 internal/tui/cmd_models.go:model.startModelPicker 69
 internal/tui/cmd_peers.go:model.handleConfigurePeer 64
 internal/tui/cmd_peers.go:model.handleGitHub 97
-internal/tui/cmd_peers.go:model.handleMCP 79
+internal/tui/cmd_peers.go:model.handleMCP 76
 internal/tui/cmd_peers.go:model.handlePeer 132
 internal/tui/cmd_research.go:model.handleResearchSub 67
 internal/tui/cmd_session.go:slashDashboard 70

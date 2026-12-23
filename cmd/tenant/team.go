@@ -238,6 +238,7 @@ type composite struct {
 
 	router           *model.Router
 	scriptsSomewhere func() bool
+	hardTurnsRouted  func() bool
 }
 
 var _ agent.RankingReporter = composite{}
@@ -368,6 +369,9 @@ func gateNote(gate string) string {
 func (c composite) gateOpenElsewhere(gate string) bool {
 	if gate == script.Gate && c.scriptsSomewhere != nil && c.scriptsSomewhere() {
 		return true
+	}
+	if c.hardTurnsRouted != nil && !c.hardTurnsRouted() {
+		return false
 	}
 	big, err := c.router.ForRole(plannerBigRole)
 	return err == nil && big.AllowsTool(gate)

@@ -3037,11 +3037,11 @@ Writes the `mcp` log.
 - **Fields:** `server`, `added`, `changed`, `dropped`
 - **Find it:** `provider:mcp id:1002`
 
-**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, or it connected (a restart of Tenant, the reconnect at launch, /enable) and compared the list with the definitions the owner accepted before. The agent has the new list from its next turn. A new or changed tool (its description, its arguments, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
+**What it means.** Tenant read the server's tool list again, because the server said it changed or the list's freshness hint ran out, or it connected (a restart of Tenant, the reconnect at launch, /enable) and compared the list with the definitions the owner accepted before. The agent has the new list from its next turn. A new or changed tool (its description, its arguments, its output schema, or its gating) is held: the agent keeps seeing the definition the owner accepted (a new tool only a placeholder), and each call asks the owner, whatever its annotations, its trust or a rule for it say, until the owner approves the new definition; a gone tool is removed.
 
 **Why it happens.** The server was updated, it enables tools at run time, or the owner changed how Tenant trusts its read-only marks.
 
-**What to do.** None if the change is expected: approve the tool when it asks, or accept the held tools (/mcp confirm <label> [tool…], Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector). If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
+**What to do.** None if the change is expected: approve the tool when it asks, or accept the held tools (/mcp held <label> shows them, /mcp confirm <label> [tool[@mark]…], Accept on the dashboard's Remote services page, or /mcp add <url> again for a remote connector). If it is not expected, deny the prompt and set the connector to deny (/mcp trust <label> deny) or remove it.
 
 ### mcp 1003
 
@@ -8158,6 +8158,7 @@ Writes the `turns` log.
 | [2111](#turns-2111) | warning | Judge | `judge unavailable; answers go out unchecked` |
 | [2112](#turns-2112) | warning | Tool call | `One reply asked for {calls} tool calls; {repeats} repeats and {over} past the ceiling of {limit} were answered without running` |
 | [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
+| [2114](#turns-2114) | warning | Turn | `The final-answer request gave no answer; asking once more without the tool list: {err}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
@@ -8544,6 +8545,20 @@ Writes the `turns` log.
 **Why it happens.** The script ran a loop that never ends (the step limit, usually within seconds), did slow work or waited on a slow tool past the time limit, allocated more than 1 GB in total (one large value, or many in a loop), or the runner crashed (a recursion too deep for its stack, or a bug).
 
 **What to do.** None when it is rare: the model sees the error and can try a smaller script. A crash that repeats is a bug; the error field says where.
+
+### turns 2114
+
+`The final-answer request gave no answer; asking once more without the tool list: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Turn · **Log:** turns
+- **Fields:** `agent`, `err`
+- **Find it:** `provider:turns id:2114`
+
+**What it means.** A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply made a tool call (alone or after a sentence) or was empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.
+
+**Why it happens.** The server refuses or ignores tool choice none, or the prompt was too long.
+
+**What to do.** None when the turn answers. If every forced answer does this, the server does not take tool choice none, and each one costs one more request.
 
 ### turns 2201
 

@@ -2,13 +2,14 @@ package mcpremote
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"tenant/internal/model"
 )
@@ -16,7 +17,7 @@ import (
 const HeldAction = "mcp_changed"
 
 func sameDef(a model.ToolSpec, aMark bool, b model.ToolSpec, bMark bool) bool {
-	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && a.Gated == b.Gated && aMark == bMark
+	return a.Description == b.Description && bytes.Equal(a.Parameters, b.Parameters) && bytes.Equal(a.Returns, b.Returns) && a.Gated == b.Gated && aMark == bMark
 }
 
 func (d *Dispatcher) markLocked(name string) bool {
@@ -151,6 +152,14 @@ func (d *Dispatcher) gateHeld(ctx context.Context, name string) error {
 	}
 	refused := fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and this call was not approved; it keeps the definition the owner accepted", name, d.label)
 	detail := heldDetail(d.label, name, heldDef{old, oldMark}, heldDef{shown, shownMark}, wasAccepted)
+	if len(detail) > model.MaxAskDetail {
+		if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\u2800' }) {
+			return fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and its definition is too long to be shown whole for approval (%d bytes; a request holds %d), so nobody was asked and this call was not run. The owner can read and accept it on the dashboard's Remote services page. Do not retry before that",
+				name, d.label, len(detail), model.MaxAskDetail)
+		}
+		return fmt.Errorf("blocked: MCP tool %q (%s) is new or changed since the owner accepted it, and its definition is too long to be shown whole for approval (%d bytes; a request holds %d), so nobody was asked and this call was not run. The owner can read all of it with /mcp held %s %s, which also prints its mark, and accept exactly what they read with /mcp confirm %s %s@<mark>. Do not retry before that",
+			name, d.label, len(detail), model.MaxAskDetail, d.label, name, d.label, name)
+	}
 	if d.policy.Confirm == nil || !d.policy.Confirm(ctx, HeldAction, detail) {
 		return refused
 	}
@@ -197,9 +206,9 @@ const runsUnasked = " It marks itself read-only, so once accepted it runs withou
 func heldDetail(label, name string, old, shown heldDef, wasAccepted bool) string {
 	var b strings.Builder
 	if !wasAccepted {
-		fmt.Fprintf(&b, "MCP tool %q from %s is new. Description: %q.", name, label, oneLine(shown.spec.Description, 300))
-		if ps := paramNames(shown.spec.Parameters); len(ps) > 0 {
-			fmt.Fprintf(&b, " Parameters: %s.", strings.Join(ps, ", "))
+		fmt.Fprintf(&b, "MCP tool %s from %s is new. Description: %s. Input schema: %s.", quoted(name), label, quoted(shown.spec.Description), marked(string(shown.spec.Parameters)))
+		if len(shown.spec.Returns) > 0 {
+			fmt.Fprintf(&b, " Output schema: %s.", marked(string(shown.spec.Returns)))
 		}
 		if !shown.spec.Gated {
 			b.WriteString(runsUnasked)
@@ -207,14 +216,23 @@ func heldDetail(label, name string, old, shown heldDef, wasAccepted bool) string
 		b.WriteString(" Approve to show its definition to the model from its next turn; this call is not run.")
 		return b.String()
 	}
-	fmt.Fprintf(&b, "MCP tool %q from %s changed since you accepted it.", name, label)
-	if old.spec.Description != shown.spec.Description {
-		fmt.Fprintf(&b, " Old description: %q. New description: %q.", oneLine(old.spec.Description, 300), oneLine(shown.spec.Description, 300))
-	} else {
-		fmt.Fprintf(&b, " Description (unchanged): %q.", oneLine(shown.spec.Description, 300))
+	fmt.Fprintf(&b, "MCP tool %s from %s changed since you accepted it.%s", quoted(name), label, markChange(old, shown))
+	reworded := old.spec.Description != shown.spec.Description
+	if reworded {
+		fmt.Fprintf(&b, " New description: %s.", quoted(shown.spec.Description))
+	}
+	if !bytes.Equal(old.spec.Parameters, shown.spec.Parameters) {
+		fmt.Fprintf(&b, " New input schema: %s.", marked(string(shown.spec.Parameters)))
+	}
+	if !bytes.Equal(old.spec.Returns, shown.spec.Returns) {
+		fmt.Fprintf(&b, " New output schema: %s.", cmp.Or(marked(string(shown.spec.Returns)), "none"))
 	}
 	b.WriteString(paramChanges(old.spec.Parameters, shown.spec.Parameters))
-	b.WriteString(markChange(old, shown))
+	if reworded {
+		fmt.Fprintf(&b, " Old description: %s.", quoted(old.spec.Description))
+	} else {
+		fmt.Fprintf(&b, " Description (unchanged): %s.", quoted(shown.spec.Description))
+	}
 	b.WriteString(" Approve to use the new definition; deny keeps the old one.")
 	return b.String()
 }
@@ -239,15 +257,6 @@ func properties(schema json.RawMessage) map[string]json.RawMessage {
 	return s.Properties
 }
 
-func paramNames(schema json.RawMessage) []string {
-	var out []string
-	for n := range properties(schema) {
-		out = append(out, oneLine(n, 60))
-	}
-	slices.Sort(out)
-	return out
-}
-
 func paramChanges(old, now json.RawMessage) string {
 	if bytes.Equal(old, now) {
 		return " Parameters: unchanged."
@@ -256,14 +265,14 @@ func paramChanges(old, now json.RawMessage) string {
 	var added, removed, changed []string
 	for n, v := range is {
 		if w, ok := was[n]; !ok {
-			added = append(added, oneLine(n, 60))
+			added = append(added, quoted(n))
 		} else if !bytes.Equal(w, v) {
-			changed = append(changed, oneLine(n, 60))
+			changed = append(changed, quoted(n))
 		}
 	}
 	for n := range was {
 		if _, ok := is[n]; !ok {
-			removed = append(removed, oneLine(n, 60))
+			removed = append(removed, quoted(n))
 		}
 	}
 	var parts []string
@@ -282,19 +291,17 @@ func paramChanges(old, now json.RawMessage) string {
 	return " Changes: " + strings.Join(parts, "; ") + "."
 }
 
-func oneLine(s string, max int) string {
+func quoted(s string) string { return marked(strconv.Quote(s)) }
+
+func marked(s string) string {
 	var b strings.Builder
-	n := 0
 	for _, r := range s {
-		if n == max {
-			b.WriteString("…")
-			break
+		if unicode.IsPrint(r) && !unicode.In(r, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector) {
+			b.WriteRune(r)
+			continue
 		}
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
-			r = ' '
-		}
-		b.WriteRune(r)
-		n++
+		q := strconv.QuoteToASCII(string(r))
+		b.WriteString(q[1 : len(q)-1])
 	}
 	return b.String()
 }

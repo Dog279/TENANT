@@ -5,6 +5,82 @@ Releases page.
 
 ## Unreleased
 
+- **Security: the file tools and the wiki recognise a listed folder under any spelling
+  the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
+  the same folder but got past the deny, protected and secret lists, so `os_read_file`
+  could return a file from a secret folder without asking. Every existing folder above a
+  target is now compared with the lists by identity, before anything is opened or created,
+  and the deny list ignores letter case on every system. A path by inode number (`/.vol`
+  on macOS), which has no folders above the file to compare, is always refused, in
+  `tenant os` and on a fleet machine too. A listed
+  folder that does not exist yet is still matched by name only (TEN-709).
+- **Security: `wiki_save` stays in the wiki folder and obeys the file tools' lists.** It
+  refuses a path through a link before it asks, creates nothing outside the wiki, writes
+  through a handle that cannot follow a link, and refuses what the deny, protected and
+  secret lists cover. It does not overwrite a note that is a hard link, and it removes a
+  new note it could not finish writing (TEN-709).
+- **Security: a new or changed MCP tool is accepted by the definition you read.** The
+  request cut the description at 300 characters and left out the schemas, while accepting
+  gave the model all of it. The request now shows the whole new description and schemas,
+  the new definition first, with hidden characters as escapes. A change to a tool's output
+  schema is held too; a tool whose output schema differs from the one on record asks once
+  after this update. A definition over 16 KiB is refused without asking and stays held,
+  even when a rule allows it. The new `/mcp held <label> [tool…]` shows each held
+  definition whole with a mark, `/mcp confirm <label> tool@mark` accepts only that
+  definition (a mark stops working when the definition changes or Tenant restarts). The
+  dashboard's Remote services page shows held definitions whole, **Accept** takes only
+  what it showed, and **Reconnect** there no longer accepts held tools. `/mcp add <url>`
+  again in the terminal and `tenant mcp connect` still accept the server's whole current
+  list, and so does `/mcp confirm` with no mark. A tool whose name has a space or a blank cell in it is
+  left out of the printed command and accepted on the dashboard, and a tool's name can no
+  longer add a line of its own to `/mcp` or `/tools`: line breaks, hidden characters and
+  spaces in it are shown as such. On Discord, Telegram and iMessage a held
+  definition is offered for approval only when all of it fits the message; otherwise the
+  message says where to read and accept it (TEN-751).
+- **Security: commands in the macOS sandbox can no longer read the machine's keychains.**
+  `/Library/Keychains`, the privacy-permission databases, the Touch ID records and
+  Tailscale's folder are always denied, and the file tools refuse them too, on a fleet
+  machine as well. A `container` profile that grants a folder above them still loads; its
+  commands are refused when they run (TEN-711).
+- **Typed text is kept in fewer places.** The answer to `os_process write` gives the size
+  of what was sent, not the text. A fleet machine's audit log writes text typed with
+  `os_process`, `web_fill` or `desktop_type` as `[not kept, N bytes]`, and that record's
+  hash is of the arguments as written. `runs.redact_tool_bodies` now also drops the text of an
+  approval request from the run record; the action and the outcome stay (TEN-750).
+- **A schema-changing SQL statement over 16 KiB is refused without asking**, even when a
+  rule or mode would have allowed it, because it could not be shown whole (TEN-752).
+- **Faster, cleaner answers when a turn runs out of steps.** The final answer is asked for
+  with the turn's tools still listed and tool use switched off, so a self-hosted server
+  can reuse its prompt cache. If the reply is only a tool call or empty, or the server
+  refuses that request, or the reply makes a tool call after a sentence, Tenant asks once
+  more without the tools (`turns/2114`); a server that is down or rate limited is asked
+  once. A reply that is only a tool call is no longer shown as the answer: Tenant says the turn ran
+  out of steps and quotes up to five of the turn's latest
+  tool results, each named and marked as unchecked tool output; results marked sensitive
+  are counted, not shown (TEN-710).
+- **Fixed: `/clear` could empty the conversation under a turn started from the
+  dashboard.** A clear is refused while any turn or `/compress` is running, and says so.
+  The Chat page's **New conversation** button is now in the terminal app's own dashboard
+  too. A webhook job fails with a reason if the previous call's conversation could not be
+  cleared (TEN-752).
+- **Fixed: with the `gemma` tool format, a link holding `?to=`, `?goto=` or
+  `?redirect_to=<tool name>` in a reply could be read as a tool call**, and cut-off Mistral or Llama call markup could be shown as the
+  answer (TEN-710).
+- **Chat catches up when its page comes back.** Tool calls and answers that finished while
+  the tab was hidden, the connection was down or the page fell behind appear without a
+  reload, and what you were typing stays. A late event from the conversation before a
+  clear no longer lands on the emptied page, the judge's "not confirmed" note stays on its
+  answer after a reload or a reconnect, and a form the agent has just drawn can be
+  answered at once (TEN-752).
+- **The dashboard shows a message banner only when it issued it**, so a crafted link can
+  no longer put its own words on a page, and a link to a Logs view that does not exist no
+  longer shows the link's words (TEN-752).
+- **Fixed: a stop that ran out of time while saving tool statistics was reported as a
+  crash.** The boot record is now written first. The tool list shows a recall tool as off
+  when only the hard-turns model could use it and no turns are routed there, and a skill
+  that needs such a tool is then not offered (TEN-752).
+- **Fixed: `tenant doctor --fix` could leave a folder unusable** if it replaced a file
+  while the permissions were being repaired (TEN-709).
 - **Fixed: `tenant serve | tee file` could end without a clean stop.** Ctrl-C also ends
   `tee`, and serve was killed the next time it printed, before any stop step ran, so the
   next start logged `system/3`. `tenant serve` and `tenant child run` now carry on when
@@ -232,8 +308,8 @@ Releases page.
   a new one with a placeholder, and `mcp/1002` says what differed; a record that cannot
   be read holds every tool (`mcp/2107`) and one that cannot be written warns
   (`mcp/2106`). A server with no record takes its list and writes one. Reconnecting by
-  hand, by you, accepts the server's current list: `/mcp add <url>`, the dashboard's
-  Connect or Reconnect on a server already added, and `tenant mcp connect`. Nothing the
+  hand, by you, accepts the server's current list: `/mcp add <url>` and
+  `tenant mcp connect` (the dashboard's Connect and Reconnect did too until TEN-751, above). Nothing the
   model does accepts a list: its `mcp_add` takes none, and its `mcp_remove` keeps the
   record, so adding the same server again compares against it (your own remove deletes
   it). A server's address has one normal form (scheme and host in lower case, the default
@@ -318,7 +394,7 @@ Releases page.
   the new definition ("always" on its card saves nothing). The hold lasts as long as the
   connection: a change made while Tenant is stopped is compared at the next start, and a restart
   or an automatic reconnect holds what differs from the record of what you accepted
-  (TEN-698); only a connect you start takes the list, and a rule that allows `mcp_changed`
+  (TEN-698); only `/mcp add` or `tenant mcp connect` takes the list, and a rule that allows `mcp_changed`
   approves every held tool on every connector. A dropped tool is gone. The change is logged as what is new, changed and gone
   (`mcp/1002`), and a client of `tenant mcp-memory --tools` is told its tool list changed,
   as it now also is when a connector's tools come in after the bridge started (TEN-691).

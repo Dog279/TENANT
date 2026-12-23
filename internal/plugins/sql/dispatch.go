@@ -25,7 +25,12 @@ func (p Policy) gate(ctx context.Context, c Class, stmt string) error {
 		return fmt.Errorf("blocked: write statements (INSERT/UPDATE/DELETE) are disabled by policy " +
 			"(enable with the write flag) — this is a data-safety boundary")
 	default:
-		if p.Confirm != nil && p.Confirm(ctx, "sql_ddl", strings.TrimSpace(stmt)) {
+		stmt = strings.TrimSpace(stmt)
+		if len(stmt) > model.MaxAskDetail {
+			return fmt.Errorf("blocked: this statement needs approval and is %d bytes, too long to be shown whole for it (at most %d), "+
+				"so it was refused without asking: make it shorter", len(stmt), model.MaxAskDetail)
+		}
+		if p.Confirm != nil && p.Confirm(ctx, "sql_ddl", stmt) {
 			return nil
 		}
 		return fmt.Errorf("blocked: DDL/destructive SQL (DROP/TRUNCATE/ALTER/CREATE/PRAGMA/…) " +

@@ -102,8 +102,7 @@ func (s *Server) handleMemoryResolveForm(w http.ResponseWriter, r *http.Request)
 	keep := atoi64(r.FormValue("keep_id"))
 	discard := atoi64(r.FormValue("discard_id"))
 	if err := s.mem.ResolveFacts(keep, discard); err != nil {
-		http.Redirect(w, r, urlWith(memFactsURL, "q", q, "err",
-			s.flashFor(r.Context(), "fact resolve", err, "Couldn't resolve that.")), http.StatusSeeOther)
+		redirectFlash(w, r, urlWith(memFactsURL, "q", q), "", s.flashFor(r.Context(), "fact resolve", err, "Couldn't resolve that."))
 		return
 	}
 	s.log.Info("dashboard: ssr facts resolved", "keep", keep, "discard", discard)

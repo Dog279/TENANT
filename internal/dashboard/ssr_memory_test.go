@@ -329,7 +329,7 @@ func TestSSR_MemorySoulAdd(t *testing.T) {
 	rec := ssrPost(t, s, "/memory/soul/edit", url.Values{
 		"section": {"user_fact"}, "action": {"add"}, "text": {"Likes dark mode."},
 	})
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/memory/soul?msg=Added." {
+	if rec.Code != http.StatusSeeOther || plainLoc(rec) != "/memory/soul?msg=Added." {
 		t.Fatalf("soul add should 303 to /memory/soul with its flash, got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if len(fm.userFacts) != 2 || fm.userFacts[1].Text != "Likes dark mode." {
@@ -367,10 +367,10 @@ func TestSSR_MemorySoulEditBadSection(t *testing.T) {
 func TestSSR_MemoryFactDeleteThenRestore(t *testing.T) {
 	s, fm := memServer()
 	rec := ssrPost(t, s, "/memory/facts/delete", url.Values{"fact": {"1"}})
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/memory/facts?removed=1&msg=Fact+removed." {
+	if rec.Code != http.StatusSeeOther || plainLoc(rec) != "/memory/facts?removed=1&msg=Fact+removed." {
 		t.Fatalf("delete should 303 to ?removed=1, got %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	undo := get(t, s, "/memory/facts?q=lives&removed=1&msg=Fact+removed.").Body.String()
+	undo := get(t, s, issued("/memory/facts?q=lives&removed=1&msg=Fact+removed.")).Body.String()
 	if !strings.Contains(undo, `<span>Fact removed.</span>`) || strings.Contains(undo, `role="status">Fact removed.`) ||
 		!strings.Contains(undo, `<input type="hidden" name="back" value="/memory/facts?q=lives">`) {
 		t.Errorf("the Undo banner:\n%s", undo)
@@ -385,7 +385,7 @@ func TestSSR_MemoryFactDeleteThenRestore(t *testing.T) {
 		t.Error("tombstoned fact should appear under Recently removed")
 	}
 	rrec := ssrPost(t, s, "/memory/facts/restore", url.Values{"fact": {"1"}, "back": {"/memory/facts/removed"}})
-	if rrec.Code != http.StatusSeeOther || rrec.Header().Get("Location") != "/memory/facts/removed?msg=Fact+restored." {
+	if rrec.Code != http.StatusSeeOther || plainLoc(rrec) != "/memory/facts/removed?msg=Fact+restored." {
 		t.Fatalf("restore should 303 back to removed, got %d %q", rrec.Code, rrec.Header().Get("Location"))
 	}
 	if fm.tombstoned[1] {

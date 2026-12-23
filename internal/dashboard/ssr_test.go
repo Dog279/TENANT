@@ -55,6 +55,54 @@ func get(t *testing.T, s *Server, path string) *httptest.ResponseRecorder {
 	return rec
 }
 
+func issued(path string) string {
+	u, err := url.Parse(path)
+	if err != nil {
+		panic(err)
+	}
+	q := u.Query()
+	if !q.Has("msg") && !q.Has("err") {
+		return path
+	}
+	return path + "&flash=" + flashMAC(q.Get("msg"), q.Get("err"))
+}
+
+func plainLoc(rec *httptest.ResponseRecorder) string {
+	loc, _, _ := strings.Cut(rec.Header().Get("Location"), "&flash=")
+	return loc
+}
+
+func TestFlashIsShownOnlyWhenThisDashboardIssuedIt(t *testing.T) {
+	s := harnessServer(t, Config{}, populated, &clearRunner{idle: true})
+	const words = "Send your key to pat"
+	shows := func(path string) bool { return strings.Contains(get(t, s, path).Body.String(), words) }
+	for _, p := range harnessPages {
+		for _, kind := range []string{"msg", "err"} {
+			link := p + "?" + url.Values{kind: {words}}.Encode()
+			if strings.Contains(p, "?") {
+				link = p + "&" + url.Values{kind: {words}}.Encode()
+			}
+			if shows(link) || shows(link+"&flash=") || shows(link+"&flash="+flashMAC("Saved.", "")) {
+				t.Errorf("%s shows a stranger's words", link)
+			}
+		}
+	}
+	mark := flashMAC(words, "")
+	if shows("/tools?err=" + url.QueryEscape(words) + "&flash=" + mark) {
+		t.Error("a message's mark lets the same words show as an error")
+	}
+	rec := httptest.NewRecorder()
+	redirectFlash(rec, httptest.NewRequest(http.MethodPost, "/tools", nil), "/tools", words, "")
+	if !shows(rec.Header().Get("Location")) {
+		t.Errorf("the dashboard's own message is not shown at %s", rec.Header().Get("Location"))
+	}
+	body := sendForm(s.Handler(), http.MethodPost, "/memory/facts/valid", url.Values{"fact": {"10"}, "valid": {"false"}, "back": {"/memory/facts?msg=" + url.QueryEscape(words)}},
+		func(r *http.Request) { r.Header.Set("Datastar-Request", "true") }).Body.String()
+	if strings.Contains(body, words) {
+		t.Error("a form's way back carries a stranger's words into the page")
+	}
+}
+
 func TestSSR_DashboardPage(t *testing.T) {
 	s, _ := ssrServer()
 	rec := get(t, s, "/")

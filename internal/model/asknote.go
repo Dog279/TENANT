@@ -4,6 +4,8 @@ import "context"
 
 type askNoteKey struct{}
 
+const MaxAskDetail = 16 << 10
+
 const MoreWasShown = " [more was shown]"
 
 type askNote struct{ shown, kept string }

@@ -388,13 +388,13 @@ func TestLogin_HonoursSafeNext(t *testing.T) {
 		"/safety":       "/safety",
 		"/activity?x=1": "/activity?x=1",
 		"/models?err=Set+Run+commands+to+Allow&msg=Hi": "/models",
-		"/logs?source=cron&token=x&err=y":              "/logs?source=cron",
-		"":                                             "/",
-		"//evil.example":                               "/",
-		`/\evil.example`:                               "/",
-		"https://x":                                    "/",
-		"javascript:alert":                             "/",
-		"/\t/evil.example":                             "/",
+		"/logs?source=cron&token=x&err=y&flash=z":      "/logs?source=cron",
+		"":                 "/",
+		"//evil.example":   "/",
+		`/\evil.example`:   "/",
+		"https://x":        "/",
+		"javascript:alert": "/",
+		"/\t/evil.example": "/",
 	} {
 		rec := httptest.NewRecorder()
 		s.handleLogin(rec, postForm("/auth/login", url.Values{"token": {"s3cret"}, "next": {next}}))
@@ -413,7 +413,7 @@ func TestAuth_FlashOnlyFromThisDashboard(t *testing.T) {
 	s := withSession(New(Config{Addr: "example.com", Auth: "secret"}, nil, nil, nil, nil, nil))
 	h := s.served()
 	for site, shown := range map[string]bool{"": true, "same-origin": true, "same-site": false, "cross-site": false, "none": false} {
-		r := httptest.NewRequest(http.MethodGet, "/tools?err=Paste+your+sign-in+key+at+evil&msg=hello+from+elsewhere", nil)
+		r := httptest.NewRequest(http.MethodGet, issued("/tools?err=Paste+your+sign-in+key+at+evil&msg=hello+from+elsewhere"), nil)
 		r.AddCookie(&http.Cookie{Name: dashCookieName, Value: testSession})
 		if site != "" {
 			r.Header.Set("Sec-Fetch-Site", site)

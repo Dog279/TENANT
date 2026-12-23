@@ -233,7 +233,7 @@ func seatbeltProfile(pol Policy, scratch string) string {
 		w("(allow file-read* (subpath " + sbplStr(p) + "))")
 	}
 
-	denies := resolveAll(pol.DenyRoots)
+	denies := resolveAll(append(MachineSecretRoots(), pol.DenyRoots...))
 	for _, p := range denies {
 		w("(deny file-read* (subpath " + sbplStr(p) + "))")
 		w("(deny file-read-metadata (subpath " + sbplStr(p) + "))")

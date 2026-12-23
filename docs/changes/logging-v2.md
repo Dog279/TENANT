@@ -87,7 +87,7 @@ Every provider is catalogued, with a meaning, a cause and an action per event. C
 - **`Count` on 1M events** takes about 250 ms for indexed filters. The page query itself is 12 ms.
 - **An outage still open when a process exits** isn't imported by the next start; its lines stay in the text files.
 - **Under `on_failure: deny`,** a host prompt whose record fails is refused, but the dashboard event it already emitted says approved.
-- **A budget-stopped investigation** still makes one tool-less wrap-up call (at most 30 s).
+- **A budget-stopped investigation** still makes its wrap-up call (at most 30 s in all): one request with the tools listed and tool choice none, and a second without the tools if the first is refused, is empty or makes a tool call.
 - **The v1 `approvals` folder** is still written through this release; remove it in the next.
 - **Small follow-ups from the survey:**
   - nothing writes research `events.jsonl`;

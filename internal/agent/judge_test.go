@@ -3,12 +3,17 @@ package agent_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/memory/archive"
+	"tenant/internal/memory/compress"
 	"tenant/internal/memory/episodic"
+	"tenant/internal/memory/working"
 	"tenant/internal/model"
 )
 
@@ -20,6 +25,7 @@ type fakeJudge struct {
 	max      int
 	triaged  int
 	checked  []agent.Exchange
+	during   func(answer string)
 }
 
 func (j *fakeJudge) Triage(context.Context, string) (bool, agent.JudgeUsage, error) {
@@ -36,6 +42,9 @@ func (j *fakeJudge) Check(_ context.Context, ex agent.Exchange) (agent.Verdict, 
 		return agent.Verdict{}, j.checkErr
 	}
 	j.checked = append(j.checked, ex)
+	if j.during != nil {
+		j.during(ex.Answer)
+	}
 	v := j.verdicts[min(len(j.checked), len(j.verdicts))-1]
 	v.Use = agent.JudgeUsage{Model: "judge", InputTokens: 200}
 	return v, nil
@@ -119,6 +128,106 @@ func TestJudge_NotConfirmedAfterMaxRounds(t *testing.T) {
 	}
 }
 
+func TestJudge_TheNoteStaysOffAnotherTurnsSameAnswer(t *testing.T) {
+	for _, forced := range []bool{false, true} {
+		look := model.ToolSpec{Name: "look", Description: "look", Parameters: []byte(`{"type":"object","properties":{}}`)}
+		j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}}
+		a, fake, set, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{look},
+			agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "saw", false, nil }), nil, nil,
+			func(c *agent.Config) { c.Judge = j })
+		j.during = func(answer string) {
+			set.Append(working.Message{Role: "assistant", Content: answer, Timestamp: time.Now().UTC().Add(time.Millisecond)})
+		}
+		fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+			if forced && len(req.Tools) > 0 && req.ToolChoice.Mode != "none" {
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: "look", Arguments: []byte(`{}`)}}}, nil
+			}
+			return &model.GenerateResponse{Text: "Done."}, nil
+		}
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "send the mail", LoopCeiling: 1}); err != nil {
+			t.Fatal(err)
+		}
+		var noted []bool
+		for _, m := range set.Messages() {
+			if m.Content == "Done." {
+				noted = append(noted, m.JudgeNote() != "")
+			}
+		}
+		if len(noted) != 2 || !noted[0] || noted[1] {
+			t.Errorf("forced %v: the judged answer and the other turn's carry a note: %v, want [true false]", forced, noted)
+		}
+	}
+}
+
+func TestJudge_TheNoteIsKeptBesideTheAnswerAndTheModelNeverReadsIt(t *testing.T) {
+	const note = "not confirmed"
+	for _, forced := range []bool{false, true} {
+		look := model.ToolSpec{Name: "look", Description: "look", Parameters: []byte(`{"type":"object","properties":{}}`)}
+		arch := archive.NewWriter(t.TempDir())
+		a, fake, set, _ := buildAgentFull(t, model.Profile{}, []model.ToolSpec{look},
+			agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "saw", false, nil }), nil, nil,
+			func(c *agent.Config) {
+				c.Judge = &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}}
+				c.Archive = arch
+			})
+		var asked strings.Builder
+		fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+			fmt.Fprintf(&asked, "%+v\n", req)
+			if forced && len(req.Tools) > 0 {
+				return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: "look", Arguments: []byte(`{}`)}}}, nil
+			}
+			return &model.GenerateResponse{Text: "sent the mail"}, nil
+		}
+		for range 2 {
+			res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "send the mail", LoopCeiling: 1})
+			if err != nil || !strings.Contains(res.Response, note) {
+				t.Fatalf("forced %v: %+v, %v", forced, res, err)
+			}
+		}
+		noted := 0
+		for _, m := range set.Messages() {
+			if strings.Contains(m.Content, note) {
+				t.Errorf("forced %v: the note is in the stored text: %q", forced, m.Content)
+			}
+			if m.Content == "sent the mail" && strings.Contains(m.JudgeNote(), note) {
+				noted++
+			}
+		}
+		if noted != 2 {
+			t.Errorf("forced %v: %d answers carry their note, want 2", forced, noted)
+		}
+		summarizer := &compress.Compressor{Router: noteSource{fake}, TailTokens: 1, MinMessages: 1}
+		if out, changed, err := summarizer.CompactWithArchive(context.Background(), set.Messages(), arch.Reader(), "test-sess"); err != nil || !changed {
+			t.Errorf("forced %v: compaction did not run: %d messages, %v, %v", forced, len(out), changed, err)
+		} else {
+			for _, m := range out {
+				if strings.Contains(m.Content, note) {
+					t.Errorf("forced %v: compaction wrote the note into %q", forced, m.Content)
+				}
+			}
+		}
+		if got := asked.String(); strings.Count(got, "sent the mail") < 2 || strings.Contains(got, note) {
+			t.Errorf("forced %v: a model was sent the note, or never the answer: %s", forced, got)
+		}
+		kept := 0
+		for ev, err := range arch.Reader().Stream(archive.Filter{}) {
+			kept++
+			if err != nil || strings.Contains(fmt.Sprintf("%+v", ev), note) {
+				t.Errorf("forced %v: the archive holds the note: %+v, %v", forced, ev, err)
+			}
+		}
+		if kept == 0 {
+			t.Errorf("forced %v: nothing was archived", forced)
+		}
+	}
+}
+
+type noteSource struct{ llm model.LLM }
+
+func (s noteSource) LLMForRole(context.Context, model.Role) (model.LLM, model.Profile, error) {
+	return s.llm, model.Profile{}, nil
+}
+
 func TestJudge_SendBackIsAFreeIteration(t *testing.T) {
 	j := &fakeJudge{task: true, verdicts: []agent.Verdict{notDone}, max: 3}
 	a, store, calls := judgedAgentStore(t, j, "half done")
@@ -140,7 +249,7 @@ func TestJudge_ForcedAnswerGetsTheNote(t *testing.T) {
 		func(c *agent.Config) { c.Judge = j })
 	n := 0
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(req.Tools) == 0 {
+		if req.ToolChoice.Mode == "none" {
 			return &model.GenerateResponse{Text: "partial findings"}, nil
 		}
 		n++

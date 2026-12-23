@@ -115,7 +115,7 @@ func TestAgents_States(t *testing.T) {
 		{"busy", "/agents", sampleAgents(), []string{`class="status-wrap"`, `id="ui-status"`}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rec := get(t, agentsServer(tc.ctl, cloudModels...), tc.path)
+			rec := get(t, agentsServer(tc.ctl, cloudModels...), issued(tc.path))
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s = %d", tc.path, rec.Code)

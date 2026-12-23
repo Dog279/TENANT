@@ -3,6 +3,10 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"html/template"
@@ -90,6 +94,28 @@ func confirmUnless(key string, safe ...string) func(*http.Request) bool {
 	}
 }
 
+var flashKey = []byte(rand.Text())
+
+func flashMAC(msg, errMsg string) string {
+	m := hmac.New(sha256.New, flashKey)
+	m.Write([]byte(url.Values{"msg": {msg}, "err": {errMsg}}.Encode()))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func issuedFlash(q url.Values) (msg, errMsg string) {
+	msg, errMsg = q.Get("msg"), q.Get("err")
+	if !hmac.Equal([]byte(q.Get("flash")), []byte(flashMAC(msg, errMsg))) {
+		return "", ""
+	}
+	return msg, errMsg
+}
+
+func dropFlash(q url.Values) {
+	q.Del("msg")
+	q.Del("err")
+	q.Del("flash")
+}
+
 func redirectFlash(w http.ResponseWriter, r *http.Request, page, msg, errMsg string) {
 	sep := "?"
 	if strings.Contains(page, "?") {
@@ -97,9 +123,9 @@ func redirectFlash(w http.ResponseWriter, r *http.Request, page, msg, errMsg str
 	}
 	switch {
 	case errMsg != "":
-		page += sep + "err=" + url.QueryEscape(errMsg)
+		page += sep + "err=" + url.QueryEscape(errMsg) + "&flash=" + flashMAC("", errMsg)
 	case msg != "":
-		page += sep + "msg=" + url.QueryEscape(msg)
+		page += sep + "msg=" + url.QueryEscape(msg) + "&flash=" + flashMAC(msg, "")
 	}
 	http.Redirect(w, r, page, http.StatusSeeOther)
 }

@@ -67,18 +67,26 @@ func newMCPControl(mux *toolMux, cfgDir string, lc *launchConfig) mcpTUIControl 
 }
 
 func (a mcpTUIControl) List() []tui.MCPServerInfo {
-	servers := a.mux.RemoteMCPList()
+	if a.model {
+		return serverInfos(a.mux.RemoteMCPList())
+	}
+	return serverInfos(a.mux.RemoteMCPListWithHeld())
+}
+
+func serverInfos(servers []mcpServerStatus) []tui.MCPServerInfo {
 	out := make([]tui.MCPServerInfo, 0, len(servers))
 	for _, s := range servers {
 		out = append(out, tui.MCPServerInfo{
 			Label: s.Label, URL: s.URL, Enabled: s.Enabled, ToolCount: s.ToolCount, Trust: s.Trust,
-			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held, HeldUnasked: s.HeldUnasked,
+			NeedsReauth: s.NeedsReauth, AuthErr: s.AuthErr, AuthSince: s.AuthSince, Held: s.Held, HeldUnasked: s.HeldUnasked, HeldDetail: s.HeldDetail, HeldMarks: s.HeldMarks,
 		})
 	}
 	return out
 }
 
-func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) {
+func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) { return a.connect(url, !a.model) }
+
+func (a mcpTUIControl) connect(url string, acceptHeld bool) (tui.MCPServerInfo, error) {
 	if a.model {
 		if err := mcpremote.SeedHostRecord(filepath.Join(a.cfgDir, "mcp"), url); err != nil {
 			return tui.MCPServerInfo{}, fmt.Errorf("not connected: the tools accepted from this server's host could not be read: %w", err)
@@ -88,7 +96,7 @@ func (a mcpTUIControl) Add(url string) (tui.MCPServerInfo, error) {
 	if err != nil {
 		return tui.MCPServerInfo{}, err
 	}
-	if !a.model {
+	if acceptHeld {
 		_, _ = a.mux.ConfirmMCPTools(label)
 	}
 	if err := a.persist(url, true); err != nil {
@@ -119,7 +127,7 @@ func (a mcpTUIControl) SetTrust(target, mode string) (tui.MCPServerInfo, error) 
 	} else {
 		mcpremote.TrustChanged.Log(connectorLog(label), "server", label, "url", url, "trust", m)
 	}
-	for _, s := range a.List() {
+	for _, s := range serverInfos(a.mux.RemoteMCPList()) {
 		if s.Label == label {
 			return s, nil
 		}

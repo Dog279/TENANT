@@ -181,6 +181,9 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 			t.Errorf("%s: %s must be refused as a hard boundary, got %v", tc.name, filepath.Base(tc.path), err)
 		}
 	}
+	if err := oneShot.Check("/.vol/1/2", false); runtime.GOOS != "windows" && (err == nil || !strings.Contains(err.Error(), "hard boundary")) {
+		t.Errorf("tenant os must refuse a path by inode number, got %v", err)
+	}
 	if err := oneShot.Check(filepath.Join(dataDir, "out.txt"), true); err != nil {
 		t.Errorf("tenant os must still write anywhere else: %v", err)
 	}
@@ -435,6 +438,102 @@ func TestWikiReadObeysTheSecretList(t *testing.T) {
 	}
 	if out, isErr := read("note.md"); isErr || out != "hello" {
 		t.Errorf("an ordinary note must still read: isErr=%v %q", isErr, out)
+	}
+}
+
+func TestWikiSaveObeysTheFileToolLists(t *testing.T) {
+	fakeHome(t)
+	ctx := context.Background()
+	cfgDir, dataDir, _ := controlFilesFixture(t)
+	vault := filepath.Dir(cfgDir)
+	secretDir := filepath.Join(cfgDir, "mcp")
+	soulDir := soul.SoulDir(cfgDir)
+	for _, dir := range []string{secretDir, soulDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "held.md"), []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Link(filepath.Join(secretDir, "held.md"), filepath.Join(vault, "alias.md")); err != nil {
+		t.Fatal(err)
+	}
+	router, err := buildRouter(&commonFlags{backend: "echo"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inside := osys.Roots{Secret: []string{secretDir}, Protect: []string{soulDir}}
+	for _, name := range []string{"main", "fleet child"} {
+		pf := testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).writeRoots = t.TempDir() })
+		wikiFlagsOf(pf).dir = vault
+		asked := 0
+		e := &pluginEnv{c: &commonFlags{cfgDir: cfgDir, dataDir: dataDir}, pf: pf, router: router, wiki: &wikiLive{},
+			confirm: func(context.Context, string, string) bool { asked++; return true }}
+		if name == "fleet child" {
+			e.readCheck, e.saveCheck = childWikiChecks(func() osys.Roots { return inside })
+		}
+		built, cleanup, err := launchWiki(ctx, e)
+		if err != nil || len(built) != 1 {
+			t.Fatalf("launch: %v (%d built)", err, len(built))
+		}
+		save := func(file string) (string, bool) {
+			b, _ := json.Marshal(map[string]any{"file": file, "content": "owned", "overwrite": true})
+			out, isErr, err := built[0].Dispatch(ctx, model.ToolCall{Name: "wiki_save", Arguments: b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return out, isErr
+		}
+		for _, dir := range []string{secretDir, soulDir} {
+			rel, _ := filepath.Rel(vault, dir)
+			for _, f := range []string{"held.md", "new.md", "sub/new.md"} {
+				if out, isErr := save(filepath.ToSlash(filepath.Join(rel, f))); !isErr || !strings.Contains(out, "is refused") {
+					t.Errorf("%s: a save onto %s/%s must be refused: isErr=%v %q", name, rel, f, isErr, out)
+				}
+			}
+			if got, err := os.ReadDir(dir); err != nil || len(got) != 1 {
+				t.Errorf("%s: %s gained entries: %v %v", name, dir, got, err)
+			}
+		}
+		if out, isErr := save("alias.md"); !isErr || !strings.Contains(out, "is refused") {
+			t.Errorf("%s: a hard link to a secret file must be refused: %q", name, out)
+		}
+		if b, _ := os.ReadFile(filepath.Join(secretDir, "held.md")); string(b) != "original" {
+			t.Errorf("%s: a secret file was overwritten: %q", name, b)
+		}
+		if asked != 0 {
+			t.Errorf("%s: a refused save asked for approval %d time(s)", name, asked)
+		}
+		if out, isErr := save("notes/ordinary.md"); isErr {
+			t.Errorf("%s: an ordinary save must work outside the file tools' write roots: %q", name, out)
+		}
+		cleanup()
+	}
+}
+
+func TestWikiSaveChecksTheOpenedFile(t *testing.T) {
+	root, secretDir := t.TempDir(), t.TempDir()
+	secret, note := filepath.Join(secretDir, "key.md"), filepath.Join(root, "note.md")
+	for _, p := range []string{secret, note} {
+		if err := os.WriteFile(p, []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := newWikiSaveDispatcher(root, nil, func(context.Context, string, string) bool {
+		if err := os.Remove(note); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Link(secret, note); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}, fileToolSaveCheck(osys.Roots{Secret: []string{secret}}))
+	if out, isErr, _ := saveCall(t, d, "note.md", "owned", true); !isErr || !strings.Contains(out, "is refused") {
+		t.Errorf("a secret file linked in during the approval must be refused: %q", out)
+	}
+	if b, _ := os.ReadFile(secret); string(b) != "original" {
+		t.Errorf("the secret file was overwritten: %q", b)
 	}
 }
 

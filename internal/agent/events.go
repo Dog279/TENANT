@@ -258,6 +258,11 @@ var ReplyCallsTrimmed = Turns.Event(2112, event.Warning, "Tool call", "One reply
 		"The model looped inside one reply, emitting the same call over and over, or fanned out far wider than a task needs.",
 		"None when the turn goes on. If it repeats, look at the reply in the turn's tool events; a stronger planner usually avoids it.")
 
+var FinalAnswerRetry = Turns.Event(2114, event.Warning, "Turn", "The final-answer request gave no answer; asking once more without the tool list: {err}", "agent", "err").
+	Doc("A turn was made to answer from what it had, with its tool list kept and tool choice none so the server's prompt cache still applies. The server refused that request, or its reply made a tool call (alone or after a sentence) or was empty, so it was sent once more without the tools (TEN-710). A server that is down, rate limited or out of balance is not asked again.",
+		"The server refuses or ignores tool choice none, or the prompt was too long.",
+		"None when the turn answers. If every forced answer does this, the server does not take tool choice none, and each one costs one more request.")
+
 var ScriptRunnerStopped = Turns.Event(2113, event.Warning, "Tool call", "A tool_script runner stopped on its {reason} after {duration}", "reason", "duration", "error").
 	Doc("The child process that runs one tool_script script ended before the script finished (TEN-715): reason is the time limit (2 minutes of the script's own running time, not counting approvals or tool calls), the memory limit (1 GB allocated in total; the runner frees nothing while a script runs, so a script that builds many large values reaches it even if it keeps little), the step limit (500 million Starlark steps, as in a loop that never ends), an oversized line (a line over 4 MiB from the runner) or a crash; error holds what the runner wrote to its error stream. The model got an error as the tool's result.",
 		"The script ran a loop that never ends (the step limit, usually within seconds), did slow work or waited on a slow tool past the time limit, allocated more than 1 GB in total (one large value, or many in a loop), or the runner crashed (a recursion too deep for its stack, or a bug).",

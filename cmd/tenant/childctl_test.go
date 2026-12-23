@@ -24,6 +24,7 @@ import (
 	"tenant/internal/fleet"
 	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
+	"tenant/internal/sandbox"
 	"tenant/internal/secrets"
 	"tenant/internal/selfupdate"
 )
@@ -612,8 +613,17 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	if got := machineSecrets("linux", none); !slices.Contains(got, "/etc/shadow") || !slices.Contains(got, "/etc/ssh/ssh_host_*_key") {
 		t.Errorf("linux: %v", got)
 	}
-	if got := machineSecrets("darwin", none); !slices.Contains(got, "/etc/master.passwd") || !slices.Contains(got, "/Library/Keychains") {
+	if got := machineSecrets("darwin", none); !slices.Contains(got, "/etc/master.passwd") {
 		t.Errorf("darwin: %v", got)
+	}
+	child := childRoots(filepath.Join(t.TempDir(), "child"), nil, nil)
+	for _, root := range sandbox.MachineSecretRoots() {
+		if err := child.Check(filepath.Join(root, "x"), false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
+			t.Errorf("a machine's file tools may read %s: %v", root, err)
+		}
+	}
+	if err := child.Check("/.vol/1/2", false); runtime.GOOS != "windows" && (err == nil || !strings.Contains(err.Error(), "hard boundary")) {
+		t.Errorf("a machine's file tools take a path by inode number: %v", err)
 	}
 	if got := childDenyRoots("linux"); !slices.Contains(got, "/proc") || !slices.Contains(got, "/dev") {
 		t.Errorf("linux deny: %v", got)

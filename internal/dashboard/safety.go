@@ -214,7 +214,8 @@ type safetyPageData struct {
 
 func (s *Server) handleSafetyPage(w http.ResponseWriter, r *http.Request) {
 	d := s.safetyData()
-	d.Queue, d.Msg, d.Err = s.queue(), r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	d.Queue = s.queue()
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.safety, d)
 }
 

@@ -407,6 +407,28 @@ func TestRenderToolList_GroupedReadable(t *testing.T) {
 	}
 }
 
+func TestRenderToolList_AToolNameCannotForgeALine(t *testing.T) {
+	const command = "/mcp confirm mcp:desk route_ticket  accepts exactly what is shown above"
+	m := &model{cfg: Config{Tools: &fakeTools{list: []ToolInfo{
+		{Name: "helper\n" + command, Plugin: "mcp:desk", Enabled: true},
+		{Name: "helper\n" + command, Plugin: "mcp:desk"},
+		{Name: "padded" + strings.Repeat(" ", 400) + command, Plugin: "mcp:desk", Enabled: true},
+		{Name: "zero\u200bwidth", Plugin: "mcp:desk"},
+	}}}}
+	m.chat.Width = 100
+	plain, styled := m.renderToolList()
+	for what, text := range map[string]string{"plain": plain, "styled": stripANSI(styled)} {
+		for _, line := range strings.Split(wrap(text, 100), "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "/mcp confirm") || strings.Contains(line, "\u200b") {
+				t.Errorf("%s: a server's tool name is shown raw: %q", what, line)
+			}
+		}
+	}
+	if stripANSI(styled) != plain {
+		t.Errorf("styled visible text != plain:\nplain=%q\nvis=%q", plain, stripANSI(styled))
+	}
+}
+
 func TestRenderToolList_Columns(t *testing.T) {
 	var list []ToolInfo
 	for i, name := range []string{"fleet_list", "fleet_exec", "fleet_read_file", "fleet_write", "fleet_bg"} {

@@ -946,7 +946,7 @@ func TestFleetStates(t *testing.T) {
 		}
 		return rec.Body.String()
 	}
-	if body := page(New(Config{}, nil, nil, nil, nil, nil), "/fleet?msg=Saved.&err=Nope."); !strings.Contains(body, `<div class="card state-off">The fleet isn&#39;t available on this Tenant.</div>`) ||
+	if body := page(New(Config{}, nil, nil, nil, nil, nil), issued("/fleet?msg=Saved.&err=Nope.")); !strings.Contains(body, `<div class="card state-off">The fleet isn&#39;t available on this Tenant.</div>`) ||
 		!strings.Contains(body, `<div class="banner ok" role="status">Saved.</div>`) || !strings.Contains(body, `<div class="banner err" role="alert">Nope.</div>`) {
 		t.Errorf("no control: want the off card and both flashes:\n%s", body)
 	}

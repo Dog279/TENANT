@@ -118,9 +118,8 @@ func (s *Server) handleMemorySoulPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) memSoulView(ctx context.Context, q url.Values) soulData {
 	d := soulData{
 		layoutData: layoutData{Title: "Memory · Personality", Page: "memory", Sub: "soul"},
-		Msg:        q.Get("msg"),
-		Err:        q.Get("err"),
 	}
+	d.Msg, d.Err = issuedFlash(q)
 	if s.mem == nil {
 		return d
 	}
@@ -228,7 +227,7 @@ func (s *Server) memFactsView(ctx context.Context, q url.Values) factsData {
 		d.Err = s.flashFor(ctx, "memory facts read", err, memReadFailed)
 		return d
 	}
-	d.Msg, d.Err = q.Get("msg"), q.Get("err")
+	d.Msg, d.Err = issuedFlash(q)
 
 	d.Resolving = resolveA > 0
 	if d.Resolving {
@@ -330,9 +329,8 @@ func (s *Server) memRemovedView(ctx context.Context, q url.Values) removedData {
 	d := removedData{
 		layoutData: layoutData{Title: "Memory · Recently removed", Page: "memory", Sub: "removed"},
 		BackHref:   memFactsURL,
-		Msg:        q.Get("msg"),
-		Err:        q.Get("err"),
 	}
+	d.Msg, d.Err = issuedFlash(q)
 	if s.mem == nil {
 		return d
 	}

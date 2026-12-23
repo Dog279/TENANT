@@ -306,7 +306,7 @@ func (d *Dispatcher) writeFile(ctx context.Context, args json.RawMessage) (strin
 	if a.CreateDirs != nil {
 		createDirs = *a.CreateDirs
 	}
-	out, err := d.svc.WriteFile(target, a.Content, createDirs, d.policy.Roots.checkOpened)
+	out, err := d.svc.WriteFile(target, a.Content, createDirs, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -332,7 +332,7 @@ func (d *Dispatcher) appendFile(ctx context.Context, args json.RawMessage) (stri
 	if err := d.policy.gateWrite(ctx, "os_append", "append to "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.AppendFile(target, a.Content, d.policy.Roots.checkOpened)
+	out, err := d.svc.AppendFile(target, a.Content, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -364,7 +364,7 @@ func (d *Dispatcher) editFile(ctx context.Context, args json.RawMessage) (string
 	if err := d.policy.gateWrite(ctx, "os_edit", "edit "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
-	out, err := d.svc.EditFile(target, a.OldString, a.NewString, a.ReplaceAll, d.policy.Roots.checkOpened)
+	out, err := d.svc.EditFile(target, a.OldString, a.NewString, a.ReplaceAll, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
 		return err.Error(), true, nil
 	}
@@ -519,16 +519,20 @@ func (d *Dispatcher) withProcessNote(ctx context.Context, action, id, input stri
 	if action == "kill" {
 		return model.WithAskNote(ctx, "Stops "+what)
 	}
-	size := fmt.Sprintf("%d bytes", len(input))
-	if n := strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(input), "\n"); n > 0 {
-		size += fmt.Sprintf(" in %d lines", n+1)
-	}
-	kept := "Types " + size + " and Enter into " + what
+	kept := "Types " + inputSize(input) + " and Enter into " + what
 	shown, tail, missing := quoteEnds(input, processInputMax)
 	if tail != "" {
 		shown += fmt.Sprintf(" … %d characters not shown … %s", missing, tail)
 	}
 	return model.WithAskNotes(ctx, kept+": "+shown, kept)
+}
+
+func inputSize(input string) string {
+	size := fmt.Sprintf("%d bytes", len(input))
+	if n := strings.Count(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(input), "\n"); n > 0 {
+		size += fmt.Sprintf(" in %d lines", n+1)
+	}
+	return size
 }
 
 func quoteEnds(s string, max int) (head, tail string, missing int) {

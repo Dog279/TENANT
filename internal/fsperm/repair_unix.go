@@ -153,10 +153,34 @@ func tightenFileAt(dirfd int, name, path string, mode uint32) (bool, error) {
 		return false, &os.PathError{Op: "fchmodat", Path: path, Err: err}
 	}
 	var st unix.Stat_t
-	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || uint32(st.Mode)&unix.S_IFMT != unix.S_IFREG {
+	if err := unix.Fstatat(dirfd, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return false, nil
 	}
-	return true, nil
+	if uint32(st.Mode)&unix.S_IFMT == unix.S_IFDIR && uint32(st.Mode)&0o777 == perm&uint32(PrivateFileMode) {
+		return false, reopenSwappedDir(dirfd, name, path)
+	}
+	return uint32(st.Mode)&unix.S_IFMT == unix.S_IFREG, nil
+}
+
+func reopenSwappedDir(dirfd int, name, path string) error {
+	fd, err := unix.Openat(dirfd, name, openNoFollow|unix.O_DIRECTORY, 0)
+	if skippedOpen(err) || errors.Is(err, unix.ENOTDIR) {
+		return nil
+	}
+	if errors.Is(err, unix.EACCES) {
+		if err := chmodNoFollow(dirfd, name, uint32(PrivateDirMode)); err != nil && !skippedOpen(err) {
+			return &os.PathError{Op: "fchmodat", Path: path, Err: err}
+		}
+		return nil
+	}
+	if err != nil {
+		return &os.PathError{Op: "openat", Path: path, Err: err}
+	}
+	defer func() { _ = unix.Close(fd) }()
+	if err := unix.Fchmod(fd, uint32(PrivateDirMode)); err != nil {
+		return &os.PathError{Op: "fchmod", Path: path, Err: err}
+	}
+	return nil
 }
 
 func dirNames(fd int, path string) ([]string, error) {

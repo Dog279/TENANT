@@ -137,7 +137,8 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	run := beginRun(ctx, "serve")
 	warnSecretEnvironment(ctx, c.lc)
 	defer run.failed(&err)
-	onPanic := startBootRecord(hub, life, "serve")
+	stats := newToolStats(c.dataDir, "serve")
+	onPanic := startBootRecord(hub, life, "serve", stats.StartPersist(time.Minute))
 	defer onPanic()
 	startUpdateCheck(ctx, life, c)
 
@@ -382,13 +383,11 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
 	mainLocal.Add("recall", &recallTool{episodic: st.episodic, semantic: st.semantic, archive: st.archive.Reader(), emb: skEmb, embedderID: embedderID, agentID: c.agent})
 	rt.addWebTool(mainLocal, c.agent)
-	stats := newToolStats(c.dataDir, "serve")
 	mux.EnableStats(stats)
 	mainLocal.EnableStats(stats)
-	life.AddFunc(lifecycle.Record, "tool stats", stats.StartPersist(time.Minute))
 	wireFleetTools()
 	mainTools = composite{shared: mux, local: mainLocal, budget: rt.budget, agentID: c.agent, refresh: fleetToolSync(mainLocal, mux),
-		router: router, scriptsSomewhere: c.scriptsSomewhereNow}
+		router: router, scriptsSomewhere: c.scriptsSomewhereNow, hardTurnsRouted: c.hardTurnsRoutedNow}
 
 	go func() {
 		cursor := 0

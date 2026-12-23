@@ -39,8 +39,8 @@ func TestStoppingSkipsSalvage(t *testing.T) {
 			if !errors.Is(res.Error, context.Canceled) || res.Truncated || len(fake.Generated) != 1 {
 				t.Errorf("stopping: Error = %v, Truncated = %v, planner calls = %d; want the cancel, no salvage", res.Error, res.Truncated, len(fake.Generated))
 			}
-		} else if res.Error != nil || !res.Truncated || len(fake.Generated) != 2 {
-			t.Errorf("not stopping: Error = %v, Truncated = %v, planner calls = %d; want the salvage answer as today", res.Error, res.Truncated, len(fake.Generated))
+		} else if res.Error != nil || !res.Truncated || len(fake.Generated) != 3 {
+			t.Errorf("not stopping: Error = %v, Truncated = %v, planner calls = %d; want the salvage answer, asked for with the tools and once more without", res.Error, res.Truncated, len(fake.Generated))
 		}
 		interrupted := false
 		for e, err := range archive.NewReader(dir).Stream(archive.Filter{}) {

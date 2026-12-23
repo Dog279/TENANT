@@ -2,8 +2,14 @@ package tui
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
+	"unicode"
+
 	"tenant/internal/cmdreg"
+	"tenant/internal/control"
+	modelpkg "tenant/internal/model"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -36,13 +42,10 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 	}
 	switch sub {
 	case "", "list":
-		servers := m.cfg.MCP.List()
-		if len(servers) == 0 {
-			m.sysChat("no remote MCP servers connected. Add one:  /mcp add https://mcp.atlassian.com/v1/mcp")
-			return nil
-		}
-		m.sysChat(mcpListText(servers))
+		m.sysChat(mcpListText(m.cfg.MCP.List()))
 		return nil
+	case "held":
+		return m.mcpHeld(rest)
 	case "confirm", "accept":
 		return m.mcpConfirm(rest)
 	case "add":
@@ -98,12 +101,15 @@ func (m *model) handleMCP(arg string) tea.Cmd {
 		}
 		return nil
 	default:
-		m.sysChat("usage: /mcp [list] | /mcp add <url> | /mcp trust <url|label> <ask|allow|deny> | /mcp confirm <url|label> [tool…] | /mcp remove <url|label>")
+		m.sysChat("usage: /mcp [list] | /mcp add <url> | /mcp trust <url|label> <ask|allow|deny> | /mcp held <url|label> [tool…] | /mcp confirm <url|label> [tool[@mark]…] | /mcp remove <url|label>")
 		return nil
 	}
 }
 
 func mcpListText(servers []MCPServerInfo) string {
+	if len(servers) == 0 {
+		return "no remote MCP servers connected. Add one:  /mcp add https://mcp.atlassian.com/v1/mcp"
+	}
 	var b strings.Builder
 	b.WriteString("Remote MCP connectors:\n")
 	for _, s := range servers {
@@ -128,9 +134,14 @@ func mcpListText(servers []MCPServerInfo) string {
 		}
 		b.WriteString(fmt.Sprintf("  • %-26s %s  [%s]  trust: %s\n", s.Label, s.URL, state, trust))
 		if len(s.Held) > 0 {
-			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp confirm %s [tool…]\n", strings.Join(s.Held, ", "), s.Label))
+			b.WriteString(fmt.Sprintf("      held until you accept them (new or changed since you accepted its list): %s  —  /mcp held %s shows them and prints the command that accepts them\n", toolNames(s.Held), s.Label))
 			if len(s.HeldUnasked) > 0 {
-				b.WriteString(fmt.Sprintf("      %s %s read-only, so once accepted %s without asking, scheduled jobs included\n", strings.Join(s.HeldUnasked, ", "), map[bool]string{true: "marks itself", false: "mark themselves"}[len(s.HeldUnasked) == 1], map[bool]string{true: "it runs", false: "they run"}[len(s.HeldUnasked) == 1]))
+				b.WriteString(fmt.Sprintf("      %s %s read-only, so once accepted %s without asking, scheduled jobs included\n", toolNames(s.HeldUnasked), map[bool]string{true: "marks itself", false: "mark themselves"}[len(s.HeldUnasked) == 1], map[bool]string{true: "it runs", false: "they run"}[len(s.HeldUnasked) == 1]))
+			}
+			for _, name := range s.Held {
+				if len(s.HeldDetail[name]) > modelpkg.MaxAskDetail {
+					b.WriteString(fmt.Sprintf("      %s is too long to be shown whole on an approval request, so a call to it is refused unasked  —  /mcp held %s shows all of it\n", toolNames([]string{name}), strings.TrimRight(s.Label+" "+promptText(oneWord(name)), " ")))
+				}
 			}
 		}
 	}
@@ -138,10 +149,64 @@ func mcpListText(servers []MCPServerInfo) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+func (m *model) mcpHeld(rest string) tea.Cmd {
+	parts := strings.Fields(rest)
+	if len(parts) == 0 {
+		m.sysChat("usage: /mcp held <url|label> [tool…]   (shows the whole definitions a server's held tools are waiting with)")
+		return nil
+	}
+	said, marked := "nothing held on "+parts[0]+" by that name", ""
+	var spaced []string
+	for _, s := range m.cfg.MCP.List() {
+		if s.Label != parts[0] && s.URL != parts[0] {
+			continue
+		}
+		for _, name := range s.Held {
+			if len(parts) == 1 || slices.Contains(parts[1:], name) {
+				m.sysChat(control.ShowPadding(promptText(s.HeldDetail[name]), 9) + "\n  mark: " + s.HeldMarks[name])
+				if oneWord(name) == "" {
+					spaced = append(spaced, name)
+					continue
+				}
+				marked += " " + promptText(name) + "@" + s.HeldMarks[name]
+				said = "/mcp confirm " + s.Label + marked + "  accepts exactly what is shown above (without a mark, whatever the server lists by then)"
+			}
+		}
+	}
+	if len(spaced) > 0 {
+		note := toolNames(spaced) + ": a name with a space in it can't be given to /mcp confirm. Accept it on the dashboard's Remote services page"
+		if marked == "" {
+			said = note
+		} else {
+			said += "\n" + note
+		}
+	}
+	m.sysChat(said)
+	return nil
+}
+
+func oneWord(name string) string {
+	if strings.ContainsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || r == '\u2800' }) {
+		return ""
+	}
+	return name
+}
+
+func toolNames(names []string) string {
+	shown := make([]string, len(names))
+	for i, name := range names {
+		shown[i] = control.ShowPadding(promptText(name), 2)
+		if oneWord(name) == "" {
+			shown[i] = strconv.Quote(strings.NewReplacer(" ", "␣", "\u2800", "␣").Replace(shown[i]))
+		}
+	}
+	return strings.Join(shown, ", ")
+}
+
 func (m *model) mcpConfirm(rest string) tea.Cmd {
 	parts := strings.Fields(rest)
 	if len(parts) == 0 {
-		m.sysChat("usage: /mcp confirm <url|label> [tool…]   (accepts the held tools' current definitions; with no tool named, all of them)")
+		m.sysChat("usage: /mcp confirm <url|label> [tool[@mark]…]   (accepts the held tools' current definitions; with the mark /mcp held printed, only the one you read; with no tool named, all of them)")
 		return nil
 	}
 	label, done, err := m.cfg.MCP.Confirm(parts[0], parts[1:])
@@ -151,7 +216,7 @@ func (m *model) mcpConfirm(rest string) tea.Cmd {
 	case len(done) == 0:
 		m.sysChat("nothing held on " + label + " to accept")
 	default:
-		m.sysChat(fmt.Sprintf("✓ %s: accepted %s — the model sees their current definitions from its next turn", label, strings.Join(done, ", ")))
+		m.sysChat(fmt.Sprintf("✓ %s: accepted %s — the model sees their current definitions from its next turn", label, toolNames(done)))
 	}
 	return nil
 }
@@ -604,7 +669,8 @@ func peerCommands() []*slashCommand {
 				{Syntax: "/mcp", Desc: "list connected remote MCP servers + state"},
 				{Syntax: "/mcp add <url>", Desc: "connect an MCP tool server (a browser opens only if it asks for sign-in) — its tools arrive with trust: ask"},
 				{Syntax: "/mcp trust <label> <ask|allow|deny>", Desc: "live trust for a server's tools: allow = no per-call prompts, deny = refuse + hide"},
-				{Syntax: "/mcp confirm <label> [tool…]", Desc: "accept the tools a server holds (new or changed since you accepted its list): the model sees their current definitions; with no tool named, all of them"},
+				{Syntax: "/mcp held <label> [tool…]", Desc: "show the whole definition of each tool a server holds and its mark, before you accept it"},
+				{Syntax: "/mcp confirm <label> [tool[@mark]…]", Desc: "accept the tools a server holds (new or changed since you accepted its list): the model sees their current definitions; with the mark /mcp held printed, only the definition you read; with no tool named, all of them"},
 				{Syntax: "/mcp remove <url>", Desc: "disconnect a remote MCP server and forget it"},
 			}},
 		{Names: []string{"/peer"}, Section: "mcp", Run: slashPeer,

@@ -137,7 +137,7 @@ type clearFakeRunner struct {
 	cleared int
 }
 
-func (r *clearFakeRunner) ClearContext() int      { r.cleared++; return 1 }
+func (r *clearFakeRunner) ClearIdle() bool        { r.cleared++; return true }
 func (r *clearFakeRunner) ConversationID() string { return "c" + strconv.Itoa(r.cleared) }
 
 func TestTurnGate_ClearsOnlyWhenIdle(t *testing.T) {

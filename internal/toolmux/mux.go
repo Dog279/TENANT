@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -222,6 +224,8 @@ type ServerStatus struct {
 	AuthSince   time.Time
 	Held        []string
 	HeldUnasked []string
+	HeldDetail  map[string]string
+	HeldMarks   map[string]string
 }
 
 func (m *Mux) RegisterMCPRemote(url string) string {
@@ -515,7 +519,8 @@ func (m *Mux) AddRemoteMCP(url string) (label string, toolCount int, err error) 
 type mcpHolder interface {
 	Held() []string
 	HeldUnasked() []string
-	Confirm(names ...string) []string
+	HeldDetail() (text, marks map[string]string)
+	Confirm(names ...string) ([]string, error)
 }
 
 func (m *Mux) mcpHolderLocked(label string) mcpHolder {
@@ -540,7 +545,7 @@ func (m *Mux) ConfirmMCPTools(label string, names ...string) ([]string, error) {
 	if h == nil {
 		return nil, fmt.Errorf("%s is not connected: connect it first (/enable %s)", label, label)
 	}
-	return h.Confirm(names...), nil
+	return h.Confirm(names...)
 }
 
 func (m *Mux) ForgetPlugin(label string) {
@@ -591,6 +596,24 @@ func (m *Mux) RemoteMCPList() []ServerStatus {
 		out = append(out, st)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Label < out[j].Label })
+	return out
+}
+
+func (m *Mux) RemoteMCPListWithHeld() []ServerStatus {
+	out := m.RemoteMCPList()
+	for i := range out {
+		st := &out[i]
+		if len(st.Held) == 0 {
+			continue
+		}
+		m.mu.RLock()
+		h := m.mcpHolderLocked(st.Label)
+		m.mu.RUnlock()
+		if h != nil {
+			st.HeldDetail, st.HeldMarks = h.HeldDetail()
+			st.Held = slices.Sorted(maps.Keys(st.HeldDetail))
+		}
+	}
 	return out
 }
 

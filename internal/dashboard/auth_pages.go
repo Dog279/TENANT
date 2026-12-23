@@ -29,8 +29,7 @@ func safeNext(next string) string {
 		return next
 	}
 	q, _ := url.ParseQuery(query)
-	q.Del("msg")
-	q.Del("err")
+	dropFlash(q)
 	q.Del("token")
 	if len(q) == 0 {
 		return path

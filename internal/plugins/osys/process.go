@@ -354,7 +354,7 @@ func (s *Service) ProcessWrite(id, input string) (string, error) {
 	if _, err := io.WriteString(pr.p.Stdin(), input+"\n"); err != nil {
 		return "", fmt.Errorf("write to %s: %w", pr.ID, err)
 	}
-	return fmt.Sprintf("sent %q to %s", input, pr.ID), nil
+	return fmt.Sprintf("sent %s and Enter to %s", inputSize(input), pr.ID), nil
 }
 
 func orExit0(status string) string {

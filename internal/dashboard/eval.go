@@ -114,8 +114,7 @@ func (s *Server) evalData() evalPageData {
 
 func (s *Server) handleEvalPage(w http.ResponseWriter, r *http.Request) {
 	d := s.evalData()
-	d.Err = r.URL.Query().Get("err")
-	d.Msg = r.URL.Query().Get("msg")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.eval, d)
 }
 

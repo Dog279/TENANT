@@ -345,6 +345,8 @@ type MCPServerInfo struct {
 	AuthSince   time.Time
 	Held        []string
 	HeldUnasked []string
+	HeldDetail  map[string]string
+	HeldMarks   map[string]string
 }
 
 type GitHubRepoInfo struct {

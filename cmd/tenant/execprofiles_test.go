@@ -897,3 +897,28 @@ func TestAskingToLeaveTheSandboxNamesTheFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestAContainerGrantOverAMachineFolderLoadsAndIsRefusedAtRunTime(t *testing.T) {
+	machine := sandbox.MachineSecretRoots()
+	if len(machine) == 0 {
+		t.Skip("no machine folders are listed on this system")
+	}
+	old := defaultExecProfiles.Snapshot()
+	t.Cleanup(func() { defaultExecProfiles.Load(old) })
+	for _, grant := range []string{"/Library", "/Library/Application Support"} {
+		n, skipped := defaultExecProfiles.Load(map[string]execProfileSetting{surfaceLocal: {Backend: "container", ReadRoots: []string{grant}}})
+		p := resolveExecProfile(surfaceLocal, "", "", t.TempDir())
+		if n != 1 || len(skipped) != 0 || p.Backend != "container" || !p.Policy.Enforce {
+			t.Errorf("%s: loaded %d, skipped %v, backend %s, enforce %v; want an enforced container", grant, n, skipped, p.Backend, p.Policy.Enforce)
+		}
+		for _, root := range machine {
+			if !slices.Contains(p.Policy.DenyRoots, root) {
+				t.Errorf("%s: %s is not in the deny roots %v", grant, root, p.Policy.DenyRoots)
+			}
+		}
+		be := sandbox.Container(sandbox.ContainerOptions{CLI: filepath.Join(t.TempDir(), "no-engine")})
+		if _, err := be.Run(context.Background(), sandbox.Command{Shell: "true"}, p.Policy); err == nil || !strings.Contains(err.Error(), "overlaps the deny root") {
+			t.Errorf("%s: the container backend must refuse the command, got %v", grant, err)
+		}
+	}
+}

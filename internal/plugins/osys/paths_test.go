@@ -1,6 +1,7 @@
 package osys
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"os"
@@ -339,14 +340,14 @@ func TestRoots_CheckOpenedRecognisesByIdentity(t *testing.T) {
 		}
 		return fi
 	}
-	if err := r.checkOpened(stat(settings)); err == nil || !strings.Contains(err.Error(), "protected file") {
+	if err := r.CheckOpenedWrite(stat(settings)); err == nil || !strings.Contains(err.Error(), "protected file") {
 		t.Errorf("an open Protect file must be refused to writes: %v", err)
 	}
 	if err := r.CheckOpenedRead(stat(settings)); err != nil {
 		t.Errorf("an open Protect file may be read: %v", err)
 	}
 	for _, p := range []string{creds, key} {
-		for name, check := range map[string]func(fs.FileInfo) error{"write": r.checkOpened, "read": r.CheckOpenedRead} {
+		for name, check := range map[string]func(fs.FileInfo) error{"write": r.CheckOpenedWrite, "read": r.CheckOpenedRead} {
 			if err := check(stat(p)); err == nil || !strings.Contains(err.Error(), "holds secrets") {
 				t.Errorf("an open secret (%s) must be refused to a %s: %v", filepath.Base(p), name, err)
 			}
@@ -356,7 +357,7 @@ func TestRoots_CheckOpenedRecognisesByIdentity(t *testing.T) {
 	if err := os.WriteFile(ordinary, []byte("s3cret"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.checkOpened(stat(ordinary)); err != nil {
+	if err := r.CheckOpenedWrite(stat(ordinary)); err != nil {
 		t.Errorf("an ordinary file is not guarded: %v", err)
 	}
 }
@@ -445,5 +446,108 @@ func TestAHardLinkToASecretIsRefusedByPath(t *testing.T) {
 	r := Roots{Secret: []string{filepath.Join(data, "*.db")}}
 	if _, err := r.Resolve(link, false); err == nil || !strings.Contains(err.Error(), "holds secrets") {
 		t.Errorf("a hard link to a database must be refused before os_read opens it, got %v", err)
+	}
+}
+
+func otherSpelling(t *testing.T, dir, name, spelled string) {
+	t.Helper()
+	made := filepath.Join(dir, name)
+	if err := os.MkdirAll(made, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	a, err := os.Stat(made)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.Stat(filepath.Join(dir, spelled)); err != nil || !os.SameFile(a, b) {
+		t.Skipf("this file system keeps %q and %q apart", name, spelled)
+	}
+}
+
+func TestRoots_AnotherSpellingOfAListedFolderIsRefused(t *testing.T) {
+	for _, tc := range []struct{ name, listed, spelled, below string }{
+		{"ligature, deep", "Firefox", "\ufb01refox", "Profiles/x/logins.json"},
+		{"ligature, new file in a new folder", "profiles", "pro\ufb01les", "deep/a.md"},
+		{"ligature, new file", "profiles", "pro\ufb01les", "b.md"},
+		{"ligature, the folder itself", "profiles", "pro\ufb01les", ""},
+		{"sharp s", ".ssh", ".\u00dfh", "authorized_keys"},
+		{"letter case", "Private", "private", "a.md"},
+		{"accent as its own character", "caf\u00e9", "cafe\u0301", "deep/a.md"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := t.TempDir()
+			otherSpelling(t, base, tc.listed, tc.spelled)
+			listed := filepath.Join(base, tc.listed)
+			if tc.name == "ligature, deep" {
+				if err := os.MkdirAll(filepath.Join(listed, "Profiles", "x"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(listed, "Profiles", "x", "logins.json"), []byte("s3cret"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			target := filepath.Join(base, tc.spelled, filepath.FromSlash(tc.below))
+			for list, r := range map[string]Roots{
+				"secret":          {Secret: []string{listed}},
+				"secret wildcard": {Secret: []string{filepath.Join(base, tc.listed[:2]+"*")}},
+				"protected":       {Protect: []string{listed}},
+				"denied":          {Deny: []string{listed}},
+			} {
+				if err := r.Check(target, true); err == nil || !strings.Contains(err.Error(), "hard boundary") {
+					t.Errorf("%s: a write to %s must be refused, got %v", list, target, err)
+				}
+				err := r.Check(target, false)
+				if refused := err != nil; refused != (list != "protected") {
+					t.Errorf("%s: a read of %s: %v", list, target, err)
+				}
+				if err := r.Check(filepath.Join(base, "other", "a.md"), true); err != nil {
+					t.Errorf("%s: a neighbour must stay writable: %v", list, err)
+				}
+			}
+		})
+	}
+}
+
+func TestADeniedFolderNotMadeYetIsRefusedInAnyLetterCase(t *testing.T) {
+	base := t.TempDir()
+	r := Roots{Deny: []string{filepath.Join(base, "Private")}}
+	if err := r.Check(filepath.Join(base, "private", "a.md"), true); err == nil {
+		t.Error("a write that would make the denied folder must be refused")
+	}
+}
+
+func TestFileToolsRefuseAnotherSpellingAndLeaveNothing(t *testing.T) {
+	base := t.TempDir()
+	otherSpelling(t, base, ".ssh", ".\u00dfh")
+	otherSpelling(t, base, "Firefox", "\ufb01refox")
+	login := filepath.Join(base, "Firefox", "x", "logins.json")
+	if err := os.MkdirAll(filepath.Dir(login), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(login, []byte("s3cret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	d := NewDispatcher(&Service{}, Policy{
+		Confirm: func(context.Context, string, string) bool { asked++; return true },
+		Roots:   Roots{Secret: []string{filepath.Join(base, ".ssh"), filepath.Join(base, "Firefox")}},
+	})
+	for tool, args := range map[string]map[string]any{
+		"os_read_file":   {"path": filepath.Join(base, "\ufb01refox", "x", "logins.json")},
+		"os_list_dir":    {"path": filepath.Join(base, "\ufb01refox", "x")},
+		"os_write_file":  {"path": filepath.Join(base, ".\u00dfh", "authorized_keys"), "content": "x"},
+		"os_append_file": {"path": filepath.Join(base, ".\u00dfh", "config"), "content": "x"},
+		"os_make_dir":    {"path": filepath.Join(base, ".\u00dfh", "new")},
+	} {
+		out, isErr, err := d.Dispatch(context.Background(), call(tool, args))
+		if err != nil || !isErr || !strings.Contains(out, "holds secrets") {
+			t.Errorf("%s: %q, %v, %v; want a refusal", tool, out, isErr, err)
+		}
+	}
+	if asked != 0 {
+		t.Errorf("a refused call asked for approval %d time(s)", asked)
+	}
+	if left, err := os.ReadDir(filepath.Join(base, ".ssh")); err != nil || len(left) != 0 {
+		t.Errorf("a refusal left %v in the secret folder (%v)", left, err)
 	}
 }

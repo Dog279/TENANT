@@ -1,6 +1,8 @@
 package mcpremote
 
 import (
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -250,6 +253,30 @@ func (d *Dispatcher) Held() []string {
 	return out
 }
 
+func (d *Dispatcher) HeldDetail() (text, marks map[string]string) {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	text, marks = make(map[string]string, len(d.pending)), make(map[string]string, len(d.pending))
+	for name, s := range d.pending {
+		old, wasAccepted := d.accepted[name]
+		text[name] = heldDetail(d.label, name, heldDef{old, d.marks[name]}, heldDef{s, d.heldMark[name]}, wasAccepted)
+		marks[name] = defMark(s, d.heldMark[name])
+	}
+	return text, marks
+}
+
+var markKey = []byte(rand.Text())
+
+func defMark(s model.ToolSpec, readOnly bool) string {
+	mac := hmac.New(sha256.New, markKey)
+	fmt.Fprintf(mac, "%q %q %q %q %t %t", s.Name, s.Description, s.Parameters, s.Returns, s.Gated, readOnly)
+	return hex.EncodeToString(mac.Sum(nil)[:4])
+}
+
+var markedName = regexp.MustCompile(`(?s)^(.+)@([0-9a-f]{8})$`)
+
+var ErrHeldChanged = errors.New("the definition changed after it was read, so nothing was accepted")
+
 func (d *Dispatcher) HeldUnasked() []string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
@@ -263,11 +290,22 @@ func (d *Dispatcher) HeldUnasked() []string {
 	return out
 }
 
-func (d *Dispatcher) Confirm(names ...string) []string {
+func (d *Dispatcher) Confirm(names ...string) ([]string, error) {
 	d.mu.Lock()
+	want := make(map[string]bool, len(names))
+	for _, name := range names {
+		if m := markedName.FindStringSubmatch(name); m != nil {
+			name = m[1]
+			if s, held := d.pending[name]; held && defMark(s, d.heldMark[name]) != m[2] {
+				d.mu.Unlock()
+				return nil, fmt.Errorf("%s: %w; read it again with /mcp held %s", name, ErrHeldChanged, d.label)
+			}
+		}
+		want[name] = true
+	}
 	var done []string
 	for name, s := range d.pending {
-		if len(names) > 0 && !slices.Contains(names, name) {
+		if len(names) > 0 && !want[name] {
 			continue
 		}
 		d.acceptLocked(name, s)
@@ -283,5 +321,5 @@ func (d *Dispatcher) Confirm(names ...string) []string {
 	if len(done) > 0 && onChange != nil {
 		onChange()
 	}
-	return done
+	return done, nil
 }

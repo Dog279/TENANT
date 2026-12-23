@@ -1011,8 +1011,9 @@ func TestExecBackgroundAndProcess(t *testing.T) {
 	if w, _, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "wait", "id": id, "timeout": 1})); !strings.Contains(w, "still running after 1s") {
 		t.Fatalf("wait on a running process: %q", w)
 	}
-	if _, isErr, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "write", "id": id, "input": "y"})); isErr || dev.stdin.String() != "y\n" || asked != 4 {
-		t.Fatalf("write: isErr=%v stdin=%q asked=%d", isErr, dev.stdin.String(), asked)
+	if out, isErr, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "write", "id": id, "input": "hunter2\nhorse"})); isErr || dev.stdin.String() != "hunter2\nhorse\n" || asked != 4 ||
+		out != "sent 13 bytes in 2 lines and Enter to "+id {
+		t.Fatalf("write: isErr=%v stdin=%q asked=%d said %q", isErr, dev.stdin.String(), asked, out)
 	}
 	if k, isErr, _ := d.Dispatch(ctx, call("os_process", map[string]any{"action": "kill", "id": id})); isErr || !strings.Contains(k, "killed") || !dev.killed || asked != 5 {
 		t.Fatalf("kill: isErr=%v %q killed=%v asked=%d", isErr, k, dev.killed, asked)

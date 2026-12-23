@@ -9,6 +9,7 @@ import (
 
 type MCPControl interface {
 	Servers() []MCPServerView
+	ServersWithHeld() []MCPServerView
 	Connect(url string) error
 	Remove(target string) (bool, error)
 	SetTrust(target, mode string) error
@@ -26,12 +27,22 @@ type MCPServerView struct {
 	AuthErr     string
 	Held        []string
 	HeldUnasked []string
+	HeldDetail  map[string]string
+	HeldMarks   map[string]string
 }
 
 func (v MCPServerView) HeldList() string { return strings.Join(v.Held, ", ") }
 
+func (v MCPServerView) MarkList() string {
+	marks := make([]string, len(v.Held))
+	for i, name := range v.Held {
+		marks[i] = v.HeldMarks[name]
+	}
+	return strings.Join(marks, ", ")
+}
+
 func (v MCPServerView) AcceptText() string {
-	s := "Your agent gets the current definitions of " + v.HeldList() + " from " + v.Label + ": what the service now says these tools do and take."
+	s := "Your agent gets the definitions of " + v.HeldList() + " from " + v.Label + " as this page shows them: what the service now says these tools do and take."
 	if len(v.HeldUnasked) > 0 {
 		s += " " + strings.Join(v.HeldUnasked, ", ") + " mark themselves read-only, so once accepted they run without asking you, scheduled jobs included."
 	}
@@ -63,15 +74,17 @@ func (s *Server) handleMCPConfirmForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := strings.TrimSpace(r.FormValue("target"))
-	var tools []string
-	for _, t := range strings.Split(r.FormValue("tools"), ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			tools = append(tools, t)
-		}
-	}
+	tools, marks := commaList(r.FormValue("tools")), commaList(r.FormValue("marks"))
 	if len(tools) == 0 {
 		s.mcpDone(w, r, "", "Nothing was accepted: the page showed no held tools. Refresh it.")
 		return
+	}
+	if len(marks) != len(tools) {
+		s.mcpDone(w, r, "", "Nothing was accepted: the page did not say which definitions it showed. Refresh it and read them again. If a tool has a comma in its name, accept it in the terminal: /mcp held "+target+" shows it and prints the /mcp confirm command.")
+		return
+	}
+	for i := range tools {
+		tools[i] += "@" + marks[i]
 	}
 	done, err := s.mcp.Confirm(target, tools)
 	switch {
@@ -80,8 +93,17 @@ func (s *Server) handleMCPConfirmForm(w http.ResponseWriter, r *http.Request) {
 	case len(done) == 0:
 		s.mcpDone(w, r, target+" has no held tools.", "")
 	default:
-		s.mcpDone(w, r, target+": accepted "+strings.Join(done, ", ")+". Your agent sees their current definitions from its next turn.", "")
+		s.mcpDone(w, r, target+": accepted "+strings.Join(done, ", ")+". Your agent sees the definitions you accepted from its next turn.", "")
 	}
+}
+
+func commaList(s string) (out []string) {
+	for _, t := range strings.Split(s, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 type mcpPageData struct {
@@ -94,8 +116,7 @@ type mcpPageData struct {
 
 func (s *Server) handleMCPPage(w http.ResponseWriter, r *http.Request) {
 	d := s.mcpData()
-	d.Err = r.URL.Query().Get("err")
-	d.Msg = r.URL.Query().Get("msg")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.mcp, d)
 }
 
@@ -103,7 +124,7 @@ func (s *Server) mcpData() mcpPageData {
 	d := mcpPageData{layoutData: layoutData{Title: "Remote services", Page: "mcp"}}
 	if s.mcp != nil {
 		d.Configured = true
-		d.Servers = s.mcp.Servers()
+		d.Servers = s.mcp.ServersWithHeld()
 	}
 	return d
 }

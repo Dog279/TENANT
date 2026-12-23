@@ -101,7 +101,7 @@ func (s *Server) memFactView(ctx context.Context, rawID string, q url.Values) fa
 		d.Err = "That isn't a fact id."
 		return d
 	}
-	d.Msg, d.Err = q.Get("msg"), q.Get("err")
+	d.Msg, d.Err = issuedFlash(q)
 	det, err := ins.FactDetail(id)
 	if err != nil {
 		d.Err = s.flashFor(ctx, "fact read", err, "Couldn't load that fact. It may have been removed; the Logs page has the reason.")
@@ -308,12 +308,12 @@ func (s *Server) handleMemoryFactEditForm(w http.ResponseWriter, r *http.Request
 	base := memFactsURL + "/" + i64(id)
 	text := strings.TrimSpace(r.FormValue("text"))
 	if text == "" {
-		http.Redirect(w, r, urlWith(base, "edit", "1", "err", "A fact can't be empty."), http.StatusSeeOther)
+		redirectFlash(w, r, urlWith(base, "edit", "1"), "", "A fact can't be empty.")
 		return
 	}
 	newID, err := ins.EditFact(id, text)
 	if err != nil {
-		http.Redirect(w, r, urlWith(base, "edit", "1", "err", s.flashFor(r.Context(), "fact edit", err, "Couldn't save that.")), http.StatusSeeOther)
+		redirectFlash(w, r, urlWith(base, "edit", "1"), "", s.flashFor(r.Context(), "fact edit", err, "Couldn't save that."))
 		return
 	}
 	s.log.Info("dashboard: fact edited", "id", id, "new", newID)
@@ -352,12 +352,12 @@ func (s *Server) handleMemoryFactRestoreVersionForm(w http.ResponseWriter, r *ht
 	base := memFactsURL + "/" + i64(id)
 	version, err := strconv.ParseInt(r.FormValue("version"), 10, 64)
 	if err != nil {
-		http.Redirect(w, r, urlWith(base, "err", "Pick a version to restore."), http.StatusSeeOther)
+		redirectFlash(w, r, base, "", "Pick a version to restore.")
 		return
 	}
 	newID, err := ins.RestoreFactVersion(version)
 	if err != nil {
-		http.Redirect(w, r, urlWith(base, "err", s.flashFor(r.Context(), "fact restore version", err, "Couldn't restore that version.")), http.StatusSeeOther)
+		redirectFlash(w, r, base, "", s.flashFor(r.Context(), "fact restore version", err, "Couldn't restore that version."))
 		return
 	}
 	s.log.Info("dashboard: fact version restored", "version", version, "new", newID)

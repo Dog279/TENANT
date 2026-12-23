@@ -301,12 +301,17 @@ func TestAuditVerifiesBesideARotation(t *testing.T) {
 			}
 		}
 	}()
-	checks := 0
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); checks++ {
-		if _, err := VerifyAudit(dir); err != nil {
+	checks, files := 0, 0
+	for began := time.Now(); len(wrote) == 0 && time.Since(began) < time.Minute; checks++ {
+		if files >= 3 && checks >= 3 && time.Since(began) >= time.Second {
+			break
+		}
+		sum, err := VerifyAudit(dir)
+		if err != nil {
 			t.Errorf("verification %d beside the writer: %v", checks+1, err)
 			break
 		}
+		files = sum.Files
 	}
 	close(stop)
 	if err := <-wrote; err != nil {

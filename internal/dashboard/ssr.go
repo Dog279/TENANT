@@ -301,6 +301,6 @@ type toolsData struct {
 
 func (s *Server) handleToolsPage(w http.ResponseWriter, r *http.Request) {
 	d := s.toolsView()
-	d.Msg, d.Err = r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.tools, d)
 }

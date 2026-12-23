@@ -135,7 +135,7 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 	if d.fleetErr != nil {
 		d.FleetProblem = s.flashFor(r.Context(), "fleet list", d.fleetErr, fleetUnreadable)
 	}
-	d.Msg, d.Err = r.URL.Query().Get("msg"), r.URL.Query().Get("err")
+	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.update, d)
 }
 

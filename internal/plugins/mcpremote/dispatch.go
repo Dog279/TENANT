@@ -229,6 +229,9 @@ func remoteSpec(name, description string, schema, returns json.RawMessage, gated
 	if len(schema) == 0 || string(schema) == "null" {
 		schema = json.RawMessage(`{"type":"object"}`)
 	}
+	if string(returns) == "null" {
+		returns = nil
+	}
 	return model.ToolSpec{
 		Name:        name,
 		Description: description,

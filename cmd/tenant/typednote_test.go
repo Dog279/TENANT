@@ -80,12 +80,12 @@ func TestTypedInputIsOnTheCardAndInNoRecord(t *testing.T) {
 			if where == "fleet" {
 				mark = "The machine says: "
 				args["host"] = "box"
-				if out, isErr := r.call(ctx, "fleet_process", args); isErr {
+				if out, isErr := r.call(ctx, "fleet_process", args); isErr || strings.Contains(out, "hunter2horse") {
 					t.Fatal(out)
 				}
 			} else {
 				d := osys.NewDispatcher(svc, osys.Policy{Confirm: r.asker.Confirm})
-				if out, isErr, err := d.Dispatch(ctx, fleetCall("t", "os_process", args)); isErr || err != nil {
+				if out, isErr, err := d.Dispatch(ctx, fleetCall("t", "os_process", args)); isErr || err != nil || strings.Contains(out, "hunter2horse") {
 					t.Fatal(out, err)
 				}
 			}

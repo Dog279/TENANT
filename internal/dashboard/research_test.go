@@ -230,7 +230,7 @@ func TestResearchPage_States(t *testing.T) {
 			if c.set != nil {
 				c.set(f, s)
 			}
-			rec := get(t, s, c.path)
+			rec := get(t, s, issued(c.path))
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK {
 				t.Fatalf("GET %s = %d", c.path, rec.Code)
@@ -326,7 +326,7 @@ func TestResearchDeleteAndStop_Confirm(t *testing.T) {
 	if c := f.called(); !slices.Equal(c, []string{"stop", "stop", "delete r-1"}) {
 		t.Errorf("calls = %q", c)
 	}
-	if body := get(t, s, "/research?msg=Deleted+from+the+list.").Body.String(); strings.Contains(body, "/research/r-1") || !strings.Contains(body, `role="status">Deleted from the list.`) {
+	if body := get(t, s, issued("/research?msg=Deleted+from+the+list.")).Body.String(); strings.Contains(body, "/research/r-1") || !strings.Contains(body, `role="status">Deleted from the list.`) {
 		t.Error("the deleted row is still listed, or the flash is missing")
 	}
 }

@@ -22,7 +22,7 @@ func TestTurn_OscillationBreaksEarly(t *testing.T) {
 
 	var planCalls int32
 	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-		if len(req.Tools) == 0 {
+		if req.ToolChoice.Mode == "none" {
 			return &model.GenerateResponse{Text: "synthesized from gathered results"}, nil
 		}
 		atomic.AddInt32(&planCalls, 1)
@@ -77,7 +77,7 @@ func TestTurn_RepeatGuardOnlyTripsOnIdenticalResults(t *testing.T) {
 			})
 			a, fake, _, _ := buildAgent(t, model.Profile{PlanLoopCeiling: 12}, []model.ToolSpec{poll}, disp)
 			fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
-				if len(req.Tools) == 0 {
+				if req.ToolChoice.Mode == "none" {
 					return &model.GenerateResponse{Text: "synthesized"}, nil
 				}
 				return &model.GenerateResponse{ToolCalls: []model.ToolCall{

@@ -4,6 +4,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
+	"regexp"
 	"strconv"
 	"testing"
 )
@@ -87,7 +89,6 @@ func TestServeAndTUITearDownAlike(t *testing.T) {
 		"improve meta":      "Release",
 		"team bus":          "Release",
 		"team runtime":      "Release",
-		"tool stats":        "Record",
 	}
 	for _, cmd := range []struct{ file, fn string }{{"serve.go", "serveOnce"}, {"commands.go", "cmdTUI"}} {
 		steps, stray := shutdownSteps(t, cmd.file, cmd.fn)
@@ -97,6 +98,10 @@ func TestServeAndTUITearDownAlike(t *testing.T) {
 			} else if got != stage {
 				t.Errorf("%s stops %q in stage %s, want %s", cmd.fn, name, got, stage)
 			}
+		}
+		src, err := os.ReadFile(cmd.file)
+		if err != nil || !regexp.MustCompile(`startBootRecord\(hub, life, "[a-z]+", \w+\.StartPersist\(`).Match(src) {
+			t.Errorf("%s does not hand the tool statistics' last save to the boot record (%v)", cmd.fn, err)
 		}
 		for _, d := range stray {
 			t.Errorf("%s defers %s; register it with the lifecycle group so it runs in its stage", cmd.fn, d)

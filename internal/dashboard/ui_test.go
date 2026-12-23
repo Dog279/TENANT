@@ -400,7 +400,7 @@ func TestPages_ShellAndStates(t *testing.T) {
 		}
 	}
 	for _, p := range []string{"/safety", "/agents", "/research", "/research/r-1"} {
-		body := get(t, s, p+"?msg=Saved.&err=Nope.").Body.String()
+		body := get(t, s, issued(p+"?msg=Saved.&err=Nope.")).Body.String()
 		for _, want := range []string{`class="card state-off"`, `<div class="banner ok" role="status">Saved.</div>`, `<div class="banner err" role="alert">Nope.</div>`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s lacks %q", p, want)
