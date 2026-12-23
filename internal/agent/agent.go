@@ -89,6 +89,7 @@ type Config struct {
 	Tools                  ToolRegistry
 	Dispatcher             ToolDispatcher
 	ConfirmSensitiveEgress func(ctx context.Context, action, detail string) bool
+	StaysInternal          func(call model.ToolCall) bool
 	InboundFlow            Flow
 	Runs                   *runtrace.Store
 	Assembler              *assemble.Assembler

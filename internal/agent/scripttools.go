@@ -84,6 +84,9 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 	if !matched {
 		return admission{}
 	}
+	if a.cfg.StaysInternal != nil && a.cfg.StaysInternal(call) {
+		return admission{flow: Flow{results: a.infoFlow.quotedByArgs(leaving)}}
+	}
 	if first {
 		if res, refused := askRefusal(a.ev(ctx), a.cfg.Dispatcher, call); refused {
 			return admission{settled: &res}

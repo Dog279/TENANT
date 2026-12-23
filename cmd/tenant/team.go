@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/config"
 	"tenant/internal/logs/event"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/skills"
@@ -185,6 +186,33 @@ func (r *TeamRuntime) routerForProfile(role string) (*model.Router, *agentProfil
 	r.profileRouters[role] = pr
 	r.routerMu.Unlock()
 	return pr, ap
+}
+
+func (r *TeamRuntime) spawnStaysInternal(call model.ToolCall) bool {
+	if call.Name != "spawn_agent" || r.cfg.CfgDir == "" {
+		return false
+	}
+	var a struct {
+		Role string `json:"role"`
+	}
+	if err := json.Unmarshal(call.Arguments, &a); err != nil {
+		return false
+	}
+	lc, err := loadLaunchConfig(r.cfg.CfgDir)
+	if err != nil {
+		return false
+	}
+	router, _ := r.routerForProfile(a.Role)
+	if router == nil {
+		return false
+	}
+	profiles := router.Profiles()
+	for _, p := range profiles {
+		if lc.ScopeOf(p.ProviderKind, p.Endpoint) != config.ScopeInternal {
+			return false
+		}
+	}
+	return len(profiles) > 0
 }
 
 func spawnRoleSafely(ctx context.Context, fn func(context.Context, string) (model.Role, bool), task string) (role model.Role, ok bool) {

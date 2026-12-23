@@ -1,5 +1,49 @@
 package config
 
+import "strings"
+
+const (
+	ScopeInternal = "internal"
+	ScopeExternal = "external"
+)
+
+func (l *Launch) ScopeOf(kind, endpoint string) string {
+	marked := false
+	if l != nil {
+		entries := make([]*Provider, 0, len(l.Providers)+1)
+		entries = append(entries, l.Embed)
+		for _, p := range l.Providers {
+			entries = append(entries, p)
+		}
+		for _, p := range entries {
+			if p == nil || p.Scope == "" || p.Kind != kind {
+				continue
+			}
+			at := endpointOf(p)
+			same := at != "" && strings.EqualFold(at, trimEndpoint(endpoint))
+			if p.Scope != ScopeInternal && (same || at == "") {
+				return ScopeExternal
+			}
+			marked = marked || (p.Scope == ScopeInternal && same)
+		}
+	}
+	if marked || ProviderKinds[kind].Local {
+		return ScopeInternal
+	}
+	return ScopeExternal
+}
+
+func endpointOf(p *Provider) string {
+	if at := trimEndpoint(p.Endpoint); at != "" {
+		return at
+	}
+	return trimEndpoint(ProviderKinds[p.Kind].DefaultEndpoint)
+}
+
+func trimEndpoint(s string) string {
+	return strings.TrimRight(strings.TrimSpace(s), "/")
+}
+
 type ProviderKind struct {
 	ID                string
 	Label             string

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"sort"
@@ -141,6 +142,17 @@ func launchFlagGrants(pf *pluginFlags) map[string]string {
 		}
 	}
 	return grants
+}
+
+func savedEgressConfirm(cfgDir, agentID, origin string, log *slog.Logger) func(context.Context, string, string) bool {
+	broker := newApprovalBroker(log)
+	if stg, err := loadSettings(cfgDir, agentID); err == nil {
+		broker.LoadModes(stg.Permissions, stg.KnownCategories)
+	}
+	return func(ctx context.Context, action, detail string) bool {
+		allow := broker.SurfaceMode(action) == modeAllow && unattendedEgress(detail)
+		return approval.Verdict(ctx, categorize(action), action, detail, origin, "saved permission", allow)
+	}
 }
 
 func seedFromFlags(b *approvalBroker, pf *pluginFlags) {

@@ -166,6 +166,7 @@ type Provider struct {
 	LazyToolsAbove      int    `json:"lazy_tools_above,omitempty"`
 	SkillsInline        bool   `json:"skills_inline,omitempty"`
 	ScriptTools         *bool  `json:"script_tools,omitempty"`
+	Scope               string `json:"scope,omitempty"`
 }
 
 type Route struct {

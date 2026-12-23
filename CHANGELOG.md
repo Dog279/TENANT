@@ -5,6 +5,24 @@ Releases page.
 
 ## Unreleased
 
+- **A sub-agent on your own models is handed what its parent read, without asking.** A
+  `spawn_agent` task that quoted a file, a note or a memory needed an approval, so a run
+  with nobody to ask (`tenant orchestrate`, an exec cron job) could not delegate anything
+  it had read: the spawn was refused, and after two refusals the turn ended with an empty
+  answer. Tenant now tells model providers apart. The self-hosted kinds (vLLM, Ollama,
+  llama.cpp, an OpenAI-compatible server) are internal and the hosted ones are external;
+  `"scope": "internal"` or `"external"` on a provider in `config.json` overrides that for
+  its endpoint. A spawn whose sub-agent can only reach internal models is not asked about.
+  The sensitivity label still travels with the task, so the sub-agent's own web, messaging
+  and MCP sends of that text are checked as before, and a sub-agent that can reach an
+  external model (its own, a fallback or a routed one) still asks.
+- **`tenant orchestrate` obeys the saved `egress` permission.** It had no way to answer
+  the sensitive-data check, so it refused every command, search or message that repeated
+  anything it had read, a file's name included, whatever `/permissions` said. It now reads
+  the `egress` mode saved for its agent: `allow` lets the call through, `ask` and `deny`
+  refuse it, since there is nobody to ask. A vault secret is still refused outside the two
+  tools made for one, as in an exec cron job, and each decision is in the security log.
+  Nothing changes for a machine that never set `egress` to `allow`.
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`
