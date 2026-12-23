@@ -58,6 +58,12 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **Fixed: a sub-agent can read the skills of the agent that started it.** Skills are
+  stored per agent and each sub-agent has a name of its own, so `skill_read` answered
+  "There is no skill named …" and no skill was offered to it. A sub-agent now reads, and
+  is offered, its orchestrator's skills, under the same rule as the orchestrator: only
+  one the operator trusts. What a sub-agent saves with `skill_save` stays under its own
+  name, untrusted.
 - **Fixed: on a self-hosted model, a tool that returned nothing could end the turn with
   `400 'content'`.** A tool result with no text was sent to the server without its
   `content` field, and a server that checks the chat format refused the request. The
