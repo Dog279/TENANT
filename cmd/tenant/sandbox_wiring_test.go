@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	stdreflect "reflect"
 	"runtime"
@@ -12,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"tenant/internal/config"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
 	"tenant/internal/tui"
@@ -19,7 +23,11 @@ import (
 
 func resetExecProfiles(t *testing.T) {
 	t.Helper()
-	t.Cleanup(func() { defaultExecProfiles.Load(nil) })
+	t.Cleanup(func() {
+		defaultExecProfiles.Load(nil)
+		defaultExecProfiles.SetSecrets(nil)
+		defaultExecProfiles.SetDirs("", "")
+	})
 }
 
 func restrictedOrSkip(t *testing.T) {
@@ -389,4 +397,306 @@ func hasString(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func secretListFiles(t *testing.T, secret []string, under ...string) []string {
+	t.Helper()
+	var out []string
+	for _, entry := range secret {
+		if !strings.Contains(entry, "*") {
+			out = append(out, entry)
+			continue
+		}
+		p := strings.ReplaceAll(entry, "*", "x")
+		if !slices.ContainsFunc(under, func(root string) bool { return inside(p, root) }) {
+			out = append(out, osys.NamedPaths([]string{entry})...)
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("S3CRET-VALUE"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		t.Fatal("the secret list is empty")
+	}
+	return out
+}
+
+func sandboxSecrets(t *testing.T) (c *commonFlags, files []string) {
+	t.Helper()
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	home, _, _ := fakeHome(t)
+	base := t.TempDir()
+	lc := &launchConfig{
+		Skills:    map[string]*skillConfig{"gsuite": {Settings: map[string]string{"sa_json": filepath.Join(base, "keys", "sa[prod].json")}}},
+		Dashboard: dashboardConfig{TLSKey: filepath.Join(base, "tls", "dashboard.key")},
+	}
+	lc.Logs.Dir = filepath.Join(base, "logs-outside")
+	c = &commonFlags{agent: "main", cfgDir: filepath.Join(base, "config"), dataDir: filepath.Join(base, "data")}
+	if err := lc.Save(c.cfgDir); err != nil {
+		t.Fatal(err)
+	}
+	_, secret := fileToolGuards(c.cfgDir, c.dataDir, lc.Logs.Dir, &pluginFlags{}, lc)
+	files = append(secretListFiles(t, secret, base, home), filepath.Join(lc.Logs.Dir, "made-later.db"))
+	for _, want := range []string{lc.Dashboard.TLSKey, lc.Skills["gsuite"].Settings["sa_json"]} {
+		if !slices.Contains(files, want) {
+			t.Fatalf("the secret list lacks %s: %v", want, secret)
+		}
+	}
+	return c, files
+}
+
+func TestSandboxDenyListCoversTheSecretList(t *testing.T) {
+	c, files := sandboxSecrets(t)
+	if _, skipped, err := loadExecProfilesFromSettings(c, &pluginFlags{}); err != nil || len(skipped) != 0 {
+		t.Fatalf("load: %v %v", skipped, err)
+	}
+	plan, err := planMCPServer(config.MCPServer{Name: "files", Command: []string{"server"}}, c.cfgDir, c.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := resolveExecProfile(surfaceLocal, c.cfgDir, c.dataDir, "")
+	for what, deny := range map[string][]string{"a command": local.Policy.DenyRoots, "an MCP server": plan.Policy.DenyRoots} {
+		for _, f := range files {
+			if (osys.Roots{Deny: deny}).Check(f, false) == nil {
+				t.Errorf("%s can read %s", what, f)
+			}
+		}
+	}
+}
+
+func plantSecret(t *testing.T, p string) string {
+	t.Helper()
+	if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+		p = filepath.Join(p, "inside.txt")
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("S3CRET-VALUE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestBuiltinSandboxRefusesEachSecret(t *testing.T) {
+	restrictedOrSkip(t)
+	c, files := sandboxSecrets(t)
+	home, _ := os.UserHomeDir()
+	slices.SortFunc(files, func(a, b string) int { return len(b) - len(a) })
+	var planted []string
+	for _, f := range files {
+		if inside(f, home) || inside(f, filepath.Dir(c.cfgDir)) {
+			if f == launchConfigPath(c.cfgDir) {
+				planted = append(planted, f)
+				continue
+			}
+			planted = append(planted, plantSecret(t, f))
+		}
+	}
+	if len(planted) < 30 {
+		t.Fatalf("only %d secret files to try: %v", len(planted), planted)
+	}
+	if _, _, err := loadExecProfilesFromSettings(c, &pluginFlags{}); err != nil {
+		t.Fatal(err)
+	}
+	deny := func(context.Context, string, string) bool { return false }
+	run := sandboxRunner(c.cfgDir, c.dataDir, deny)
+	for _, f := range planted {
+		out, err := run(context.Background(), "cat '"+f+"'", 30*time.Second)
+		if err == nil || strings.Contains(out, "S3CRET") || strings.Contains(out, "schema_version") {
+			t.Errorf("a command read %s: %v %q", f, err, out)
+		}
+	}
+	plain := filepath.Join(home, "notes.txt")
+	if err := os.WriteFile(plain, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(context.Background(), "cat '"+plain+"'", 30*time.Second); err != nil || !strings.Contains(out, "hello") {
+		t.Errorf("an ordinary file must still read: %v %q", err, out)
+	}
+}
+
+func TestBuiltinSandboxRunsEverydayCommands(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	fakeHome(t)
+	work := realTemp(t)
+	me, err := exec.Command("/usr/bin/id", "-un").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	never := func(_ context.Context, _, detail string) bool { t.Errorf("asked: %s", detail); return false }
+	run := sandboxRunner(t.TempDir(), t.TempDir(), never)
+	for name, tc := range map[string]struct{ cmd, want string }{
+		"heredoc":      {"cat <<END\nfrom-a-heredoc\nEND", "from-a-heredoc"},
+		"mktemp":       {"f=$(mktemp) && echo temp-ok > \"$f\" && cat \"$f\" && rm \"$f\"", "temp-ok"},
+		"git":          {"cd '" + work + "' && git init -q repo && cd repo && echo a > a && git add a && git -c user.name=op -c user.email=op@example.com commit -q -m first && git log --oneline", "first"},
+		"own child":    {"sleep 30 & kill $! && wait $!; [ $? -gt 128 ] && echo ended-it", "ended-it"},
+		"user name":    {"/usr/bin/id -un", strings.TrimSpace(string(me))},
+		"/dev/stderr":  {"echo to-stderr > /dev/stderr", "to-stderr"},
+		"/tmp by name": {"f=$(mktemp /tmp/tenant-test.XXXXXX) && rm \"$f\" && echo tmp-ok", "tmp-ok"},
+	} {
+		if out, err := run(context.Background(), tc.cmd, 60*time.Second); err != nil || !strings.Contains(out, tc.want) || strings.Contains(out, "sandbox") {
+			t.Errorf("%s: %v %q, want %q", name, err, out, tc.want)
+		}
+	}
+}
+
+func outsideTheWriteRoots(t *testing.T) string {
+	t.Helper()
+	dir := realTemp(t)
+	if strings.HasPrefix(dir, "/private/tmp/") {
+		t.Skip("the test folder is under /tmp, which the built-in sandbox lets a command write to")
+	}
+	t.Setenv("TMPDIR", t.TempDir())
+	fakeHome(t)
+	return dir
+}
+
+func TestBuiltinSandboxAsksForAWriteOutside(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	target := filepath.Join(outsideTheWriteRoots(t), "out.txt")
+	var asked []string
+	deny := func(_ context.Context, action, detail string) bool {
+		asked = append(asked, action+" "+detail)
+		return false
+	}
+	_, err := sandboxRunner("", "", deny)(context.Background(), "echo hi > '"+target+"'", 30*time.Second)
+	if err == nil || len(asked) != 1 || !strings.HasPrefix(asked[0], actionExecUnsandboxed+" ") {
+		t.Fatalf("a write outside must ask once: err=%v asked=%q", err, asked)
+	}
+	if exists(target) {
+		t.Fatal("a denied write made the file")
+	}
+}
+
+func TestApprovedRerunGetsTheSSHAgent(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	target := filepath.Join(outsideTheWriteRoots(t), "out.txt")
+	t.Setenv("SSH_AUTH_SOCK", "/made/up/agent.sock")
+	cmd := "echo \"agent=[$SSH_AUTH_SOCK]\"; echo hi > '" + target + "'"
+	for allow, want := range map[bool]string{false: "agent=[]", true: "agent=[/made/up/agent.sock]"} {
+		answer := func(context.Context, string, string) bool { return allow }
+		out, err := sandboxRunner("", "", answer)(context.Background(), cmd, 30*time.Second)
+		if !strings.Contains(out, want) || (err == nil) != allow || exists(target) != allow {
+			t.Errorf("approved=%v: %v %q, want %q", allow, err, out, want)
+		}
+		_ = os.Remove(target)
+	}
+}
+
+func TestStartFolderIsNotWritable(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	dir := outsideTheWriteRoots(t)
+	deny := func(context.Context, string, string) bool { return false }
+	ctx := osys.WithWorkDir(context.Background(), dir)
+	if out, err := sandboxRunner("", "", deny)(ctx, "pwd -P", 30*time.Second); err != nil || strings.TrimSpace(out) != dir {
+		t.Fatalf("the workdir was not honoured: %v %q, want %s", err, out, dir)
+	}
+	if _, err := sandboxRunner("", "", deny)(ctx, "echo hi > here.txt", 30*time.Second); err == nil || exists(filepath.Join(dir, "here.txt")) {
+		t.Fatalf("the start folder became writable: %v", err)
+	}
+}
+
+func TestEveryToolSetLoadsTheExecProfiles(t *testing.T) {
+	c, _ := sandboxSecrets(t)
+	lc, err := loadLaunchConfig(c.cfgDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.lc = lc
+	build := func() {
+		t.Helper()
+		_, _, cleanup, err := buildToolMux(context.Background(), c, nil, &pluginFlags{}, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err != nil {
+			t.Fatalf("buildToolMux: %v", err)
+		}
+		t.Cleanup(cleanup)
+	}
+	build()
+	p := resolveExecProfile(surfaceLocal, c.cfgDir, c.dataDir, "")
+	if p.Backend != "restricted" || !p.Policy.Enforce || !slices.Contains(p.Policy.DenyRoots, lc.Dashboard.TLSKey) {
+		t.Errorf("no settings file: backend %s, enforce %v, deny %v", p.Backend, p.Policy.Enforce, p.Policy.DenyRoots)
+	}
+	defaultExecProfiles.SetDirs("", "")
+	stg := &settings{ExecProfiles: map[string]execProfileSetting{"default": {Backend: "host"}}}
+	if err := stg.Save(c.cfgDir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	build()
+	if p := resolveExecProfile(surfaceLocal, c.cfgDir, c.dataDir, ""); p.Backend != "host" {
+		t.Errorf("the operator's off switch was not loaded: %+v", p)
+	}
+}
+
+func TestUnreadableSettingsKeepTheSecretList(t *testing.T) {
+	c, files := sandboxSecrets(t)
+	whole := func(what string, files []string) {
+		t.Helper()
+		deny := resolveExecProfile(surfaceLocal, c.cfgDir, c.dataDir, "").Policy.DenyRoots
+		for _, f := range files {
+			if (osys.Roots{Deny: deny}).Check(f, false) == nil {
+				t.Errorf("%s: a command can read %s", what, f)
+			}
+		}
+	}
+	file := settingsPath(c.cfgDir, "main")
+	if err := os.WriteFile(file, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := loadExecProfilesFromSettings(c, &pluginFlags{}); err == nil {
+		t.Error("a broken settings file loaded")
+	}
+	whole("broken settings", files)
+	if notes := loadSandboxProfiles(c); len(notes) != 1 || !strings.Contains(notes[0], "what is missing shows as the built-in default") {
+		t.Errorf("notes = %q", notes)
+	}
+
+	if err := os.WriteFile(file, []byte(`{"exec_profiles":{"default":{"network":"none"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(launchConfigPath(c.cfgDir), []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, err := loadExecProfilesFromSettings(c, &pluginFlags{}); n != 1 || err == nil || !strings.Contains(err.Error(), "config.json could not be read") {
+		t.Errorf("broken config.json: %d loaded, %v", n, err)
+	}
+	home, _ := os.UserHomeDir()
+	whole("broken config.json", []string{launchConfigPath(c.cfgDir), filepath.Join(home, ".ssh"), filepath.Join(home, "claude-config")})
+}
+
+func TestSandboxOffIsLive(t *testing.T) {
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	cfg := t.TempDir()
+	rules := newToolRules()
+	broker := newApprovalBroker(nil)
+	broker.SetRules(rules)
+	var mu sync.Mutex
+	stg := &settings{Tools: map[string]bool{}}
+	if p := resolveExecProfile(surfaceLocal, cfg, "", ""); p.Backend != "restricted" || !p.Policy.Enforce {
+		t.Fatalf("the default: %+v", p)
+	}
+	if err := os.WriteFile(settingsPath(cfg, "main"), []byte(`{"tools":{},"exec_profiles":{"default":{"backend":"host"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	applySettingsFile(cfg, "main", broker, rules, &mu, stg)
+	for _, surface := range execSurfaces {
+		if p := resolveExecProfile(surface, cfg, "", ""); p.Backend != "host" {
+			t.Errorf("%s after the switch: %+v", surface, p)
+		}
+	}
 }

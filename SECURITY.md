@@ -401,13 +401,16 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
 - **Execution sandbox.** Approval decides *whether* a shell command runs; an
   execution backend decides *what it can reach*.
   - Commands the agent runs (`os_exec` and scheduled shell jobs) go through a
-    backend chosen per surface (`local`, `discord`, `imessage`, `cron-exec`,
-    `cron-shell`) in the operator's `exec_profiles` in `settings.<agent>.json`.
+    backend chosen per surface (`local`, `discord`, `telegram`,
+    `imessage`, `cron-exec`, `cron-shell`) in the operator's `exec_profiles`
+    in `settings.<agent>.json`.
     No agent tool can change them, and the file tools refuse that file.
   - On macOS every surface runs the `restricted` backend (Seatbelt) by default,
-    in **dry run**: a command it refuses is logged and re-run outside the
-    sandbox, so it confines nothing yet; `exec_profiles.default.enforce: true`
-    turns enforcement on (`docs/changes/exec-defaults-dry-run.md`). Linux and
+    **enforcing**: a command writes only to Desktop, Documents, Downloads and
+    the temp folders, and never reads the file tools' secret list. A refusal
+    asks to leave the sandbox, and fails an unattended job.
+    `"backend": "host"` turns it off, `"enforce": false` makes it a dry run
+    (`docs/changes/exec-defaults-dry-run.md`). Linux and
     Windows have no restricted backend: the default is the `host` backend, which
     confines nothing, and `tenant doctor`, the audit and the startup feed say
     so. A hardened `container` backend for every OS, driven through the `docker`
@@ -478,10 +481,15 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   command, of code or of a typed line. **It is not a boundary.** What keeps a
   command from a file is an enforcing sandbox profile (`exec_profiles`): the
   `restricted` backend on macOS, or `container`. It hides Tenant's config and
-  data folders and the credential stores, whatever the command calls them.
-  That deny list is not yet as long as the file tools' secret list: the claude
-  CLI's folder, files that plugin settings point at, the dashboard's TLS key
-  and a log folder outside the data folder are not on it.
+  data folders and everything on the file tools' secret list, whatever the
+  command calls them. On macOS this is the default. On Linux and Windows it is
+  not, and there the check above is all there is unless a profile names
+  `container`. Still reachable in the sandbox: a hard link to a secret file
+  made before the command ran, a file added to the list since Tenant started,
+  and what is no secret to Tenant, such as the operator's documents, which a
+  command can read and, with the network on, send. With the network on a
+  command also reaches what listens on this computer: an ssh agent whose socket
+  it finds, and a container engine whose socket is outside the denied folders.
   - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
     `$env:APPDATA` and the like; a relative path, read from the folder the
     command starts in, from the last four folders named earlier in the command,
@@ -816,8 +824,8 @@ What a proof does not cover:
 | **Single-user model** | Tenant assumes one operator. It does not authenticate users or separate sessions. Anyone with access to the running process can issue commands as the operator. |
 | **Local secrets** | Credentials are on disk, protected by verified owner-only POSIX modes or a protected current-user-only Windows DACL. On a compromised account, this is insufficient. Use a dedicated user account and full-disk encryption. |
 | **LLM output** | The agent processes and acts on LLM-generated text. Prompt injection is a recognized risk. The read-by-default permission model limits blast radius, but a sufficiently crafted input could trick the agent into requesting an action. Gated actions ask unless the operator already granted an allow mode/flag; network reads do not prompt per request. |
-| **Execution sandbox** | **macOS** (Seatbelt): on by default in dry run, where it logs what it would refuse and re-runs it outside the sandbox, so it confines nothing until `exec_profiles.default.enforce` is `true`. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
-| **Sandbox gaps** | There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read. A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
+| **Execution sandbox** | **macOS** (Seatbelt): on by default and enforcing on every surface; a fleet machine's own commands follow its `sandbox` setting, `host` by default. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
+| **Sandbox gaps** | The macOS sandbox lets a command reach three system services by exact name: user lookup and, only with a network, the two certificate trust services. It may signal only processes in its own sandbox. There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read. A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
 | **Supply chain** | Go dependencies are pinned in `go.sum`. Run `go vet ./...` and review `go.mod` before building from source. |
 | **Eval harness** | Tenant ships an evaluation harness with adversarial test fixtures. These are designed to probe the agent's safety boundaries. They do not contain real exploits. |
 | **Memory and transcripts** | Agent memory is stored in plaintext SQLite; raw archives, saved transcripts, wiki content/indexes, logs, screenshots, and research artifacts are plaintext files. Sensitive conversation content may persist indefinitely. The `tenant memory` commands manage memory databases but do not remove every auxiliary artifact. |
@@ -850,6 +858,10 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-24 (TEN-748): commands on macOS are confined by default, and the sandbox
+  denies the file tools' whole secret list. Renaming or cloning a folder above a
+  denied file no longer opens it, a socket inside a denied folder cannot be
+  reached, and the profile is no longer a file another command could change.
 - 2026-12-24 (TEN-748): added to the Permission model the check that refuses a
   command, code or a typed line that names a secret file, its Security record
   and alert, and what a command can still reach. The Sandbox gaps row points

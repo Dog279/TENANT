@@ -1170,11 +1170,11 @@ func nonNilStrings(s []string) []string {
 }
 
 func loadSandboxProfiles(c *commonFlags) []string {
-	n, skipped, err := loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent)
+	n, skipped, err := loadExecProfilesFromSettings(c, nil)
+	notes := make([]string, 0, len(skipped)+2)
 	if err != nil {
-		return []string{"exec_profiles not loaded (" + err.Error() + "); showing built-in defaults"}
+		notes = append(notes, "not all settings were loaded ("+err.Error()+"); what is missing shows as the built-in default")
 	}
-	notes := make([]string, 0, len(skipped)+1)
 	if n > 0 {
 		notes = append(notes, fmt.Sprintf("%d exec profile override(s) loaded from settings", n))
 	}

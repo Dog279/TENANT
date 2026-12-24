@@ -85,7 +85,7 @@ func planMCPServer(s config.MCPServer, cfgDir, dataDir string) (mcpServerPlan, e
 		Enforce: true,
 	}
 	if backend != "host" {
-		pol.DenyRoots = dedupeNonEmpty(append(pol.DenyRoots, credentialStoreRoots()...)...)
+		pol.DenyRoots = dedupeNonEmpty(append(pol.DenyRoots, confinedDenyRoots()...)...)
 	}
 	return mcpServerPlan{Server: s, Label: "mcp:" + s.Name, Backend: backend, Policy: pol, Record: mcpToolRecord(cfgDir, "stdio:"+s.Name)}, nil
 }

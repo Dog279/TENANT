@@ -5,6 +5,24 @@ Releases page.
 
 ## Unreleased
 
+- **Security: on macOS, commands run in an enforcing sandbox by default.** Every command the
+  agent runs, scheduled jobs included, can now write only to Desktop, Documents, Downloads
+  and the temp folders, and cannot read Tenant's own folders, the credential stores or any
+  other file the file tools call secret. Before, interactive commands ran without a sandbox
+  and scheduled jobs in a dry run that blocked nothing. When the sandbox stops a command,
+  Tenant asks whether to run it outside; **always** saves the one folder. A scheduled job has
+  nobody to ask, so it fails and raises an alert. **Check these after the update:** `git` over
+  ssh, private `git` over HTTPS, and tools that keep a login in a credential store (`gh`,
+  `aws`, `kubectl`, `docker`) ask each time, and fail in a scheduled job; a scheduled job that
+  writes elsewhere needs its folder in `write_roots`. A setup with `"enforce": true` keeps its
+  stricter profile: remove the key to get this one. The same longer list applies to the
+  `container` backend and to local MCP servers: a container folder that holds a listed file is
+  refused. Copying a folder with `clonefile` no longer opens a denied file in it, for MCP
+  servers too. To turn it off, set `"exec_profiles": {"default": {"backend": "host"}}` in
+  `settings.<agent>.json`; a running Tenant reads it within seconds, and a surface with an
+  entry of its own needs it there too. On Linux and Windows commands still run without a
+  sandbox unless a profile names `container`; startup, `tenant doctor` and
+  `tenant sandbox probe` say so (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter
@@ -15,8 +33,8 @@ Releases page.
   `/clear` do not start that count over. A shell job the agent adds or edits for this
   computer is refused the same way, and a fleet machine refuses such a command at every run
   of a job placed on it. This is a check of text and not a boundary: `SECURITY.md` lists
-  what it cannot see, and an enforcing sandbox profile is what keeps a command from these
-  files. What stops working through the agent: `ssh -i` with a key in `~/.ssh`, and any
+  what it cannot see, and an enforcing sandbox, now the default on macOS, is what keeps a
+  command from these files. What stops working through the agent: `ssh -i` with a key in `~/.ssh`, and any
   other command that names a file in a credential store (TEN-748).
 - **Security: a call on a fleet machine that can change a privacy or browser security
   setting asks every time.** With commands allowed on a machine, the agent could turn on a

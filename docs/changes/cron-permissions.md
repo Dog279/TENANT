@@ -86,7 +86,7 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   environment variables are read, holds the home folder or one of those three (`~`, `$HOME`,
   `~/.config`, `/`, `.`) or is inside one of the three (the install folder's `work` folder is
   open). A relative path is read from the folder the command starts in: the call's `workdir`, or
-  the home folder; in a sandbox without a folder of its own, the folder Tenant runs in. For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
+  the home folder; in the `container` sandbox without a folder of its own, the folder Tenant runs in. For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
   the modes say, a deny rule, every `cron_*` action, `ssh` past the fleet tools to a fleet machine
   (`os_exec_around_fleet`) and the rule for vault data hold.
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the

@@ -107,6 +107,7 @@ func launchOS(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		return nil, nil, nil
 	}
 	f := osFlagsOf(e.pf)
+	defaultExecProfiles.SetSecrets(execSecretRoots(e.c, e.pf, e.c.lc))
 	d := osys.NewDispatcher(svc, osys.Policy{
 		AllowExec:  e.gateAllow(f.allowExec),
 		AllowWrite: e.gateAllow(f.allowWrite),
@@ -177,17 +178,25 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launc
 		}
 		add(cfgDir)
 		add(dataDir)
-		if home, err := os.UserHomeDir(); err == nil {
-			for _, sub := range []string{"Desktop", "Documents", "Downloads"} {
-				add(filepath.Join(home, sub))
-			}
-		}
-		if tmp := os.TempDir(); tmp != "" {
-			add(tmp)
+		for _, p := range userWriteRoots() {
+			add(p)
 		}
 	}
 	protect, secret := fileToolGuards(cfgDir, dataDir, logsRoot, pf, lc)
 	return osys.Roots{Deny: deny, Write: write, Protect: protect, Secret: secret}
+}
+
+func userWriteRoots() []string {
+	var out []string
+	if home, err := os.UserHomeDir(); err == nil {
+		for _, sub := range []string{"Desktop", "Documents", "Downloads"} {
+			out = append(out, filepath.Join(home, sub))
+		}
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		out = append(out, tmp)
+	}
+	return out
 }
 
 func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launchConfig) (protect, secret []string) {

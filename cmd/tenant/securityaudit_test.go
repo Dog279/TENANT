@@ -24,7 +24,9 @@ func TestSecurityAuditExecutionFromLiveProfiles(t *testing.T) {
 		t.Fatalf("host fallback + exec allow must be critical: err=%v findings=%+v", err, report.Findings)
 	}
 	if len(report.Execution.Surfaces) != len(execSurfaces) || report.Execution.Isolation != "none" ||
-		report.Execution.Surfaces[len(report.Execution.Surfaces)-1].Fallback != "no restricted backend on linux: restricted is macOS-only" {
+		slices.ContainsFunc(report.Execution.Surfaces, func(s surfaceProbe) bool {
+			return s.Fallback != "no restricted backend on linux: restricted is macOS-only"
+		}) {
 		t.Fatalf("execution = %+v", report.Execution)
 	}
 	var host securityFinding
@@ -65,7 +67,7 @@ func TestPermissionsEffectiveExecutionProfile(t *testing.T) {
 	if report.Execution.Backend != "host" || p.Surface != "discord" || p.Fallback != "" || !slices.Equal(p.Exceptions, []string{work}) {
 		t.Fatalf("discord execution = %+v", report.Execution)
 	}
-	if local := runPermissionsEffectiveJSON(t, "--config", cfgDir, "--data", dataDir).Execution.Profile; local.Backend != "host" || local.Fallback != "" {
+	if local := runPermissionsEffectiveJSON(t, "--config", cfgDir, "--data", dataDir).Execution.Profile; local.Backend != "host" || local.Fallback != "reason" {
 		t.Fatalf("local execution = %+v", local)
 	}
 }

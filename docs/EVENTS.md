@@ -6634,7 +6634,7 @@ Writes the `security` log.
 
 **Why it happens.** The operator approved os_exec_unsandboxed, or the surface's exec profile has enforce off.
 
-**What to do.** None when intended. Turn enforce on to make refusals final.
+**What to do.** None when intended. In a dry run, remove "enforce": false to make refusals final.
 
 ### security 4204
 

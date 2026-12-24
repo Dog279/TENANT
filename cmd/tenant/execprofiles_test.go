@@ -220,20 +220,41 @@ func withBuiltinExec(t *testing.T, backend, why string) {
 
 func TestResolveExecProfile_BuiltinProfile(t *testing.T) {
 	resetExecProfiles(t)
+	home := filepath.FromSlash("/srv/op")
+	for _, env := range []string{"HOME", "USERPROFILE"} {
+		t.Setenv(env, home)
+	}
+	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(env, t.TempDir())
+	}
+	t.Setenv("SSH_AUTH_SOCK", "/made/up/agent.sock")
 	for _, tc := range []struct{ backend, why string }{{"restricted", ""}, {"host", "no bubblewrap"}} {
 		withBuiltinExec(t, tc.backend, tc.why)
 		for _, surface := range execSurfaces {
 			p := resolveExecProfile(surface, "", "", "")
-			wantNet := sandbox.NetInherit
-			if surface == surfaceCronShell {
+			confined := tc.backend == "restricted"
+			wantNet, wantWrite := sandbox.NetInherit, []string(nil)
+			if confined {
+				wantWrite = builtinWriteRoots()
+			} else if surface == surfaceCronShell {
 				wantNet = sandbox.NetNone
 			}
-			backend, why := tc.backend, tc.why
-			if surface != surfaceCronExec && surface != surfaceCronShell {
-				backend, why = "host", ""
-			}
-			if p.Backend != backend || p.Fallback != why || p.Policy.Enforce || p.Policy.Network != wantNet || !p.Policy.Env.Isolate {
+			if p.Backend != tc.backend || p.Fallback != tc.why || p.Policy.Enforce != confined || p.Policy.Network != wantNet ||
+				!p.Policy.Env.Isolate || !slices.Equal(p.Policy.WriteRoots, wantWrite) {
 				t.Errorf("%s with the %s built-in: %+v", surface, tc.backend, p)
+			}
+			if slices.ContainsFunc(p.Policy.WriteRoots, func(r string) bool { return inside(r, filepath.Join(home, "Library")) || inside(home, r) }) {
+				t.Errorf("%s: a write root in ~/Library, or over the home folder: %v", surface, p.Policy.WriteRoots)
+			}
+			interactive := surface != surfaceCronExec && surface != surfaceCronShell
+			if got := slices.Contains(p.Policy.HostPass, "SSH_AUTH_SOCK"); got != (confined && interactive) {
+				t.Errorf("%s with the %s built-in: the re-run gets the ssh agent: %v", surface, tc.backend, got)
+			}
+			if got := slices.Contains(p.Policy.Env.Pass, "SSH_AUTH_SOCK"); got != !confined {
+				t.Errorf("%s with the %s built-in: the command gets the ssh agent: %v", surface, tc.backend, got)
+			}
+			if got := p.Policy.Env.Set["HOME"]; confined && got != home {
+				t.Errorf("%s: HOME = %q, want %q", surface, got, home)
 			}
 		}
 	}
@@ -243,24 +264,32 @@ func TestResolveExecProfile_EnforceSwitch(t *testing.T) {
 	resetExecProfiles(t)
 	withBuiltinExec(t, "restricted", "")
 	on, off := true, false
+	builtin := builtinWriteRoots()
 	for _, tc := range []struct {
 		name     string
 		profiles map[string]execProfileSetting
 		surface  string
 		enforce  bool
 		network  sandbox.NetworkMode
+		write    []string
 	}{
-		{"built-in", nil, surfaceCronExec, false, sandbox.NetInherit},
-		{"switch on", map[string]execProfileSetting{"default": {Enforce: &on}}, surfaceDiscord, true, sandbox.NetInherit},
-		{"switch on, cron-shell keeps no network", map[string]execProfileSetting{"default": {Enforce: &on}}, surfaceCronShell, true, sandbox.NetNone},
+		{"built-in", nil, surfaceCronExec, true, sandbox.NetInherit, builtin},
+		{"built-in, cron-shell has a network", nil, surfaceCronShell, true, sandbox.NetInherit, builtin},
+		{"switch off: a dry run of the default", map[string]execProfileSetting{"default": {Enforce: &off}}, surfaceLocal, false, sandbox.NetInherit, builtin},
+		{"switch off, cron-shell", map[string]execProfileSetting{"default": {Enforce: &off}}, surfaceCronShell, false, sandbox.NetInherit, builtin},
+		{"an entry with neither key gets the default", map[string]execProfileSetting{surfaceCronShell: {WriteRoots: []string{"/tmp/out"}}},
+			surfaceCronShell, true, sandbox.NetInherit, append(slices.Clone(builtin), "/tmp/out")},
+		{"an entry's own network wins", map[string]execProfileSetting{surfaceCronShell: {Network: "none"}}, surfaceCronShell, true, sandbox.NetNone, builtin},
+		{"switch on", map[string]execProfileSetting{"default": {Enforce: &on}}, surfaceDiscord, true, sandbox.NetInherit, nil},
+		{"switch on, cron-shell keeps no network", map[string]execProfileSetting{"default": {Enforce: &on}}, surfaceCronShell, true, sandbox.NetNone, nil},
 		{"switch reaches an entry without enforce or backend", map[string]execProfileSetting{
-			"default": {Enforce: &on}, surfaceCronShell: {WriteRoots: []string{"/tmp/out"}}}, surfaceCronShell, true, sandbox.NetNone},
+			"default": {Enforce: &on}, surfaceCronShell: {WriteRoots: []string{"/tmp/out"}}}, surfaceCronShell, true, sandbox.NetNone, []string{"/tmp/out"}},
 		{"an entry's own enforce wins", map[string]execProfileSetting{
-			"default": {Enforce: &on}, surfaceDiscord: {Enforce: &off}}, surfaceDiscord, false, sandbox.NetInherit},
+			"default": {Enforce: &on}, surfaceDiscord: {Enforce: &off}}, surfaceDiscord, false, sandbox.NetInherit, builtin},
 		{"a named backend enforces, network inherit", map[string]execProfileSetting{
-			surfaceCronShell: {Backend: "restricted"}}, surfaceCronShell, true, sandbox.NetInherit},
+			surfaceCronShell: {Backend: "restricted"}}, surfaceCronShell, true, sandbox.NetInherit, nil},
 		{"default naming a backend flips the switch", map[string]execProfileSetting{
-			"default": {Backend: "restricted"}, surfaceLocal: {Network: "none"}}, surfaceLocal, true, sandbox.NetNone},
+			"default": {Backend: "restricted"}, surfaceLocal: {Network: "none"}}, surfaceLocal, true, sandbox.NetNone, nil},
 	} {
 		defaultExecProfiles.Load(tc.profiles)
 		p := resolveExecProfile(tc.surface, "", "", "")
@@ -268,6 +297,13 @@ func TestResolveExecProfile_EnforceSwitch(t *testing.T) {
 			t.Errorf("%s: enforce=%v network=%s backend=%s, want enforce=%v network=%s", tc.name,
 				p.Policy.Enforce, p.Policy.Network, p.Backend, tc.enforce, tc.network)
 		}
+		if !slices.Equal(p.Policy.WriteRoots, tc.write) {
+			t.Errorf("%s: write roots %q, want %q", tc.name, p.Policy.WriteRoots, tc.write)
+		}
+	}
+	defaultExecProfiles.Load(map[string]execProfileSetting{"default": {Backend: "host"}})
+	if p := resolveExecProfile(surfaceLocal, "", "", ""); p.Backend != "host" || len(p.Policy.WriteRoots)+len(p.Policy.HostPass) != 0 {
+		t.Errorf("switched off: %+v", p)
 	}
 }
 
@@ -378,7 +414,13 @@ func TestBuiltinDryRunBlocksNothing(t *testing.T) {
 	logs.Install(hub)
 	t.Cleanup(func() { logs.Install(prev) })
 
-	out := filepath.Join(t.TempDir(), "made-on-host.txt")
+	off := false
+	closed := t.TempDir()
+	defaultExecProfiles.Load(map[string]execProfileSetting{
+		"default":        {Enforce: &off, DenyRoots: []string{closed}},
+		surfaceCronShell: {Enforce: &off, Network: "none"},
+	})
+	out := filepath.Join(closed, "made-on-host.txt")
 	never := func(context.Context, string, string) bool { t.Fatal("a dry run must not ask"); return false }
 	res, err := sandboxRunner("", "", never)(withExecSurface(context.Background(), surfaceCronExec), "echo hi > "+out, 30*time.Second)
 	if err != nil || !strings.Contains(res, "sandbox dry-run") {
@@ -655,7 +697,7 @@ func TestApproveAlwaysOnEscalationSavesScopedException(t *testing.T) {
 	cfg := t.TempDir()
 	stg := &settings{Tools: map[string]bool{}}
 	var mu sync.Mutex
-	loadExecSettings(&commonFlags{cfgDir: cfg, agent: "main"}, stg, &mu, func(string) {})
+	loadExecSettings(&commonFlags{cfgDir: cfg, dataDir: t.TempDir(), agent: "main"}, &pluginFlags{}, stg, &mu, func(string) {})
 
 	b := newApprovalBroker(nil)
 	b.SetRules(nil)
@@ -881,15 +923,17 @@ func TestAskingToLeaveTheSandboxNamesTheFolder(t *testing.T) {
 		name, kind, dir string
 		be              sandbox.Backend
 		want            string
+		start           string
 	}{
-		{"rerun on the host", "filesystem", "", plain, "In the folder " + here},
-		{"rerun on the host, folder set", "filesystem", "/srv/run", plain, "In the folder /srv/run"},
-		{"one more grant, inside", "filesystem", "", granting, "In a new empty folder inside the sandbox"},
-		{"one more grant, folder set", "network", "/srv/run", granting, "In the folder /srv/run"},
-		{"a refused program goes to the host", "program", "", granting, "In the folder " + here},
+		{"rerun on the host", "filesystem", "", plain, "In the folder " + here, ""},
+		{"rerun on the host, folder set", "filesystem", "/srv/run", plain, "In the folder /srv/run", ""},
+		{"one more grant, inside", "filesystem", "", granting, "In a new empty folder inside the sandbox", ""},
+		{"one more grant, folder set", "network", "/srv/run", granting, "In the folder /srv/run", ""},
+		{"a refused program goes to the host", "program", "", granting, "In the folder " + here, ""},
+		{"the folder the command started in", "filesystem", "/srv/run", plain, "In the folder /srv/start", "/srv/start"},
 	} {
 		var note string
-		ask := execEscalator(func(ctx context.Context, _, _ string) bool { note = model.AskNote(ctx); return false }, sandbox.Policy{WorkDir: tc.dir}, tc.be)
+		ask := execEscalator(func(ctx context.Context, _, _ string) bool { note = model.AskNote(ctx); return false }, sandbox.Policy{WorkDir: tc.dir, StartDir: tc.start}, tc.be)
 		ctx := model.WithAskNote(context.Background(), osys.FolderNote(""))
 		ask(ctx, sandbox.Command{Shell: "make"}, sandbox.Result{Violations: []sandbox.Violation{{Kind: tc.kind, Detail: "x"}}})
 		if note != tc.want {
@@ -920,5 +964,37 @@ func TestAContainerGrantOverAMachineFolderLoadsAndIsRefusedAtRunTime(t *testing.
 		if _, err := be.Run(context.Background(), sandbox.Command{Shell: "true"}, p.Policy); err == nil || !strings.Contains(err.Error(), "overlaps the deny root") {
 			t.Errorf("%s: the container backend must refuse the command, got %v", grant, err)
 		}
+	}
+}
+
+func TestAContainerGrantOverASecretFileFailsClosed(t *testing.T) {
+	resetExecProfiles(t)
+	keys := t.TempDir()
+	key := filepath.Join(keys, "dashboard.key")
+	if err := os.WriteFile(key, []byte("s3cret"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cli := sandbox.ContainerOptions{CLI: filepath.Join(t.TempDir(), "no-engine")}
+	sandbox.SetContainerDefaults(cli)
+	t.Cleanup(func() { sandbox.SetContainerDefaults(sandbox.ContainerOptions{}) })
+	defaultExecProfiles.SetSecrets([]string{key})
+	n, skipped := defaultExecProfiles.Load(map[string]execProfileSetting{surfaceLocal: {Backend: "container", ReadRoots: []string{keys}}})
+	p := resolveExecProfile(surfaceLocal, "", "", t.TempDir())
+	if n != 1 || len(skipped) != 0 || p.Backend != "container" || !p.Policy.Enforce {
+		t.Fatalf("loaded %d, skipped %v, backend %s, enforce %v; want an enforced container", n, skipped, p.Backend, p.Policy.Enforce)
+	}
+	if _, err := sandbox.Container(cli).Run(context.Background(), sandbox.Command{Shell: "true"}, p.Policy); err == nil || !strings.Contains(err.Error(), "overlaps the deny root") {
+		t.Errorf("the container backend must refuse the command, got %v", err)
+	}
+	marker := filepath.Join(t.TempDir(), "ran.txt")
+	ask := func(context.Context, string, string) bool {
+		t.Error("asked to leave a sandbox that never started")
+		return true
+	}
+	if out, err := sandboxRunner("", "", ask)(context.Background(), "echo hi > "+marker, 10*time.Second); err == nil {
+		t.Errorf("the command ran: %q", out)
+	}
+	if exists(marker) {
+		t.Error("the command ran on the host")
 	}
 }

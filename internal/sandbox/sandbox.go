@@ -165,15 +165,29 @@ func MachineSecretRoots() []string {
 
 type Policy struct {
 	WorkDir    string
+	StartDir   string
 	ReadRoots  []string
 	WriteRoots []string
 	DenyRoots  []string
 	Network    NetworkMode
 	Allow      []string
 	Env        EnvPolicy
+	HostPass   []string
 	Limits     Limits
 	Stderr     io.Writer
 	Enforce    bool
+}
+
+func (p Policy) startDir() string {
+	if p.StartDir != "" {
+		return p.StartDir
+	}
+	return p.WorkDir
+}
+
+func (p Policy) onHost() Policy {
+	p.Env.Pass = slices.Concat(p.Env.Pass, p.HostPass)
+	return p
 }
 
 type Command struct {
@@ -320,7 +334,7 @@ func Execute(ctx context.Context, b Backend, cmd Command, pol Policy, esc Escala
 	var herr error
 	switch tier, isTier := b.(TierEscalator); {
 	case res.refusedKind("program"):
-		hres, herr = Host().Run(ctx, cmd, pol)
+		hres, herr = Host().Run(ctx, cmd, pol.onHost())
 	case isTier:
 		if binder != nil {
 			if why := approvalStillCovers(ctx, binder, cmd, pol, res, asked, askErr); why != "" {
@@ -342,7 +356,7 @@ func Execute(ctx context.Context, b Backend, cmd Command, pol Policy, esc Escala
 			Detail: "not re-run on the host: the command is written for " + commandShellOf(b) + " and the host runs " + shellName(runtime.GOOS)})
 		return res, nil
 	default:
-		hres, herr = Host().Run(ctx, cmd, pol)
+		hres, herr = Host().Run(ctx, cmd, pol.onHost())
 	}
 	hres.Violations = append(append([]Violation(nil), res.Violations...), hres.Violations...)
 	hres.Escalated = true

@@ -147,7 +147,7 @@ func cmdSecurityAudit(ctx context.Context, args []string) error {
 		return err
 	}
 	applyPluginConfig(c, pf)
-	_, _, _ = loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent)
+	_, _, _ = loadExecProfilesFromSettings(c, pf)
 	permissions, err := composeEffectivePermissions(c, pf, permissionSurfaceLocal)
 	if err != nil {
 		return fmt.Errorf("compose permissions: %w", err)
@@ -445,12 +445,12 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 	if len(host) > 0 {
 		add("execution.host", "execution", auditWarning,
 			"commands run directly on the host with no filesystem or network confinement ("+strings.Join(host, ", ")+")"+why,
-			"use deny/ask permissions, and a restricted execution backend when one is available")
+			"use deny/ask permissions; on macOS remove \"backend\": \"host\" from exec_profiles, elsewhere set \"backend\": \"container\" (needs Docker)")
 	}
 	if len(dry) > 0 {
 		add("execution.dry-run", "execution", auditWarning,
 			"the execution sandbox is in dry run ("+strings.Join(dry, ", ")+"): what it refuses is logged, then re-run on the host, so it confines nothing yet",
-			"read the sandbox log (the dashboard's sandbox tab), add the folders commands need to exec_exceptions or write_roots, then set exec_profiles.default.enforce to true")
+			"read the sandbox log (the dashboard's sandbox tab), then remove \"enforce\": false from exec_profiles: the default enforces")
 	}
 	if len(closed) > 0 {
 		add("execution.unavailable", "execution", auditWarning,

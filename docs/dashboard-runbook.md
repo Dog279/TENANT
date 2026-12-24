@@ -222,7 +222,7 @@ There is no "always" button here. To stop being asked about a whole area, change
 
 **Why "Share private data" can ask when "Run commands" is Allow.** They are separate questions. "Run commands: Allow" lets a command run. "Share private data" asks about private information leaving the computer, whatever sends it.
 
-**Before you set "Run commands" to Allow**, read its warning. It names the account commands run as. As SYSTEM on Windows that account has full control of the computer. Unless commands run in the sandbox, a command can also change Tenant's own settings, and your agent could then answer its own requests on this page. Keep "Run commands" at Ask unless your commands run in the sandbox. "Leave the sandbox" always carries the same warning.
+**Before you set "Run commands" to Allow**, read its warning. It names the account commands run as. As SYSTEM on Windows that account has full control of the computer. Unless commands run in the sandbox, a command can also change Tenant's own settings, and your agent could then answer its own requests on this page. Keep "Run commands" at Ask unless your commands run in the sandbox. On a Mac they do unless you turned it off. "Leave the sandbox" always carries the same warning.
 
 **Scheduled jobs that run commands or make changes** follow their own switch and permissions on **Scheduled jobs**, not these rows. Everything else follows these rows: Chat, alerts, research, and scheduled jobs that do neither.
 

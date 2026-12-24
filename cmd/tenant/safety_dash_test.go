@@ -378,8 +378,9 @@ func TestExecSandboxed(t *testing.T) {
 		profiles map[string]execProfileSetting
 		want     bool
 	}{
-		{nil, false},
+		{nil, true},
 		{map[string]execProfileSetting{"default": {Enforce: &on}}, true},
+		{map[string]execProfileSetting{"default": {Enforce: &no}}, false},
 	} {
 		defaultExecProfiles.Load(tc.profiles)
 		if got := execSandboxed(); got != tc.want {

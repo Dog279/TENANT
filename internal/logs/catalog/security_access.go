@@ -55,7 +55,7 @@ var ExecEscalated = Security.Event(4203, event.Warning, "Execution", "A command 
 	Keywords("audit.success").
 	Doc("A command the sandbox refused was re-run: approved by the operator (why approved; the approval is the event's), or in a dry-run profile (why dry_run), which only reports. where says where it re-ran: on the host, outside the sandbox, or, on the container backend, in a fresh container with one more grant (the refused folder, or the network for that command). The record of that re-run is the 4201 beside it.",
 		"The operator approved os_exec_unsandboxed, or the surface's exec profile has enforce off.",
-		"None when intended. Turn enforce on to make refusals final.")
+		"None when intended. In a dry run, remove \"enforce\": false to make refusals final.")
 
 var RelayExecMode = Security.Event(4204, event.Info, "Execution", "The Discord relay's exec mode turned {mode}", "mode").
 	Keywords("audit.success").

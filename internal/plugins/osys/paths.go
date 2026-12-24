@@ -269,6 +269,14 @@ func resolveGuards(entries []string) []guard {
 	return out
 }
 
+func NamedPaths(entries []string) []string {
+	var out []string
+	for _, g := range resolveGuards(entries) {
+		out = append(out, g.named()...)
+	}
+	return out
+}
+
 func (g guard) covers(line steps) bool {
 	for i, parent := range line[1:] {
 		if nameMatches(g.pattern, filepath.Base(line[i].path)) && g.isDir(parent) {

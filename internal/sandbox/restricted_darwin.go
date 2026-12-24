@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -48,16 +49,9 @@ func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process,
 	if err != nil {
 		return nil, err
 	}
-	profPath := filepath.Join(scratch, "profile.sb")
-	if err := os.WriteFile(profPath, []byte(seatbeltProfile(pol, scratch)), 0o600); err != nil {
-		os.RemoveAll(scratch)
-		return nil, err
-	}
 	argv = posixLimitArgv(argv, pol.Limits)
-	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-f", profPath}, argv...)...)
-	if pol.WorkDir != "" {
-		c.Dir = pol.WorkDir
-	}
+	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", seatbeltProfile(pol, scratch)}, argv...)...)
+	c.Dir = pol.startDir()
 	env := pol.Env.materialize(os.Environ())
 	if envScoped(pol.Env) && pol.WorkDir != "" {
 		env = setEnv(env, "HOME", pol.WorkDir)
@@ -105,23 +99,18 @@ func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error
 	}
 	defer os.RemoveAll(scratch)
 
-	profPath := filepath.Join(scratch, "profile.sb")
-	if err := os.WriteFile(profPath, []byte(seatbeltProfile(pol, scratch)), 0o600); err != nil {
-		return Result{}, err
-	}
-
 	shell, sargs := shellArgs(cmd)
-	argv := append([]string{"-f", profPath, shell}, sargs...)
+	argv := append([]string{"-p", seatbeltProfile(pol, scratch), shell}, sargs...)
 	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", argv...)
 	if strings.TrimSpace(cmd.Stdin) != "" {
 		c.Stdin = strings.NewReader(cmd.Stdin)
 	}
-	if pol.WorkDir != "" {
-		c.Dir = pol.WorkDir
-	}
+	c.Dir = pol.startDir()
 	env := pol.Env.materialize(os.Environ())
 	if envScoped(pol.Env) && pol.WorkDir != "" && pol.Enforce {
-		env = setEnv(env, "HOME", pol.WorkDir)
+		if _, own := pol.Env.Set["HOME"]; !own {
+			env = setEnv(env, "HOME", pol.WorkDir)
+		}
 		env = setEnv(env, "TMPDIR", pol.WorkDir)
 	}
 	c.Env = env
@@ -213,6 +202,7 @@ func seatbeltProfile(pol Policy, scratch string) string {
 	w(`(allow file-read* (literal "/dev/urandom"))`)
 	w(`(allow file-read* file-write* (literal "/dev/dtracehelper"))`)
 	w(`(allow file-read* file-write* (literal "/dev/tty"))`)
+	w(`(allow file-write* (subpath "/dev/fd"))`)
 
 	reads := resolveAll(pol.ReadRoots)
 	if len(reads) == 0 {
@@ -235,9 +225,7 @@ func seatbeltProfile(pol Policy, scratch string) string {
 
 	denies := resolveAll(append(MachineSecretRoots(), pol.DenyRoots...))
 	for _, p := range denies {
-		w("(deny file-read* (subpath " + sbplStr(p) + "))")
-		w("(deny file-read-metadata (subpath " + sbplStr(p) + "))")
-		w("(deny file-write* (subpath " + sbplStr(p) + "))")
+		w("(deny file-read* file-read-metadata file-write* (subpath " + sbplStr(p) + "))")
 	}
 	for _, p := range rw {
 		for _, d := range denies {
@@ -261,16 +249,44 @@ func seatbeltProfile(pol Policy, scratch string) string {
 		}
 	}
 
-	switch pol.Network {
-	case NetNone:
-		w("(deny network*)")
-	case NetAllowlist:
-		w("(deny network*)")
-	default:
-		w("(allow network*)")
-	}
+	seatbeltOwnProcess(w)
+	seatbeltNetwork(w, pol.Network, denies)
+	seatbeltHoldFolders(w, denies, dedupPaths(writes))
 
 	return b.String()
+}
+
+func seatbeltOwnProcess(w func(string)) {
+	w("(allow signal (target same-sandbox))")
+	w(`(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))`)
+}
+
+func seatbeltNetwork(w func(string), n NetworkMode, denies []string) {
+	if n == NetNone || n == NetAllowlist {
+		w("(deny network*)")
+		return
+	}
+	w("(allow network*)")
+	for _, d := range denies {
+		w("(deny network-outbound (subpath " + sbplStr(d) + "))")
+	}
+	w(`(allow mach-lookup (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent"))`)
+}
+
+func seatbeltHoldFolders(w func(string), denies, writes []string) {
+	held := map[string]bool{}
+	for _, d := range denies {
+		for _, a := range ancestorsBetween("/", d) {
+			if held[a] {
+				continue
+			}
+			held[a] = true
+			w("(when (defined? 'file-clone) (deny file-clone (literal " + sbplStr(a) + ")))")
+			if slices.ContainsFunc(writes, func(root string) bool { return within(a, root) }) {
+				w("(deny file-write-unlink (literal " + sbplStr(a) + "))")
+			}
+		}
+	}
 }
 
 func envScoped(e EnvPolicy) bool {
@@ -305,6 +321,9 @@ func attributeDenial(output string, pol Policy) (Violation, bool) {
 				return network, true
 			}
 		}
+	}
+	if strings.Contains(low, "could not read username for") || strings.Contains(low, "could not read password for") {
+		return Violation{Kind: "filesystem", Detail: "git could not reach a saved login (the keychain and the credential files are closed in the sandbox)"}, true
 	}
 	return Violation{}, false
 }

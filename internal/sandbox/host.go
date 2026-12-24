@@ -34,9 +34,7 @@ func (hostBackend) Probe(context.Context) Capabilities {
 
 func (hostBackend) Start(ctx context.Context, argv []string, pol Policy) (*Process, error) {
 	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	if pol.WorkDir != "" {
-		c.Dir = pol.WorkDir
-	}
+	c.Dir = pol.startDir()
 	c.Env = pol.Env.materialize(os.Environ())
 	return startHost(c, pol)
 }
@@ -53,9 +51,7 @@ func (hostBackend) Run(ctx context.Context, cmd Command, pol Policy) (Result, er
 	if strings.TrimSpace(cmd.Stdin) != "" {
 		c.Stdin = strings.NewReader(cmd.Stdin)
 	}
-	if pol.WorkDir != "" {
-		c.Dir = pol.WorkDir
-	}
+	c.Dir = pol.startDir()
 	c.Env = pol.Env.materialize(os.Environ())
 	detach(c)
 	c.WaitDelay = time.Second

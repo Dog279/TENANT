@@ -217,7 +217,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		stgMu.Unlock()
 		saveSettings()
 	})
-	loadExecSettings(c, stg, &stgMu, pushSys)
+	loadExecSettings(c, pf, stg, &stgMu, pushSys)
 	loadFleetSettings(stg, &stgMu, c.cfgDir, c.agent, pushSys)
 	go watchSettings(ctx, c.cfgDir, c.agent, broker, defaultToolRules, &stgMu, stg, pushSys)
 

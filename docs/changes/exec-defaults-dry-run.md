@@ -4,6 +4,18 @@
 macOS-only, and Linux and Windows run commands on the host until the container backend ships
 ([docker-sandbox-plan.md](../plans/docker-sandbox-plan.md)).
 
+> **Changed by TEN-748 (2026-12-24).** On macOS the built-in default now **enforces**, on every
+> surface, `local`, `discord`, `telegram` and `imessage` included. This replaces the dry run
+> described below and the host default of TEN-489. The built-in profile lets a command write to
+> Desktop, Documents, Downloads, the temp folder and `/tmp`, keeps the network on (for
+> `cron-shell` too), keeps the real `HOME`, and denies everything on the file tools' secret list.
+> A command starts in its `workdir`, or in the home folder, without being allowed to write there.
+> A refusal asks (`os_exec_unsandboxed`); an unattended job fails. `SSH_AUTH_SOCK` is not passed
+> to a sandboxed command; the approved re-run of an interactive one gets it.
+> `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
+> names a backend keeps the stricter profile it had: no added write folders, and no network for
+> `cron-shell` unless it names a backend. Linux and Windows still run on the host.
+
 > **Changed by TEN-489 (2026-10-02).** With no `exec_profiles` entry for them (or a `default`
 > one), the interactive surfaces (`local`, `discord`, `imessage`) now run `os_exec` on the
 > **host, behind their approvals**, like Claude Code without `/sandbox`. The dry run below ran a
@@ -27,9 +39,9 @@ still fail. `cron-shell` also defaults to **no network**. In a dry run that is o
 
 | OS | Built-in default | Why |
 |---|---|---|
-| macOS | `restricted` (Seatbelt), dry run | Its refusals are recognised. Tenant checks once at start that `sandbox-exec` works, and falls back to the host if it doesn't. |
-| Windows | `host` (PowerShell; `cmd /C` for cron) | No restricted backend. The container backend is planned. |
-| Linux | `host` | No restricted backend. The container backend is planned. |
+| macOS | `restricted` (Seatbelt), enforcing since TEN-748 (a dry run before) | Its refusals are recognised. Tenant checks once at start that `sandbox-exec` works, and falls back to the host if it doesn't. |
+| Windows | `host` (PowerShell; `cmd /C` for cron) | No restricted backend. The container backend is opt-in. |
+| Linux | `host` | No restricted backend. The container backend is opt-in. |
 
 On the host nothing is confined, as before. The reason shows at startup (a `sandbox:` line in the
 feed), in `tenant doctor` (a WARN), in `tenant security audit` (the `execution.host` finding) and
@@ -50,7 +62,7 @@ It also gets whatever its profile lists in `env_pass`, plus `env_set`. This appl
 backend too, so `os_exec` on the host no longer passes API keys, tokens, database URLs or proxy
 passwords to commands. Local MCP servers (`mcp_servers`) keep their own environment rules.
 
-**4. One switch turns enforcement on.** Set `exec_profiles.default.enforce` to `true`. It applies
+**4. One switch turns enforcement on.** (Since TEN-748 it is on without the switch on macOS.) Set `exec_profiles.default.enforce` to `true`. It applies
 to every surface unless that surface's own entry sets `enforce` itself or names a `backend`. An
 entry that names a backend keeps the rules it had before this change: enforce on, network
 inherited. So a profile you already wrote does not quietly drop to a dry run.
@@ -153,16 +165,24 @@ by deleting its line:
 "exec_exceptions": { "local": ["~/projects"], "cron-shell": ["C:\\Tenant\\reports"] }
 ```
 
-**Turn enforcement on** once the log shows only refusals you want:
+**Let scheduled jobs write to one more folder** (they have nobody to ask):
 ```json
-"exec_profiles": { "default": { "enforce": true } }
+"exec_profiles": { "cron-shell": { "write_roots": ["~/reports"] } }
 ```
 
-**Keep one surface on the host** (on Windows: PowerShell, and `cmd /C` for cron), or opt out
-everywhere with `"default"`:
+**Turn the sandbox off** everywhere, or for one surface only. A surface with an entry of its own
+needs the key there too:
 ```json
-"exec_profiles": { "cron-shell": { "backend": "host" } }
+"exec_profiles": { "default": { "backend": "host" } }
+"exec_profiles": { "local": { "backend": "host" } }
 ```
+
+**Go back to a dry run**, which logs what the default would refuse and re-runs it on the host:
+```json
+"exec_profiles": { "default": { "enforce": false } }
+```
+A background command and `os_python` have no re-run, so what the sandbox refuses there stays
+refused in a dry run too.
 
 ## Known limits
 - **A dry run can still repeat side effects.** A refused command runs twice. Whatever it did
@@ -173,4 +193,10 @@ everywhere with `"default"`:
     `defaults` and `osascript`, whose tools report the block as their own failure;
 
   Put a surface that needs them on the host, or accept the failure.
-- **Linux and Windows run on the host** until the container backend ships.
+- **Linux and Windows run on the host** unless a profile names `container`.
+- **A background command and `os_python` cannot ask to leave the sandbox.** A refusal there is an
+  error of the command.
+- **A program other than `git` that needs the keychain** fails, usually without a request.
+- **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many
+  accounts: the profile lists the credential stores of every account, system accounts included,
+  and macOS takes longer than linear to load a long list (about 4 seconds for 1,700 paths).

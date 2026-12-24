@@ -82,8 +82,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	}
 	mux = newToolMux()
 
-	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current))
 	roots := childRootsNow(dir, c.lc, current)
+	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current, roots))
 	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy { return osys.Policy{Confirm: confirm, Roots: roots()} }})
 
 	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
@@ -163,7 +163,7 @@ func childRunsCommand(action string) bool {
 	return !declared || strings.HasPrefix(action, "os_exec") || slices.Contains(desktop.Acts, action)
 }
 
-func childExecProfile(dir, data string, current func() (fleet.Child, error)) func(context.Context) (execProfile, string, error) {
+func childExecProfile(dir, data string, current func() (fleet.Child, error), roots func() osys.Roots) func(context.Context) (execProfile, string, error) {
 	return func(context.Context) (execProfile, string, error) {
 		cur, err := current()
 		if err != nil {
@@ -173,13 +173,15 @@ func childExecProfile(dir, data string, current func() (fleet.Child, error)) fun
 		if p.Backend != "host" {
 			p.Policy.Enforce = true
 			applyConfinedDefaults(&p)
+			p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, namedNow(roots().Secret)...)...)
 		}
 		return p, surfaceChild, nil
 	}
 }
 
-func childExecConfig(dir, data string, confirm confirmFunc, current func() (fleet.Child, error)) osys.Config {
-	profile := childExecProfile(dir, data, current)
+func childExecConfig(dir, data string, confirm confirmFunc, current func() (fleet.Child, error), roots func() osys.Roots) osys.Config {
+	defaultExecProfiles.SetSecrets(roots().Secret)
+	profile := childExecProfile(dir, data, current, roots)
 	return osys.Config{
 		Runner: func(ctx context.Context, command string, timeout time.Duration) (string, error) {
 			p, surface, err := profile(ctx)

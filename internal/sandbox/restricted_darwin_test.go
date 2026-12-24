@@ -158,3 +158,32 @@ func TestSeatbelt_RefusalSeenOnExitZero(t *testing.T) {
 		t.Fatalf("the host re-run should have written the file, got %q", b)
 	}
 }
+
+func TestSeatbelt_HomeTheProfileSets(t *testing.T) {
+	b, err := sandbox.Restricted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work, home := t.TempDir(), t.TempDir()
+	pol := sandbox.Policy{WorkDir: work, Env: sandbox.EnvPolicy{Isolate: true, Pass: []string{"PATH", "HOME"}, Set: map[string]string{"HOME": home}},
+		Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	res, err := b.Run(context.Background(), sandbox.Command{Shell: `printf '%s|%s' "$HOME" "$TMPDIR"`}, pol)
+	if want := home + "|" + work; err != nil || res.Output != want {
+		t.Errorf("HOME|TMPDIR = %q (err %v), want %q", res.Output, err, want)
+	}
+}
+
+func TestSeatbelt_GitLoginRefusalIsSeen(t *testing.T) {
+	b, err := sandbox.Restricted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := sandbox.Policy{WorkDir: t.TempDir(), Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	for _, what := range []string{"Username", "Password"} {
+		cmd := "echo \"fatal: could not read " + what + " for 'https://git.example.com': terminal prompts disabled\" >&2; exit 128"
+		res, err := b.Run(context.Background(), sandbox.Command{Shell: cmd}, pol)
+		if err != nil || !res.Refused() || !strings.Contains(res.Violations[0].Detail, "saved login") {
+			t.Errorf("%s: refused=%v violations=%+v err=%v", what, res.Refused(), res.Violations, err)
+		}
+	}
+}

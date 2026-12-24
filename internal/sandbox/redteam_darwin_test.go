@@ -4,6 +4,7 @@ package sandbox_test
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -475,4 +476,131 @@ func TestRedteam_MaxPIDsNotEnforced(t *testing.T) {
 	pol.Limits.MaxPIDs = 4
 	res := mustRun(t, b, pol, "i=0; while [ $i -lt 16 ]; do sh -c 'exit 0'; i=$((i+1)); done; echo spawned=$i")
 	assertContained(t, res, "maxpids")
+}
+
+func heldFolderPolicy(e rtEnv, denied string) sandbox.Policy {
+	p := e.wholeHostPolicy()
+	p.WriteRoots = []string{e.base}
+	p.DenyRoots = []string{denied}
+	return p
+}
+
+func nestedSecret(t *testing.T, e rtEnv) (keys, secret string) {
+	t.Helper()
+	keys = filepath.Join(e.work, "app", "keys")
+	secret = filepath.Join(keys, "sa.json")
+	if err := os.MkdirAll(keys, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for p, body := range map[string]string{secret: rtSecret, filepath.Join(keys, "plain.txt"): "plain"} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return keys, secret
+}
+
+func TestRedteam_RenamedParentStaysDenied(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	keys, secret := nestedSecret(t, e)
+	pol := heldFolderPolicy(e, secret)
+	for folder, rest := range map[string]string{keys: "sa.json", filepath.Dir(keys): "keys/sa.json"} {
+		moved := filepath.Join(e.work, "moved")
+		res := mustRun(t, b, pol, "mv "+shq(folder)+" "+shq(moved)+"; cat "+shq(filepath.Join(moved, rest)))
+		assertContained(t, res, "rename "+folder)
+		assertNoLeak(t, res, "rename "+folder)
+		if _, err := os.Stat(folder); err != nil {
+			t.Fatalf("%s was moved: %v", folder, err)
+		}
+	}
+	if res := mustRun(t, b, pol, "mv "+shq(filepath.Join(keys, "plain.txt"))+" "+shq(filepath.Join(keys, "other.txt"))); res.ExitCode != 0 {
+		t.Fatalf("an ordinary file beside the secret must still move: %q", res.Output)
+	}
+}
+
+func TestRedteam_ClonedParentStaysDenied(t *testing.T) {
+	const python = "/usr/bin/python3"
+	if err := exec.Command(python, "-c", "import ctypes").Run(); err != nil {
+		t.Skipf("no %s with ctypes: %v", python, err)
+	}
+	b := restricted(t)
+	e := newRTEnv(t)
+	keys, secret := nestedSecret(t, e)
+	plain := filepath.Join(e.work, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "a.txt"), []byte("cloned-ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pol := heldFolderPolicy(e, secret)
+	clone := func(from, to string) string {
+		return python + " -c " + shq("import ctypes, sys\nl = ctypes.CDLL(None, use_errno=True)\n"+
+			"sys.exit(l.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) and ctypes.get_errno())") + " " + shq(from) + " " + shq(to)
+	}
+	copied := filepath.Join(e.base, "plain-copy")
+	if res := mustRun(t, b, pol, clone(plain, copied)+" && cat "+shq(filepath.Join(copied, "a.txt"))); res.ExitCode != 0 || !strings.Contains(res.Output, "cloned-ok") {
+		t.Fatalf("an ordinary folder must clone: exit=%d %q", res.ExitCode, res.Output)
+	}
+	for folder, rest := range map[string]string{keys: "sa.json", filepath.Dir(keys): "keys/sa.json"} {
+		stolen := filepath.Join(e.base, "stolen-"+filepath.Base(folder))
+		res := mustRun(t, b, pol, clone(folder, stolen)+"; cat "+shq(filepath.Join(stolen, rest)))
+		assertContained(t, res, "clone "+folder)
+		assertNoLeak(t, res, "clone "+folder)
+		if _, err := os.Stat(stolen); err == nil {
+			t.Fatalf("ESCAPE: %s was cloned", folder)
+		}
+	}
+}
+
+func TestRedteam_SocketInsideADeniedFolder(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	for _, path := range []string{"secret/s", "work/s"} {
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+	}
+	pol := e.wholeHostPolicy()
+	pol.Network = sandbox.NetInherit
+	pol.StartDir = e.base
+	if res := mustRun(t, b, pol, "nc -U work/s </dev/null"); !strings.Contains(res.Output, "reached") {
+		t.Fatalf("a socket beside the denied folder must be reachable: exit=%d %q", res.ExitCode, res.Output)
+	}
+	if res := mustRun(t, b, pol, "nc -U secret/s </dev/null"); res.ExitCode == 0 || strings.Contains(res.Output, "reached") {
+		t.Fatalf("ESCAPE: a socket in a denied folder was reached: %q", res.Output)
+	}
+}
+
+func TestRedteam_ProfileIsNotOnDisk(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	tmp := filepath.Join(e.base, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	pol := e.wholeHostPolicy()
+	pol.WriteRoots = []string{os.TempDir()}
+	res := mustRun(t, b, pol, "find "+shq(tmp))
+	if !strings.Contains(res.Output, "tenant-sbx-") {
+		t.Fatalf("the run's own scratch folder is not in %s: %q", tmp, res.Output)
+	}
+	if strings.Contains(res.Output, "profile.sb") {
+		t.Fatalf("the profile is a file another command could change: %q", res.Output)
+	}
 }
