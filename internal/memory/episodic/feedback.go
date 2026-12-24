@@ -31,14 +31,14 @@ func (s *Store) SetUserFeedback(ctx context.Context, id int64, feedback string) 
 	return nil
 }
 
-func (s *Store) LatestID(ctx context.Context, agentID string) (int64, error) {
+func (s *Store) LatestID(ctx context.Context, agentID, sessionID string) (int64, error) {
 	if agentID == "" {
 		return 0, fmt.Errorf("episodic: empty agentID")
 	}
 	var id int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id FROM episodes WHERE tombstoned=0 AND agent_id=? ORDER BY id DESC LIMIT 1`,
-		agentID).Scan(&id)
+		`SELECT id FROM episodes WHERE tombstoned=0 AND agent_id=? AND (?='' OR session_id=?) ORDER BY id DESC LIMIT 1`,
+		agentID, sessionID, sessionID).Scan(&id)
 	if err == sql.ErrNoRows {
 		return 0, ErrNotFound
 	}

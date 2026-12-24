@@ -154,14 +154,19 @@ nothing to drop.
   see, for as long as a summary takes. So the coordinator is held (`wsCoordinator.hold`): no page or socket
   starts a task, clears, or opens another one. The alerts bell says "Your agent is opening a conversation".
 - **Stop ends an open.** While the archive is read, nothing changes. During the summary, the conversation
-  opens without one.
+  opens without one. The popup shows a Stop beside "Opening", and Chat's Stop buttons are the only taps the
+  page that asked takes until the answer is there.
 - **One request.** An open may take 150 seconds, and the request moves its own write deadline for that.
 - **The id is checked against the list.** An id reaches the agent only when the list holds it now, among its
   first 30.
 - **No confirm step.** The conversation that is left stays in the list, so nothing is lost.
 - **Every page shows the switch** the way it shows a clear. `internal/dashboard/DESIGN.md` has the details.
 - **A rename works while a task runs**, because it does not touch the agent.
-- **Images that wait** for the next message are let go, as at a clear.
+- **Images that wait** for the next message are let go, as at a clear. So is one whose `/image` was still
+  being read when the conversation changed, and the command says so.
+- **`/ack` and `/undo` on Chat** mark the last answer of the open conversation. In the terminal app, and as
+  `tenant ack` and `tenant undo`, they still mark the agent's newest answer.
+- **New conversation** says that the conversation stays under Conversations, where that list is wired.
 
 ### Why only under `tenant serve`
 
@@ -215,7 +220,7 @@ Reopening:
 
 The page:
 
-- Chat can be held for up to 150 seconds. The page that asked takes no taps meanwhile.
+- Chat can be held for up to 150 seconds. The page that asked takes only Stop meanwhile.
 - A message or a clear refused during an open says the agent "is still answering".
 - Chat shows the last 20 exchanges of the conversation. The popup has 30 rows and no search.
 - A popup open on another page keeps its `open` mark and an old name until it is opened again.

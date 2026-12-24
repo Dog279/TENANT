@@ -28,7 +28,7 @@ type chatPageData struct {
 	Conversation string
 	Transcript   []template.HTML
 	Wait         template.HTML
-	CanClear     bool
+	ClearNote    string
 	Busy         bool
 	Ctx          *ContextView
 	Commands     []CommandView
@@ -38,6 +38,16 @@ type chatPageData struct {
 }
 
 type conversationClearer interface{ ClearIdle() bool }
+
+func (s *Server) clearNote() string {
+	if _, ok := s.agent.(conversationClearer); !ok {
+		return ""
+	}
+	if s.chats != nil {
+		return chatClearListed
+	}
+	return chatClearForgets
+}
 
 func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -53,7 +63,7 @@ func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
 	d.Msg, d.Err = issuedFlash(q)
 	d.Transcript = s.transcriptHTML(chatExchanges)
 	d.Wait = template.HTML(waitRows(s.coord.waiting()))
-	_, d.CanClear = s.agent.(conversationClearer)
+	d.ClearNote = s.clearNote()
 	d.Busy = s.turnRunning()
 	d.Commands = s.commandMenu()
 	if s.chat.Context != nil {
@@ -1067,7 +1077,7 @@ func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
 	if errMsg == "" {
 		msg = "Started a new conversation."
 	}
-	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", true) })
+	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", s.clearNote()) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
 		writeAll(w, [][]byte{clearedChat(s.conversation())})
 	}

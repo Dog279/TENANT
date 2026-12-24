@@ -18,6 +18,7 @@ const (
 	pickerGone  = `document.getElementById('chat-sessions').childElementCount === 0`
 	tapsOpenJS  = `!(performance.now() < document.querySelector('.app').tapUntil)`
 	otherRows   = `[...document.querySelectorAll('.sess-row:not([aria-current]) .sess-pick')]`
+	barInReach  = `(b => b.length === 2 && b.every(e => (r => e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)))(e.getBoundingClientRect())))([...document.querySelectorAll('.chat-bar a, .chat-bar summary')])`
 	rowsHeld    = otherRows + `.length > 0 && ` + otherRows + `.every(b => b.disabled)`
 	rowsFree    = otherRows + `.length > 0 && ` + otherRows + `.every(b => !b.disabled)`
 )
@@ -89,6 +90,7 @@ func TestChatSwitchShowsOnBothPagesInChrome(t *testing.T) {
 			t.Fatalf("%s: %v (loaded %q)", what, err, p.loaded())
 		}
 	}
+	var reach bool
 	const keep, kept = `window.pageMark = 'kept'`, `window.pageMark === 'kept'`
 
 	step("page one at first", one, untilJS(logHolds("alpha", "beta")), chromedp.Evaluate(keep, nil))
@@ -96,7 +98,10 @@ func TestChatSwitchShowsOnBothPagesInChrome(t *testing.T) {
 
 	step("page one opens beta", one,
 		press(pickerLink), untilJS(pickerShown+` && `+markedRow("alpha")),
-		press(pickRow("beta")), untilJS(pickerGone), toastSays("ok", chatSessionOpened), untilJS(logHolds("beta", "alpha")))
+		press(pickRow("beta")), untilJS(pickerGone), toastSays("ok", chatSessionOpened), chromedp.Evaluate(barInReach, &reach), untilJS(logHolds("beta", "alpha")))
+	if !reach {
+		t.Error("the toast lies over a button of Chat's bar")
+	}
 	step("page two follows to beta", two, untilJS(logHolds("beta", "alpha")))
 
 	step("page two opens alpha", two,
@@ -104,7 +109,7 @@ func TestChatSwitchShowsOnBothPagesInChrome(t *testing.T) {
 		pressByScript(pickRow("alpha")), untilJS(pickerGone+` && `+logHolds("alpha", "beta")))
 	step("page one follows to alpha", one, untilJS(logHolds("alpha", "beta")))
 
-	step("page one's list", one, chromedp.Evaluate(`document.querySelector('#toast .toast-x')?.click()`, nil), untilJS(`!document.querySelector('#toast .toast-x')`), press(pickerLink), untilJS(rowsFree))
+	step("page one's list", one, press(pickerLink), untilJS(rowsFree))
 	step("page two's list", two, pressByScript(pickerLink), untilJS(rowsFree))
 	p.running.Store(true)
 	step("page one while a task runs", one, untilJS(rowsHeld))
@@ -186,4 +191,15 @@ func TestChatSessionsPickerInChrome(t *testing.T) {
 	if got := p.loaded(); !slices.Equal(got, []string{"sess_02"}) || posts != 1 {
 		t.Errorf("a double tap loaded %q with %d requests, want sess_02 once", got, posts)
 	}
+
+	const stillThere = `document.getElementById('chat-log').textContent.includes('answer of sess_02')`
+	step("opening another", press(pickerLink), untilJS(pickerShown), press(pickRow("sess_03")))
+	arrived(t, p.entered, "the second load")
+	step("the popup's Stop", chromedp.Click(`.sess-head .chat-stop`, chromedp.ByQuery), toastSays("err", chatSessionStopped), untilJS(pickerShown+` && `+stillThere))
+	idleSoon(t, s)
+	step("opening a third", press(pickRow("sess_00")))
+	arrived(t, p.entered, "the third load")
+	step("the message box's Stop", chromedp.KeyEvent(kb.Escape), untilJS(pickerGone), chromedp.Click(`.composer .chat-stop`, chromedp.ByQuery))
+	idleSoon(t, s)
+	step("after both", untilJS(stillThere))
 }

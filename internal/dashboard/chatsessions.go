@@ -22,6 +22,8 @@ const (
 	chatSessionsUnread = "Couldn't read your earlier conversations. Reload the page to try again."
 	chatSessionsOff    = "Earlier conversations aren't available on this Tenant."
 	chatSessionsSignIn = "Nothing changed: an earlier conversation is opened or renamed from the Chat page in a signed-in browser."
+	chatClearListed    = "This page is emptied and your agent starts fresh. This conversation stays under Conversations."
+	chatClearForgets   = "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."
 	chatSessionOpened  = "Conversation opened."
 	chatSessionIsOpen  = "That conversation is already open."
 	chatSessionGone    = "That conversation is no longer in the list. Nothing changed."

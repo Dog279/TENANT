@@ -1,7 +1,7 @@
 {{/* New conversation: what /clear does in the terminal app. Shown where
      the agent can be cleared (tenant serve and the terminal app), which refuses
      it while any turn runs. */}}
-{{define "chat-new"}}<div id="chat-new" class="chat-new">{{if .}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{end}}</div>{{end}}
+{{define "chat-new"}}<div id="chat-new" class="chat-new">{{with .}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" .))}}{{end}}</div>{{end}}
 
 {{define "chat-meter"}}<button type="button" id="ctx-meter" class="btn ctx-meter" popovertarget="ctx-pop" title="Context" aria-label="Context{{with .PctText}}: {{.}} used{{end}}" style="--p:{{.Pct}}%">{{if .PctText}}{{.PctText}}{{else}}Context{{end}}</button>{{end}}
 
@@ -17,8 +17,8 @@
 
 {{define "chat-ctx-actions"}}<div class="actions ctx-actions" data-on:datastar-fetch="evt.detail.type === 'finished' && el.contains(evt.detail.el) && el.querySelectorAll('details[open]').forEach(d => { d.open = false })">
 <form method="POST" action="/chat/compact" class="inline" data-on:submit__prevent__throttle.1s="@post('/chat/compact', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm"{{if or .Busy (not .CanCompact)}} disabled{{end}}{{if .CanCompact}} data-attr:disabled="$_busy"{{end}}>Compact</button></form>
-{{if .CanClear}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "Clear" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}</span>{{end}}
-<span class="ctx-held"{{if .CanClear}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>Clear</button><button type="button" class="btn sm" disabled>New conversation</button></span>
+{{if .ClearNote}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "Clear" .ClearNote))}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" .ClearNote))}}</span>{{end}}
+<span class="ctx-held"{{if .ClearNote}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>Clear</button><button type="button" class="btn sm" disabled>New conversation</button></span>
 <span class="sp"></span>
 <button type="button" class="btn sm" popovertarget="ctx-pop" popovertargetaction="hide">Close</button>
 </div>{{end}}
@@ -29,7 +29,7 @@
 {{define "chat-sessions"}}<div id="chat-sessions">{{with .Picker}}{{$busy := .Busy}}
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="chat-sessions-head" data-signals:_opening="false" data-on:keydown__window="evt.key === 'Escape' && document.getElementById('chat-sessions').replaceChildren()">
   <div class="modal-card wide">
-    <div class="sess-head"><span class="card-head" id="chat-sessions-head">Conversations</span><span class="loading dim" style="display:none" data-show="$_opening">Opening</span><a class="btn sm" href="/chat" data-init="el.focus()" data-on:click__prevent="document.getElementById('chat-sessions').replaceChildren()">Close</a></div>
+    <div class="sess-head"><span class="card-head" id="chat-sessions-head">Conversations</span><span class="loading dim" style="display:none" data-show="$_opening">Opening</span><button type="button" class="btn sm chat-stop" style="display:none" data-show="$_opening" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button><a class="btn sm" href="/chat" data-init="el.focus()" data-on:click__prevent="document.getElementById('chat-sessions').replaceChildren()">Close</a></div>
     {{if .Err}}<div class="banner err" role="alert">{{.Err}}</div>{{end}}
     {{range .Rows}}
     <div class="row sess-row"{{if .Current}} aria-current="true"{{end}}>
@@ -54,7 +54,7 @@
 {{end}}</div>{{end}}
 
 {{define "content"}}
-<div class="chat-bar">{{if .Sessions}}<a class="btn sm" href="/chat?sessions=1" data-on:click__prevent="@get('/chat?sessions=1', {retryMaxCount:0})">Conversations</a>{{end}}{{template "chat-new" .CanClear}}</div>
+<div class="chat-bar">{{if .Sessions}}<a class="btn sm" href="/chat?sessions=1" data-on:click__prevent="@get('/chat?sessions=1', {retryMaxCount:0})">Conversations</a>{{end}}{{template "chat-new" .ClearNote}}</div>
 {{template "ui-flash" .}}
 <div class="chat-row" data-signals:_busy="{{.Busy}}">
 <div class="chat" id="chat-log" data-init="@get('/events', {retryMaxCount:1000000, retryMaxWait:5000})"><span id="conv-{{.Conversation}}" hidden></span>{{range .Transcript}}{{.}}{{end}}</div>
@@ -77,7 +77,7 @@
          data-bind:text placeholder="Message tenant… (Enter to send{{if .Commands}}, / for commands{{end}})">
   {{with .Ctx}}{{template "chat-meter" .}}{{end}}
   <button type="submit" class="btn on">Send</button>
-  <button type="button" class="btn" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button>
+  <button type="button" class="btn chat-stop" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button>
 </form>
 {{with .Ctx}}<div id="ctx-pop" class="ctx-pop" popover>{{template "chat-ctx" .}}{{template "chat-ctx-actions" .}}</div>{{end}}
 {{template "chat-sessions" .}}

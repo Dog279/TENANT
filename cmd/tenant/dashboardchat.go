@@ -24,7 +24,7 @@ const (
 )
 
 func dashChat(c *commonFlags, pf *pluginFlags, ag *agent.Agent, mc *modelControl, es *episodic.Store) dashboard.ChatControl {
-	fb := feedbackControl{es: es, agentID: c.agent}
+	fb := feedbackControl{es: es, agentID: c.agent, session: ag.SessionID}
 	imgs := &chatImages{store: ag.Attachments(), refuse: ownerReadGuard(c, pf)}
 	cmds := cmdreg.ChatHost{Expand: ag.ExpandText, Whoami: whoami(c, mc), Ack: markOrNone(fb.Ack), Undo: markOrNone(fb.Undo), Image: imgs.attach}
 	if ag.Compacts() {

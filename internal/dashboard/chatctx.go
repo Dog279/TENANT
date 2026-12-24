@@ -18,11 +18,12 @@ type ChatControl struct {
 }
 
 type ContextView struct {
-	Known, Exact, Busy, CanCompact, CanClear bool
-	Pct                                      int
-	PctText, Used, Limit                     string
-	Parts                                    []ContextPart
-	CompactAt, CompactLeft, Compacted        string
+	Known, Exact, Busy, CanCompact    bool
+	ClearNote                         string
+	Pct                               int
+	PctText, Used, Limit              string
+	Parts                             []ContextPart
+	CompactAt, CompactLeft, Compacted string
 }
 
 type ContextPart struct {
@@ -45,7 +46,7 @@ func (s *Server) turnRunning() bool {
 
 func (s *Server) contextView(r agent.ContextReport) *ContextView {
 	v := &ContextView{Known: r.Known, Exact: r.Exact, Busy: s.turnRunning(), CanCompact: s.chat.Commands.Compact != nil, Used: thousands(int64(r.Used))}
-	_, v.CanClear = s.agent.(conversationClearer)
+	v.ClearNote = s.clearNote()
 	if r.Limit > 0 {
 		v.Limit = thousands(int64(r.Limit))
 		v.Pct = int(min(100, max(0, int64(r.Used)*100/int64(r.Limit))))

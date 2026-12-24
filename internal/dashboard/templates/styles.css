@@ -807,6 +807,8 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .chat-bar{flex:none;display:flex;justify-content:flex-end;gap:8px;margin-bottom:6px}
 .chat-bar:not(:has(.btn)){display:none}
 .chat-bar .chat-new{margin:0}
+/* Chat's toast starts under the bar and Show activity, so it covers no button. */
+@media (min-width:641px){.app:has(.chat-bar)~.toast-wrap{top:162px}}
 #chat-sessions:empty{display:none}
 .sess-head{position:sticky;top:-18px;z-index:1;display:flex;align-items:center;gap:10px;margin-top:-18px;padding:18px 0 6px;background:var(--card)}
 .sess-head .card-head{flex:1;margin:0}

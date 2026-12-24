@@ -434,6 +434,42 @@ func TestChatSessionOpen_HoldsTheChatWhileItOpens(t *testing.T) {
 	takesMessages("a failure")
 }
 
+func TestChatImage_NotIntoAnotherConversation(t *testing.T) {
+	p := &pastChat{rows: pastRows(3)}
+	p.show("before", talk("old question", "old answer")...)
+	s := pastServer(p)
+	dropped := 0
+	s.SetChat(ChatControl{Drop: func() { dropped++ }, Commands: cmdreg.ChatHost{Image: func(context.Context, string) (string, bool) {
+		p.show("after", talk("new question", "new answer")...)
+		return "attached", true
+	}}})
+	body := sendForm(s.Handler(), http.MethodPost, "/chat/send", url.Values{"text": {"/image /tmp/a.png"}}, and(here, inPlace)).Body.String()
+	if !strings.Contains(body, chatImageMoved) || strings.Contains(body, clearChatBox) || dropped != 1 {
+		t.Errorf("the picture stayed (dropped %d times):\n%s", dropped, body)
+	}
+	if !strings.Contains(body, drawnAs("after", p.transcript())) || strings.Contains(body, "New conversation") {
+		t.Errorf("the page isn't given the conversation it is in:\n%s", body)
+	}
+}
+
+func TestChatClear_SaysWhereTheConversationGoes(t *testing.T) {
+	p := &pastChat{rows: pastRows(3)}
+	p.idle = true
+	s := pastServer(p)
+	s.SetChat(ChatControl{Context: func() agent.ContextReport { return agent.ContextReport{} }})
+	shows := func(what, body, want, not string, n int) {
+		t.Helper()
+		if strings.Count(body, want) != n || strings.Contains(body, not) {
+			t.Errorf("%s: want %q %d times:\n%s", what, want, n, body)
+		}
+	}
+	page := func() string { return sendForm(s.Handler(), http.MethodGet, "/chat", nil, here).Body.String() }
+	shows("with the list", page(), chatClearListed, chatClearForgets, 3)
+	shows("after a clear", sendForm(s.Handler(), http.MethodPost, "/chat/clear", url.Values{"confirm": {"yes"}}, and(here, inPlace)).Body.String(), chatClearListed, chatClearForgets, 1)
+	s.SetChatSessions(nil)
+	shows("without it", page(), chatClearForgets, chatClearListed, 3)
+}
+
 const sessionRename = "/chat/sessions/rename"
 
 func pressRename(s *Server, id, title string, set func(*http.Request)) *httptest.ResponseRecorder {
