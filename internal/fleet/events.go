@@ -262,6 +262,31 @@ var RemovedMemoryArchived = Events.Event(1408, event.Info, "Memory", "The memory
 		"tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page.",
 		"None. Delete the folder when you no longer want the memory kept.")
 
+var JobsPlaced = Events.Event(1501, event.Info, "Jobs", "Machine {name} holds its scheduled jobs: {jobs}", "name", "machine", "jobs", "enabled").
+	Doc("A machine took the scheduled jobs its master has for it, after they changed or after this Tenant started. It runs them by its own clock from now on, link or no link, and keeps each result until the master has it. jobs is how many, enabled how many of them are on.",
+		"A job on the machine was added, changed, turned on or off or removed; the switch for jobs that make changes was turned; or this Tenant started.",
+		"None.")
+
+var JobsNotPlaced = Events.Event(2501, event.Warning, "Jobs", "Machine {name} did not take its scheduled jobs: {why}", "name", "machine", "why").
+	Doc("This Tenant could not put its scheduled jobs for a machine on that machine, so the machine keeps the jobs it had before, or none. Logged once for each cause.",
+		"The machine runs a Tenant from before jobs on machines, could not write its audit record or its job file, or could not read a job's schedule or time zone.",
+		"For an older Tenant, update the machine (tenant fleet update). Otherwise read why; it is tried again every 30 seconds.")
+
+var JobsStartedOver = Events.Event(2502, event.Warning, "Jobs", "Machine {name} started its record of job results over", "name", "machine").
+	Doc("A machine numbers the results of its scheduled jobs so that its master takes each one once. This machine began a new numbering: results it had not yet reported under the old one are lost, and its jobs are put back at once.",
+		"The machine's job file (child-jobs.json) was deleted, damaged or put back from an older copy, or the machine was given this master anew.",
+		"None for a machine that was reinstalled. Otherwise find out what changed the file on the machine.")
+
+var JobResultsLost = Events.Event(2503, event.Warning, "Jobs", "Machine {name} dropped {count} job results before it could report them", "name", "machine", "count").
+	Doc("A machine keeps the results of its scheduled jobs until its master has them, the newest 1,024. It was out of reach for so long that older ones were dropped to make room. Those runs happened; their results are gone.",
+		"The link was down, or this Tenant was stopped, for longer than the machine's jobs take to make 1,024 results.",
+		"None. A job that runs every minute makes that many in 17 hours: schedule it less often, or keep the master reachable.")
+
+var JobResultRefused = Events.Event(2504, event.Warning, "Jobs", "A job result from machine {name} was not recorded: {why}", "name", "machine", "why", "job", "run", "started", "exit").
+	Doc("A machine reported a result that was not recorded as a run: it is for a job this Tenant does not have on that machine, or one of its values is out of range. It was dropped, and the machine told so, so it is not sent again.",
+		"The job was removed here while the machine was out of reach and ran there meanwhile; or the machine runs a different or modified Tenant.",
+		"None for a job you removed. A machine that reports jobs it was never given should be treated as compromised: tenant fleet revoke it.")
+
 var KeyNotLocked = Events.Event(2401, event.Warning, "Memory", "The fleet key is held in memory that is not locked against the swap file: {why}", "why").
 	Doc("While Tenant runs, the fleet key is in memory the system could write to its swap file. Tenant runs all the same.",
 		"This system or this account does not allow locking memory.",

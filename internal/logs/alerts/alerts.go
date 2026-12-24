@@ -51,6 +51,7 @@ var Builtin = []Spec{
 	{Name: "logbook-full", Filter: "provider:logbook id:2004 data.percent>=95"},
 	{Name: "embedder-silent", Filter: "provider:system id:3110"},
 	{Name: "eval-not-scored", Filter: "provider:eval id:3002"},
+	{Name: "fleet-job-missed", Filter: "provider:cron id:2012"},
 	{Name: "critical", Filter: "level:critical"},
 }
 

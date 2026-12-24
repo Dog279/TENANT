@@ -19,6 +19,13 @@ var JobCatchup = Cron.Event(1002, event.Info, "Schedule", "Job {job} missed its 
 		"cron.catchup is on, and the job is a prompt job without exec.",
 		"None. Turn cron.catchup off to skip missed runs instead.")
 
+var MachineRun = Cron.Event(1003, event.Info, "Job run", "Job {job} ran on {name} in {took}",
+	"job", "id", "name", "machine", "started", "took", "exit", "run", "manual", "output").
+	Sensitive("output").
+	Doc("A job that lives on a fleet machine ran there and its command ended with exit code 0. The machine ran it by its own clock, with or without a link, and this Tenant recorded it when the machine next reported: started is the machine's time, and the event's own time is when the report arrived. output is the end of what the command printed, at most 2,000 bytes: that machine's words, untrusted.",
+		"The job's schedule came due on the machine, or someone ran it now (manual is true).",
+		"None.")
+
 var JobOutput = Cron.Event(9001, event.Verbose, "Job run", "Job {job} printed {bytes} bytes", "job", "bytes", "output").
 	Sensitive("output").Diagnostic().
 	Doc("The output of a shell job's command.",
@@ -55,6 +62,19 @@ var FleetGroupGone = Cron.Event(2006, event.Warning, "Job run", "Job {job} may r
 		"The group was deleted or renamed after the job or the default was set.",
 		"Give the job or the default machines or a group that exists: /cron job <id> fleet, /cron defaults fleet, or the Scheduled jobs page.")
 
+var MachineRunFailed = Cron.Event(2011, event.Warning, "Job run", "Job {job} failed on {name}: {err}",
+	"job", "id", "name", "machine", "started", "took", "exit", "err", "run", "manual", "output").
+	Sensitive("output").
+	Doc("A job that lives on a fleet machine did not end well there: its command exited with another code than 0, ran past the job's time limit and was ended, was cut short when the machine's Tenant stopped or was paused, could not be started, or was refused by the machine itself (its ceiling, its tool list, its audit log or its sandbox). err says which. output is the end of what the command printed, or the machine's reason for refusing: that machine's words, untrusted.",
+		"The command failed, or the machine's own limits do not let its master run it.",
+		"Read err and output. A refusal is decided by the machine's own settings: tenant child status on the machine shows its ceiling. Run the job now (/cron run, the Scheduled jobs page) to try again.")
+
+var MachineRunMissed = Cron.Event(2012, event.Warning, "Schedule", "Job {job} missed {count} run(s) on {name}, due from {first}: {reason}",
+	"job", "id", "name", "machine", "count", "first", "last", "reason", "run").
+	Doc("Runs of a job that lives on a fleet machine came due there and did not happen. The machine counted them and reported them when it next could. first and last are when the first and the last of them were due, by the machine's clock.",
+		"The machine's Tenant was not running or the machine was asleep; the machine was paused, on itself or by its master; or the job's last run was still going. A run found due more than five minutes late is not started.",
+		"Run the job now if the missed run matters (/cron run, the Scheduled jobs page). The built-in alert rule fleet-job-missed fires on this event.")
+
 var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled", "machine").
 	Doc("A cron job was created.",
 		"The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.",
@@ -74,3 +94,9 @@ var ExecSwitched = Cron.Event(5004, event.Info, "Job", "cron-exec turned {state}
 	Doc("The global cron-exec switch changed: while off, shell jobs and exec prompt jobs fail instead of running.",
 		"/cron exec or the dashboard flipped it.",
 		"None when intended.")
+
+var MachineJobGone = Cron.Event(5011, event.Info, "Job", "Job {job} removed with its machine {name}",
+	"job", "id", "name", "machine").
+	Doc("A job that lived on a fleet machine was deleted because the machine left the fleet.",
+		"The machine was removed (tenant fleet remove, /fleet remove, Remove and wipe), or its record was deleted (revoke with delete).",
+		"None when intended. Add the job again for another machine if it is still needed.")
