@@ -145,6 +145,10 @@ const (
 	compactionTriggerFrac = 0.60
 )
 
+func CompactionPoint(p model.Profile) int {
+	return int(float64(p.WritableBudget()) * defaultWorkingShare * compactionTriggerFrac)
+}
+
 type Assembler struct {
 	counter TokenCounter
 }

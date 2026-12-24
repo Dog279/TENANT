@@ -28,6 +28,8 @@ const (
 	chatPlainFailed    = "it didn't work. The Logs page has the reason."
 	chatImageNext      = ": it goes with your next message"
 	chatImageLater     = ": it waits until this task is done, then goes with your next message"
+	chatImageOpening   = "Not attached: a conversation is opening. Try again in a moment."
+	chatImageMoved     = "Not attached: Chat moved to another conversation meanwhile. Attach it again."
 	chatImagesHeld     = "Sent without the attached images: they wait until this task is done, then go with your next message."
 	wsNoCommands       = "not sent: commands are taken on the Chat page only"
 )
@@ -143,7 +145,7 @@ func (s *Server) runChatCommand(w http.ResponseWriter, r *http.Request, c *cmdre
 		_, _ = w.Write([]byte(clearChatBox))
 	}
 	if now := s.conversation(); now != conv {
-		_, _ = w.Write(clearedChat(now))
+		_, _ = w.Write(shownChat(now, s.messages()))
 	}
 	return said
 }
@@ -176,9 +178,19 @@ func (s *Server) chatHost() *cmdreg.ChatHost {
 	}
 	if image := h.Image; image != nil {
 		h.Image = func(ctx context.Context, arg string) (string, bool) {
+			if s.coord.isOpening() {
+				return chatImageOpening, false
+			}
+			conv := s.conversation()
 			said, ran := image(ctx, arg)
 			if !ran {
 				return said, false
+			}
+			if s.conversation() != conv {
+				if s.chat.Drop != nil {
+					s.chat.Drop()
+				}
+				return chatImageMoved, false
 			}
 			if busy, _ := s.coord.busy(); busy {
 				return said + chatImageLater, true

@@ -26,6 +26,7 @@ import (
 	"tenant/internal/mcp"
 	"tenant/internal/mcp/transport"
 	"tenant/internal/mcpserver"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/distill"
 	"tenant/internal/memory/episodic"
@@ -107,6 +108,7 @@ func cmdChat(ctx context.Context, args []string) error {
 		Soul:        st.soul,
 		Working:     working.New(),
 		Archive:     st.archive,
+		Origin:      archive.OriginOperator,
 		Episodic:    st.episodic,
 		Semantic:    st.semantic,
 		Runs:        st.runs,
@@ -753,6 +755,7 @@ func cmdToolTest(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -863,6 +866,7 @@ func cmdWeb(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -959,6 +963,7 @@ func cmdSQL(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1075,6 +1080,7 @@ func cmdWiki(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1171,6 +1177,7 @@ func cmdGSuite(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1274,6 +1281,7 @@ func cmdX(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1361,6 +1369,7 @@ func cmdIMessage(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1509,6 +1518,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		Soul:         roleSoul(st.soul, orchID, "orchestrator"),
 		Working:      working.New(),
 		Archive:      st.archive,
+		Origin:       archive.OriginOperator,
 		Episodic:     st.episodic,
 		Semantic:     st.semantic,
 		Runs:         st.runs,
@@ -1950,6 +1960,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		SoulLive: soulLive,
 		Working:  mainWorking,
 		Archive:  st.archive,
+		Origin:   archive.OriginOperator,
 		Episodic: st.episodic,
 		Semantic: st.semantic,
 		Runs:     st.runs,
@@ -2699,7 +2710,7 @@ func cmdOS(ctx context.Context, args []string) error {
 	ag, err := agent.New(agent.Config{
 		LazyTools: launchLazyTools(c.lc),
 		AgentID:   c.agent, Router: router, Soul: st.soul, Working: working.New(),
-		Archive: st.archive, Episodic: st.episodic, Semantic: st.semantic, Runs: st.runs,
+		Archive: st.archive, Origin: archive.OriginOperator, Episodic: st.episodic, Semantic: st.semantic, Runs: st.runs,
 		Tools: reg, Dispatcher: wd, Logger: log,
 		SystemPrompt: oneShotOSPrompt,
 	})

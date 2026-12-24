@@ -19,7 +19,7 @@ func TestSetUserFeedbackAndLatest(t *testing.T) {
 	id1 := recInsert(t, s, "main", "first", base, false)
 	id2 := recInsert(t, s, "main", "second", base.Add(time.Minute), false)
 
-	got, err := s.LatestID(ctx, "main")
+	got, err := s.LatestID(ctx, "main", "")
 	if err != nil {
 		t.Fatal(err)
 	}

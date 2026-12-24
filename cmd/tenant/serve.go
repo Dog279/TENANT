@@ -21,6 +21,7 @@ import (
 	"tenant/internal/improve"
 	"tenant/internal/lifecycle"
 	"tenant/internal/logs"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/distill"
 	"tenant/internal/memory/skills"
@@ -449,6 +450,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		SoulLive: soulLive,
 		Working:  mainWorking,
 		Archive:  st.archive,
+		Origin:   archive.OriginOperator,
 		Episodic: st.episodic,
 		Semantic: st.semantic,
 		Runs:     st.runs,
@@ -474,6 +476,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		SystemPrompt:           mainPrompt,
 		RenderAgents:           func() string { return renderAgentsForOrchestrator(rt.AgentProfiles()) + fleetRoster() },
 		OnEpisode:              fleetOnEpisode,
+		OnSessionLoad:          broker.DropSessionGrants,
 		Compactor:              compressor,
 		UserProfile:            prof,
 		Stopping:               serveStopping.Load,
@@ -598,6 +601,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		runner:      gated,
 		transcript:  ag.Conversation,
 		chat:        dashChat(c, pf, ag, modelCtl, st.episodic),
+		chats:       dashChatSessions{ix: archive.NewSessionIndex(c.dataDir, c.agent), ag: ag},
 		tools:       dashTools{mainTools},
 		mem:         dashMemory{memCtl},
 		cron:        dashCronCtl,

@@ -276,7 +276,7 @@ func (s *Server) modeRows() []ModeRow {
 		}
 		switch {
 		case p.Session:
-			row.Consequence = "Allowed without asking until Tenant restarts." + risk
+			row.Consequence = "Allowed without asking until you open an earlier conversation or Tenant restarts." + risk
 		case p.Mode == "allow":
 			row.Consequence = "Can " + p.Can + " without asking you." + risk
 		case p.Mode == "deny":

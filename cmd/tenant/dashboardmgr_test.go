@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -309,5 +310,55 @@ func TestDashboardManager_WiresChat(t *testing.T) {
 	}
 	if !strings.Contains(string(page), `id="ctx-meter"`) {
 		t.Errorf("/chat (%d) has no context meter", resp.StatusCode)
+	}
+}
+
+func TestDashboardManagerWiresChatSessions(t *testing.T) {
+	d, ag := newDashChatSessions(t, "sess_b")
+	const opener = `href="/chat?sessions=1"`
+	for _, tc := range []struct {
+		name  string
+		chats dashboard.ChatSessionControl
+	}{{"under serve", d}, {"without a control", nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			mgr := &dashboardManager{
+				base:       context.Background(),
+				cfg:        dashboard.Config{Addr: "127.0.0.1:0", Auth: safetyDashToken},
+				runner:     newTurnGate(ag),
+				transcript: ag.Conversation,
+				chats:      tc.chats,
+				tools:      fakeDashTools{},
+				broker:     agent.NewBroker(0),
+				notify:     func(string) {},
+			}
+			t.Cleanup(func() { _ = mgr.Shutdown() })
+			addr, err := mgr.Enable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			web := &safetyDash{t: t, base: "http://" + addr}
+			web.cookie = web.signIn()
+			page := func() string {
+				resp := web.do(http.MethodGet, "/chat", nil)
+				b, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				if err != nil || resp.StatusCode != http.StatusOK {
+					t.Fatalf("GET /chat = %d, %v", resp.StatusCode, err)
+				}
+				return string(b)
+			}
+			if got := strings.Contains(page(), opener); got != (tc.chats != nil) {
+				t.Errorf("the Conversations button is on the page: %v, want %v", got, tc.chats != nil)
+			}
+			msg, errMsg := web.post("/chat/sessions/open", url.Values{"session": {"sess_a"}})
+			if tc.chats == nil {
+				if msg != "" || errMsg == "" {
+					t.Errorf("open without a control answered %q, %q; want a refusal", msg, errMsg)
+				}
+				return
+			}
+			if errMsg != "" || ag.SessionID() != "sess_a" || !strings.Contains(page(), "answer in sess_a") {
+				t.Errorf("open answered %q, %q; the agent is in %s; want sess_a and its messages on the page", msg, errMsg, ag.SessionID())
+			}
+		})
 	}
 }

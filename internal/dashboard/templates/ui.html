@@ -11,7 +11,7 @@
 
 {{define "ui-empty"}}<div class="empty">{{.}}</div>{{end}}
 
-{{define "ui-busy"}}<div class="busy" role="status"><span class="busy-dot" aria-hidden="true"></span><span class="busy-text"><b>{{.Title}}</b>{{if .Since}} · {{.Since}}{{end}}{{if .Detail}} <span class="dim">{{.Detail}}</span>{{end}}{{if .Answer}} <a href="/safety">Answer it</a>{{end}}</span>{{if .Stop}}<form method="POST" action="{{.Stop}}" class="inline"><button type="submit" class="btn sm">{{.StopLabel}}</button></form>{{end}}</div>{{end}}
+{{define "ui-busy"}}<div class="busy" role="status"><span class="busy-dot" aria-hidden="true"></span><span class="busy-text"><b>{{.Title}}</b>{{if .Since}} · {{.Since}}{{end}}{{if .Detail}} <span class="dim">{{.Detail}}</span>{{end}}{{if .Answer}} <a href="/safety">Answer it</a>{{end}}</span>{{if .Stop}}<form method="POST" action="{{.Stop}}" class="inline"><button type="submit" class="btn sm chat-stop">{{.StopLabel}}</button></form>{{end}}</div>{{end}}
 
 {{define "ui-status"}}<div id="ui-status" class="status-strip"{{if .Busy}} data-on-interval__duration.3s="@get('/ui/status')"{{end}}>
 {{- with .Busy}}{{template "ui-busy" .}}{{end -}}

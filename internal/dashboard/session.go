@@ -59,6 +59,7 @@ type wsCoordinator struct {
 
 	mu      sync.Mutex
 	active  bool
+	opening bool
 	started time.Time
 	running context.Context
 	owner   *wsConn
@@ -81,7 +82,7 @@ func (co *wsCoordinator) startTurn(conn *wsConn, parent context.Context, query s
 		return
 	}
 	co.mu.Lock()
-	if co.active {
+	if co.active || co.opening {
 		co.mu.Unlock()
 		conn.notice("a turn is already running")
 		return
@@ -160,6 +161,8 @@ func (co *wsCoordinator) send(query string, meta map[string]any, byOp, mayAdd bo
 	switch {
 	case co.runner == nil:
 		return sendOff
+	case co.opening:
+		return sendBusy
 	case !co.active:
 		co.launch(context.Background(), nil, query, meta, byOp)
 		return sendStarted
@@ -268,8 +271,30 @@ func (co *wsCoordinator) asked(last time.Time) (id uint64, query string, meta ma
 func (co *wsCoordinator) busy() (bool, time.Duration) {
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	if !co.active {
+	if !co.active && !co.opening {
 		return false, 0
 	}
 	return true, time.Since(co.started)
+}
+
+func (co *wsCoordinator) hold(cancel context.CancelFunc) bool {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	if co.active || co.opening {
+		return false
+	}
+	co.opening, co.started, co.cancel = true, time.Now(), cancel
+	return true
+}
+
+func (co *wsCoordinator) release() {
+	co.mu.Lock()
+	co.opening, co.cancel = false, nil
+	co.mu.Unlock()
+}
+
+func (co *wsCoordinator) isOpening() bool {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	return co.opening
 }

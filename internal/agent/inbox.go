@@ -109,7 +109,7 @@ func (a *Agent) foldInjections(ctx context.Context, box *Inbox, iter int, jt *ju
 		}
 		meta["kind"] = midTaskKind
 		a.archiveEvent(ctx, archive.Event{
-			Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+			Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 			Role: "user", Content: inj.text, Metadata: meta,
 		})
 		a.emit(Event{Kind: EventInterject, Iter: iter, Text: inj.text})

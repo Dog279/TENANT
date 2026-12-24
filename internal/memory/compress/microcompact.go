@@ -63,27 +63,30 @@ func (c *Compressor) Microcompact(msgs []working.Message) ([]working.Message, bo
 			continue
 		}
 
-		callID := msgs[i].ToolCallID
-		name := toolName[callID]
-		if name == "" {
-			name = "tool"
-		}
-		idForStub := callID
-		if idForStub == "" {
-			idForStub = "?"
-		}
-		ts := msgs[i].Timestamp.UTC().Format("2006-01-02 15:04")
-		out[i].Content = fmt.Sprintf("[tool result elided — %s, %d bytes, %s — recall:%s]", name, n, ts, idForStub)
-		out[i].Kind = KindToolElided
-		out[i].Meta = mergeMeta(msgs[i].Meta, map[string]any{
-			"elided":     true,
-			"orig_bytes": n,
-			"call_id":    callID,
-			"superseded": superseded,
-		})
+		out[i] = Elided(msgs[i], toolName[msgs[i].ToolCallID], superseded)
 		changed = true
 	}
 	return out, changed, nil
+}
+
+func Elided(m working.Message, name string, superseded bool) working.Message {
+	if name == "" {
+		name = "tool"
+	}
+	id := m.ToolCallID
+	if id == "" {
+		id = "?"
+	}
+	n := len(m.Content)
+	m.Content = fmt.Sprintf("[tool result elided — %s, %d bytes, %s — recall:%s]", name, n, m.Timestamp.UTC().Format("2006-01-02 15:04"), id)
+	m.Kind = KindToolElided
+	m.Meta = mergeMeta(m.Meta, map[string]any{
+		"elided":     true,
+		"orig_bytes": n,
+		"call_id":    m.ToolCallID,
+		"superseded": superseded,
+	})
+	return m
 }
 
 func mergeMeta(base, extra map[string]any) map[string]any {

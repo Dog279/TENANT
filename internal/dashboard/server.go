@@ -59,6 +59,7 @@ type Server struct {
 	chat         ChatControl
 	cmds         *cmdreg.Registry[cmdreg.Chat]
 	job          chatJob
+	chats        ChatSessionControl
 	tools        ToolControl
 	mem          MemoryControl
 	cron         CronControl

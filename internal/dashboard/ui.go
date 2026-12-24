@@ -292,6 +292,8 @@ func (s *Server) busyView(approvals bool) *BusyView {
 		}
 	}
 	switch {
+	case s.coord.isOpening():
+		return &BusyView{Title: "Your agent is opening a conversation", Since: shortDur(age), Stop: "/chat/stop", StopLabel: "Stop"}
 	case mine && queued != nil:
 		b := &BusyView{Title: "Your agent is busy with " + busyWith(q.ActiveSource), Since: shortDur(gateAge), Stop: "/chat/stop", StopLabel: "Cancel"}
 		b.Detail = "Your message is #" + strconv.Itoa(queued.Position) + " in line, about " + shortDur(queued.ETA) + "."

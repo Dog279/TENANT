@@ -1,6 +1,7 @@
 package approval
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -874,4 +875,50 @@ func TestBroker_DangerNoteCannotBeForged(t *testing.T) {
 			t.Error("execCommand must not read a command out of another action's detail")
 		}
 	})
+}
+
+func TestBroker_DropSessionGrantsAsksAgain(t *testing.T) {
+	var logged bytes.Buffer
+	b := newTestBroker(slog.New(slog.NewTextHandler(&logged, nil)))
+	b.rules = nil
+	ctx := context.Background()
+	b.SetPermission(CatWeb, "allow")
+	marked := func() (n int) {
+		for _, in := range b.Permissions() {
+			if in.Session {
+				n++
+			}
+		}
+		return n
+	}
+	b.DropSessionGrants()
+	if strings.Contains(logged.String(), "session grants dropped") {
+		t.Fatal("nothing was granted, so there is nothing to log")
+	}
+
+	drainOnce(b, control.ApproveSession)
+	if !b.Confirm(ctx, "os_exec", "python a.py") || marked() != 1 {
+		t.Fatal("the session grant did not take")
+	}
+	silent, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if !b.Confirm(silent, "os_exec", "python b.py") {
+		t.Fatal("a session grant must allow without asking")
+	}
+
+	b.DropSessionGrants()
+	if marked() != 0 {
+		t.Error("Permissions still marks a session grant")
+	}
+	drainOnce(b, control.DenyOnce)
+	if b.Confirm(ctx, "os_exec", "python c.py") {
+		t.Error("after the drop the action must be asked about again")
+	}
+	if b.modes[CatWeb] != ModeAllow {
+		t.Error("an always-allowed category must stay allowed")
+	}
+	b.DropSessionGrants()
+	if got := logged.String(); strings.Count(got, "session grants dropped") != 1 || !strings.Contains(got, "origin=local categories=1") {
+		t.Errorf("want one line for the one drop:\n%s", got)
+	}
 }

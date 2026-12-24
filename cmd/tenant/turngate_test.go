@@ -156,6 +156,84 @@ func TestTurnGate_ClearsOnlyWhenIdle(t *testing.T) {
 	}
 }
 
+type loadFakeRunner struct {
+	*gateFakeRunner
+	loads chan string
+	held  chan struct{}
+}
+
+func (r *loadFakeRunner) LoadSession(_ context.Context, id string) (agent.LoadedSession, error) {
+	r.loads <- id
+	<-r.held
+	return agent.LoadedSession{SessionID: id, Messages: 3}, nil
+}
+
+func TestTurnGate_LoadsOnlyWhenIdle(t *testing.T) {
+	ctx := context.Background()
+	r := &loadFakeRunner{gateFakeRunner: newGateFakeRunner(), loads: make(chan string, 4), held: make(chan struct{})}
+	release := r.block("active")
+	g := newTurnGate(r)
+	refused := func(when string) {
+		t.Helper()
+		if _, err := g.LoadSession(ctx, "sess_a"); !errors.Is(err, agent.ErrSessionBusy) || len(r.loads) != 0 {
+			t.Errorf("%s: err %v, forwarded %d times; want ErrSessionBusy and none", when, err, len(r.loads))
+		}
+	}
+
+	active := startGateTurn(g, ctx, "active", agent.RouteSurfaceDashboard)
+	awaitStarted(t, r.gateFakeRunner, "active")
+	refused("a turn runs")
+	close(release)
+	awaitTurn(t, active)
+
+	g.mu.Lock()
+	g.queue = append(g.queue, &scheduledTurn{})
+	g.mu.Unlock()
+	refused("a turn is queued")
+	g.mu.Lock()
+	g.queue = nil
+	g.mu.Unlock()
+
+	type loaded struct {
+		s   agent.LoadedSession
+		err error
+	}
+	done := make(chan loaded, 1)
+	go func() {
+		s, err := g.LoadSession(ctx, "sess_a")
+		done <- loaded{s, err}
+	}()
+	select {
+	case id := <-r.loads:
+		if id != "sess_a" {
+			t.Errorf("forwarded %q, want sess_a", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an idle gate did not forward the load")
+	}
+	free := make(chan bool, 1)
+	go func() {
+		running, _ := g.ActiveTurn()
+		free <- running
+	}()
+	select {
+	case running := <-free:
+		if running {
+			t.Error("a load counts as an active turn")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("ActiveTurn waits for the load: the gate's mutex is held")
+	}
+	close(r.held)
+	if got := <-done; got.err != nil || got.s.SessionID != "sess_a" || got.s.Messages != 3 || len(r.loads) != 0 {
+		t.Errorf("load = %+v, %v, with %d more calls; want the runner's answer, once", got.s, got.err, len(r.loads))
+	}
+
+	if _, err := newTurnGate(newGateFakeRunner()).LoadSession(ctx, "sess_a"); !errors.Is(err, agent.ErrSessionNotFound) {
+		t.Errorf("a runner that cannot load: %v, want ErrSessionNotFound", err)
+	}
+}
+
 func TestTurnGate_FIFOFairnessWithinClass(t *testing.T) {
 	r := newGateFakeRunner()
 	release := r.block("active")

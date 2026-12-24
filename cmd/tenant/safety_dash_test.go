@@ -265,7 +265,7 @@ func TestSafetyDash_SessionGrant(t *testing.T) {
 	if !slices.ContainsFunc(d.broker.Permissions(), func(p control.PermissionInfo) bool { return p.Category == catWrite && p.Session }) {
 		t.Error("Permissions() doesn't show the grant")
 	}
-	if p := d.page(); !strings.Contains(p, "Allowed without asking until Tenant restarts.") || !strings.Contains(p, "Ask me again") {
+	if p := d.page(); !strings.Contains(p, "Allowed without asking until you open an earlier conversation or Tenant restarts.") || !strings.Contains(p, "Ask me again") {
 		t.Error("the row doesn't show the grant")
 	}
 	if msg, _ := d.post("/safety/mode", url.Values{"category": {"write"}, "mode": {"ask"}}); msg != "Change files: your agent asks you again from now on." {

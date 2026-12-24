@@ -465,7 +465,8 @@ both win.
 
 ### 5.7 `internal/memory/archive` — T5 Archive
 
-**Purpose:** append-only source-of-truth event log. Never read at inference.
+**Purpose:** append-only source-of-truth event log. Never part of a prompt by
+itself; compaction, the `recall` tool and reopening a session read it back.
 
 **Public API:** `archive.NewWriter(baseDir) *Writer`; `Writer.Append(Event)`
 (concurrent-safe, monthly rotation, session-ID sanitized for path safety).
@@ -475,19 +476,27 @@ batched syncing. `archive.NewReader(baseDir) *Reader`;
 chronological). `Reader.Turn(sessionID, prompt, at)` returns one turn's events
 (the user message through the reply, tool calls and results included), which
 the provenance inspector uses to rebuild a fact's source turns (TEN-297).
-`Event{Timestamp, AgentID, SessionID, Role, Content, ToolCalls, ToolResult,
-Metadata}`.
+`Event{Timestamp, AgentID, SessionID, Origin, TraceID, Role, Content, ToolCalls,
+ToolResult, Metadata}`; `Origin` says who the session was with (`operator`,
+`relay`, `sub-agent`, `cron`; absent means unknown).
+`archive.NewSessionIndex(baseDir, agentID) *SessionIndex`: `List(limit)` gives the
+agent's most recent operator sessions (title, last used, messages, rough size),
+from each session's last line and a cached scan of the files it lists;
+`Rename(id, title)` names one. `ValidSessionID(id)` checks an id that came from
+outside. See `docs/changes/session-picker.md` (TEN-738).
 **Storage:** JSONL at `archive/YYYY-MM/{session}.jsonl`, one Event/line,
-owner-only (`fsperm`).
+owner-only (`fsperm`). A clear starts a new session, so a new file.
 **Invariants:** append-only (deletion = tombstone in higher tiers, never
-rewrite history); per-Append open+write+fsync+close under a mutex, so a nil
+rewrite history), a rename included: it adds a `system` line with `meta.kind`
+`session_title`, and the newest one wins; per-Append open+write+fsync+close under a mutex, so a nil
 `Append` means the event is on disk, and a write, sync or close error is
 returned, never dropped (TEN-327). `WriterOptions.SyncInterval > 1` batches
 syncs and can lose up to that many acknowledged events per file on power loss;
 no production caller batches. A torn final line (no trailing newline, from a
 crash mid-write) is skipped on read and truncated before the next append. A
-complete malformed line surfaces as a stream error and doesn't halt iteration.
-**20 tests.**
+complete malformed line surfaces as a stream error (`ErrParse`) and doesn't halt
+iteration.
+**54 tests.**
 
 ### 5.8 `internal/memory/assemble` — Prompt assembler
 

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 )
@@ -267,6 +268,7 @@ func cmdReview(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,

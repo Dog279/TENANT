@@ -277,3 +277,14 @@ var JudgeUnavailable = Turns.Event(2111, event.Warning, "Judge", "judge unavaila
 	Doc("A judge call failed, so the turn's answer went out without a check (TEN-510); judging pauses for a minute. Logged once per outage, not every turn.",
 		"The judge server is down, unreachable, erroring, or answered in a shape it shouldn't.",
 		"Check the judge server (/judge shows it). Answers keep flowing unchecked until it is back.")
+
+var SessionReopened = Turns.Event(1302, event.Info, "Session", "Session {session} reopened with {messages} messages",
+	"agent", "session", "was", "messages", "tokens", "skipped", "repaired", "dropped", "clipped", "compacted").
+	Doc("A past session was read back from the archive into the agent, and the next message continues it. was is the session the agent left. tokens is a rough size (4 bytes per token). skipped counts archive lines that could not be read, repaired counts tool calls that had no result and were given an interrupted one, dropped counts tool results whose call was missing, clipped counts the oldest messages left out by the size cap, and compacted says the session was summarized as it opened.",
+		"The operator reopened the session in the dashboard's Chat.",
+		"None. Approvals given for the rest of a session were dropped, so those actions ask again.")
+
+var SessionReopenFailed = Turns.Event(2302, event.Warning, "Session", "Session {session} could not be reopened: {err}", "agent", "session", "err").
+	Doc("A past session could not be read back from the archive. The agent kept the conversation it had.",
+		"The session's archive file could not be read, or it holds a line longer than 4 MiB.",
+		"Check the file under archive/<month>/ in the data directory and the directory's permissions.")

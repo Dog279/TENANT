@@ -279,7 +279,7 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 		if obs.Applied {
 			obs.Tags = append(obs.Tags, route.TagApplied)
 		}
-		if d.AssistedSuggestion && d.SelectedTier == route.TierBig {
+		if d.AssistedSuggestion && d.SelectedTier == route.TierBig && req.Surface.Interactive() {
 			r.rememberSuggestion(req.AgentID, req.SessionID, d.ID)
 			obs.Text = "router would send this big — prefix the next prompt with !big to accept"
 		}

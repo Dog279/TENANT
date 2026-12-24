@@ -21,10 +21,18 @@ import (
 	"tenant/internal/model"
 )
 
+const (
+	OriginOperator = "operator"
+	OriginCron     = "cron"
+	OriginRelay    = "relay"
+	OriginSubAgent = "sub-agent"
+)
+
 type Event struct {
 	Timestamp  time.Time      `json:"ts"`
 	AgentID    string         `json:"agent_id"`
 	SessionID  string         `json:"session_id"`
+	Origin     string         `json:"origin,omitempty"`
 	TraceID    string         `json:"trace_id,omitempty"`
 	Role       string         `json:"role"`
 	Content    string         `json:"content,omitempty"`
@@ -44,7 +52,15 @@ type ToolResult struct {
 	Content string                `json:"content,omitempty"`
 	IsError bool                  `json:"is_error,omitempty"`
 	Labels  []model.InfoFlowLabel `json:"labels,omitempty"`
+	Read    *ToolRead             `json:"read,omitempty"`
 }
+
+type ToolRead struct {
+	Labels []model.InfoFlowLabel `json:"labels,omitempty"`
+	Text   string                `json:"text,omitempty"`
+}
+
+var ErrParse = errors.New("not a JSON event")
 
 func DefaultDir() (string, error) {
 	switch runtime.GOOS {
@@ -302,7 +318,7 @@ func streamFile(path string, filter Filter, yield func(Event, error) bool) bool 
 	for sc.Scan() {
 		var e Event
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			if !yield(Event{}, fmt.Errorf("archive: parse %s: %w", path, err)) {
+			if !yield(Event{}, fmt.Errorf("archive: parse %s: %w: %w", path, ErrParse, err)) {
 				return false
 			}
 			continue
@@ -347,6 +363,10 @@ func (f Filter) matches(e Event) bool {
 }
 
 func SessionFileName(sessionID string) string { return sanitizeSession(sessionID) + ".jsonl" }
+
+func ValidSessionID(id string) bool {
+	return id != "" && len(id) <= 128 && id != "_unknown" && sanitizeSession(id) == id
+}
 
 func sanitizeSession(id string) string {
 	if id == "" {

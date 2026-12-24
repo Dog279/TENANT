@@ -139,14 +139,14 @@ func TestChatStream_AClearEndsWhatWasOpen(t *testing.T) {
 	cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: "a", ToolCallID: "1"})
 	cs.patches(agent.Event{Kind: agent.EventToken, Text: "old"})
 	cs.lost = true
-	cs.sync("new", 0)
+	cs.sync("new", 0, func() []working.Message { return nil })
 	if !cs.lost {
 		t.Error("a clear forgets that events were dropped")
 	}
 	if cs.run != nil || cs.open || cs.cur.Len() != 0 {
 		t.Errorf("the old conversation's state is still there: %+v", cs)
 	}
-	if got := cs.sync("new", 0); got != nil {
+	if got := cs.sync("new", 0, func() []working.Message { return nil }); got != nil {
 		t.Errorf("the same conversation again: %q", got)
 	}
 }
@@ -177,6 +177,14 @@ func (l *liveChat) clear() {
 	l.msgs = nil
 	l.mu.Unlock()
 	l.clearRunner.clear()
+}
+
+func (l *liveChat) show(conv string, msgs ...working.Message) {
+	l.mu.Lock()
+	l.msgs = nil
+	l.mu.Unlock()
+	l.add(msgs...)
+	l.conv.Store(&conv)
 }
 
 func liveChatServer() (*Server, *liveChat) {

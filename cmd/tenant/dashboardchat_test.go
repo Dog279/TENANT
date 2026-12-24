@@ -64,15 +64,21 @@ func TestDashChat_WiresEachCommand(t *testing.T) {
 	defer es.Close()
 	c := &commonFlags{backend: "echo", agent: "main", cfgDir: t.TempDir(), dataDir: t.TempDir()}
 	mc := &modelControl{cfgDir: c.cfgDir, dataDir: c.dataDir, agentID: c.agent}
-	chat := dashChat(c, &pluginFlags{}, newEchoAgentForAdd(t), mc, es)
+	echo := newEchoAgentForAdd(t)
+	chat := dashChat(c, &pluginFlags{}, echo, mc, es)
 	for _, press := range []func() (string, error){chat.Commands.Ack, chat.Commands.Undo} {
 		var plain dashboard.PlainError
 		if said, err := press(); said != "" || !errors.As(err, &plain) || plain != "there is no answer to mark yet" {
 			t.Errorf("with nothing to mark: %q, %v", said, err)
 		}
 	}
-	if _, err := es.Insert(ctx, &episodic.Episode{AgentID: "main", Prompt: "p", Response: "r", EmbedderID: "x", Embedding: []float32{1, 0}}); err != nil {
-		t.Fatal(err)
+	var ids []int64
+	for _, session := range []string{echo.SessionID(), "sess_left"} {
+		id, err := es.Insert(ctx, &episodic.Episode{AgentID: "main", SessionID: session, Prompt: "p", Response: "r", EmbedderID: "x", Embedding: []float32{1, 0}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
 	}
 
 	for _, mark := range []struct {
@@ -82,9 +88,15 @@ func TestDashChat_WiresEachCommand(t *testing.T) {
 		if _, err := mark.press(); err != nil {
 			t.Fatal(err)
 		}
-		if eps, err := es.Recent(ctx, "main", 1); err != nil || len(eps) != 1 || eps[0].UserFeedback != mark.want {
-			t.Errorf("the episode is %+v (%v), want feedback %q", eps, err, mark.want)
+		if eps, err := es.Recent(ctx, "main", 2); err != nil || len(eps) != 2 || eps[0].ID != ids[0] || eps[0].UserFeedback != mark.want || eps[1].UserFeedback != "" {
+			t.Errorf("the episodes are %+v (%v), want feedback %q on the open conversation's answer alone", eps, err, mark.want)
 		}
+	}
+	if _, cleared := echo.ClearContext(); !cleared {
+		t.Fatal("the conversation was not cleared")
+	}
+	if said, err := chat.Commands.Undo(); said != "" || err == nil || err.Error() != "there is no answer to mark yet" {
+		t.Errorf("in a new conversation: %q, %v", said, err)
 	}
 	if chat.Commands.Compact != nil {
 		t.Error("Compact is offered without a compactor")

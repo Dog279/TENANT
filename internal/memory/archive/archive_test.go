@@ -375,3 +375,84 @@ func TestArchive_ToolCallAndResultRoundtrip(t *testing.T) {
 }
 
 var _ = errors.Is
+
+func TestArchive_OriginIsWrittenAndOmittedWhenEmpty(t *testing.T) {
+	dir := t.TempDir()
+	w := archive.NewWriter(dir)
+	ts := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	for _, origin := range []string{archive.OriginOperator, ""} {
+		if err := w.Append(archive.Event{Timestamp: ts, AgentID: "main", SessionID: "s", Origin: origin, TraceID: "t", Role: "user", Content: "hi"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(archive.PathFor(dir, ts, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("%d lines, want 2:\n%s", len(lines), b)
+	}
+	if !strings.Contains(lines[0], `"session_id":"s","origin":"operator","trace_id":"t","role":"user"`) {
+		t.Errorf("the origin must sit between the session and the trace: %s", lines[0])
+	}
+	if strings.Contains(lines[1], "origin") {
+		t.Errorf("an event without an origin must have no key for it: %s", lines[1])
+	}
+	var got []string
+	for ev, err := range archive.NewReader(dir).Stream(archive.Filter{SessionID: "s"}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ev.Origin)
+	}
+	if len(got) != 2 || got[0] != archive.OriginOperator || got[1] != "" {
+		t.Errorf("origins read back = %q, want operator, then none", got)
+	}
+}
+
+func TestValidSessionID(t *testing.T) {
+	for _, id := range []string{"sess_0123456789abcdef", "sess_k3v7m2xq5hd4w6ya", "test-sess", strings.Repeat("a", 128)} {
+		if !archive.ValidSessionID(id) {
+			t.Errorf("%q refused", id)
+		}
+	}
+	for _, id := range []string{"", "_unknown", "a/b", "../x", "a b", "a.b", "sessé", strings.Repeat("a", 129)} {
+		if archive.ValidSessionID(id) {
+			t.Errorf("%q accepted", id)
+		}
+	}
+}
+
+func TestArchive_StreamMalformedLineIsErrParse(t *testing.T) {
+	dir := t.TempDir()
+	path := archive.PathFor(dir, time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC), "s")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := func(text string) string {
+		return `{"ts":"2026-05-16T00:00:00Z","agent_id":"a","session_id":"s","role":"user","content":"` + text + "\"}\n"
+	}
+	if err := os.WriteFile(path, []byte(line("one")+"{not json}\n"+line("two")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	var errs []error
+	for e, err := range archive.NewReader(dir).Stream(archive.Filter{SessionID: "s"}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		texts = append(texts, e.Content)
+	}
+	if len(errs) != 1 || !errors.Is(errs[0], archive.ErrParse) {
+		t.Errorf("errors = %v, want one ErrParse", errs)
+	}
+	var syntax *json.SyntaxError
+	if len(errs) == 1 && !errors.As(errs[0], &syntax) {
+		t.Errorf("%v no longer carries the JSON error", errs[0])
+	}
+	if strings.Join(texts, " ") != "one two" {
+		t.Errorf("events = %q, want both around the bad line", texts)
+	}
+}

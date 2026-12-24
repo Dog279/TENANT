@@ -50,6 +50,9 @@ func TestChatTypedAfterATapInChrome(t *testing.T) {
 	c.turns = make(chan string, 4)
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, c)
 	s.SetTranscript(func() []working.Message {
+		if c.ConversationID() != "" {
+			return nil
+		}
 		return []working.Message{
 			{Role: "user", Content: "which model?"},
 			{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "c1", Name: "ui_render", Arguments: json.RawMessage(choicesArgs)}}},

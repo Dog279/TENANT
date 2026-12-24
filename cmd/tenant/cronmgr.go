@@ -28,6 +28,7 @@ import (
 	"tenant/internal/logs/catalog"
 	"tenant/internal/logs/event"
 	"tenant/internal/logs/query"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/soul"
 	"tenant/internal/memory/userprofile"
 	"tenant/internal/memory/working"
@@ -257,7 +258,7 @@ func notOfferedLine(ctx context.Context, job croneng.Job, full, offered agent.To
 func (d cronAgentDeps) agentConfig(id string, reg agent.ToolRegistry, disp agent.ToolDispatcher, suffix string) agent.Config {
 	return agent.Config{
 		LazyTools: d.lazyTools,
-		AgentID:   id, Router: d.router, SoulLive: d.soulLive, Working: working.New(),
+		AgentID:   id, Origin: archive.OriginCron, Router: d.router, SoulLive: d.soulLive, Working: working.New(),
 		Tools: reg, Dispatcher: disp, Logger: d.log, Skills: d.skills, Runs: d.runs,
 		Observer:  mirrorObserver(d.events, id, "cron"),
 		Compactor: d.compactor, UserProfile: d.userProfile, SystemPrompt: d.sysPrompt + suffix,
