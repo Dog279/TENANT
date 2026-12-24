@@ -315,6 +315,9 @@ func (r tokenizeResponse) n() int {
 }
 
 func (b *Backend) TokenCount(ctx context.Context, text string) (int, error) {
+	if text == "" {
+		return 0, nil
+	}
 	dialect := TokenizeDialect(b.profile.ProviderKind, b.profile.EstimateTokensOnly)
 	if dialect == "" {
 		return estimateTokens(text), nil
