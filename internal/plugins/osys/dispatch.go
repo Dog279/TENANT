@@ -24,6 +24,7 @@ type Policy struct {
 	Confirm    func(ctx context.Context, action, detail string) bool
 	Roots      Roots
 	OnSecret   func(ctx context.Context, r SecretRefusal)
+	Before     func(ctx context.Context, command string) error
 }
 
 type SecretRefusal struct {
@@ -54,6 +55,11 @@ func errNotApproved(what string) error {
 }
 
 func (p Policy) gateExec(ctx context.Context, command string) error {
+	if p.Before != nil {
+		if err := p.Before(ctx, command); err != nil {
+			return err
+		}
+	}
 	dangerous, reason := Classify(command)
 	action, detail := "os_exec", command
 	if dangerous {
