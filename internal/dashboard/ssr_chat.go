@@ -63,6 +63,22 @@ func clearedChat(id string) []byte {
 		`<div class="msg sys" id="conv-`+id+`"><div class="dim">New conversation. Your agent no longer sees the earlier messages; its memory is kept.</div></div>`)
 }
 
+func chatLog(conv string, msgs []working.Message) string {
+	var b strings.Builder
+	b.WriteString(`<span id="conv-` + conv + `" hidden></span>`)
+	for _, h := range transcriptCards(msgs, chatExchanges) {
+		b.WriteString(string(h))
+	}
+	return b.String()
+}
+
+func shownChat(conv string, msgs []working.Message) []byte {
+	if len(msgs) == 0 {
+		return clearedChat(conv)
+	}
+	return patchElements("#chat-log:not(:has(#conv-"+conv+"))", "inner", chatLog(conv, msgs))
+}
+
 func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn }
 
 func (s *Server) messages() []working.Message {
@@ -279,6 +295,7 @@ type chatStream struct {
 	think   time.Time
 
 	stale   bool
+	shown   bool
 	lost    bool
 	unseen  bool
 	turns   map[string]bool
@@ -342,11 +359,7 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 		cs.backlog = 0
 		return [][]byte{patchElements("#chat-cur", "remove", ""), patchElements("#chat-thinking", "remove", "")}
 	}
-	var b strings.Builder
-	b.WriteString(`<span id="conv-` + cs.conv + `" hidden></span>`)
-	for _, h := range transcriptCards(msgs, chatExchanges) {
-		b.WriteString(string(h))
-	}
+	log := chatLog(cs.conv, msgs)
 	var last time.Time
 	if len(msgs) > 0 {
 		last = msgs[len(msgs)-1].Timestamp
@@ -354,11 +367,11 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 	id, q, meta := s.coord.asked(last)
 	cs.carry = id
 	if q != "" {
-		b.WriteString(userBubble(q, uicomp.Via(meta)))
+		log += userBubble(q, uicomp.Via(meta))
 		cs.drew = id
 	}
 	cs.folded = foldedLast(msgs)
-	out := [][]byte{patchElements("#chat-log", "inner", b.String())}
+	out := [][]byte{patchElements("#chat-log", "inner", log)}
 	cs.settled = map[string]bool{}
 	for _, m := range msgs {
 		if m.Role == "tool" {
@@ -390,13 +403,15 @@ func foldedLast(msgs []working.Message) (texts []string) {
 	return texts
 }
 
-func (cs *chatStream) sync(conv string, queued int) [][]byte {
+func (cs *chatStream) sync(conv string, queued int, msgs func() []working.Message) [][]byte {
 	if conv == cs.conv {
 		return nil
 	}
 	cs.reset()
 	cs.conv, cs.stale, cs.backlog = conv, true, queued
-	return [][]byte{clearedChat(conv)}
+	now := msgs()
+	cs.shown = len(now) > 0
+	return [][]byte{shownChat(conv, now)}
 }
 
 func (s *Server) waitSync(cs *chatStream) [][]byte {
@@ -419,7 +434,7 @@ func (s *Server) carrySync(cs *chatStream, ch <-chan agent.Event) [][]byte {
 }
 
 func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
-	out := append(cs.sync(s.conversation(), len(ch)), s.waitSync(cs)...)
+	out := append(cs.sync(s.conversation(), len(ch), s.messages), s.waitSync(cs)...)
 	out = append(out, s.carrySync(cs, ch)...)
 	out = append(out, cs.busyPatch(s.turnRunning())...)
 	out = append(out, s.ctxSync(cs)...)
@@ -442,6 +457,7 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 	}
 	if cs.stale {
 		if ev.Kind == agent.EventTurnStart {
+			cs.lost = cs.lost || queued && cs.shown
 			cs.stale, cs.backlog = false, 0
 			return false
 		}
@@ -470,7 +486,7 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 }
 
 func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event) [][]byte {
-	out := cs.sync(s.conversation(), len(ch)+1)
+	out := cs.sync(s.conversation(), len(ch)+1, s.messages)
 	cs.lost = cs.lost || len(ch) >= cap(ch)-1
 	started, ended := ev.Agent == "" && ev.Kind == agent.EventTurnStart, ev.Agent == "" && ev.Kind == agent.EventTurnEnd
 	whole, carried := false, false
