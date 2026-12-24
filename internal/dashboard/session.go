@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tenant/internal/agent"
@@ -15,6 +16,8 @@ const (
 	notReadStopped   = "Not sent: the task was stopped before your agent read this message: "
 	notReadSignedOut = "Not sent: nobody was signed in when the task ended, and your agent had not read this message: "
 )
+
+const sameSendWindow = 2 * time.Second
 
 type sendResult int
 
@@ -47,6 +50,8 @@ type wsCoordinator struct {
 	runner AgentRunner
 	broker *agent.Broker
 	live   func() bool
+
+	waitDrawn atomic.Int64
 
 	mu      sync.Mutex
 	active  bool
@@ -150,6 +155,8 @@ func (co *wsCoordinator) send(query string, meta map[string]any, byOp, mayAdd bo
 	case !co.active:
 		co.launch(context.Background(), nil, query, meta, byOp)
 		return sendStarted
+	case query == co.query && byOp == co.byOp && time.Since(co.started) < sameSendWindow:
+		return sendRepeat
 	case !mayAdd:
 		return sendBusy
 	}

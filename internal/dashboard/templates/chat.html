@@ -15,6 +15,7 @@
 {{/* The approval queue (TEN-207): /events fills it, so a message that
      pauses for your OK shows its buttons here, without leaving the page. */}}
 <div class="chat-q"><div id="approval-queue"></div><div id="approval-note"></div></div>
+{{.Wait}}
 {{/* requestCancellation off: a second tap must not throw away the answer
      (bubble, cleared box) of a message that already started. component is
      emptied: after a tap on something the agent drew, what is typed next is

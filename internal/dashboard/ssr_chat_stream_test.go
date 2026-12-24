@@ -403,3 +403,48 @@ func TestTranscriptLeavesOutACallWithNoResult(t *testing.T) {
 		t.Error("a call still running is on the page: the stream's sweep removes its card and leaves the count wrong")
 	}
 }
+
+func waitTick(s *Server, cs *chatStream) string {
+	return string(bytes.Join(s.chatTick(cs, make(chan agent.Event)), nil))
+}
+
+func TestChatStream_TheWaitingListFollowsTheCoordinator(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	cs := newChatStream()
+	if got := waitTick(s, cs); got != string(patchElements("", "", waitRows(nil))) {
+		t.Errorf("the first tick: %q", got)
+	}
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	if got := waitTick(s, cs); got != "" {
+		t.Errorf("nothing changed, sent %q", got)
+	}
+	long := strings.Repeat("a", 100_000)
+	addMidTask(t, s, long, here)
+	if got, want := waitTick(s, cs), `<div class="bubble">`+strings.Repeat("a", 2000)+`…</div><div class="via dim">waiting</div>`; !strings.Contains(got, want) || len(got) > 3000 {
+		t.Errorf("a long message is drawn in %d bytes", len(got))
+	}
+	if got := waitTick(s, cs); got != "" {
+		t.Errorf("a change is sent twice: %q", got)
+	}
+	if got := s.coord.waiting(); len(got) != 1 || got[0] != long {
+		t.Errorf("the task will not get the whole message")
+	}
+}
+
+func TestChatStream_AMessageReadBetweenTwoTicksDoesNotStayWaiting(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	cs := newChatStream()
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	waitTick(s, cs)
+	sendMidTask(t, s, "also do X", here)
+	s.coord.stopActive()
+	awaitIdle(t, s)
+	if got := waitTick(s, cs); got != string(patchElements("", "", waitRows(nil))) {
+		t.Errorf("the page that sent it still shows it waiting: %q", got)
+	}
+	if got := waitTick(s, cs); got != "" {
+		t.Errorf("sent again: %q", got)
+	}
+}

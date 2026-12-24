@@ -300,7 +300,7 @@ func (s *Server) busyView(approvals bool) *BusyView {
 		}
 		return b
 	case mine:
-		b := &BusyView{Title: "Your agent is answering a message", Since: shortDur(age), Detail: "New messages wait until it's done.", Stop: "/chat/stop", StopLabel: "Stop"}
+		b := &BusyView{Title: "Your agent is answering a message", Since: shortDur(age), Detail: "New messages are added to this task.", Stop: "/chat/stop", StopLabel: "Stop"}
 		if approvals {
 			b.Detail, b.Answer = "It's paused until you answer a request.", true
 		}

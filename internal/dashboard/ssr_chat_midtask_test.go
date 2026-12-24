@@ -3,15 +3,20 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"tenant/internal/agent"
 	"tenant/internal/logs/catalog"
+	"tenant/internal/memory/working"
+	"tenant/internal/model"
+	"tenant/internal/model/testllm"
 )
 
 type midTask struct{ query, who string }
@@ -89,6 +94,17 @@ func addMidTask(t *testing.T, s *Server, text string, set func(*http.Request)) {
 	}
 }
 
+func sendMidTask(t *testing.T, s *Server, text string, set func(*http.Request)) {
+	t.Helper()
+	if body := typed(t, s, text, set); !strings.Contains(body, `<div id="chat-wait"`) || !strings.Contains(body, clearChatBox) {
+		t.Fatalf("%q was not added:\n%s", text, body)
+	}
+}
+
+var midTaskRoutes = map[string]func(*testing.T, *Server, string, func(*http.Request)){
+	"/chat/interject": addMidTask, "/chat/send": sendMidTask,
+}
+
 func signOut(s *Server, session string) {
 	r := httptest.NewRequest("POST", "/logout", nil)
 	r.AddCookie(&http.Cookie{Name: dashCookieName, Value: session})
@@ -118,6 +134,12 @@ func onlyEvent(t *testing.T, s *Server, run *midTaskRunner, events <-chan agent.
 }
 
 func TestChatSend_AMessageTheTaskMissedStartsTheNext(t *testing.T) {
+	for route, add := range midTaskRoutes {
+		t.Run(route, func(t *testing.T) { missedStartsTheNext(t, add) })
+	}
+}
+
+func missedStartsTheNext(t *testing.T, add func(*testing.T, *Server, string, func(*http.Request))) {
 	for who, set := range map[string]func(*http.Request){"person": here, "script": withKey} {
 		s, run, _ := midTaskServer(t)
 		typed(t, s, "work", set)
@@ -125,8 +147,8 @@ func TestChatSend_AMessageTheTaskMissedStartsTheNext(t *testing.T) {
 		if s.coord.carriedOver() {
 			t.Errorf("%s: a typed task counts as carried over", who)
 		}
-		addMidTask(t, s, "also do X", set)
-		addMidTask(t, s, "and Y", set)
+		add(t, s, "also do X", set)
+		add(t, s, "and Y", set)
 		if got := s.coord.waiting(); !slices.Equal(got, []string{"also do X", "and Y"}) {
 			t.Errorf("%s: waiting %q", who, got)
 		}
@@ -151,10 +173,16 @@ func TestChatSend_AMessageTheTaskMissedStartsTheNext(t *testing.T) {
 }
 
 func TestChatSend_StopWithholdsWhatWasWaiting(t *testing.T) {
+	for route, add := range midTaskRoutes {
+		t.Run(route, func(t *testing.T) { stopWithholds(t, add) })
+	}
+}
+
+func stopWithholds(t *testing.T, add func(*testing.T, *Server, string, func(*http.Request))) {
 	s, run, events := midTaskServer(t)
 	typed(t, s, "work", here)
 	run.next(t, "work", "person")
-	addMidTask(t, s, "also do X", here)
+	add(t, s, "also do X", here)
 	r := httptest.NewRequest("POST", "/chat/stop", nil)
 	here(r)
 	rec := httptest.NewRecorder()
@@ -238,6 +266,13 @@ func TestChatSend_OnlyASignedInSenderAddsToASignedInTask(t *testing.T) {
 	if n := refusals(); n != 1 || len(s.coord.waiting()) != 0 {
 		t.Errorf("%d security events, waiting %q, want one and none", n, s.coord.waiting())
 	}
+	row := sysRow("Not sent: only a signed-in browser can add a message to the task that is running. Your message is still in the box — send it again when it's done.")
+	if body := typed(t, s, "from a script", withKey); !strings.Contains(body, row) || strings.Contains(body, chatBoxKept) || strings.Contains(body, "chat-wait") {
+		t.Errorf("a script's send into the operator's task:\n%s", body)
+	}
+	if n := refusals(); n != 2 || len(s.coord.waiting()) != 0 {
+		t.Errorf("after the send: %d security events, waiting %q, want two and none", n, s.coord.waiting())
+	}
 	addMidTask(t, s, "from the operator", here)
 	if got := s.coord.waiting(); !slices.Equal(got, []string{"from the operator"}) {
 		t.Errorf("waiting %q", got)
@@ -258,10 +293,253 @@ func TestChatSend_OnlyASignedInSenderAddsToASignedInTask(t *testing.T) {
 	if code, said := interjectPost(t, s, "9", here); code != http.StatusConflict || said != "8 messages are already waiting for this task" {
 		t.Errorf("the ninth: HTTP %d %q", code, said)
 	}
-	if n := refusals(); n != 1 {
-		t.Errorf("%d security events, want one", n)
+	if n := refusals(); n != 2 {
+		t.Errorf("%d security events, want two", n)
 	}
 	if s := New(Config{}, nil, &fakeTools{}, nil, nil, nil); s.coord.interject("x", true).reason() != "chat is not available on this Tenant" {
 		t.Error("a Tenant with no agent does not say so")
+	}
+}
+
+type realTask struct {
+	s      *Server
+	fake   *testllm.Fake
+	set    *working.Set
+	events <-chan agent.Event
+}
+
+func realTaskServer(t *testing.T, dispatch agent.DispatcherFunc) realTask {
+	t.Helper()
+	fake := testllm.New()
+	reg, err := model.NewRegistry("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := model.NewRouter(reg, slog.Default())
+	router.RegisterBackend("vllm", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
+	tools := agent.NewStaticRegistry()
+	tools.Register(model.ToolSpec{Name: "slow", Description: "takes a while", Parameters: json.RawMessage(`{"type":"object"}`)})
+	broker := agent.NewBroker(0)
+	events, unsub := broker.Subscribe()
+	t.Cleanup(unsub)
+	set := working.New()
+	ag, err := agent.New(agent.Config{AgentID: "a", Router: router, Working: set, Tools: tools, Dispatcher: dispatch, Observer: broker.Publish})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret"}, ag, &fakeTools{}, nil, broker, nil))
+	s.SetTranscript(ag.Conversation)
+	t.Cleanup(func() { s.coord.stopActive() })
+	return realTask{s, fake, set, events}
+}
+
+func (r realTask) untilEnd(t *testing.T) (seen map[agent.EventKind][]agent.Event) {
+	t.Helper()
+	seen = map[agent.EventKind][]agent.Event{}
+	for limit := time.After(10 * time.Second); len(seen[agent.EventTurnEnd]) == 0; {
+		select {
+		case ev := <-r.events:
+			seen[ev.Kind] = append(seen[ev.Kind], ev)
+		case <-limit:
+			t.Fatalf("the task never ended: %+v", seen)
+		}
+	}
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if busy, _ := r.s.coord.busy(); !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the coordinator never went idle")
+		}
+	}
+	for len(r.events) > 0 {
+		ev := <-r.events
+		seen[ev.Kind] = append(seen[ev.Kind], ev)
+	}
+	return seen
+}
+
+func arrived(t *testing.T, ch <-chan struct{}, what string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("%s never started", what)
+	}
+}
+
+func promptOf(req model.GenerateRequest) string {
+	var b strings.Builder
+	for _, m := range req.Messages {
+		b.WriteString(m.Role + ": " + m.Content + "\n")
+	}
+	return b.String()
+}
+
+func TestChatSend_AMessageDuringATaskReachesThatTask(t *testing.T) {
+	r := realTaskServer(t, func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil })
+	writing, prompts := make(chan struct{}), make(chan string, 8)
+	var calls atomic.Int32
+	r.fake.GenerateFn = func(ctx context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+		prompts <- promptOf(req)
+		if calls.Add(1) > 1 {
+			return &model.GenerateResponse{Text: "both done", FinishReason: "stop"}, nil
+		}
+		close(writing)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	typed(t, r.s, "do the big task", here)
+	arrived(t, writing, "the model call")
+	body := typed(t, r.s, "also say hello", here)
+	if !strings.Contains(body, `<div id="chat-wait"`) || !strings.Contains(body, clearChatBox) || strings.Contains(body, "Not sent") || strings.Contains(body, "#chat-log") {
+		t.Errorf("the answer to a message sent mid-task:\n%s", body)
+	}
+	seen := r.untilEnd(t)
+	start, end, folded := seen[agent.EventTurnStart], seen[agent.EventTurnEnd], seen[agent.EventInterject]
+	if len(start) != 1 || len(end) != 1 || start[0].TraceID == "" || start[0].TraceID != end[0].TraceID {
+		t.Errorf("starts %+v, ends %+v, want one of each with one trace", start, end)
+	}
+	if len(folded) != 1 || folded[0].Text != "also say hello" {
+		t.Errorf("interject events: %+v", folded)
+	}
+	if len(prompts) != 2 {
+		t.Fatalf("%d model calls, want 2", len(prompts))
+	}
+	if first, second := <-prompts, <-prompts; strings.Contains(first, "also say hello") || !strings.Contains(second, "also say hello") {
+		t.Errorf("prompts:\n%s\n---\n%s", first, second)
+	}
+	if msgs := r.set.Messages(); len(msgs) != 3 || msgs[2].Content != "both done" {
+		t.Errorf("the working set: %+v", msgs)
+	}
+	if len(r.s.coord.waiting()) != 0 {
+		t.Errorf("still waiting: %q", r.s.coord.waiting())
+	}
+}
+
+func TestChatSend_AMessageWaitsWhileAToolRuns(t *testing.T) {
+	running, release := make(chan struct{}), make(chan struct{})
+	r := realTaskServer(t, func(ctx context.Context, _ model.ToolCall) (string, bool, error) {
+		close(running)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return "ok", false, nil
+	})
+	prompts := make(chan string, 8)
+	var calls atomic.Int32
+	r.fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+		prompts <- promptOf(req)
+		if calls.Add(1) > 1 {
+			return &model.GenerateResponse{Text: "both done", FinishReason: "stop"}, nil
+		}
+		return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: "slow", Arguments: json.RawMessage(`{}`)}}, FinishReason: "tool_calls"}, nil
+	}
+	typed(t, r.s, "do the big task", here)
+	arrived(t, running, "the tool")
+	row := waitRows([]string{"also say hello"})
+	if body := typed(t, r.s, "also say hello", here); !strings.Contains(body, row) {
+		t.Errorf("the message is not shown waiting:\n%s", body)
+	}
+	if got := r.s.coord.waiting(); !slices.Equal(got, []string{"also say hello"}) {
+		t.Errorf("waiting %q", got)
+	}
+	if page := chatPage(t, r.s); !strings.Contains(page, row) {
+		t.Error("the page does not show what waits")
+	}
+	close(release)
+	seen := r.untilEnd(t)
+	if len(seen[agent.EventTurnStart]) != 1 || len(seen[agent.EventInterject]) != 1 || len(prompts) != 2 {
+		t.Fatalf("%d starts, %d folds, %d model calls, want 1, 1 and 2", len(seen[agent.EventTurnStart]), len(seen[agent.EventInterject]), len(prompts))
+	}
+	<-prompts
+	if second := <-prompts; !strings.Contains(second, "also say hello") {
+		t.Errorf("the second prompt lacks the message:\n%s", second)
+	}
+	if page := chatPage(t, r.s); !strings.Contains(page, waitRows(nil)) {
+		t.Error("the page still shows something waiting")
+	}
+}
+
+func chatPage(t *testing.T, s *Server) string {
+	t.Helper()
+	r := httptest.NewRequest("GET", "/chat", nil)
+	here(r)
+	rec := httptest.NewRecorder()
+	s.served().ServeHTTP(rec, r)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /chat: HTTP %d", rec.Code)
+	}
+	return rec.Body.String()
+}
+
+func TestChatPage_ShowsWhatWaits(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	const empty = `<div id="chat-wait" class="chat-wait" aria-live="polite"></div>`
+	if page := chatPage(t, s); strings.Count(page, empty) != 1 {
+		t.Error("an idle page lacks the empty waiting list")
+	}
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	sendMidTask(t, s, "make it <b>bold</b>", here)
+	want := `<div id="chat-wait" class="chat-wait" aria-live="polite"><div class="msg user"><div class="bubble">make it &lt;b&gt;bold&lt;/b&gt;</div><div class="via dim">waiting</div></div></div>`
+	page := chatPage(t, s)
+	if strings.Count(page, want) != 1 || strings.Index(page, want) > strings.Index(page, `<form class="composer"`) {
+		t.Errorf("the waiting message is not above the box:\n%s", page)
+	}
+}
+
+func TestChatSend_WhatIsNotAdded(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	s.SetTranscript(func() []working.Message {
+		return []working.Message{{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "c1", Name: "ui_render", Arguments: json.RawMessage(choicesArgs)}}}}
+	})
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	refused := func(what, body, row string) {
+		t.Helper()
+		if !strings.Contains(body, sysRow(row)) || strings.Contains(body, chatBoxKept) || strings.Contains(body, "chat-wait") {
+			t.Errorf("%s: want only the row %q:\n%s", what, row, body)
+		}
+	}
+	refused("a tap", postSend(s, `{"component":"c1","choice":0}`, "").Body.String(),
+		"Not sent: your agent is still answering. Send it again when it's done, or press Stop.")
+	refused("a command", typed(t, s, "/x", here), "Not sent: /x"+chatCommandUnknown)
+	if got := s.coord.waiting(); len(got) != 0 {
+		t.Errorf("waiting %q, want nothing", got)
+	}
+	want := []string{"1", "2", "3", "4", "5", "6", "7", "8"}
+	for _, text := range want {
+		sendMidTask(t, s, text, here)
+	}
+	refused("the ninth", typed(t, s, "9", here),
+		"Not sent: 8 messages are already waiting for this task. Your message is still in the box — send it again in a moment, or press Stop.")
+	if got := s.coord.waiting(); !slices.Equal(got, want) {
+		t.Errorf("waiting %q, want %q", got, want)
+	}
+}
+
+func TestChatSend_TheSameSendTwiceIsOne(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	if body := typed(t, s, "work", here); !strings.Contains(body, clearChatBox) || strings.Contains(body, `class="msg`) || strings.Contains(body, "chat-wait") {
+		t.Errorf("a double submit:\n%s", body)
+	}
+	if got := s.coord.waiting(); len(got) != 0 {
+		t.Errorf("a double submit waits: %q", got)
+	}
+	sendMidTask(t, s, "also do X", here)
+	sendMidTask(t, s, "also do X", here)
+	if got := s.coord.waiting(); !slices.Equal(got, []string{"also do X"}) {
+		t.Errorf("the newest again: waiting %q", got)
+	}
+	s.coord.mu.Lock()
+	s.coord.started = time.Now().Add(-sameSendWindow)
+	s.coord.mu.Unlock()
+	sendMidTask(t, s, "work", here)
+	if got := s.coord.waiting(); !slices.Equal(got, []string{"also do X", "work"}) {
+		t.Errorf("the question again, later: waiting %q", got)
 	}
 }

@@ -27,6 +27,7 @@ type chatPageData struct {
 	layoutData
 	Conversation string
 	Transcript   []template.HTML
+	Wait         template.HTML
 	CanClear     bool
 	Msg, Err     string
 }
@@ -37,6 +38,7 @@ func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
 	d := chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Conversation: s.conversation()}
 	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	d.Transcript = s.transcriptHTML(chatExchanges)
+	d.Wait = template.HTML(waitRows(s.coord.waiting()))
 	_, d.CanClear = s.agent.(conversationClearer)
 	s.render(w, s.tmpl.chat, d)
 }
@@ -268,6 +270,10 @@ type chatStream struct {
 	settled map[string]bool
 	redrawn map[string]bool
 	answer  string
+
+	wait      []string
+	waitDrawn int64
+	waitSent  bool
 }
 
 func newChatStream() *chatStream {
@@ -353,8 +359,17 @@ func (cs *chatStream) sync(conv string, queued int) [][]byte {
 	return [][]byte{clearedChat(conv)}
 }
 
+func (s *Server) waitSync(cs *chatStream) [][]byte {
+	drawn, now := s.coord.waitDrawn.Load(), s.coord.waiting()
+	if cs.waitSent && cs.waitDrawn == drawn && slices.Equal(cs.wait, now) {
+		return nil
+	}
+	cs.waitSent, cs.waitDrawn, cs.wait = true, drawn, now
+	return [][]byte{patchElements("", "", waitRows(now))}
+}
+
 func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
-	out := cs.sync(s.conversation(), len(ch))
+	out := append(cs.sync(s.conversation(), len(ch)), s.waitSync(cs)...)
 	if cs.lost && len(ch) == 0 {
 		return append(out, s.openChat(cs, ch, "")...)
 	}
@@ -854,20 +869,39 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		flush(w)
 		return
 	}
-	switch s.coord.send(text, meta, s.validCookie(r), false) {
-	case sendOff:
-		_, _ = w.Write(patchElements("#chat-log", "append",
-			`<div class="msg sys"><div class="dim">Chat isn't available on this Tenant.</div></div>`))
+	res := s.coord.send(text, meta, s.validCookie(r), in.component == "")
+	switch res {
 	case sendStarted:
 		_, _ = w.Write(patchElements("#chat-log", "append", userBubble(text, via)))
 		_, _ = w.Write([]byte(clearChatBox))
-		s.writeStatusPatch(w)
+	case sendAdded:
+		_, _ = w.Write(patchElements("", "", waitRows(s.coord.waiting())))
+		_, _ = w.Write([]byte(clearChatBox))
+	case sendRepeat:
+		_, _ = w.Write([]byte(clearChatBox))
 	default:
-		_, _ = w.Write(patchElements("#chat-log", "append",
-			`<div class="msg sys"><div class="dim">Not sent: your agent is still answering. Your message is still in the box — send it again when it's done, or press Stop.</div></div>`))
-		s.writeStatusPatch(w)
+		if res == sendNotOperator {
+			refused(r, "chat message added without a signed-in browser", r.Pattern)
+		}
+		_, _ = w.Write(patchElements("#chat-log", "append", sysRow(notSent(res))))
 	}
+	s.writeStatusPatch(w)
 	flush(w)
+	if res == sendAdded {
+		s.coord.waitDrawn.Add(1)
+	}
+}
+
+func notSent(res sendResult) string {
+	switch res {
+	case sendOff:
+		return "Chat isn't available on this Tenant."
+	case sendNotOperator:
+		return "Not sent: only a signed-in browser can add a message to the task that is running. Your message is still in the box — send it again when it's done."
+	case sendFull:
+		return "Not sent: " + strconv.Itoa(agent.InboxCap) + " messages are already waiting for this task. Your message is still in the box — send it again in a moment, or press Stop."
+	}
+	return "Not sent: your agent is still answering. Send it again when it's done, or press Stop."
 }
 
 func (s *Server) writeStatusPatch(w http.ResponseWriter) {
@@ -965,11 +999,30 @@ func sysRow(text string) string {
 }
 
 func userBubble(text, via string) string {
-	b := `<div class="msg user"><div class="bubble">` + html.EscapeString(visibleText(text)) + `</div>`
 	if via != "" {
-		b += `<div class="via dim">via ` + html.EscapeString(via) + `</div>`
+		via = "via " + via
+	}
+	return markedBubble(text, via)
+}
+
+func markedBubble(text, mark string) string {
+	b := `<div class="msg user"><div class="bubble">` + html.EscapeString(visibleText(text)) + `</div>`
+	if mark != "" {
+		b += `<div class="via dim">` + html.EscapeString(mark) + `</div>`
 	}
 	return b + `</div>`
+}
+
+const waitDrawnBytes = 2000
+
+func waitRows(texts []string) string {
+	var b strings.Builder
+	b.WriteString(`<div id="chat-wait" class="chat-wait" aria-live="polite">`)
+	for _, t := range texts {
+		b.WriteString(markedBubble(capText(t, waitDrawnBytes), "waiting"))
+	}
+	b.WriteString(`</div>`)
+	return b.String()
 }
 
 func answerBubble(text, id string) string {
