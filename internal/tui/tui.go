@@ -442,41 +442,6 @@ type SecretItem struct {
 	Set      bool
 }
 
-func renderExpansion(exp *agent.CompactionExpansion) string {
-	const maxShow, clip = 30, 300
-	var b strings.Builder
-	rng := "full session"
-	if !exp.Source.After.IsZero() || !exp.Source.Before.IsZero() {
-		rng = exp.Source.After.Format("2006-01-02 15:04") + " – " + exp.Source.Before.Format("2006-01-02 15:04")
-	}
-	origin := exp.Source.Origin
-	if origin == "" {
-		origin = "working"
-	}
-	fmt.Fprintf(&b, "compaction provenance — %d turns from %s (source: %s)", exp.Source.MsgCount, rng, origin)
-	if len(exp.Events) == 0 {
-		b.WriteString("\n(no archived turns found for this span)")
-		return b.String()
-	}
-	shown := exp.Events
-	truncated := false
-	if len(shown) > maxShow {
-		shown = shown[len(shown)-maxShow:]
-		truncated = true
-	}
-	for _, ev := range shown {
-		content := strings.TrimSpace(ev.Content)
-		if len([]rune(content)) > clip {
-			content = string([]rune(content)[:clip]) + "…"
-		}
-		fmt.Fprintf(&b, "\n[%s] %s", ev.Role, content)
-	}
-	if truncated {
-		fmt.Fprintf(&b, "\n\n(showing the last %d of %d turns — full audit at /memory/provenance in the dashboard)", maxShow, len(exp.Events))
-	}
-	return b.String()
-}
-
 func parseOnOff(s string) (on bool, ok bool) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "on", "enable", "yes", "true", "1":
@@ -705,14 +670,7 @@ type goalJudgeMsg struct {
 	atCap  bool
 	err    error
 }
-type compactDoneMsg struct {
-	before, after int
-	err           error
-}
-type expandDoneMsg struct {
-	exp *agent.CompactionExpansion
-	err error
-}
+type slowDoneMsg struct{ text string }
 type turnDoneMsg struct {
 	res *agent.TurnResult
 	err error
@@ -801,6 +759,7 @@ type model struct {
 	inTurn           bool
 	pending          []ApprovalRequest
 	turnCancel       context.CancelFunc
+	slowCancel       context.CancelFunc
 	interrupted      bool
 	pendingClarify   *pendingClarifyState
 	configureSession *configureSessionState
@@ -965,6 +924,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.sysChat(sc.text)
 		return m, nil
 	}
+	if sd, ok := msg.(slowDoneMsg); ok {
+		m.slowCancel = nil
+		m.sysChat(sd.text)
+		return m, nil
+	}
 	if in, ok := msg.(fleetInitMsg); ok {
 		return m, in.next()
 	}
@@ -1044,7 +1008,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.busy {
 				m.interrupt()
-			} else {
+			} else if !m.stopSlow() {
 				m.sysChat("type /exit to quit (Ctrl-C and Esc won't close the app)")
 			}
 		case "ctrl+y":
@@ -1153,24 +1117,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.appendFeed(cErr.Render("⚠ approval needed: " + r.Category))
 		}
 		cmds = append(cmds, m.listenApprovals())
-	case compactDoneMsg:
-		switch {
-		case msg.err != nil:
-			m.sysChat("compaction failed: " + msg.err.Error())
-		case msg.before == msg.after:
-			m.sysChat("nothing to compact yet (conversation is still short)")
-		default:
-			m.sysChat(fmt.Sprintf("compacted context: %d → %d messages", msg.before, msg.after))
-		}
-	case expandDoneMsg:
-		switch {
-		case msg.err != nil:
-			m.sysChat("expand failed: " + msg.err.Error())
-		case msg.exp == nil:
-			m.sysChat("nothing has been compacted yet — no summary to expand")
-		default:
-			m.sysChat(renderExpansion(msg.exp))
-		}
 	case turnDoneMsg:
 		m.busy = false
 		m.sealStreaming()
@@ -1549,6 +1495,7 @@ func (m *model) interject(q string) {
 }
 
 func (m *model) interrupt() {
+	m.stopSlow()
 	if m.turnCancel != nil {
 		m.turnCancel()
 		m.turnCancel = nil

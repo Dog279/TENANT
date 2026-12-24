@@ -40,8 +40,8 @@ func TestCompress_SaysTheAgentIsBusy(t *testing.T) {
 		_, _, _, _ = ag.CompactNow(context.Background())
 	}()
 	<-c.started
-	m.Update(slashCompress(m, "/compress")())
-	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "compaction failed: a task is still running") {
+	m.Update(m.handleSlash("/compress")())
+	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "not compacted: a task is still running") {
 		t.Errorf("/compress while the agent is busy: %q", last)
 	}
 	close(c.release)

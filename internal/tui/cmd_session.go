@@ -8,15 +8,6 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-func slashWhoami(m *model, line string) tea.Cmd {
-	var b strings.Builder
-	fmt.Fprintf(&b, "agent:    %s\n", m.cfg.AgentID)
-	fmt.Fprintf(&b, "backend:  %s\n", m.cfg.Backend)
-	fmt.Fprintf(&b, "model:    %s\n", m.cfg.Model)
-	m.sysChat(strings.TrimRight(b.String(), "\n"))
-	return nil
-}
-
 func slashHelp(m *model, line string) tea.Cmd {
 	_, _, arg := slashParts(line)
 	sub := strings.TrimSpace(arg)
@@ -38,25 +29,6 @@ func slashHelp(m *model, line string) tea.Cmd {
 
 func slashQuit(m *model, line string) tea.Cmd {
 	return tea.Quit
-}
-
-func slashClear(m *model, line string) tea.Cmd {
-	if m.busy {
-		m.sysChat("can't clear context mid-turn — let it finish or /cancel first")
-		return nil
-	}
-	if m.cfg.Agent == nil {
-		m.sysChat("context clearing is not available in this session")
-		return nil
-	}
-	n, cleared := m.cfg.Agent.ClearContext()
-	if !cleared {
-		m.sysChat("not cleared: a turn is running (started from the dashboard or another surface, or a /compress). Try /clear again when it's done.")
-		return nil
-	}
-	m.clearFeed()
-	m.sysChat(fmt.Sprintf("context cleared (%d message(s)) — fresh start. Facts, episodes, and the archive are preserved; recall still works.", n))
-	return nil
 }
 
 func slashCls(m *model, line string) tea.Cmd {
@@ -240,11 +212,6 @@ func slashTailscale(m *model, line string) tea.Cmd {
 
 func sessionCommands() []*slashCommand {
 	return []*slashCommand{
-		{Names: []string{"/image", "/img"}, Section: "session", Run: slashImage,
-			Summary: "attach an image file to your next message",
-			Rows:    []cmdreg.Row{{Syntax: "/image <path>", Desc: "attach an image file to your next message (or press Ctrl+V to paste one; Alt+V on Windows)"}}},
-		{Names: []string{"/whoami", "/who"}, Section: "session", Run: slashWhoami,
-			Summary: "show the agent ID, active backend and model (runtime truth — trust over the model's self-answer)"},
 		{Names: []string{"/dashboard"}, Section: "session", Run: slashDashboard,
 			Summary: "start/stop the web control panel",
 			Rows: []cmdreg.Row{
@@ -255,21 +222,10 @@ func sessionCommands() []*slashCommand {
 		{Names: []string{"/tailscale", "/ts"}, Section: "session", Run: slashTailscale,
 			Summary: "publish the dashboard to your tailnet",
 			Rows:    []cmdreg.Row{{Syntax: "/tailscale [serve|serve off|status]", Desc: "publish the dashboard to your tailnet over HTTPS via tailscale serve (reach it from other devices)"}}},
-		{Names: []string{"/help", "/?"}, Section: "session", Run: slashHelp,
-			Summary: "show the categories, one category, or everything",
-			Task:    "list the categories; /help <category> opens one",
-			Rows: []cmdreg.Row{
-				{Syntax: "/help", Desc: "show top-level categories"},
-				{Syntax: "/help <category>", Desc: "show commands in one category (e.g. /help agents)"},
-				{Syntax: "/help all", Desc: "every command in every category"},
-			}},
 		{Names: []string{"/quit", "/exit"}, Section: "session", Run: slashQuit,
 			Summary: "close the app (the ONLY way out — Ctrl-C/Esc don't quit)",
 			Task:    "close the app (Ctrl-C and Esc only stop a turn)",
 			Rows:    []cmdreg.Row{{Syntax: "/exit, /quit", Desc: "close the app (the ONLY way out — Ctrl-C/Esc don't quit)"}}},
-		{Names: []string{"/clear"}, Section: "session", Run: slashClear,
-			Summary: "wipe the agent's context (fresh conversation) + screen; keeps facts/episodes/archive",
-			Task:    "start a fresh conversation (memory is kept)"},
 		{Names: []string{"/cls"}, Section: "session", Run: slashCls,
 			Summary: "clear just the screen/scrollback (context untouched)"},
 		{Names: []string{"/mouse"}, Section: "session", Run: slashMouse,

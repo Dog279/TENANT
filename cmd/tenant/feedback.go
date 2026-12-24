@@ -41,7 +41,7 @@ func (f feedbackControl) set(fb string) (string, error) {
 	if err := f.es.SetUserFeedback(ctx, id, fb); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("marked last turn (#%d) as %s", id, fb), nil
+	return fmt.Sprintf("marked the last answer (#%d) as %s", id, fb), nil
 }
 
 func cmdFeedback(ctx context.Context, args []string, feedback string) error {
