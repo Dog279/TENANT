@@ -50,17 +50,18 @@ func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
 }
 
 type chatRequest struct {
-	Model         string          `json:"model"`
-	Messages      []wireMsg       `json:"messages"`
-	Tools         []chatTool      `json:"tools,omitempty"`
-	ToolChoice    any             `json:"tool_choice,omitempty"`
-	MaxTokens     int             `json:"max_tokens,omitempty"`
-	Temperature   float32         `json:"temperature,omitempty"`
-	Stop          []string        `json:"stop,omitempty"`
-	Stream        bool            `json:"stream"`
-	GuidedJSON    json.RawMessage `json:"guided_json,omitempty"`
-	StreamOptions *streamOptions  `json:"stream_options,omitempty"`
-	Reasoning     *reasoningSpec  `json:"reasoning,omitempty"`
+	Model           string          `json:"model"`
+	Messages        []wireMsg       `json:"messages"`
+	Tools           []chatTool      `json:"tools,omitempty"`
+	ToolChoice      any             `json:"tool_choice,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	Temperature     float32         `json:"temperature,omitempty"`
+	Stop            []string        `json:"stop,omitempty"`
+	Stream          bool            `json:"stream"`
+	GuidedJSON      json.RawMessage `json:"guided_json,omitempty"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+	Reasoning       *reasoningSpec  `json:"reasoning,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 }
 
 type streamOptions struct {
@@ -78,8 +79,13 @@ type reasoningSpec struct {
 }
 
 func (b *Backend) applyReasoning(body *chatRequest) {
-	if e := strings.TrimSpace(b.profile.ReasoningEffort); e != "" {
+	e := strings.ToLower(strings.TrimSpace(b.profile.ReasoningEffort))
+	switch {
+	case e == "":
+	case b.profile.ProviderKind == "sakana":
 		body.Reasoning = &reasoningSpec{Effort: e}
+	default:
+		body.ReasoningEffort = e
 	}
 }
 
