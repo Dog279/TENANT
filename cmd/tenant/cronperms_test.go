@@ -902,7 +902,7 @@ func TestAnAgentsEditTakesTheJobOffTheDefaults(t *testing.T) {
 		{"moved", cronp.Edit{Spec: &hourly}, "edited (schedule, off the defaults, own allows removed)", offDefaults + lostAllows},
 		{"plain", cronp.Edit{Spec: &hourly}, "edited (schedule)", ""},
 	} {
-		v, err := l.m.EditJob(ctx, c.id, c.edit)
+		v, err := l.m.EditJob(ctx, l.seen(c.id), c.edit)
 		if err != nil {
 			t.Fatalf("%s: %v", c.id, err)
 		}
@@ -911,11 +911,11 @@ func TestAnAgentsEditTakesTheJobOffTheDefaults(t *testing.T) {
 		}
 		l.records("security/4702 job=" + c.id + " id=" + c.id + " state=" + c.state + " actor=agent surface=local")
 	}
-	if v, err := l.m.EditJob(ctx, "plain", cronp.Edit{Spec: &hourly, Exec: &off, Fleet: &[]cronp.Machine{}}); err != nil || v.Also != "" {
+	if v, err := l.m.EditJob(ctx, l.seen("plain"), cronp.Edit{Spec: &hourly, Exec: &off, Fleet: &[]cronp.Machine{}}); err != nil || v.Also != "" {
 		t.Errorf("an edit that changes nothing: %+v %v", v, err)
 	}
 	l.records()
-	if _, err := l.m.EditJob(ctx, "nobody", cronp.Edit{Spec: &hourly}); errText(err) != `no job with id "nobody"` {
+	if _, err := l.m.EditJob(ctx, cronp.JobView{ID: "nobody"}, cronp.Edit{Spec: &hourly}); errText(err) != `cron: no job with id "nobody"` {
 		t.Errorf("an unknown job: %v", err)
 	}
 
@@ -963,14 +963,14 @@ func TestCronManagerCarriesFleetMachines(t *testing.T) {
 		t.Fatalf("add: %+v %v", v, err)
 	}
 	l.records("security/4701 job=look id=" + v.ID + " spec=@daily kind=prompt exec=false fleet=" + web + " actor=agent surface=local")
-	if v, err = l.m.EditJob(ctx, v.ID, cronp.Edit{Fleet: &[]cronp.Machine{}}); err != nil || len(v.Fleet) != 0 {
+	if v, err = l.m.EditJob(ctx, v, cronp.Edit{Fleet: &[]cronp.Machine{}}); err != nil || len(v.Fleet) != 0 {
 		t.Errorf("machines taken away: %+v %v", v, err)
 	}
 	l.records("security/4702 job=look id=" + v.ID + " state=edited (fleet machines) actor=agent surface=local")
 
 	prompt := "read both logs"
 	group := []cronp.Machine{{ID: "group:lab", Name: "group lab"}}
-	if v, err = l.m.EditJob(ctx, "grouped", cronp.Edit{Prompt: &prompt}); err != nil || !slices.Equal(v.Fleet, group) {
+	if v, err = l.m.EditJob(ctx, l.seen("grouped"), cronp.Edit{Prompt: &prompt}); err != nil || !slices.Equal(v.Fleet, group) {
 		t.Errorf("a job that followed a group: %+v %v, want %v", v.Fleet, err, group)
 	}
 	l.set("", "fleet", "web1")

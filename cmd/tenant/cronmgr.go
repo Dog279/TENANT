@@ -659,8 +659,8 @@ func (m *cronManager) removeJob(ctx context.Context, id, actor, surface string) 
 	return removed, err
 }
 
-func (m *cronManager) setJobEnabled(ctx context.Context, id string, on bool, actor, surface string) (croneng.Job, bool, error) {
-	j, changed, err := m.engine.SetEnabled(id, on)
+func (m *cronManager) setJobEnabled(ctx context.Context, id string, on bool, actor, surface string, checks ...func(croneng.Job) error) (croneng.Job, bool, error) {
+	j, changed, err := m.engine.SetEnabled(id, on, checks...)
 	if changed {
 		state := "disabled"
 		if on {
@@ -761,15 +761,28 @@ func (m *cronManager) Machines(refs []string) ([]cronp.Machine, error) {
 	return out, nil
 }
 
-func (m *cronManager) EditJob(ctx context.Context, id string, e cronp.Edit) (cronp.JobView, error) {
-	now, err := m.job(id)
-	if err != nil {
-		return cronp.JobView{}, err
+func (m *cronManager) CheckWhen(spec, tz string) error {
+	_, _, err := croneng.When(spec, tz)
+	return err
+}
+
+var errCronJobMoved = errors.New("the job changed while this was being decided; read it again (cron_list)")
+
+func cronStillAs(seen cronp.JobView) func(croneng.Job) error {
+	return func(now croneng.Job) error {
+		if now.Spec != seen.Spec || now.Prompt != seen.Prompt || now.Name != seen.Name || now.TZ != seen.TZ ||
+			now.Exec != seen.Exec || !slices.Equal(now.Fleet, machineIDs(seen.Fleet)) {
+			return errCronJobMoved
+		}
+		return nil
 	}
+}
+
+func (m *cronManager) EditJob(ctx context.Context, seen cronp.JobView, e cronp.Edit) (cronp.JobView, error) {
 	var what []string
 	also := ""
-	j, err := m.engine.Update(id, func(d *croneng.JobDef) error {
-		followed, allowed := cronOwnSettings(d, now)
+	j, err := m.engine.Update(seen.ID, func(d *croneng.JobDef) error {
+		followed, allowed := cronOwnSettings(d, seen)
 		what = cronApplyEdit(d, e)
 		if followed {
 			what, also = append(what, "off the defaults"), " It now has its own execute and machines."
@@ -778,7 +791,7 @@ func (m *cronManager) EditJob(ctx context.Context, id string, e cronp.Edit) (cro
 			what, also = append(what, "own allows removed"), also+" Its own allows for kinds of action were removed."
 		}
 		return nil
-	})
+	}, cronStillAs(seen))
 	if err != nil {
 		return cronp.JobView{}, err
 	}
@@ -791,12 +804,12 @@ func (m *cronManager) EditJob(ctx context.Context, id string, e cronp.Edit) (cro
 	return v, nil
 }
 
-func cronOwnSettings(d *croneng.JobDef, now croneng.Job) (followed, allowed bool) {
+func cronOwnSettings(d *croneng.JobDef, seen cronp.JobView) (followed, allowed bool) {
 	if d.UsesDefault(croneng.SettingExec) {
-		d.Exec = now.Exec
+		d.Exec = seen.Exec
 	}
 	if d.UsesDefault(croneng.SettingFleet) {
-		d.Fleet = now.Fleet
+		d.Fleet = machineIDs(seen.Fleet)
 	}
 	followed, d.UseDefault = len(d.UseDefault) > 0, nil
 	own := len(d.Permissions)
@@ -829,16 +842,20 @@ func (m *cronManager) RemoveJob(ctx context.Context, id string) (bool, error) {
 	return m.removeJob(ctx, id, actorAgent, execSurfaceFrom(ctx))
 }
 
-func (m *cronManager) SetJobEnabled(ctx context.Context, id string, on bool) (cronp.JobView, bool, error) {
-	j, changed, err := m.setJobEnabled(ctx, id, on, actorAgent, execSurfaceFrom(ctx))
+func (m *cronManager) SetJobEnabled(ctx context.Context, seen cronp.JobView, on bool) (cronp.JobView, bool, error) {
+	var checks []func(croneng.Job) error
+	if on {
+		checks = append(checks, cronStillAs(seen))
+	}
+	j, changed, err := m.setJobEnabled(ctx, seen.ID, on, actorAgent, execSurfaceFrom(ctx), checks...)
 	if err != nil {
 		return cronp.JobView{}, false, err
 	}
 	return cronView(j), changed, nil
 }
 
-func (m *cronManager) RunJobNow(ctx context.Context, id string) (string, error) {
-	rec, err := m.engine.RunNow(ctx, id)
+func (m *cronManager) RunJobNow(ctx context.Context, seen cronp.JobView) (string, error) {
+	rec, err := m.engine.RunNow(ctx, seen.ID, cronStillAs(seen))
 	if err != nil {
 		return "", err
 	}

@@ -54,10 +54,11 @@ type Manager interface {
 	ListJobs() []JobView
 	Machines(refs []string) ([]Machine, error)
 	AddJob(ctx context.Context, s AddSpec) (JobView, error)
-	EditJob(ctx context.Context, id string, e Edit) (JobView, error)
+	CheckWhen(spec, tz string) error
+	EditJob(ctx context.Context, seen JobView, e Edit) (JobView, error)
 	RemoveJob(ctx context.Context, id string) (removed bool, err error)
-	SetJobEnabled(ctx context.Context, id string, on bool) (view JobView, changed bool, err error)
-	RunJobNow(ctx context.Context, id string) (summary string, err error)
+	SetJobEnabled(ctx context.Context, seen JobView, on bool) (view JobView, changed bool, err error)
+	RunJobNow(ctx context.Context, seen JobView) (summary string, err error)
 }
 
 type Change struct {
@@ -157,7 +158,7 @@ func tzNote(tz string) string {
 	if tz == "" {
 		return ""
 	}
-	return " (" + tz + ")"
+	return fmt.Sprintf(" (%q)", tz)
 }
 
 const notApproved = "not done: the operator did not approve it (denied, timed out, or nobody could be asked here)"
@@ -351,6 +352,9 @@ func (d *Dispatcher) planAdd(a addArgs) (JobView, string) {
 	if msg := tooLong(sized{"prompt", a.Prompt, maxPrompt}, sized{"name", a.Name, maxName}, sized{"spec", a.Spec, maxSpec}, sized{"tz", a.TZ, maxTZ}); msg != "" {
 		return JobView{}, msg
 	}
+	if err := d.mgr.CheckWhen(a.Spec, a.TZ); err != nil {
+		return JobView{}, "could not add job: " + err.Error()
+	}
 	j := JobView{Name: a.Name, Spec: a.Spec, Prompt: a.Prompt, Kind: cmp.Or(kind, "prompt"), TZ: a.TZ,
 		Enabled: a.Enabled == nil || *a.Enabled, Exec: kind != "shell" && a.Exec != nil && *a.Exec}
 	var msg string
@@ -439,6 +443,9 @@ func (d *Dispatcher) planEdit(cur JobView, a editArgs) (JobView, Edit, string) {
 	if msg := tooLong(sized{"prompt", given(a.Prompt), maxPrompt}, sized{"name", given(a.Name), maxName}, sized{"spec", given(a.Spec), maxSpec}, sized{"tz", given(a.TZ), maxTZ}); msg != "" {
 		return next, e, msg
 	}
+	if err := d.mgr.CheckWhen(next.Spec, next.TZ); err != nil {
+		return next, e, "could not change job: " + err.Error()
+	}
 	if a.Machines != nil {
 		fleet, msg := d.machines(*a.Machines)
 		if msg != "" {
@@ -469,7 +476,7 @@ func (d *Dispatcher) edit(ctx context.Context, args json.RawMessage) (string, bo
 	if refusal := d.permit(ctx, Change{Action: "cron_edit", Detail: detail, Job: next}); refusal != "" {
 		return refusal, true, nil
 	}
-	j, err := d.mgr.EditJob(ctx, a.ID, e)
+	j, err := d.mgr.EditJob(ctx, cur, e)
 	if err != nil {
 		return "could not change job: " + err.Error(), true, nil
 	}
@@ -528,7 +535,7 @@ func (d *Dispatcher) setEnabled(ctx context.Context, args json.RawMessage) (stri
 	if refusal := d.permit(ctx, Change{Action: "cron_set_enabled", Detail: verb + " the job " + describe(cur), Job: cur, Lessens: !*a.Enabled}); refusal != "" {
 		return refusal, true, nil
 	}
-	j, changed, err := d.mgr.SetJobEnabled(ctx, a.ID, *a.Enabled)
+	j, changed, err := d.mgr.SetJobEnabled(ctx, cur, *a.Enabled)
 	if err != nil {
 		return "could not update job: " + err.Error(), true, nil
 	}
@@ -559,7 +566,7 @@ func (d *Dispatcher) runNow(ctx context.Context, args json.RawMessage) (string, 
 	if refusal := d.permit(ctx, Change{Action: "cron_run_now", Detail: "run now the job " + describe(j), Job: j}); refusal != "" {
 		return refusal, true, nil
 	}
-	summary, err := d.mgr.RunJobNow(ctx, a.ID)
+	summary, err := d.mgr.RunJobNow(ctx, j)
 	if err != nil {
 		return "run failed: " + err.Error(), true, nil
 	}

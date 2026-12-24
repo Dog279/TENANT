@@ -91,6 +91,15 @@ func (l *cronSetLab) records(want ...string) {
 	l.ev.clear()
 }
 
+func (l *cronSetLab) seen(id string) cronp.JobView {
+	l.t.Helper()
+	j, err := l.m.job(id)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return cronView(j)
+}
+
 func (c *channelEvents) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

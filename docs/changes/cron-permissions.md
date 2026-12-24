@@ -95,14 +95,15 @@ names a machine and every edit, and the rest goes to the ordinary approval.
 
 1. The cell for this job: it reaches a fleet machine or not, execute on or off. Deny refuses.
 2. For a job with execute, the switch must be on. For a shell job, no rule may deny its command to
-   `os_exec`.
+   `os_exec`, and "Run commands" must not be on Block on the Permissions page.
 3. For an add or an edit, the defaults are a ceiling: execute, `exec` for a shell job, and each
    machine must be allowed there. A shell command that looks destructive is refused here too.
 4. Allow becomes ask for a job with execute when the task has read outside content, or while a
    goal loop runs.
 5. A rule that denies the tool, and a category on Block, still refuse.
 
-A refusal by a setting comes before any question, so nobody is asked about a change that the
+The schedule and the timezone are checked before the gate, so nobody is asked about a job that
+cannot be made. A refusal by a setting comes before any question, so nobody is asked about a change that the
 settings refuse.
 
 - **The two fleet cells** cover a job that may reach a machine, not only one that runs there.
@@ -125,6 +126,17 @@ settings refuse.
 - **A deny rule for a command stops the agent's change, not the run.** The gate reads it when the
   agent adds, edits, turns on or runs a shell job. The run does not, because an install that
   denies `os_exec` to its agent and keeps shell jobs of its own would lose them all at the update.
+- **"Run commands" on Block wins over what the agent may schedule**, for a shell job on this
+  computer: `cron_run_now` would else hand the agent the output of a command that `os_exec`
+  refuses. Like the deny rule, it stops the agent's change and not the run. An allow rule for the
+  command does not lift it here. It does not cover a prompt job with execute, whose runs follow
+  the job's own modes.
+- **The change is made only to the job that was judged.** A question can wait for minutes, and
+  calls of one reply run at the same time. An edit, a turn on and a run now carry the job as the
+  gate saw it, and the engine compares it under its own lock with the job in force (schedule,
+  prompt, name, timezone, execute, machines), so a default that moved counts too. Else two edits
+  that are each allowed could make a job nobody approved. Turning off and removing are not held
+  to this.
 - **An edit by the agent takes the job off the defaults**, at the values then in force. Else the
   agent could rewrite the prompt of a job that follows the defaults while execute is off, and that
   job would start running commands when the operator later turns the default on.

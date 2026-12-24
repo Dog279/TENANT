@@ -55,12 +55,12 @@ const (
 	cronRefusedSwitch   = "refused: the job would run commands, and the switch for that is off, so no scheduled job executes. Only the operator turns it on: /cron exec on in the terminal app" + cronOnlyOperator
 	cronRefusedExec     = "refused: the job asks for execute, and the default \"execute\" for scheduled jobs is off. A job the agent makes gets no more than the defaults. Only the operator changes it: /cron defaults execute on in the terminal app" + cronOnlyOperator
 	cronRefusedCommands = "refused: a shell job runs a command, and for scheduled jobs the default for the kind of action \"exec\" (run commands) is deny. Only the operator changes it: /cron defaults set exec allow in the terminal app" + cronOnlyOperator
-	cronRefusedMachine  = "refused: %s is not among the fleet machines scheduled jobs may reach by default (the default \"fleet\"). A job the agent makes gets no more than the defaults. Only the operator changes it: /cron defaults fleet <machine>... in the terminal app" + cronOnlyOperator
+	cronRefusedMachine  = "refused: %s is not among the fleet machines scheduled jobs may reach by default (the default \"fleet\"). A job the agent makes gets no more than the defaults. Only the operator changes it: /cron defaults fleet <every machine they may reach>... in the terminal app (it replaces the whole list)" + cronOnlyOperator
 	cronRefusedOwn      = "refused: %s's own permissions block this command there: for that machine \"Run commands\" is Block, or one of its rules denies the command. " +
 		"Only the operator changes a machine's permissions: /permissions fleet %s in the terminal app, or the dashboard's Fleet page." + cronTellThem
 	cronRefusedDangerous = "refused: the command looks destructive (%s). A scheduled job never runs such a command unattended."
 	cronRefusedRule      = "refused: a permission rule denies %s (/permissions). Only the operator changes it."
-	cronRefusedCategory  = "refused: %q is set to Block on the Permissions page, and this change is filed under it. Only the operator changes it."
+	cronRefusedCategory  = "refused: %q is set to Block on the Permissions page, and this change needs it. Only the operator changes it."
 )
 
 var cronOwnTools = []string{"cron_list", "cron_add", "cron_edit", "cron_set_enabled", "cron_remove", "load_tool", "tool_search"}
@@ -207,6 +207,9 @@ func (g *cronGate) rule(c cronp.Change) (mode permMode, setting, refusal string)
 		return mode, "cron.allow_exec", cronRefusedSwitch
 	case j.Kind == "shell" && j.Machine.ID == "" && defaultToolRules.Denies("os_exec", j.Prompt):
 		return mode, "a tool rule", fmt.Sprintf(cronRefusedRule, "this command")
+	case j.Kind == "shell" && j.Machine.ID == "" && g.host.SurfaceMode("os_exec") == modeDeny:
+		title := approval.CategoryPlain[catExec].Title
+		return mode, title, fmt.Sprintf(cronRefusedCategory, title)
 	}
 	if c.Action == "cron_add" || c.Action == "cron_edit" {
 		if by, refusal := p.ceiling(j); refusal != "" {

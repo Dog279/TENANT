@@ -350,20 +350,28 @@ func (e *Engine) Add(spec AddSpec) (Job, error) {
 	return e.viewLocked(j), nil
 }
 
+func When(spec, tz string) (*Schedule, *time.Location, error) {
+	sched, err := Parse(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	var loc *time.Location
+	if tz = strings.TrimSpace(tz); tz != "" {
+		if loc, err = time.LoadLocation(tz); err != nil {
+			return nil, nil, fmt.Errorf("cron: bad timezone %q: %w", tz, err)
+		}
+	}
+	return sched, loc, nil
+}
+
 func prepare(def *JobDef) (*Schedule, *time.Location, error) {
 	def.Name, def.Prompt, def.TZ = strings.TrimSpace(def.Name), strings.TrimSpace(def.Prompt), strings.TrimSpace(def.TZ)
 	if def.Prompt == "" {
 		return nil, nil, fmt.Errorf("cron: job prompt/command is required")
 	}
-	sched, err := Parse(def.Spec)
+	sched, loc, err := When(def.Spec, def.TZ)
 	if err != nil {
 		return nil, nil, err
-	}
-	var loc *time.Location
-	if def.TZ != "" {
-		if loc, err = time.LoadLocation(def.TZ); err != nil {
-			return nil, nil, fmt.Errorf("cron: bad timezone %q: %w", def.TZ, err)
-		}
 	}
 	if err := normalize(def); err != nil {
 		return nil, nil, err
@@ -391,7 +399,16 @@ func (e *Engine) Remove(id string) (bool, error) {
 	return true, nil
 }
 
-func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
+func (e *Engine) checkLocked(j *Job, checks []func(Job) error) error {
+	for _, check := range checks {
+		if err := check(e.viewLocked(j)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) SetEnabled(id string, on bool, checks ...func(Job) error) (Job, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	idx := e.indexLocked(id)
@@ -401,6 +418,9 @@ func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
 	j := e.jobs[idx]
 	if j.Enabled == on {
 		return e.viewLocked(j), false, nil
+	}
+	if err := e.checkLocked(j, checks); err != nil {
+		return Job{}, false, err
 	}
 	prevEnabled, prevNext := j.Enabled, j.NextRun
 	j.Enabled = on
@@ -417,7 +437,7 @@ func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
 	return e.viewLocked(j), true, nil
 }
 
-func (e *Engine) Update(id string, edit func(*JobDef) error) (Job, error) {
+func (e *Engine) Update(id string, edit func(*JobDef) error, checks ...func(Job) error) (Job, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	idx := e.indexLocked(id)
@@ -425,6 +445,9 @@ func (e *Engine) Update(id string, edit func(*JobDef) error) (Job, error) {
 		return Job{}, fmt.Errorf("cron: no job with id %q", id)
 	}
 	j := e.jobs[idx]
+	if err := e.checkLocked(j, checks); err != nil {
+		return Job{}, err
+	}
 	prev, def := *j, j.JobDef
 	def.Fleet, def.UseDefault, def.Permissions = slices.Clone(def.Fleet), slices.Clone(def.UseDefault), maps.Clone(def.Permissions)
 	if err := edit(&def); err != nil {
@@ -454,15 +477,18 @@ func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
 	})
 }
 
-func (e *Engine) RunNow(ctx context.Context, id string) (RunRecord, error) {
+func (e *Engine) RunNow(ctx context.Context, id string, checks ...func(Job) error) (RunRecord, error) {
 	e.mu.Lock()
 	idx := e.indexLocked(id)
 	if idx < 0 {
 		e.mu.Unlock()
 		return RunRecord{}, fmt.Errorf("cron: no job with id %q", id)
 	}
-	job := e.viewLocked(e.jobs[idx])
+	job, err := e.viewLocked(e.jobs[idx]), e.checkLocked(e.jobs[idx], checks)
 	e.mu.Unlock()
+	if err != nil {
+		return RunRecord{}, err
+	}
 	if job.Machine != "" {
 		return RunRecord{}, ErrOnMachine
 	}
