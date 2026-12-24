@@ -443,16 +443,22 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
       relative names are not read until the next `cd` or named folder
       (`echo cd x; cat .ssh/id_ed25519`). The same holds for a `cd` into a
       variable or into a folder the same command makes;
+    - after a `cd` inside a subshell: `(cd /tmp && ls); cat .ssh/config` reads
+      from the folder it started in;
+    - after `cd -P` or `os.chdir` to a path with `..` behind a symbolic link;
     - in a folder named more than four named folders earlier;
     - in `os_python`, the folder and the variables that earlier calls left: the
       code is read from the home folder;
     - in a background command: a line typed into it is read from the home
       folder, not from the folder that command is in.
   - Not seen: another account's home folder written `~name/...`; a name with
-    `( ) { } , : ; = | & < > ! @ $ %` or a quote mark in it; a path over 1,024
-    bytes or with more than two spaces; on Windows a path that begins with two
-    slashes or backslashes (it may be another computer and is not touched, so
-    `\\localhost\C$\...` is a way around); `/net/...` on macOS and Linux; on
+    `( ) { } , : ; = | & < > ! @ $ %` or a quote mark in it (when a home folder's
+    path holds one, `~`, `$HOME` and a relative path are still read, the path
+    written out is not); a path over 1,024 bytes or with more than two spaces; on
+    Windows a path that begins with two slashes or backslashes (it may be another
+    computer and is not touched, so `\\localhost\C$\...` is a way around; what
+    follows them is read from the folders above, because Python code writes
+    `"\\.ssh\\id"` for a rest); `/net/...` on macOS and Linux; on
     macOS a path under an automount point such as `/home`, unless the home
     folder is there.
   - Not checked: the write-protected files and the folders the file tools
@@ -466,7 +472,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     (`['.git', '.docker']`), whatever folder its runner is in;
     `ssh -i ~/.ssh/<key>` and other commands that name a file in a credential
     store.
-  - Too long to check, and refused: more than 1 MiB of text; about 60 KB of code
+  - Too long to check, and refused: more than 1 MiB of text; a workdir over
+    1,024 bytes; about 60 KB of code
     with different words on every line once it has named four or more folders
     (about 300 KB when it names none); a check that takes more than ten seconds.
     Such a refusal is not a Security record.

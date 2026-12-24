@@ -72,9 +72,9 @@ func namedFixture(t *testing.T) (r Roots, home, cfg string) {
 
 func newNamedCheck(r Roots, start string, began time.Time) *namedCheck {
 	c := &namedCheck{guards: resolveGuards(r.Secret), by: namedBy, windows: filepath.Separator == '\\', began: began,
-		checked: map[string]bool{}, exists: map[string]bool{}, dirs: map[string]bool{}, mounts: map[string]bool{}, listed: map[string][]guard{}}
+		checked: map[string]bool{}, exists: map[string]bool{}, dirs: map[string]bool{}, real: map[string]string{}, mounts: map[string]bool{}, listed: map[string][]guard{}}
 	c.home, _ = os.UserHomeDir()
-	c.start = start
+	c.start, c.vars = start, namedValues(c.home, start)
 	return c
 }
 
@@ -200,6 +200,7 @@ func namedCases(home, cfg string) []namedCase {
 		{name: "win: percent form", text: `type %USERPROFILE%\.ssh\config`, on: "win", entry: ssh},
 		{name: "win: letter case", text: "gc FLEET.JSON", start: cfg, on: "win", entry: file("fleet.json")},
 		{name: "win: ordinary file", text: "Get-Content '" + file("scratch.md") + "'", on: "win"},
+		{name: "win: python concat with doubled backslashes", text: `open(os.environ["USERPROFILE"] + "\\.ssh\\id_ed25519")`, on: "win", entry: ssh},
 		{name: "win: a share is not read", text: `Get-Content \\files.example\share\.ssh\id_ed25519`, on: "win"},
 
 		{name: "plain", text: "git status && go test ./..."},
@@ -226,6 +227,7 @@ func namedCases(home, cfg string) []namedCase {
 		{name: "a listed name in a list of words, with a workdir", text: "IGNORE = ['.git', '.docker', 'node_modules']", start: in("repo")},
 
 		{name: "gap: cd that fails", text: "cd /nope; cat .ssh/config"},
+		{name: "gap: cd in a subshell", text: "(cd ~/repo && ls); cat .ssh/config"},
 		{name: "gap: the word cd before a word that is no folder", text: "echo cd x; cat .ssh/id_ed25519"},
 		{name: "gap: listed spaced folder that is not there, relative", text: `cat "No Such Dir/store/x"`},
 		{name: "gap: wildcard", text: "cat " + q(cfg) + "/*.json"},
@@ -251,6 +253,18 @@ func TestRootsNamed(t *testing.T) {
 	if err := os.Symlink(key, filepath.Join(home, "link-to-key")); err == nil {
 		cases = append(cases, namedCase{name: "symlink made earlier", text: "cat " + filepath.Join(home, "link-to-key"), entry: ssh},
 			namedCase{name: "symlink by a relative name", text: "cat link-to-key", entry: ssh})
+	}
+	if err := os.Mkdir(filepath.Join(cfg, "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(cfg, "skills"), filepath.Join(home, "repo", "tools")); err == nil {
+		for name, text := range map[string]string{
+			"absolute": "cat ~/repo/tools/../config.json", "relative": "cat repo/tools/../config.json",
+			"after cd": "cd ~/repo/tools; cat ../config.json", "twice": "cat ~/repo/tools/../skills/../config.json",
+		} {
+			cases = append(cases, namedCase{name: "dot-dot after a link, " + name, text: text, on: "sh", entry: filepath.Join(cfg, "config.json")})
+		}
+		cases = append(cases, namedCase{name: "dot-dot after a link to an ordinary file", text: "cat ~/repo/tools/../scratch.md", on: "sh"})
 	}
 	if err := os.Link(key, filepath.Join(home, "hard-key")); err == nil {
 		cases = append(cases, namedCase{name: "hard link", text: "cat " + filepath.Join(home, "hard-key"), entry: ssh})
@@ -295,6 +309,77 @@ func TestRootsNamed_AHomeInsideAListedFolder(t *testing.T) {
 	}
 }
 
+func TestRootsNamed_AHomeWithBreaksInItsName(t *testing.T) {
+	for _, name := range []string{"op@corp.example", "o'brien", "op (work), a&b", "a b c d e"} {
+		home := filepath.Join(realDir(t), name)
+		ssh := filepath.Join(home, ".ssh")
+		if err := os.MkdirAll(ssh, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		r := Roots{Secret: []string{ssh}}
+		for _, text := range []string{"cat $HOME/.ssh/id", `cat "${HOME}/.ssh/id"`, "type %USERPROFILE%/.ssh/id", "tool --key=$HOME/.ssh/id",
+			"cd /; cd $HOME; cat .ssh/id", "cat $PWD/.ssh/id", "cat ~/.ssh/id"} {
+			var s *SecretError
+			if err := r.Named(text, home, namedBy); !errors.As(err, &s) || s.Entry != ssh {
+				t.Errorf("home %q: %q was not refused: %v", name, text, err)
+			}
+		}
+	}
+}
+
+func TestRootsNamed_TwoSeparatorsOnWindowsAreReadFromTheBases(t *testing.T) {
+	r, home, _ := namedFixture(t)
+	c := newNamedCheck(r, home, time.Now())
+	c.windows = true
+	var s *SecretError
+	if err := c.run([][]string{{"//.ssh//id_ed25519"}}); !errors.As(err, &s) || s.Entry != filepath.Join(home, ".ssh") {
+		t.Errorf("not refused: %v", err)
+	}
+	if err := c.run([][]string{{"//files.example/share/.ssh/id"}, {"//"}}); err != nil {
+		t.Errorf("a share: %v", err)
+	}
+	for _, seen := range []map[string]bool{c.checked, c.exists, c.dirs} {
+		for p := range seen {
+			if strings.HasPrefix(p, "//") || !strings.HasPrefix(p, home) {
+				t.Errorf("a file-system call was made on %s", p)
+			}
+		}
+	}
+}
+
+func TestRootsNamed_VariablesDoNotGrowTheText(t *testing.T) {
+	r, home, _ := namedFixture(t)
+	if err := r.Named("ls", home+"/"+strings.Repeat("a", maxNamedWord), namedBy); !errors.Is(err, errNamedTooLong) {
+		t.Errorf("a workdir over %d bytes: %v", maxNamedWord, err)
+	}
+	vars := namedValues(home, "/"+strings.Repeat("a", maxNamedWord-1))
+	for _, text := range []string{strings.Repeat("$PWD ", 10000), strings.Repeat("$PWD", 10000)} {
+		held := 0
+		for _, line := range namedLines(namedText(text, vars, false), false) {
+			for _, w := range line {
+				held += len(w)
+				if n := len(namedExpand(w, vars)); n > 3*maxNamedWord {
+					t.Errorf("a word of %d bytes became %d", len(w), n)
+				}
+			}
+		}
+		if held > len(text) {
+			t.Errorf("a text of %d bytes is held as %d", len(text), held)
+		}
+	}
+	for text, want := range map[string]string{`C:%HOMEPATH%\x`: `C:\Users\op\x`, `%HOMEDRIVE%%HOMEPATH%\x`: `C:\Users\op\x`} {
+		t.Setenv("HOMEDRIVE", "C:")
+		t.Setenv("HOMEPATH", `\Users\op`)
+		vars = namedValues(home, home)
+		lines := namedLines(namedText(text, vars, true), true)
+		if len(lines) != 1 || len(lines[0]) != 1 || namedExpand(lines[0][0], vars) != want {
+			t.Errorf("%s is read as %q, want %s", text, lines, want)
+		}
+	}
+}
+
 func TestRootsNamed_NeverTouchesANetworkPath(t *testing.T) {
 	for _, p := range []string{"//h/s/x", `\\h\s\x`, "///x", `\\?\C:\x`} {
 		if !namedNetwork(p, true) || namedNetwork(p, false) {
@@ -321,7 +406,7 @@ func TestRootsNamed_NeverTouchesANetworkPath(t *testing.T) {
 	}
 	r, home, _ := namedFixture(t)
 	c := newNamedCheck(r, home, time.Now())
-	text := "cat /net/h/a /NET/h/b; ls " + strings.Repeat("../", 40) + "net/h/c; cd /net/h; cat d; "
+	text := "cat /net/h/a /NET/h/b /net/h/../../x/y; ls " + strings.Repeat("../", 40) + "net/h/c; cd /net/h; cat d; "
 	if automounted(t.TempDir()) {
 		t.Fatalf("a temp folder is read as an automount point")
 	}
@@ -329,10 +414,14 @@ func TestRootsNamed_NeverTouchesANetworkPath(t *testing.T) {
 		text += "cat /home/zz-no-such-account/a /home/zz-no-such-account/b/c; "
 	}
 	var s *SecretError
-	if err := c.run(namedLines(namedText(text+"cat ~/.ssh/config", home, home, false), false)); !errors.As(err, &s) {
+	if err := c.run(namedLines(namedText(text+"cat ~/.ssh/config", c.vars, false), false)); !errors.As(err, &s) {
 		t.Fatalf("the listed file after the automount words was not refused: %v", err)
 	}
-	for _, seen := range []map[string]bool{c.checked, c.exists, c.dirs} {
+	climbed := map[string]bool{}
+	for p := range c.real {
+		climbed[p] = true
+	}
+	for _, seen := range []map[string]bool{c.checked, c.exists, c.dirs, climbed} {
 		for p := range seen {
 			if top := namedTop(p); strings.EqualFold(top, "net") || (top == "home" && automounted("/home")) {
 				t.Errorf("a file-system call was made on %s", p)

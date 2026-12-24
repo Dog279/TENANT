@@ -18,12 +18,13 @@ const (
 	maxNamedBases = 4
 	maxNamedSpan  = 3
 	maxNamedTime  = 10 * time.Second
+	namedMarks    = 0xF0000
 
 	namedQuotes = "'\"`‘’‚‛“”„"
 	namedBreaks = ";|&<>(){},=!@$%"
 )
 
-var errNamedTooLong = errors.New("blocked: this is too long for Tenant to check for the names of secret files (more than 1 MiB of text, or more words and paths than it checks in one call), so it was not run. Send it in smaller parts")
+var errNamedTooLong = errors.New("blocked: this is too long for Tenant to check for the names of secret files (more than 1 MiB of text, a workdir over 1,024 bytes, or more words and paths than it checks in one call), so it was not run. Send it in smaller parts")
 
 var namedVar = regexp.MustCompile(`\$\{(?:(?i:env):)?([A-Za-z_][A-Za-z0-9_]*)\}|\$(?i:env):([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)|%([A-Za-z_][A-Za-z0-9_]*)%`)
 
@@ -35,11 +36,13 @@ type namedCheck struct {
 	by          string
 	windows     bool
 	home, start string
+	vars        []string
 	began       time.Time
 	work        int
 	checked     map[string]bool
 	exists      map[string]bool
 	dirs        map[string]bool
+	real        map[string]string
 	mounts      map[string]bool
 	listed      map[string][]guard
 }
@@ -48,11 +51,11 @@ func (r Roots) Named(text, start, by string) error {
 	if len(r.Secret) == 0 {
 		return nil
 	}
-	if len(text) > maxNamedText {
+	if len(text) > maxNamedText || len(start) > maxNamedWord {
 		return errNamedTooLong
 	}
 	c := &namedCheck{guards: resolveGuards(r.Secret), windows: filepath.Separator == '\\', began: time.Now(),
-		checked: map[string]bool{}, exists: map[string]bool{}, dirs: map[string]bool{}, mounts: map[string]bool{}, listed: map[string][]guard{}}
+		checked: map[string]bool{}, exists: map[string]bool{}, dirs: map[string]bool{}, real: map[string]string{}, mounts: map[string]bool{}, listed: map[string][]guard{}}
 	c.home, _ = os.UserHomeDir()
 	if start != "" {
 		c.by = "it is the workdir"
@@ -62,31 +65,53 @@ func (r Roots) Named(text, start, by string) error {
 	} else if start = c.home; start == "" {
 		start, _ = os.Getwd()
 	}
-	c.start, c.by = start, by
-	return c.run(namedLines(namedText(text, c.home, start, c.windows), c.windows))
+	c.start, c.by, c.vars = start, by, namedValues(c.home, start)
+	return c.run(namedLines(namedText(text, c.vars, c.windows), c.windows))
 }
 
-func namedText(text, home, start string, windows bool) string {
+func namedValues(home, start string) []string {
+	vars := make([]string, len(namedVarNames))
+	for i, name := range namedVarNames {
+		switch name {
+		case "HOME", "USERPROFILE":
+			vars[i] = home
+		case "PWD":
+			vars[i] = start
+		default:
+			vars[i] = os.Getenv(name)
+		}
+	}
+	return vars
+}
+
+func namedMark(name string) rune { return namedMarks + rune(slices.Index(namedVarNames, name)) }
+
+func namedText(text string, vars []string, windows bool) string {
 	return namedVar.ReplaceAllStringFunc(text, func(m string) string {
 		sub := namedVar.FindStringSubmatch(m)
 		name := sub[1] + sub[2] + sub[3] + sub[4]
-		for _, known := range namedVarNames {
-			if name != known && !(windows && strings.EqualFold(name, known)) {
-				continue
-			}
-			v := os.Getenv(known)
-			switch known {
-			case "HOME", "USERPROFILE":
-				v = home
-			case "PWD":
-				v = start
-			}
-			if v != "" {
-				return v
+		for i, known := range namedVarNames {
+			if vars[i] != "" && (name == known || (windows && strings.EqualFold(name, known))) {
+				return string(namedMark(known))
 			}
 		}
 		return " "
 	})
+}
+
+func namedExpand(word string, vars []string) string {
+	var b strings.Builder
+	for _, r := range word {
+		if b.Len() > maxNamedWord {
+			break
+		}
+		if i := int(r) - namedMarks; i >= 0 && i < len(vars) {
+			b.WriteString(vars[i])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func namedLines(text string, windows bool) [][]string {
@@ -130,7 +155,7 @@ func namedLines(text string, windows bool) [][]string {
 }
 
 func namedDrive(word []rune, next rune) bool {
-	if len(word) != 1 || (next != '\\' && next != '/') {
+	if len(word) != 1 || (next != '\\' && next != '/' && next != namedMark("HOMEPATH")) {
 		return false
 	}
 	return (word[0] >= 'A' && word[0] <= 'Z') || (word[0] >= 'a' && word[0] <= 'z')
@@ -238,7 +263,7 @@ func (c *namedCheck) resting() []string {
 
 func (c *namedCheck) spans(rest, bases []string) (dir string, err error) {
 	for n := 1; n <= maxNamedSpan && n <= len(rest); n++ {
-		for _, p := range namedSpellings(strings.Join(rest[:n], " "), c.home) {
+		for _, p := range namedSpellings(namedExpand(strings.Join(rest[:n], " "), c.vars), c.home) {
 			d, err := c.word(p, n > 1, bases)
 			if err != nil {
 				return "", err
@@ -255,14 +280,21 @@ func (c *namedCheck) word(p string, joined bool, bases []string) (dir string, er
 	if err := c.spend(0); err != nil {
 		return "", err
 	}
-	if p == "" || len(p) > maxNamedWord || namedNetwork(p, c.windows) {
+	if p == "" || len(p) > maxNamedWord {
 		return "", nil
 	}
-	if rel, rooted := namedRooted(p); filepath.IsAbs(p) || rooted {
+	if namedNetwork(p, c.windows) {
+		if p = strings.TrimLeft(p, `/\`); p == "" {
+			return "", nil
+		}
+	} else if rel, rooted := namedRooted(p); filepath.IsAbs(p) || rooted {
 		if c.remote(p) {
 			return "", nil
 		}
 		if err := c.at(p); err != nil {
+			return "", err
+		}
+		if err := c.climb(p); err != nil {
 			return "", err
 		}
 		if c.isDir(p) {
@@ -291,6 +323,9 @@ func (c *namedCheck) word(p string, joined bool, bases []string) (dir string, er
 		if err := c.at(q); err != nil {
 			return "", err
 		}
+		if err := c.climb(b + "/" + p); err != nil {
+			return "", err
+		}
 		if dir == "" && c.isDir(q) {
 			dir = q
 		}
@@ -314,6 +349,35 @@ func (c *namedCheck) at(abs string) error {
 		return &SecretError{Target: target, Entry: entry, By: c.by}
 	}
 	return nil
+}
+
+func (c *namedCheck) climb(raw string) error {
+	if c.windows || !strings.Contains(raw, "..") {
+		return nil
+	}
+	at := "/"
+	for el := range strings.SplitSeq(raw, "/") {
+		if el != ".." {
+			at = filepath.Join(at, el)
+			continue
+		}
+		if c.remote(at) {
+			return nil
+		}
+		real, done := c.real[at]
+		if !done {
+			if err := c.spend(1 + strings.Count(at, "/")); err != nil {
+				return err
+			}
+			real, _ = filepath.EvalSymlinks(at)
+			c.real[at] = real
+		}
+		if real == "" {
+			return nil
+		}
+		at = filepath.Dir(real)
+	}
+	return c.at(at)
 }
 
 func (c *namedCheck) remote(abs string) bool {
