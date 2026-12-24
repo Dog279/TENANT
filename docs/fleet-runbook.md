@@ -389,7 +389,20 @@ tenant fleet permissions --group web set exec ask           # the same change to
 ```
 
 A relay (Discord, iMessage) or a cron job reaches no machine, reads included, until you open
-it: `tenant fleet relay discord on`; `/cron fleet <job-id> <machine>...` in the terminal app.
+it. For a relay: `tenant fleet relay discord on`. For a job you set the list, in the terminal
+app or on the dashboard's Scheduled jobs page:
+
+```
+/cron fleet <job-id> <machine|group>...        # this job's own list
+/cron job <job-id> fleet default               # back on the default list
+/cron defaults fleet <machine|group>...|none   # what every job without its own list may reach
+```
+
+A group in a list is its members at each run, so a machine you add to the group is reached from
+the next run by every job that names it. The agent may name machines (never a group) for a job it
+schedules on your own turn, within the default list and only if you let it
+(`/cron defaults agent fleet ask`; `fleet-exec` for a job with execute; both start at deny). Each
+call the job makes still meets that machine's own scheme, and with nobody there, ask means no.
 
 What comes back from a machine is framed (`[fleet web1 (m…, linux): os_exec. …]` down to
 `[/fleet …]`) and labelled untrusted. Text one machine returned that turns up in a later

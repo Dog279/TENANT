@@ -1,0 +1,178 @@
+# Change: permissions for scheduled jobs (TEN-744, TEN-745, TEN-746)
+
+**Status:** implemented, tested, not yet released.
+
+## What changed
+
+- **Defaults, and settings of a job's own (TEN-744).** A job has three settings: whether it
+  makes changes (`execute`), the fleet machines and groups it may reach (`fleet`), and allow or
+  deny for each kind of action. Each is the job's own value or follows the default. The operator
+  also sets what the agent may schedule. The terminal app sets all of it with `/cron defaults`
+  and `/cron job <id>`.
+- **The agent schedules within that (TEN-745).** `cron_add` takes `exec`, `kind` and `machines`,
+  and `cron_edit` is new. On a turn the operator started at this Tenant, the settings decide:
+  done unasked, asked about, or refused with the setting named. This replaces the fixed refusal of
+  TEN-670 for those turns only.
+- **The Scheduled jobs page shows and sets the same (TEN-746)**, in one popup with the controls
+  of Approvals & safety.
+
+In `config.json`: `cron.defaults` (`exec`, `fleet`, `permissions`), `cron.agent_may`, and on a
+job `use_default` and `permissions`. None is written until it is set.
+
+## The first defaults are the old rule
+
+| Setting | First value |
+|---|---|
+| `execute` | off |
+| `fleet` | none |
+| `exec`, `write`, `web`, `send`, `egress` | allow |
+| `destructive` | deny |
+| `sandbox`, `mcp`, `computer` | blocked for every job, not a setting |
+| the agent may schedule: `host` | ask |
+| the agent may schedule: `host-exec`, `fleet`, `fleet-exec` | deny |
+
+An update opens nothing. A job without `use_default` keeps the execute and the machines it has;
+its kinds of action follow the defaults, which are what the code allowed before
+(`TestFirstCronDefaultsAreTodaysRule`, `TestUpgradeLeavesJobsAlone`). So a later change to a
+default for a kind of action reaches old jobs too.
+
+Two answers did change. The old rule let an `mcp` action (`mcp_add`, `mcp_remove`, `mcp_trust`)
+and a `computer` action (`desktop_*`) fall through to yes; both are now refused. Nothing a
+job can do today asks either question. A kind of action added to
+`approval.Categories` later is refused to a job until it is listed in `cronFirstModes`.
+
+## How a run is decided
+
+`Engine` hands out every job with the values in force, so a reader of `Job.Exec` or `Job.Fleet`
+never resolves a default itself. Only the save reads what is stored. The order for a run:
+
+1. The switch (`/cron exec`). While it is off, a job with execute and a shell job fail with
+   "not run: scheduled jobs may not make changes", whatever their settings.
+2. Execute. Without it a prompt job gets only the tools that are safe unattended, and its kinds of
+   action do nothing.
+   A shell job has no execute or fleet setting: it is a command, so it has the switch and its
+   `exec` mode.
+3. For each action, `cronAllows` with the job's modes.
+
+There is no ask. A job runs with nobody there, so the commands refuse the word and a hand-edited
+`ask` reads as deny.
+
+- **A missing mode closes.** A mode that is not exactly `allow` is deny, and an engine that was
+  never given defaults executes nothing by default and denies every kind. A lost line at start-up
+  must stop jobs, not widen them; `TestCronWiringIsWhole` reads `serve.go` and `commands.go` for
+  those lines, because neither start-up function can be built in a test.
+- **The modes ride on the context beside the approver**, to the job's fleet calls and its helpers.
+  A fleet call builds its own approver, and needs the modes of the job that made it. One that
+  finds an approver and no modes is refused, not given the first defaults.
+- **`switchAllows` is called inside `buildCronRunner`.** It is a verified function with a list of
+  its callers (`internal/archtest/cores.go`), so the switch is read in the one place every run
+  goes through, not in each path that can start one.
+- **What stays refused when `destructive` is allowed:** an action that asks every time (a changed
+  tool server, a GitHub merge, `fleet_call`), and a request that names Tenant's own config, data or
+  install folder. A shell job's command that looks destructive is refused at every run. Whatever
+  the modes say, a deny rule, every `cron_*` action and the rule for vault data hold.
+- **A group in a list is expanded at each run**, so a machine that joins it is reached from the
+  next run. A group that is gone gives no machines, and the run says so (`cron/2006`).
+
+## The agent's changes
+
+Every change goes through one gate (`cronGate.decide`), which sees the job as it would be.
+
+**Whose turn.** Only an operator's own turn (`operatorTurn`: the terminal app, or Chat in a
+signed-in browser) meets the settings. From a chat relay, a scheduled job or a script the rule is
+TEN-670's: making, turning on or running a job that runs commands is refused, so are an add that
+names a machine and every edit, and the rest goes to the ordinary approval.
+
+**The order**, on an operator's turn:
+
+1. The cell for this job: it reaches a fleet machine or not, execute on or off. Deny refuses.
+2. For a job with execute, the switch must be on. For a shell job, no rule may deny its command to
+   `os_exec`.
+3. For an add or an edit, the defaults are a ceiling: execute, `exec` for a shell job, and each
+   machine must be allowed there. A shell command that looks destructive is refused here too.
+4. Allow becomes ask for a job with execute when the task has read outside content, or while a
+   goal loop runs.
+5. A rule that denies the tool, and a category on Block, still refuse.
+
+A refusal by a setting comes before any question, so nobody is asked about a change that the
+settings refuse.
+
+- **The two fleet cells** cover a job that may reach a machine, not only one that runs there.
+  Otherwise `host-exec` on allow with `fleet-exec` on deny would still let the agent make a job
+  that changes a machine every night through the fleet tools.
+- **"Has read outside content" is any tool call in this task but the cron tools and the tool
+  loader** (`cronOwnTools`), read from the task's own span. The span already records every call
+  (starting a helper is one), and a list of what does not count fails closed for a new tool.
+  `cron_run_now` is left off the list on purpose: its result is a job's output, which can hold
+  text from anywhere. A turn with no span counts as having read something.
+- **A goal loop turns allow into ask** because it starts each task itself, on the operator's
+  context with a clean span. What one step read is not seen by the next, with nobody there.
+- **Taking power away is not blocked.** Turning a job off or removing it is asked about when the
+  cell is ask or deny. Three of the four cells start at deny, and a refusal would keep a job
+  running that somebody wants gone.
+- **`Broker.Ask` for a job with execute or machines, the old confirm for the rest.** No stored
+  rule answers `Ask`. An allow rule for `cron_add` was written when the tool could make no such
+  job, and must not start to cover one. `Ask` and `Verdict` read no rules, which is why step 5 is
+  the gate's own.
+- **A deny rule for a command stops the agent's change, not the run.** The gate reads it when the
+  agent adds, edits, turns on or runs a shell job. The run does not, because an install that
+  denies `os_exec` to its agent and keeps shell jobs of its own would lose them all at the update.
+- **An edit by the agent takes the job off the defaults**, at the values then in force. Else the
+  agent could rewrite the prompt of a job that follows the defaults while execute is off, and that
+  job would start running commands when the operator later turns the default on.
+- **It also removes the job's own allows**; an own deny stays. The gate does not see them, and an
+  allow the operator gave one prompt is not an allow for another. The reply and `security/4702`
+  say both.
+
+`schemeSays` reads what a machine's own permissions say about a command, for a job that runs on
+one; nothing places a job on a machine yet. It repeats the order of `Broker.Confirm` for
+`os_exec` (deny rule, command rule, tool rule, category) because the broker can only answer by
+asking. `TestSchemeSaysWhatTheMachinesBrokerDoes` holds the two together. `Fleet.Child` is not
+used: its broker is locked for every action, so it would say no for every machine.
+
+## Changing a setting
+
+`setPerm` and `resetPerms` are the only way in, for the terminal app and the page. No tool reaches
+them. A change is saved first, then applied, and holds from the next run. Each files `security/4706`
+(a default, with the value before) or `security/4702` (a job).
+
+A change to a default is saved as an edit of the file that touches one key, not as this process's
+copy of the settings. The terminal app and `serve` can share one config, and a whole copy would
+write back what the other had changed.
+
+The page takes these settings from a signed-in browser only. The API key alone gets 403 and
+`security/4303`, and a job it adds has its own execute (off
+unless `exec` is sent) and no machines, so it does not gain them when a default changes.
+
+## An older Tenant on the same config
+
+It ignores a job's `permissions` and runs the job under the old fixed rule. A setting that
+follows the default is stored empty, so it reads such a job as one with no execute and no
+machines. It drops the new keys at its next save.
+
+## Known limits
+
+- **Settings are read at start.** A second Tenant process on the same config keeps its own copy
+  of the defaults, the jobs and the switch until it restarts. The list of jobs is still saved
+  whole by the process that changes it.
+- **Outside content is tracked per task.** Text read in an earlier task and still in the
+  conversation, in memory, in a file or in a job's prompt can steer a later, clean task. Ask is
+  the only setting that always shows a person the job.
+- **Only a job with execute drops from allow to ask.** With `host` on allow, a task that has read
+  something can make a job without execute unasked.
+- **For the agent to make one job with execute, the default `execute` must be on**, and every job
+  that follows the default then executes.
+- **The first change to a list on Default, made on the page, starts from a copy of the default
+  list.** Later changes to the default do not reach that job until Default puts it back. There is
+  no word for "every machine".
+- **A tool rule set to ask does not stop a job**; only deny rules do.
+- **A shell job that is already there is not stopped by a deny rule added later.**
+- **The goal-loop rule knows the terminal app's `/goal` only.** Anything else that starts tasks on
+  the operator's context must be given to `cronInLoop`.
+- **An edit by the agent costs a job its own allows** even when only the schedule moved.
+- **The API key can still turn the switch on and add a command job**, as before.
+- **The agent cannot** name a group or set a job's kinds of action. A card records the asker as
+  `tenant`. A refusal on a relay's turn is not in the Security log.
+- **`tenant permissions` and `tenant security audit` do not show these settings.**
+- **A hand edit that cannot be read closes without a message.** `/cron defaults` and the page show
+  what is in force.
