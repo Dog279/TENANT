@@ -32,14 +32,25 @@ type chatPageData struct {
 	Busy         bool
 	Ctx          *ContextView
 	Commands     []CommandView
+	Sessions     bool
+	Picker       *chatPicker
 	Msg, Err     string
 }
 
 type conversationClearer interface{ ClearIdle() bool }
 
 func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	d := chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Conversation: s.conversation()}
-	d.Msg, d.Err = issuedFlash(r.URL.Query())
+	d.Sessions = s.chatOperator(r)
+	if d.Sessions && q.Has("sessions") {
+		d.Picker = s.chatPickerView(r.Context())
+	}
+	if q.Has("sessions") && r.Header.Get("Datastar-Request") != "" {
+		s.formReply(w, r, "/chat", "", "", func() (string, error) { return part(s.tmpl.chat, "chat-sessions", d) })
+		return
+	}
+	d.Msg, d.Err = issuedFlash(q)
 	d.Transcript = s.transcriptHTML(chatExchanges)
 	d.Wait = template.HTML(waitRows(s.coord.waiting()))
 	_, d.CanClear = s.agent.(conversationClearer)

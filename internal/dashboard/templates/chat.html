@@ -23,8 +23,31 @@
 <button type="button" class="btn sm" popovertarget="ctx-pop" popovertargetaction="hide">Close</button>
 </div>{{end}}
 
+{{/* The Conversations popup (TEN-742): the last 30, for a signed-in browser.
+     Always on the page, empty while closed. An id and a title are only ever
+     a plain value and text, never part of an expression. */}}
+{{define "chat-sessions"}}<div id="chat-sessions">{{with .Picker}}{{$busy := .Busy}}
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="chat-sessions-head" data-signals:_opening="false" data-on:keydown__window="evt.key === 'Escape' && document.getElementById('chat-sessions').replaceChildren()">
+  <div class="modal-card wide">
+    <div class="sess-head"><span class="card-head" id="chat-sessions-head">Conversations</span><span class="loading dim" style="display:none" data-show="$_opening">Opening</span><a class="btn sm" href="/chat" data-init="el.focus()" data-on:click__prevent="document.getElementById('chat-sessions').replaceChildren()">Close</a></div>
+    {{if .Err}}<div class="banner err" role="alert">{{.Err}}</div>{{end}}
+    {{range .Rows}}
+    <div class="row sess-row"{{if .Current}} aria-current="true"{{end}}>
+      <form method="POST" action="/chat/sessions/open" class="sess-open" data-indicator:_opening data-on:submit__prevent__throttle.1s="@post('/chat/sessions/open', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="session" value="{{.ID}}">
+        <button type="submit" class="sess-pick"{{if .Current}} disabled{{else}}{{if $busy}} disabled{{end}} data-attr:disabled="$_busy || $_opening"{{end}}>
+          <span class="nm">{{.Name}}</span>{{if .Current}} <span class="on-tag">open</span>{{end}}
+          <span class="dim">{{.When}} · {{.Count}}{{if .Tokens}} · {{.Size}}{{end}}</span>
+        </button>
+      </form>
+    </div>
+    {{else}}{{if not .Err}}{{template "ui-empty" "No earlier conversations yet."}}{{end}}{{end}}
+  </div>
+</div>
+{{end}}</div>{{end}}
+
 {{define "content"}}
-{{template "chat-new" .CanClear}}
+<div class="chat-bar">{{if .Sessions}}<a class="btn sm" href="/chat?sessions=1" data-on:click__prevent="@get('/chat?sessions=1', {retryMaxCount:0})">Conversations</a>{{end}}{{template "chat-new" .CanClear}}</div>
 {{template "ui-flash" .}}
 <div class="chat-row" data-signals:_busy="{{.Busy}}">
 <div class="chat" id="chat-log" data-init="@get('/events', {retryMaxCount:1000000, retryMaxWait:5000})"><span id="conv-{{.Conversation}}" hidden></span>{{range .Transcript}}{{.}}{{end}}</div>
@@ -50,4 +73,5 @@
   <button type="button" class="btn" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button>
 </form>
 {{with .Ctx}}<div id="ctx-pop" class="ctx-pop" popover>{{template "chat-ctx" .}}{{template "chat-ctx-actions" .}}</div>{{end}}
+{{template "chat-sessions" .}}
 {{end}}

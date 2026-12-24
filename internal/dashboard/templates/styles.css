@@ -802,3 +802,20 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .cmd-opt:hover,.cmd-opt:focus-visible{background:var(--raised)}
 @media (pointer:coarse){.cmd-opt,.ctx-meter{min-height:44px}}
 /* == end TEN-737 == */
+
+/* == TEN-742 chat conversations == */
+.chat-bar{flex:none;display:flex;justify-content:flex-end;gap:8px;margin-bottom:6px}
+.chat-bar:not(:has(.btn)){display:none}
+.chat-bar .chat-new{margin:0}
+#chat-sessions:empty{display:none}
+.sess-head{position:sticky;top:-18px;z-index:1;display:flex;align-items:center;gap:10px;margin-top:-18px;padding:18px 0 6px;background:var(--card)}
+.sess-head .card-head{flex:1;margin:0}
+.sess-row{flex-wrap:wrap}
+.sess-open{flex:1 1 200px;min-width:0;margin:0}
+.sess-pick{display:block;width:100%;height:auto;min-height:44px;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+.sess-pick>.dim{display:block}
+.sess-pick:hover,.sess-pick:focus-visible{background:var(--raised)}
+.sess-pick:focus-visible{outline:var(--wa-focus-ring);outline-offset:-2px}
+.sess-pick:disabled{opacity:.45;cursor:default;background:none}
+.sess-row[aria-current] .sess-pick:disabled{opacity:1}
+/* == end TEN-742 == */
