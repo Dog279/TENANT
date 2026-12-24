@@ -1,8 +1,10 @@
 package osys
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/model"
 )
 
 const namedBy = "this command names it"
@@ -380,5 +384,205 @@ func TestRootsNamed_IsBounded(t *testing.T) {
 	again.began = time.Now().Add(-maxNamedTime - time.Second)
 	if err := again.run(lines); !errors.Is(err, errNamedTooLong) || again.work != spent {
 		t.Errorf("words already looked up, past the clock: %v, work %d then %d", err, spent, again.work)
+	}
+}
+
+func namedHome(t *testing.T) {
+	t.Helper()
+	home := realDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+}
+
+type namedRig struct {
+	d                       *Dispatcher
+	fakes                   []*fakeProc
+	ran, pythons, confirmed int
+}
+
+func newNamedRig(t *testing.T, p Policy) *namedRig {
+	t.Helper()
+	g := &namedRig{}
+	svc := &Service{
+		run: func(context.Context, string, time.Duration) (string, error) { g.ran++; return "hi", nil },
+		start: func(context.Context, string, io.Writer) (Proc, error) {
+			f := newFakeProc(3000 + len(g.fakes))
+			g.fakes = append(g.fakes, f)
+			return f, nil
+		},
+		pyStart: func(context.Context, io.Writer) (Proc, error) {
+			g.pythons++
+			return nil, errors.New("no python here")
+		},
+		procDir: filepath.Join(realDir(t), "proc"), timeout: time.Second, procs: map[string]*proc{}}
+	t.Cleanup(svc.Close)
+	p.Confirm = func(context.Context, string, string) bool { g.confirmed++; return true }
+	g.d = NewDispatcher(svc, p)
+	return g
+}
+
+func (g *namedRig) background(t *testing.T) (id string) {
+	t.Helper()
+	if out, isErr, _ := g.d.Dispatch(context.Background(), call("os_exec", map[string]any{"command": "serve", "background": true})); isErr {
+		t.Fatalf("a background command that names nothing: %q", out)
+	}
+	for id = range g.d.svc.procs {
+	}
+	return id
+}
+
+func TestDispatch_ACommandThatNamesASecretIsRefused(t *testing.T) {
+	namedHome(t)
+	r, _, _, key := secretRoots(t)
+	ctx := context.Background()
+	for name, allow := range map[string]bool{"exec on Allow": true, "exec on Ask": false} {
+		t.Run(name, func(t *testing.T) {
+			g := newNamedRig(t, Policy{AllowExec: allow, Roots: r})
+			start := g.d.svc.start
+			g.d.svc.start = nil
+			if out, isErr, _ := g.d.Dispatch(ctx, call("os_exec", map[string]any{"command": "echo hi"})); isErr || out != "hi" || g.ran != 1 {
+				t.Fatalf("a command that names nothing: isErr=%v ran=%d %q", isErr, g.ran, out)
+			}
+			g.d.svc.start = start
+			id := g.background(t)
+			asked := g.confirmed
+			for _, tc := range []struct {
+				tool, by string
+				args     map[string]any
+			}{
+				{"os_exec", "this command names it", map[string]any{"command": "cat '" + key + "'"}},
+				{"os_exec", "this command names it", map[string]any{"command": "cat '" + key + "'", "background": true}},
+				{"os_exec", "it is the workdir", map[string]any{"command": "ls", "workdir": filepath.Dir(key)}},
+				{"os_python", "this code names it", map[string]any{"code": `open(r"` + key + `")`}},
+				{"os_process", "this input names it", map[string]any{"action": "write", "id": id, "input": "cat '" + key + "'"}},
+			} {
+				out, isErr, err := g.d.Dispatch(ctx, call(tc.tool, tc.args))
+				if !isErr || err != nil {
+					t.Errorf("%s %v: isErr=%v err=%v %q", tc.tool, tc.args, isErr, err, out)
+				}
+				wantSecretRefusal(t, tc.tool, errors.New(out))
+				if !strings.Contains(out, tc.by) {
+					t.Errorf("%s: the refusal should say %q: %s", tc.tool, tc.by, out)
+				}
+			}
+			if g.ran != 1 || len(g.fakes) != 1 || g.pythons != 0 || g.fakes[0].stdin.Len() != 0 {
+				t.Errorf("a refused call ran: runner %d, starter %d, python %d, typed %q", g.ran, len(g.fakes), g.pythons, g.fakes[0].stdin)
+			}
+			if g.confirmed != asked {
+				t.Errorf("a refused call asked %d times", g.confirmed-asked)
+			}
+		})
+	}
+	d, rr := newDisp(t, Policy{Roots: r}, "ok")
+	out, isErr, _ := d.Dispatch(ctx, call("os_exec", map[string]any{"command": "cat '" + key + "'"}))
+	if !isErr || !strings.Contains(out, "holds secrets") || strings.Contains(out, "disabled") || len(rr.calls) != 0 {
+		t.Errorf("with exec off: isErr=%v ran=%v %q", isErr, rr.calls, out)
+	}
+	if out, _, _ := d.Dispatch(ctx, call("os_python", map[string]any{"code": `open(r"` + key + `")`})); !strings.Contains(out, "holds secrets") {
+		t.Errorf("without a Python the name is still what is refused: %q", out)
+	}
+}
+
+type namedCall struct {
+	tool, asked string
+	args        map[string]any
+}
+
+func TestDispatch_SecretRefusalsReachTheHook(t *testing.T) {
+	namedHome(t)
+	r, _, creds, key := secretRoots(t)
+	target, err := resolve(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ssh, ctx := filepath.Dir(key), context.Background()
+	var got []SecretRefusal
+	g := newNamedRig(t, Policy{AllowExec: true, AllowWrite: true, Roots: r, OnSecret: func(_ context.Context, s SecretRefusal) { got = append(got, s) }})
+	quiet := newNamedRig(t, Policy{AllowExec: true, AllowWrite: true, Roots: r})
+	id, quietID := g.background(t), quiet.background(t)
+	file := func(tool string, more ...string) namedCall {
+		args := map[string]any{"path": key}
+		for _, k := range more {
+			args[k] = "x"
+		}
+		return namedCall{tool, key, args}
+	}
+	command, code := "cat '"+key+"'", `open(r"`+key+`")`
+	for _, tc := range []namedCall{
+		file("os_read_file"), file("os_read_image"), file("os_list_dir"), file("os_write_file", "content"),
+		file("os_append_file", "content"), file("os_edit_file", "old_string", "new_string"), file("os_make_dir"),
+		{"os_exec", command, map[string]any{"command": command}},
+		{"os_python", code, map[string]any{"code": code}},
+		{"os_process", "", map[string]any{"action": "write", "id": id, "input": command}},
+	} {
+		got = nil
+		out, isErr, _ := g.d.Dispatch(ctx, call(tc.tool, tc.args))
+		want := []SecretRefusal{{Tool: tc.tool, Target: target, Entry: ssh, Asked: tc.asked}}
+		if !isErr || !strings.HasSuffix(out, secretRecorded) || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: isErr=%v %q\nhook got %+v\nwant     %+v", tc.tool, isErr, out, got, want)
+		}
+		if tc.tool == "os_process" {
+			tc.args["id"] = quietID
+		}
+		out, isErr, _ = quiet.d.Dispatch(ctx, call(tc.tool, tc.args))
+		if wantSecretRefusal(t, tc.tool, errors.New(out)); !isErr || strings.Contains(out, "Security log") {
+			t.Errorf("%s with no hook: isErr=%v %q", tc.tool, isErr, out)
+		}
+	}
+	got = nil
+	guarded := filepath.Join(filepath.Dir(creds), "settings.main.json")
+	r.Deny, r.Protect = []string{filepath.Join(filepath.Dir(filepath.Dir(creds)), "closed")}, []string{guarded}
+	g.d.policy.Roots = r
+	for what, c := range map[string]model.ToolCall{
+		"a deny root":      call("os_read_file", map[string]any{"path": filepath.Join(r.Deny[0], "x")}),
+		"a protected file": call("os_write_file", map[string]any{"path": guarded, "content": "x"}),
+		"a long command":   call("os_exec", map[string]any{"command": strings.Repeat("a ", maxNamedText/2+1)}),
+	} {
+		out, isErr, _ := g.d.Dispatch(ctx, c)
+		if !isErr || strings.Contains(out, "Security log") || len(got) != 0 {
+			t.Errorf("%s: isErr=%v hook got %+v: %.300s", what, isErr, got, out)
+		}
+	}
+	if g.ran != 0 || len(g.fakes) != 1 {
+		t.Errorf("a refused command ran: %d, %d", g.ran, len(g.fakes))
+	}
+}
+
+func TestDispatch_ARefusalAtOpenReachesTheHook(t *testing.T) {
+	for tool, args := range map[string]map[string]any{
+		"os_write_file":  {"content": "x"},
+		"os_append_file": {"content": "x"},
+		"os_edit_file":   {"old_string": "s3cret", "new_string": "x"},
+	} {
+		t.Run(tool, func(t *testing.T) {
+			r, base, creds, _ := secretRoots(t)
+			decoy, alias := filepath.Join(base, "notes.txt"), filepath.Join(base, "alias")
+			if err := os.Link(creds, alias); err != nil {
+				t.Skipf("hard links unavailable here: %v", err)
+			}
+			if err := os.WriteFile(decoy, []byte("decoy"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			var got []SecretRefusal
+			d := NewDispatcher(&Service{}, Policy{Roots: r,
+				Confirm: func(context.Context, string, string) bool {
+					if err := os.Rename(alias, decoy); err != nil {
+						t.Fatal(err)
+					}
+					return true
+				},
+				OnSecret: func(_ context.Context, s SecretRefusal) { got = append(got, s) }})
+			args["path"] = decoy
+			out, isErr, _ := d.Dispatch(context.Background(), call(tool, args))
+			if !isErr || !strings.HasSuffix(out, secretRecorded) {
+				t.Errorf("isErr=%v %q", isErr, out)
+			}
+			if len(got) != 1 || got[0].Tool != tool || got[0].Entry != creds || got[0].Asked != decoy {
+				t.Errorf("hook got %+v", got)
+			}
+			if b, err := os.ReadFile(creds); err != nil || string(b) != "s3cret" {
+				t.Errorf("the secret changed: %q, %v", b, err)
+			}
+		})
 	}
 }
