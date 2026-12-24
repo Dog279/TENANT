@@ -227,10 +227,16 @@ not retrieved chunks.
 **What:** Append-only JSONL of every (timestamp, agent, role, content, tool calls, response)
 event. Source of truth — all other tiers can be rebuilt from this.
 
-**Storage:** `~/.local/share/tenant/archive/{yyyy-mm}/{session_id}.jsonl`. Rotating monthly.
+**Storage:** `~/.local/share/tenant/archive/{yyyy-mm}/{session_id}.jsonl`. One file per session and
+month. A session starts when Tenant starts, and again at each New conversation or `/clear`.
+A reopened session keeps its id and writes to the current month's folder.
 
-**Lifecycle:** Append-only. Never read at inference. Used for audit, replay, training data
-collection.
+A file can also hold `system` records, which are not messages; `meta.kind` says which:
+`turn_interrupted` (the task was stopped) and `session_title` (the name the operator gave the
+session).
+
+**Lifecycle:** Append-only. Not read to build a prompt. Used for audit, replay, training data
+collection, compaction, the `recall` tool, and rebuilding a session the operator reopens.
 
 **In context:** Never. Cost: 0 tokens.
 

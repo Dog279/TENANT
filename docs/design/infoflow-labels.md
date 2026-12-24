@@ -103,6 +103,12 @@ not remove or relabel the source result.
     unlabelled, so ordinary research hand-offs do not prompt.
 - Recent sensitive fragments survive turn boundaries for the life of that agent
   because prior tool results can remain in its working context.
+- A clear does not empty the tracker, and neither does reopening a past session
+  (TEN-741): what the left session read stays guarded. A reopened session puts its
+  last 16 different tracked results back, as the newest, from the labels in the
+  archive. A screen tool's result is tracked by what the tool says it read, also
+  when the call failed, and the archive keeps that text and its labels in
+  `tool_result.read`. Lines written before that go by the result's text.
 - Sub-agents use their parent's approval callback. The Discord and iMessage
   agents use the approver stamped on each offsite turn (the Discord broker; the
   iMessage deny-all or operator `Y <nonce>` handshake), so a sensitive flow from
