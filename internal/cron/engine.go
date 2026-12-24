@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -27,15 +28,17 @@ const (
 )
 
 type JobDef struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name,omitempty"`
-	Spec    string   `json:"spec"`
-	Prompt  string   `json:"prompt"`
-	Enabled bool     `json:"enabled"`
-	Kind    string   `json:"kind,omitempty"`
-	Exec    bool     `json:"exec,omitempty"`
-	TZ      string   `json:"tz,omitempty"`
-	Fleet   []string `json:"fleet,omitempty"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name,omitempty"`
+	Spec        string            `json:"spec"`
+	Prompt      string            `json:"prompt"`
+	Enabled     bool              `json:"enabled"`
+	Kind        string            `json:"kind,omitempty"`
+	Exec        bool              `json:"exec,omitempty"`
+	TZ          string            `json:"tz,omitempty"`
+	Fleet       []string          `json:"fleet,omitempty"`
+	UseDefault  []string          `json:"use_default,omitempty"`
+	Permissions map[string]string `json:"permissions,omitempty"`
 }
 
 func (d JobDef) KindOf() string {
@@ -55,19 +58,23 @@ type Job struct {
 	LastError   string
 	LastSummary string
 	Runs        int
+	Modes       map[string]string
 
 	schedule *Schedule
 	loc      *time.Location
 }
 
 type AddSpec struct {
-	Name    string
-	Spec    string
-	Prompt  string
-	Enabled bool
-	Kind    string
-	Exec    bool
-	TZ      string
+	Name        string
+	Spec        string
+	Prompt      string
+	Enabled     bool
+	Kind        string
+	Exec        bool
+	TZ          string
+	Fleet       []string
+	UseDefault  []string
+	Permissions map[string]string
 }
 
 type Runner func(ctx context.Context, job Job) (summary, trace string, err error)
@@ -93,9 +100,10 @@ type PrimeOptions struct {
 }
 
 type Engine struct {
-	mu      sync.Mutex
-	jobs    []*Job
-	history []RunRecord
+	mu       sync.Mutex
+	jobs     []*Job
+	history  []RunRecord
+	defaults Defaults
 
 	runner         Runner
 	persist        func([]JobDef) error
@@ -240,7 +248,7 @@ func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
 	if !j.LastRun.IsZero() {
 		if due := e.nextFor(j, j.LastRun); !due.IsZero() && !due.After(now) {
 			switch {
-			case e.catchup && j.KindOf() == KindPrompt && !j.Exec:
+			case e.catchup && j.KindOf() == KindPrompt && !j.execWith(e.defaults):
 				JobCatchup.Log(context.Background(), "job", j.Label(), "id", j.ID, "due", due)
 				j.NextRun = now
 				return
@@ -279,7 +287,7 @@ func (e *Engine) List() []Job {
 	defer e.mu.Unlock()
 	out := make([]Job, 0, len(e.jobs))
 	for _, j := range e.jobs {
-		out = append(out, *j)
+		out = append(out, e.viewLocked(j))
 	}
 	sort.Slice(out, func(i, k int) bool {
 		if out[i].Name != out[k].Name {
@@ -291,50 +299,54 @@ func (e *Engine) List() []Job {
 }
 
 func (e *Engine) Add(spec AddSpec) (Job, error) {
-	name := strings.TrimSpace(spec.Name)
-	prompt := strings.TrimSpace(spec.Prompt)
-	if prompt == "" {
-		return Job{}, fmt.Errorf("cron: job prompt/command is required")
+	def := JobDef{
+		ID: newID(), Name: spec.Name, Spec: spec.Spec, Prompt: spec.Prompt,
+		Enabled: spec.Enabled, Kind: cmp.Or(spec.Kind, KindPrompt), Exec: spec.Exec, TZ: spec.TZ,
+		Fleet: spec.Fleet, UseDefault: spec.UseDefault, Permissions: spec.Permissions,
 	}
-	kind := spec.Kind
-	if kind == "" {
-		kind = KindPrompt
+	if def.Kind != KindPrompt && def.Kind != KindShell {
+		return Job{}, fmt.Errorf("cron: unknown kind %q (want prompt or shell)", def.Kind)
 	}
-	if kind != KindPrompt && kind != KindShell {
-		return Job{}, fmt.Errorf("cron: unknown kind %q (want prompt or shell)", kind)
-	}
-	sched, err := Parse(spec.Spec)
+	sched, loc, err := prepare(&def)
 	if err != nil {
 		return Job{}, err
-	}
-	var loc *time.Location
-	tz := strings.TrimSpace(spec.TZ)
-	if tz != "" {
-		loc, err = time.LoadLocation(tz)
-		if err != nil {
-			return Job{}, fmt.Errorf("cron: bad timezone %q: %w", tz, err)
-		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if len(e.jobs) >= e.maxJobs {
 		return Job{}, fmt.Errorf("cron: job limit reached (%d) — remove one before adding another", e.maxJobs)
 	}
-	j := &Job{
-		JobDef: JobDef{
-			ID: newID(), Name: name, Spec: sched.String(), Prompt: prompt,
-			Enabled: spec.Enabled, Kind: kind, Exec: spec.Exec, TZ: tz,
-		},
-		schedule: sched, loc: loc,
-	}
+	j := &Job{JobDef: def, schedule: sched, loc: loc}
 	e.scheduleJobLocked(j, e.now())
 	e.jobs = append(e.jobs, j)
 	if err := e.persistLocked(); err != nil {
 		e.jobs = e.jobs[:len(e.jobs)-1]
 		return Job{}, err
 	}
-	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", kind, "exec", j.Exec, "tz", tz, "enabled", j.Enabled)
-	return *j, nil
+	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled)
+	return e.viewLocked(j), nil
+}
+
+func prepare(def *JobDef) (*Schedule, *time.Location, error) {
+	def.Name, def.Prompt, def.TZ = strings.TrimSpace(def.Name), strings.TrimSpace(def.Prompt), strings.TrimSpace(def.TZ)
+	if def.Prompt == "" {
+		return nil, nil, fmt.Errorf("cron: job prompt/command is required")
+	}
+	sched, err := Parse(def.Spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	var loc *time.Location
+	if def.TZ != "" {
+		if loc, err = time.LoadLocation(def.TZ); err != nil {
+			return nil, nil, fmt.Errorf("cron: bad timezone %q: %w", def.TZ, err)
+		}
+	}
+	if err := normalize(def); err != nil {
+		return nil, nil, err
+	}
+	def.Spec = sched.String()
+	return sched, loc, nil
 }
 
 func (e *Engine) Remove(id string) (bool, error) {
@@ -365,7 +377,7 @@ func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
 	}
 	j := e.jobs[idx]
 	if j.Enabled == on {
-		return *j, false, nil
+		return e.viewLocked(j), false, nil
 	}
 	prevEnabled, prevNext := j.Enabled, j.NextRun
 	j.Enabled = on
@@ -379,16 +391,10 @@ func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
 		state = "enabled"
 	}
 	JobSwitched.Log(context.Background(), "job", j.Label(), "id", j.ID, "state", state)
-	return *j, true, nil
+	return e.viewLocked(j), true, nil
 }
 
-const maxJobFleet = 64
-
-func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
-	machines = slices.Compact(slices.Sorted(slices.Values(machines)))
-	if len(machines) > maxJobFleet || slices.Contains(machines, "") {
-		return Job{}, fmt.Errorf("cron: a job reaches at most %d fleet machines, each named by its id", maxJobFleet)
-	}
+func (e *Engine) Update(id string, edit func(*JobDef) error) (Job, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	idx := e.indexLocked(id)
@@ -396,13 +402,33 @@ func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
 		return Job{}, fmt.Errorf("cron: no job with id %q", id)
 	}
 	j := e.jobs[idx]
-	prev := j.Fleet
-	j.Fleet = machines
-	if err := e.persistLocked(); err != nil {
-		j.Fleet = prev
+	prev, def := *j, j.JobDef
+	def.Fleet, def.UseDefault, def.Permissions = slices.Clone(def.Fleet), slices.Clone(def.UseDefault), maps.Clone(def.Permissions)
+	if err := edit(&def); err != nil {
 		return Job{}, err
 	}
-	return *j, nil
+	def.ID, def.Kind, def.Enabled = prev.ID, prev.Kind, prev.Enabled
+	sched, loc, err := prepare(&def)
+	if err != nil {
+		return Job{}, err
+	}
+	j.JobDef, j.schedule, j.loc = def, sched, loc
+	if def.Spec != prev.schedule.String() || def.TZ != strings.TrimSpace(prev.TZ) {
+		e.scheduleJobLocked(j, e.now())
+	}
+	if err := e.persistLocked(); err != nil {
+		*j = prev
+		return Job{}, err
+	}
+	return e.viewLocked(j), nil
+}
+
+func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
+	return e.Update(id, func(d *JobDef) error {
+		d.Fleet = machines
+		d.UseDefault = slices.DeleteFunc(d.UseDefault, func(setting string) bool { return setting == SettingFleet })
+		return nil
+	})
 }
 
 func (e *Engine) RunNow(ctx context.Context, id string) (RunRecord, error) {
@@ -412,7 +438,7 @@ func (e *Engine) RunNow(ctx context.Context, id string) (RunRecord, error) {
 		e.mu.Unlock()
 		return RunRecord{}, fmt.Errorf("cron: no job with id %q", id)
 	}
-	job := *e.jobs[idx]
+	job := e.viewLocked(e.jobs[idx])
 	e.mu.Unlock()
 	return e.execute(ctx, job), nil
 }
@@ -457,7 +483,7 @@ func (e *Engine) stillOn(id string) (Job, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if i := e.indexLocked(id); i >= 0 && e.jobs[i].Enabled {
-		return *e.jobs[i], true
+		return e.viewLocked(e.jobs[i]), true
 	}
 	return Job{}, false
 }
@@ -466,7 +492,7 @@ func (e *Engine) RunOnce(ctx context.Context, def JobDef) RunRecord {
 	if def.ID == "" {
 		def.ID = newID()
 	}
-	return e.execute(ctx, Job{JobDef: def})
+	return e.execute(ctx, e.view(Job{JobDef: def}))
 }
 
 func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
@@ -480,7 +506,7 @@ func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
 			continue
 		}
 		if !now.Before(j.NextRun) {
-			due = append(due, *j)
+			due = append(due, e.viewLocked(j))
 			j.NextRun = e.nextFor(j, now)
 		}
 	}
