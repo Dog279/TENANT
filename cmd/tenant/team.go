@@ -1108,7 +1108,7 @@ func (t spawnTool) Dispatch(ctx context.Context, call model.ToolCall) (string, b
 		if missing := t.rt.lacks(a.Task, t.own); len(missing) > 0 {
 			why := "the task names tools a sub-agent does not have: " + strings.Join(missing, ", ")
 			orchestra.SpawnRefused.Log(ctx, "role", a.Role, "err", why)
-			return "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself, or hand over a task that does not name them.", true, nil
+			return "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself if you have them, or hand over a task that does not name them.", true, nil
 		}
 		id, err := t.rt.Spawn(ctx, a.Role, a.Task, t.own)
 		if err != nil {

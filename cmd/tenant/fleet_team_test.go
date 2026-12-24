@@ -379,7 +379,7 @@ func TestAHandoverThatNamesToolsTheHelperLacksIsRefused(t *testing.T) {
 
 	const why = "the task names tools a sub-agent does not have: cron_add, mcp_add"
 	out, isErr := spawnFor(t, tool, fleetTurnCtx(), "worker", "Call `mcp_add`, then cron_add, then team_await, then cron_add again.")
-	if want := "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself, or hand over a task that does not name them."; !isErr || out != want {
+	if want := "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself if you have them, or hand over a task that does not name them."; !isErr || out != want {
 		t.Errorf("got %q, want %q", out, want)
 	}
 	if got := held(rt); len(got) != 0 {

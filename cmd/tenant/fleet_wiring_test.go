@@ -307,6 +307,9 @@ func lastCallBy(t *testing.T, dir string) (string, string) {
 }
 
 func TestTheFleetLogAndTheMachinesAuditNameTheAgent(t *testing.T) {
+	prevEmb := fleetEmbedder.Load()
+	setFleetEmbedder(testllm.New())
+	t.Cleanup(func() { fleetEmbedder.Store(prevEmb) })
 	l := wiredLab(t)
 	ch := l.machine("web1", true)
 	l.cards(control.ApproveOnce)
@@ -339,6 +342,14 @@ func TestTheFleetLogAndTheMachinesAuditNameTheAgent(t *testing.T) {
 	by := lastFleetEvent(t, hub, "fleet/1201").Field("agent")
 	if call, done := lastCallBy(t, ch.dir); len(by) != 64 || !strings.HasSuffix(by, "r-7") || call != by || done != by {
 		t.Errorf("the fleet log says %q, the machine %q and %q", by, call, done)
+	}
+
+	eventually(t, "the machines' memory is open", func() bool { _, err := fleetMem(); return err == nil })
+	if out, isErr := fleetTool(t, helper, "fleet_note", map[string]any{"host": "web1", "fact": "web1 is the test machine"}); isErr {
+		t.Fatalf("fleet_note: %s", out)
+	}
+	if e := lastFleetEvent(t, hub, "fleet/1204"); e.Field("agent") != by {
+		t.Errorf("the note does not name the agent %q: %s", by, e.Line())
 	}
 }
 

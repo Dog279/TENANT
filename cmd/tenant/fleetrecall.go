@@ -227,7 +227,7 @@ func (t *fleetTarget) note(ctx context.Context, fact string) (string, bool, erro
 	if err != nil {
 		return fleetMemoryUnavailable(t.m, err) + " The note was not recorded anywhere.", true, nil
 	}
-	fleet.NoteKept.Log(ctx, "host", t.m.ID, "name", t.m.Name, "origin", t.origin.Name)
+	fleet.NoteKept.Log(ctx, "host", t.m.ID, "name", t.m.Name, "origin", t.origin.Name, "agent", fleetAgent(ctx))
 	return fmt.Sprintf("fleet: noted in the memory of %s. Nothing was sent to the machine.", t.m.Name), false, nil
 }
 

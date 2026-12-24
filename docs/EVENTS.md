@@ -1524,12 +1524,12 @@ Writes the `fleet` log.
 `A note of this turn's work on {name} was kept for its memory`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `origin`
+- **Fields:** `host`, `name`, `origin`, `agent`
 - **Find it:** `provider:fleet id:1204`
 
-**What it means.** What the agent did on a machine in this turn was written down, to go into that machine's own memory when the turn ends.
+**What it means.** The agent wrote a fact about a machine into the memory kept for that machine. Nothing was sent to the machine, so its audit log has no record of it. agent is the agent that wrote it.
 
-**Why it happens.** A turn made calls on the machine.
+**Why it happens.** The agent used fleet_note.
 
 **What to do.** None.
 

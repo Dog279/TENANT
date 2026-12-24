@@ -177,9 +177,9 @@ var AsksFirst = Events.Event(1203, event.Info, "Call", "A call of {tool} on {nam
 		"One turn touched more than one machine, and this call is not a read.",
 		"Answer the approval card. To avoid it, keep a turn to one machine.")
 
-var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's work on {name} was kept for its memory", "host", "name", "origin").
-	Doc("What the agent did on a machine in this turn was written down, to go into that machine's own memory when the turn ends.",
-		"A turn made calls on the machine.",
+var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's work on {name} was kept for its memory", "host", "name", "origin", "agent").
+	Doc("The agent wrote a fact about a machine into the memory kept for that machine. Nothing was sent to the machine, so its audit log has no record of it. agent is the agent that wrote it.",
+		"The agent used fleet_note.",
 		"None.")
 
 var WorkRemembered = Events.Event(1205, event.Info, "Call", "This turn's work went into the memory of {hosts}", "hosts").
