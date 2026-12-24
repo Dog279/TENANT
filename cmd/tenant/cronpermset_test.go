@@ -376,7 +376,7 @@ func TestCronFleetRefs(t *testing.T) {
 
 func TestTheAgentCannotChangeCronSettings(t *testing.T) {
 	l := newCronSetLab(t, croneng.JobDef{ID: "follows", UseDefault: []string{croneng.SettingExec}})
-	disp := cronp.NewDispatcher(l.m, func(context.Context, string, string) bool { return true })
+	disp := cronp.NewDispatcher(l.m, cronp.Legacy(func(context.Context, string, string) bool { return true }))
 	for _, tool := range disp.Tools() {
 		var schema struct {
 			Properties map[string]json.RawMessage `json:"properties"`

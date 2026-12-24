@@ -383,7 +383,7 @@ func TestCronExecEgressAndHelpers(t *testing.T) {
 	if ap(ctx, "sensitive_egress", vault) {
 		t.Error("a vault secret must not leave in a message")
 	}
-	for _, a := range []string{"cron_add", "cron_remove", "cron_enable"} {
+	for _, a := range []string{"cron_add", "cron_edit", "cron_remove", "cron_enable"} {
 		if ap(ctx, a, "a helper schedules a job") {
 			t.Errorf("%s must stay refused on the exec surface, helpers included", a)
 		}
@@ -654,7 +654,7 @@ func TestCronExecApproverObeysDenyRules(t *testing.T) {
 }
 
 func TestCronChangesAreAskedEveryTime(t *testing.T) {
-	for action, want := range map[string]string{"cron_add": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite, "cron_remove": catDestructive} {
+	for action, want := range map[string]string{"cron_add": catWrite, "cron_edit": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite, "cron_remove": catDestructive} {
 		if got := categorize(action); got != want {
 			t.Errorf("%s files under %q, want %q", action, got, want)
 		}

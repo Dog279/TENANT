@@ -120,7 +120,7 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 	if err := tuiC.SetExec(false); err != nil {
 		t.Fatal(err)
 	}
-	disp := cronp.NewDispatcher(m, func(context.Context, string, string) bool { return true })
+	disp := cronp.NewDispatcher(m, cronp.Legacy(func(context.Context, string, string) bool { return true }))
 	out, _, _ := disp.Dispatch(context.Background(), model.ToolCall{Name: "cron_add", Arguments: json.RawMessage(`{"spec":"@hourly","prompt":"check mail","name":"mail"}`)})
 	agentID := m.engine.List()[0].ID
 	for _, c := range []model.ToolCall{
@@ -170,7 +170,7 @@ func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 	turn := withExecSurface(runtrace.WithSpan(ctx, runtrace.NewSpan(trace)), surfaceDiscord)
 	b := approval.NewBroker(nil, categorize)
 	b.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision { return control.ApproveOnce })
-	if _, isErr, err := cronp.NewDispatcher(m, b.Confirm).Dispatch(turn, model.ToolCall{Name: "cron_add",
+	if _, isErr, err := cronp.NewDispatcher(m, cronp.Legacy(b.Confirm)).Dispatch(turn, model.ToolCall{Name: "cron_add",
 		Arguments: json.RawMessage(`{"spec":"*/5 * * * *","prompt":"post the price","name":"ticker"}`)}); isErr || err != nil {
 		t.Fatalf("cron_add: %v", err)
 	}

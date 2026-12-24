@@ -2050,7 +2050,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		cronMgr.usePerms(c.cfgDir, c.lc)
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, cronplugin.Legacy(mux.MCPConfirm())))
 		tuiCronCtl = tuiCron{cronMgr}
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {

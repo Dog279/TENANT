@@ -86,7 +86,7 @@ var hostActionCategories = map[string]string{
 
 	"mcp_add": catMCP, "mcp_remove": catMCP, "mcp_trust": catMCP,
 
-	"cron_add": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite,
+	"cron_add": catWrite, "cron_edit": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite,
 	"cron_remove": catDestructive,
 
 	"sensitive_egress": catEgress,
@@ -97,7 +97,7 @@ var hostActionCategories = map[string]string{
 const actionMCPChanged = "mcp_changed"
 
 func init() {
-	for _, a := range []string{"cron_add", "cron_set_enabled", "cron_run_now", "cron_remove", actionMCPChanged} {
+	for _, a := range []string{"cron_add", "cron_edit", "cron_set_enabled", "cron_run_now", "cron_remove", actionMCPChanged} {
 		approval.RequireExplicit(a)
 	}
 }

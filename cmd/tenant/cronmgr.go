@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -616,8 +617,11 @@ func (m *cronManager) SetExec(on bool, surface string) error {
 func (m *cronManager) addJob(ctx context.Context, s croneng.AddSpec, actor, surface string) (croneng.Job, error) {
 	j, err := m.engine.Add(s)
 	if err == nil {
-		_ = catalog.ScheduledJobAdded.Audit(ctx, "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.KindOf(), "exec", j.Exec,
-			"actor", actor, "surface", surface)
+		kv := []any{"job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.KindOf(), "exec", j.Exec}
+		if len(j.Fleet) > 0 {
+			kv = append(kv, "fleet", strings.Join(j.Fleet, ","))
+		}
+		_ = catalog.ScheduledJobAdded.Audit(ctx, append(kv, "actor", actor, "surface", surface)...)
 	}
 	return j, err
 }
@@ -678,15 +682,31 @@ func (m *cronManager) runAsyncWith(id, payload string) error {
 	return nil
 }
 
+func cronView(j croneng.Job) cronp.JobView {
+	v := cronp.JobView{
+		ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
+		Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
+		NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus,
+	}
+	for i, name := range cronFleetNames(j.Fleet) {
+		v.Fleet = append(v.Fleet, cronp.Machine{ID: j.Fleet[i], Name: name})
+	}
+	return v
+}
+
+func machineIDs(ms []cronp.Machine) []string {
+	ids := make([]string, len(ms))
+	for i, m := range ms {
+		ids[i] = m.ID
+	}
+	return ids
+}
+
 func (m *cronManager) ListJobs() []cronp.JobView {
 	jobs := m.engine.List()
 	out := make([]cronp.JobView, 0, len(jobs))
 	for _, j := range jobs {
-		out = append(out, cronp.JobView{
-			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
-			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
-			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus,
-		})
+		out = append(out, cronView(j))
 	}
 	return out
 }
@@ -694,14 +714,90 @@ func (m *cronManager) ListJobs() []cronp.JobView {
 func (m *cronManager) AddJob(ctx context.Context, s cronp.AddSpec) (cronp.JobView, error) {
 	j, err := m.addJob(ctx, croneng.AddSpec{
 		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: s.Enabled, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ,
+		Fleet: machineIDs(s.Fleet),
 	}, actorAgent, execSurfaceFrom(ctx))
 	if err != nil {
 		return cronp.JobView{}, err
 	}
-	return cronp.JobView{
-		ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
-		Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ, NextRun: cronFmtTime(j.NextRun),
-	}, nil
+	return cronView(j), nil
+}
+
+func (m *cronManager) Machines(refs []string) ([]cronp.Machine, error) {
+	out := make([]cronp.Machine, 0, len(refs))
+	for _, ref := range refs {
+		found, err := cronMachine(ref, true)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(out, func(have cronp.Machine) bool { return have.ID == found.ID }) {
+			out = append(out, cronp.Machine{ID: found.ID, Name: fleetName(found.Name)})
+		}
+	}
+	return out, nil
+}
+
+func (m *cronManager) EditJob(ctx context.Context, id string, e cronp.Edit) (cronp.JobView, error) {
+	now, err := m.job(id)
+	if err != nil {
+		return cronp.JobView{}, err
+	}
+	var what []string
+	also := ""
+	j, err := m.engine.Update(id, func(d *croneng.JobDef) error {
+		followed, allowed := cronOwnSettings(d, now)
+		what = cronApplyEdit(d, e)
+		if followed {
+			what, also = append(what, "off the defaults"), " It now has its own execute and machines."
+		}
+		if allowed {
+			what, also = append(what, "own allows removed"), also+" Its own allows for kinds of action were removed."
+		}
+		return nil
+	})
+	if err != nil {
+		return cronp.JobView{}, err
+	}
+	if len(what) > 0 {
+		_ = catalog.ScheduledJobChanged.Audit(ctx, "job", j.Label(), "id", j.ID, "state", "edited ("+strings.Join(what, ", ")+")",
+			"actor", actorAgent, "surface", execSurfaceFrom(ctx))
+	}
+	v := cronView(j)
+	v.Also = also
+	return v, nil
+}
+
+func cronOwnSettings(d *croneng.JobDef, now croneng.Job) (followed, allowed bool) {
+	if d.UsesDefault(croneng.SettingExec) {
+		d.Exec = now.Exec
+	}
+	if d.UsesDefault(croneng.SettingFleet) {
+		d.Fleet = now.Fleet
+	}
+	followed, d.UseDefault = len(d.UseDefault) > 0, nil
+	own := len(d.Permissions)
+	maps.DeleteFunc(d.Permissions, func(_, mode string) bool { return mode == croneng.ModeAllow })
+	return followed, len(d.Permissions) < own
+}
+
+func cronApplyEdit(d *croneng.JobDef, e cronp.Edit) (what []string) {
+	set := func(dst, v *string, name string) {
+		if v != nil && strings.TrimSpace(*v) != *dst {
+			*dst, what = *v, append(what, name)
+		}
+	}
+	set(&d.Spec, e.Spec, "schedule")
+	set(&d.Prompt, e.Prompt, "prompt")
+	set(&d.Name, e.Name, "name")
+	set(&d.TZ, e.TZ, "timezone")
+	if e.Exec != nil && *e.Exec != d.Exec {
+		d.Exec, what = *e.Exec, append(what, "execute")
+	}
+	if e.Fleet != nil {
+		if ids := slices.Sorted(slices.Values(machineIDs(*e.Fleet))); !slices.Equal(ids, d.Fleet) {
+			d.Fleet, what = ids, append(what, "fleet machines")
+		}
+	}
+	return what
 }
 
 func (m *cronManager) RemoveJob(ctx context.Context, id string) (bool, error) {
@@ -713,7 +809,7 @@ func (m *cronManager) SetJobEnabled(ctx context.Context, id string, on bool) (cr
 	if err != nil {
 		return cronp.JobView{}, false, err
 	}
-	return cronp.JobView{ID: j.ID, Name: j.Name, Spec: j.Spec, Enabled: j.Enabled, Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ, NextRun: cronFmtTime(j.NextRun)}, changed, nil
+	return cronView(j), changed, nil
 }
 
 func (m *cronManager) RunJobNow(ctx context.Context, id string) (string, error) {

@@ -19,6 +19,7 @@ import (
 	"tenant/internal/memory/soul"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
+	cronp "tenant/internal/plugins/cron"
 	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/github"
 	"tenant/internal/runtrace"
@@ -682,6 +683,7 @@ func TestCronWiringIsWhole(t *testing.T) {
 			"cronEngine.Prime(",
 			"newCronManager(",
 			"cronMgr.usePerms(c.cfgDir, c.lc)",
+			"cronplugin.NewDispatcher(cronMgr, cronplugin.Legacy(mux.MCPConfirm()))",
 		} {
 			i := strings.Index(string(src[at:]), line)
 			if i < 0 {
@@ -795,5 +797,107 @@ func TestCronReachWithUnreadableGroups(t *testing.T) {
 	ids, warn := cronMachines(context.Background(), croneng.Job{JobDef: croneng.JobDef{ID: "j1", Fleet: []string{"group:web", id, "group:lab"}}}, "other\n\n")
 	if want := "⚠️ Job j1 may reach fleet group lab, web, which is not there\n\nother\n\n"; !slices.Equal(ids, []string{id}) || warn != want {
 		t.Errorf("reach %v, warning %q; want %s alone and %q", ids, warn, id, want)
+	}
+}
+
+func TestAnAgentsEditTakesTheJobOffTheDefaults(t *testing.T) {
+	ctx := context.Background()
+	both := []string{croneng.SettingExec, croneng.SettingFleet}
+	l := newCronSetLab(t,
+		croneng.JobDef{ID: "follows", UseDefault: both},
+		croneng.JobDef{ID: "named", UseDefault: both},
+		croneng.JobDef{ID: "own", Permissions: map[string]string{catDestructive: "allow", catSend: "deny"}},
+		croneng.JobDef{ID: "moved", UseDefault: both[:1], Permissions: map[string]string{catWrite: "allow"}},
+		croneng.JobDef{ID: "plain"},
+	)
+	hourly, prompt, on, off := "@hourly", "write two reports", true, false
+	const offDefaults = " It now has its own execute and machines."
+	const lostAllows = " Its own allows for kinds of action were removed."
+	for _, c := range []struct {
+		id    string
+		edit  cronp.Edit
+		state string
+		also  string
+	}{
+		{"follows", cronp.Edit{Prompt: &prompt}, "edited (prompt, off the defaults)", offDefaults},
+		{"named", cronp.Edit{Exec: &on}, "edited (execute, off the defaults)", offDefaults},
+		{"own", cronp.Edit{Prompt: &prompt}, "edited (prompt, own allows removed)", lostAllows},
+		{"moved", cronp.Edit{Spec: &hourly}, "edited (schedule, off the defaults, own allows removed)", offDefaults + lostAllows},
+		{"plain", cronp.Edit{Spec: &hourly}, "edited (schedule)", ""},
+	} {
+		v, err := l.m.EditJob(ctx, c.id, c.edit)
+		if err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		if v.Also != c.also {
+			t.Errorf("%s: the view says %q, want %q", c.id, v.Also, c.also)
+		}
+		l.records("security/4702 job=" + c.id + " id=" + c.id + " state=" + c.state + " actor=agent surface=local")
+	}
+	if v, err := l.m.EditJob(ctx, "plain", cronp.Edit{Spec: &hourly, Exec: &off, Fleet: &[]cronp.Machine{}}); err != nil || v.Also != "" {
+		t.Errorf("an edit that changes nothing: %+v %v", v, err)
+	}
+	l.records()
+	if _, err := l.m.EditJob(ctx, "nobody", cronp.Edit{Spec: &hourly}); errText(err) != `no job with id "nobody"` {
+		t.Errorf("an unknown job: %v", err)
+	}
+
+	l.set("", "execute", "on")
+	for _, v := range l.m.ListJobs() {
+		if want := v.ID == "named"; v.Exec != want {
+			t.Errorf("with the default turned on, %s executes: %v, want %v", v.ID, v.Exec, want)
+		}
+	}
+	for _, j := range l.file().Jobs {
+		if j.UseDefault != nil {
+			t.Errorf("%s still follows %v", j.ID, j.UseDefault)
+		}
+		var want map[string]string
+		if j.ID == "own" {
+			want = map[string]string{catSend: "deny"}
+		}
+		if !maps.Equal(j.Permissions, want) {
+			t.Errorf("%s keeps %v, want %v", j.ID, j.Permissions, want)
+		}
+	}
+}
+
+func TestCronManagerCarriesFleetMachines(t *testing.T) {
+	ctx := context.Background()
+	f := wiredLab(t)
+	web, db := f.machine("web1", false).id, f.machine("db1", false).id
+	if _, err := defaultFleet.CreateGroup("lab"); err != nil {
+		t.Fatal(err)
+	}
+	l := newCronSetLab(t, croneng.JobDef{ID: "grouped", UseDefault: []string{croneng.SettingFleet}})
+	l.set("", "fleet", "group:lab")
+	l.ev.clear()
+
+	got, err := l.m.Machines([]string{"WEB1", web, "db1"})
+	want := []cronp.Machine{{ID: web, Name: "web1"}, {ID: db, Name: "db1"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("machines: %v %v, want %v", got, err, want)
+	}
+	if _, err := l.m.Machines([]string{"group:lab"}); err == nil {
+		t.Error("the agent named a group")
+	}
+	v, err := l.m.AddJob(ctx, cronp.AddSpec{Name: "look", Spec: "@daily", Prompt: "read the log", Kind: "prompt", Fleet: want[:1]})
+	if err != nil || !slices.Equal(v.Fleet, want[:1]) {
+		t.Fatalf("add: %+v %v", v, err)
+	}
+	l.records("security/4701 job=look id=" + v.ID + " spec=@daily kind=prompt exec=false fleet=" + web + " actor=agent surface=local")
+	if v, err = l.m.EditJob(ctx, v.ID, cronp.Edit{Fleet: &[]cronp.Machine{}}); err != nil || len(v.Fleet) != 0 {
+		t.Errorf("machines taken away: %+v %v", v, err)
+	}
+	l.records("security/4702 job=look id=" + v.ID + " state=edited (fleet machines) actor=agent surface=local")
+
+	prompt := "read both logs"
+	group := []cronp.Machine{{ID: "group:lab", Name: "group lab"}}
+	if v, err = l.m.EditJob(ctx, "grouped", cronp.Edit{Prompt: &prompt}); err != nil || !slices.Equal(v.Fleet, group) {
+		t.Errorf("a job that followed a group: %+v %v, want %v", v.Fleet, err, group)
+	}
+	l.set("", "fleet", "web1")
+	if j, err := l.m.job("grouped"); err != nil || !slices.Equal(j.Fleet, []string{"group:lab"}) {
+		t.Errorf("after the default moved the edited job reaches %v (%v)", j.Fleet, err)
 	}
 }

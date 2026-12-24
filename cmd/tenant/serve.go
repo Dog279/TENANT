@@ -558,7 +558,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		cronMgr.usePerms(c.cfgDir, c.lc)
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, cronplugin.Legacy(mux.MCPConfirm())))
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {
 			pushSys("cron: scheduler did not start (" + serr.Error() + ")")
