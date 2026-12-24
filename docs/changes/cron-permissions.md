@@ -236,6 +236,10 @@ The page takes these settings from a signed-in browser only. The API key alone g
 unless `exec` is sent), its own Deny for irreversible actions and no machines, so it does not
 gain them when a default changes. Its other kinds of action follow the defaults.
 
+The add form hides Permissions for a job that runs a command, but a browser still sends hidden
+boxes. What was picked there before is dropped, so such a job starts on the defaults; its own
+**Run commands** is set in its popup.
+
 ## An older Tenant on the same config
 
 It ignores a job's `permissions` and runs the job under the old fixed rule. A setting that

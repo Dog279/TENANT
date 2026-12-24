@@ -638,6 +638,12 @@ func TestCronPerms_AddWithItsOwnSettings(t *testing.T) {
 	if _, got = add("set=&target=none"); !got.OwnFleet || len(got.Fleet) != 0 {
 		t.Errorf("No fleet machine is a list of the job's own, with nothing in it: %+v", got)
 	}
+	for _, where := range []string{"kind=shell", "kind=shell&machine=m00000000000000a1", "kind=prompt&machine=m00000000000000a1"} {
+		n := f.addCalls
+		if _, got = add(where + "&set=category.exec=allow&set=execute=allow&target=m00000000000000b2"); f.addCalls != n+1 || len(got.Set) != 0 || got.OwnFleet || got.Fleet != nil {
+			t.Errorf("%s: the page hides Permissions, yet what was picked there reached the control: %+v", where, got)
+		}
+	}
 	rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", url.Values{"category": {CronKeyChanges}, "mode": {"allow"}, "confirm": {"yes"}}, inPlace)
 	if _, own, _ := strings.Cut(rec.Body.String(), `id="jobs-own"`); !strings.Contains(own, `<option value="">Default: Allow</option>`) {
 		t.Errorf("a change to a default redraws what the add form says it is:\n%s", rec.Body)

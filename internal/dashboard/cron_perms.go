@@ -531,6 +531,9 @@ func cronOwn(f url.Values, d cronPageData) (spec CronAddSpec, fresh bool, proble
 	set, targets := slices.DeleteFunc(slices.Clone(f["set"]), func(pair string) bool { return pair == "" }), f["target"]
 	spec.Machine = f.Get("machine")
 	fresh = len(set) > 0 || len(targets) > 0 || spec.Machine != ""
+	if spec.Machine != "" || strings.TrimSpace(f.Get("kind")) == "shell" {
+		set, targets = nil, nil
+	}
 	switch {
 	case len(set) > maxCronSet:
 		return spec, fresh, cronSetBad
