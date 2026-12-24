@@ -2919,11 +2919,11 @@ Writes the `logbook` log.
 - **Fields:** `err`
 - **Find it:** `provider:logbook id:3004`
 
-**What it means.** The database is damaged.
+**What it means.** The database is damaged: err names the whole file, or only its search index.
 
-**Why it happens.** A crash of the machine or the disk, or a bad sector.
+**Why it happens.** A crash of the machine or the disk, a bad sector, or a Tenant from before TEN-701 that lost its lock on the file while another program had it open.
 
-**What to do.** Stop every Tenant process and run tenant logs recover.
+**What to do.** When err says only the search index is damaged, run tenant doctor --fix: it sets a copy aside and rebuilds the index from the events. Otherwise stop every Tenant process and run tenant logs recover.
 
 ### logbook 3005
 
@@ -6256,6 +6256,7 @@ Writes the `security` log.
 | [4904](#security-4904) | info | Log book | `Sensitive field revealed in {log}: {details}` |
 | [4905](#security-4905) | info | Log book | `Log {log} verified: {details}` |
 | [4906](#security-4906) | error | Log book | `Log {log} failed verification: {details}` |
+| [4907](#security-4907) | info | Log book | `Log book search index rebuilt: {details}` |
 
 ### security 4101
 
@@ -6886,6 +6887,21 @@ Writes the `security` log.
 **Why it happens.** Something edited logbook.db or its archives, or restored an older copy outside tenant backup restore; or the disk corrupted it.
 
 **What to do.** Keep the database and its archives as they are, and read details: it names the first bad record.
+
+### security 4907
+
+`Log book search index rebuilt: {details}`
+
+- **Level:** info · **Channel:** operational · **Task:** Log book · **Log:** security
+- **Fields:** `log`, `details`, `actor`, `surface`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4907`
+
+**What it means.** The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed.
+
+**Why it happens.** The operator ran tenant doctor --fix on a log book whose integrity check named only the search index.
+
+**What to do.** None when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.
 
 ## skills
 

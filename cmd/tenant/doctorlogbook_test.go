@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,6 +110,129 @@ func TestDoctorReportsTheLogbook(t *testing.T) {
 	}
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Errorf("--fix left the stale marker: %v", err)
+	}
+}
+
+func damagedLogbook(t *testing.T, root string) string {
+	t.Helper()
+	path := filepath.Join(root, "logbook.db")
+	st, err := store.Open(path, store.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch := make([]event.Event, 3000)
+	for i := range batch {
+		batch[i] = event.Event{Log: "turns", Provider: "turns", Level: event.Info, Msg: strings.Repeat("filler ", 20) + fmt.Sprintf("word%d", i)}
+	}
+	if err := errors.Join(st.Commit(context.Background(), batch), st.Close()); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`DELETE FROM events_fts_data WHERE id = (SELECT max(id) FROM events_fts_data)`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDoctorRebuildsADamagedSearchIndex(t *testing.T) {
+	cfg, data := t.TempDir(), t.TempDir()
+	path := damagedLogbook(t, filepath.Join(data, "logs"))
+	copies := func() []string {
+		found, err := filepath.Glob(path + ".corrupt-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return found
+	}
+	ev := captureChannelEvents(t)
+	const name = "log book integrity"
+
+	c := doctorChecks(t, "--config", cfg, "--data", data)[name]
+	if c.Stat != "FAIL" || !strings.Contains(c.Detail, "only its search index is damaged") || !strings.Contains(c.Fix, "tenant doctor --fix") {
+		t.Fatalf("plain doctor on a damaged index = %+v", c)
+	}
+	if found := copies(); len(found) != 0 || len(ev.audited()) != 0 {
+		t.Fatalf("plain doctor left %v and filed %q", found, ev.audited())
+	}
+
+	c = doctorChecks(t, "--config", cfg, "--data", data, "--fix")[name]
+	found := copies()
+	if len(found) != 1 {
+		t.Fatalf("--fix set aside %v, want one copy (%+v)", found, c)
+	}
+	kept := filepath.Base(found[0])
+	if !c.Fixed || c.Stat != "WARN" || !strings.Contains(c.Fix, "rebuilt the search index: 3000 event(s) indexed") || !strings.Contains(c.Fix, kept) {
+		t.Errorf("--fix = %+v, want the index rebuilt and the copy %s named", c, kept)
+	}
+	filed := ev.audited()
+	if len(filed) != 1 || !strings.HasPrefix(filed[0], "security/4907 ") || !strings.Contains(filed[0], kept) ||
+		!strings.Contains(filed[0], "actor=operator") || !strings.Contains(filed[0], "surface=cli") {
+		t.Errorf("Security records = %q, want one 4907 naming %s", filed, kept)
+	}
+
+	if c := doctorChecks(t, "--config", cfg, "--data", data)[name]; c.Stat != "OK" {
+		t.Errorf("plain doctor after --fix = %+v", c)
+	}
+}
+
+func TestDoctorRecordsARebuildThatStopped(t *testing.T) {
+	data := t.TempDir()
+	path := damagedLogbook(t, filepath.Join(data, "logs"))
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`CREATE TRIGGER stop BEFORE DELETE ON meta BEGIN SELECT RAISE(ABORT, 'stopped here'); END`)
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+	ev := captureChannelEvents(t)
+	e := &doctorEnv{fix: true, c: &commonFlags{dataDir: data}}
+	c := rebuildLogbookIndex(context.Background(), e, store.ErrIndex)
+	if c.Status != statusFail || c.Fixed || !strings.Contains(c.Fix, "the rebuild stopped after 3000 event(s)") || !strings.Contains(c.Fix, "-index") {
+		t.Errorf("a stopped rebuild = %+v", c)
+	}
+	if filed := ev.audited(); len(filed) != 1 || !strings.Contains(filed[0], "; the rebuild stopped: ") || !strings.Contains(filed[0], "stopped here") {
+		t.Errorf("Security records = %q, want the copy and the stop", filed)
+	}
+}
+
+type cancellableAudit struct{ *channelEvents }
+
+func (c cancellableAudit) Audit(ctx context.Context, e *event.Event) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.channelEvents.Audit(ctx, e)
+}
+
+func TestDoctorRecordsARebuildThatWasInterrupted(t *testing.T) {
+	ev := captureChannelEvents(t)
+	event.Install(cancellableAudit{ev})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	recordReindex(ctx, store.Reindexed{Copy: "logbook.db.corrupt-20260101-000000-index", Events: 10}, ctx.Err())
+	if filed := ev.audited(); len(filed) != 1 || !strings.Contains(filed[0], "10 event(s) indexed") || !strings.Contains(filed[0], "the rebuild stopped: context canceled") {
+		t.Errorf("Security records after Ctrl-C = %q, want the copy on record", filed)
+	}
+}
+
+func TestDoctorChangesNothingWhenTheCopyFails(t *testing.T) {
+	data := t.TempDir()
+	path := damagedLogbook(t, filepath.Join(data, "logs"))
+	ev := captureChannelEvents(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c := rebuildLogbookIndex(ctx, &doctorEnv{fix: true, c: &commonFlags{dataDir: data}}, store.ErrIndex)
+	if c.Status != statusFail || !strings.HasPrefix(c.Fix, "nothing was changed: ") {
+		t.Errorf("a rebuild with no copy = %+v", c)
+	}
+	if found, _ := filepath.Glob(path + ".corrupt-*"); len(found) != 0 || len(ev.audited()) != 0 {
+		t.Errorf("it left %v and filed %q", found, ev.audited())
 	}
 }
 

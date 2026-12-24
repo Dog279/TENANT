@@ -126,6 +126,12 @@ var LogVerifyFailed = Security.Event(4906, event.Error, "Log book", "Log {log} f
 		"Something edited logbook.db or its archives, or restored an older copy outside tenant backup restore; or the disk corrupted it.",
 		"Keep the database and its archives as they are, and read details: it names the first bad record.")
 
+var LogReindexed = Security.Event(4907, event.Info, "Log book", "Log book search index rebuilt: {details}", "log", "details", "actor", "surface").
+	Keywords("audit.success").
+	Doc("The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed.",
+		"The operator ran tenant doctor --fix on a log book whose integrity check named only the search index.",
+		"None when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.")
+
 func AuditLogAdmin(ctx context.Context, d *event.Def, log, details, actor, surface string) error {
 	return d.Audit(ctx, "log", log, "details", details, "actor", actor, "surface", surface)
 }

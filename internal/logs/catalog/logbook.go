@@ -124,9 +124,9 @@ var OverBudget = Logbook.Event(3003, event.Critical, "Retention", "The log book 
 		"Raise budget_mb, or clear or re-policy a kept log.")
 
 var IntegrityFailed = Logbook.Event(3004, event.Critical, "Integrity", "logbook.db failed its integrity check: {err}", "err").
-	Doc("The database is damaged.",
-		"A crash of the machine or the disk, or a bad sector.",
-		"Stop every Tenant process and run tenant logs recover.")
+	Doc("The database is damaged: err names the whole file, or only its search index.",
+		"A crash of the machine or the disk, a bad sector, or a Tenant from before TEN-701 that lost its lock on the file while another program had it open.",
+		"When err says only the search index is damaged, run tenant doctor --fix: it sets a copy aside and rebuilds the index from the events. Otherwise stop every Tenant process and run tenant logs recover.")
 
 var ChoreFailed = Logbook.Event(3005, event.Error, "Housekeeping", "Housekeeping task {task} failed: {err}", "task", "err").
 	Doc("One of the log book's housekeeping tasks failed; the next run tries again.",
