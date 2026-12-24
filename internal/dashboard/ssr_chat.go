@@ -849,6 +849,11 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSSEHeaders(w)
+	if in.component == "" && chatCommandLine(text) {
+		s.chatCommand(w, r, text)
+		flush(w)
+		return
+	}
 	switch {
 	case s.agent == nil:
 		_, _ = w.Write(patchElements("#chat-log", "append",
@@ -883,19 +888,26 @@ func (s *Server) handleChatStop(w http.ResponseWriter, _ *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
-	msg, errMsg := "Started a new conversation.", ""
+func (s *Server) clearChat() string {
 	c, ok := s.agent.(conversationClearer)
 	busy, _ := s.coord.busy()
 	switch {
 	case !ok:
-		msg, errMsg = "", "This Tenant's conversation can't be cleared from here. In the terminal app, use /clear."
+		return "This Tenant's conversation can't be cleared from here. In the terminal app, use /clear."
 	case busy:
-		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
+		return "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
 	case !c.ClearIdle():
-		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done."
+		return "Not cleared: your agent is still answering. Try again when it's done."
 	}
-	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", ok) })
+	return ""
+}
+
+func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
+	msg, errMsg := "", s.clearChat()
+	if errMsg == "" {
+		msg = "Started a new conversation."
+	}
+	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", true) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
 		writeAll(w, [][]byte{clearedChat(s.conversation())})
 	}
