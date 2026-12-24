@@ -1302,6 +1302,7 @@ Writes the `fleet` log.
 | [5002](#fleet-5002) | info | Setup | `Turns from the {relay} relay may {state} the fleet` |
 | [5003](#fleet-5003) | info | Setup | `Fleet {what}: {change}` |
 | [5004](#fleet-5004) | info | Setup | `Computer use on {name} switched {state} from the master, {by}` |
+| [5005](#fleet-5005) | info | Setup | `macOS on {name} was asked to allow computer use, from the master, {by}` |
 
 ### fleet 1
 
@@ -2218,6 +2219,20 @@ Writes the `fleet` log.
 **Why it happens.** /fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.
 
 **What to do.** None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.
+
+### fleet 5005
+
+`macOS on {name} was asked to allow computer use, from the master, {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Setup · **Log:** fleet
+- **Fields:** `name`, `machine`, `by`
+- **Find it:** `provider:fleet id:5005`
+
+**What it means.** The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.
+
+**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard.
+
+**What to do.** None. Reload the machine's page to see when both are on.
 
 ## imessage
 
@@ -4406,11 +4421,14 @@ Writes the `plugin.desktop` log.
 | [1101](#plugindesktop-1101) | info | Look | `picture {picture} of the screen taken: {width} by {height}` |
 | [1102](#plugindesktop-1102) | info | Act | `{tool} sent: {what}` |
 | [1103](#plugindesktop-1103) | info | Switch | `computer use switched {state} on this machine, {by}` |
+| [1104](#plugindesktop-1104) | info | Access | `macOS was asked to show its request for {what}, by {by}` |
+| [1105](#plugindesktop-1105) | info | Access | `macOS now lets Tenant see the screen: {screen}; click and type: {input}` |
 | [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from the terminal app or a signed-in dashboard` |
 | [2102](#plugindesktop-2102) | warning | Refusal | `{tool} refused: {reason}` |
 | [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: Tenant never sends it` |
 | [2104](#plugindesktop-2104) | warning | Refusal | `{tool} was approved and not sent: another request was waiting for an answer` |
 | [2105](#plugindesktop-2105) | warning | Refusal | `{tool} refused: computer use is switched off on this machine` |
+| [2106](#plugindesktop-2106) | warning | Access | `macOS's permissions for Tenant could not be read or asked for: {why}` |
 | [3001](#plugindesktop-3001) | error | Lifecycle | `Screen could not start: {err}` |
 | [3101](#plugindesktop-3101) | error | Access | `{tool} could not run: {err}` |
 | [3102](#plugindesktop-3102) | error | Driver | `{tool} failed: {err}` |
@@ -4498,6 +4516,34 @@ Writes the `plugin.desktop` log.
 
 **What to do.** Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.
 
+### plugin.desktop 1104
+
+`macOS was asked to show its request for {what}, by {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `what`, `by`
+- **Find it:** `provider:plugin.desktop id:1104`
+
+**What it means.** Tenant had macOS put its own request on this Mac's screen, for Screen & System Audio Recording (screen) or for Accessibility (input), and opened System Settings at that list.
+
+**Why it happens.** The operator ran `tenant child desktop access` or `tenant child install` on this Mac, or pressed Ask on its screen on the machine's page of the master's dashboard.
+
+**What to do.** Switch Tenant on in the list System Settings shows. If Tenant is not in it, add it with +. Nothing is allowed until a person at the Mac does so.
+
+### plugin.desktop 1105
+
+`macOS now lets Tenant see the screen: {screen}; click and type: {input}`
+
+- **Level:** info · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `screen`, `input`
+- **Find it:** `provider:plugin.desktop id:1105`
+
+**What it means.** What macOS allows Tenant on this Mac changed since Tenant last looked: seeing the screen, and clicking and typing, each on or off.
+
+**Why it happens.** A person at the Mac switched Tenant on or off in System Settings, a management profile did, or an update replaced the binary: macOS ties both permissions to the exact binary until Tenant is signed with a Developer ID.
+
+**What to do.** Nothing to do if that was meant. If it went off after an update, take Tenant out of both lists and ask again: `tenant child desktop access` on the Mac, or Ask on its screen on the master.
+
 ### plugin.desktop 2101
 
 `{tool} refused: the request did not come from the terminal app or a signed-in dashboard`
@@ -4568,6 +4614,20 @@ Writes the `plugin.desktop` log.
 
 **What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
 
+### plugin.desktop 2106
+
+`macOS's permissions for Tenant could not be read or asked for: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `why`
+- **Find it:** `provider:plugin.desktop id:2106`
+
+**What it means.** Tenant could not read what macOS allows it on this Mac, or a request to have macOS show its permission request did not go through or went only part of the way.
+
+**Why it happens.** Nobody is logged in at the Mac's screen, the helper script failed or ran out of time, System Settings did not open, or the child's audit log could not take the record of the request.
+
+**What to do.** Read why. Log in at the Mac and ask again. If System Settings did not open, open Privacy & Security there by hand.
+
 ### plugin.desktop 3001
 
 `Screen could not start: {err}`
@@ -4594,7 +4654,7 @@ Writes the `plugin.desktop` log.
 
 **Why it happens.** On macOS the program Tenant was started from (the terminal app, or Tenant itself as a service) is not switched on under Screen & System Audio Recording or under Accessibility. On Windows Tenant runs as a service in session 0, which has no screen; the screen is locked or showing a sign-in or administrator prompt; or the program aimed at runs as administrator and Tenant does not.
 
-**What to do.** On macOS switch it on in System Settings, Privacy & Security, then quit that program and start it again; `tenant doctor` shows which of the two is missing. On Windows run Tenant in the signed-in person's session (the terminal app, or `tenant service install` without --system), unlock the screen or answer the prompt, or leave that program to the operator.
+**What to do.** On macOS switch it on in System Settings, Privacy & Security, then quit that program and start it again; `tenant doctor` shows which of the two is missing. On a fleet Mac the child is the program: `tenant child desktop access` there, or Ask on its screen on the master, has macOS ask. On Windows run Tenant in the signed-in person's session (the terminal app, or `tenant service install` without --system), unlock the screen or answer the prompt, or leave that program to the operator.
 
 ### plugin.desktop 3102
 

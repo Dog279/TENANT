@@ -23,6 +23,21 @@ var (
 			"The operator used /computer or the dashboard's switch on a master, or `tenant child desktop` on a fleet machine.",
 			"Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.")
 
+	AccessAsked = Events.Provider.Event(1104, event.Info, "Access", "macOS was asked to show its request for {what}, by {by}", "what", "by").
+			Doc("Tenant had macOS put its own request on this Mac's screen, for Screen & System Audio Recording (screen) or for Accessibility (input), and opened System Settings at that list.",
+			"The operator ran `tenant child desktop access` or `tenant child install` on this Mac, or pressed Ask on its screen on the machine's page of the master's dashboard.",
+			"Switch Tenant on in the list System Settings shows. If Tenant is not in it, add it with +. Nothing is allowed until a person at the Mac does so.")
+
+	AccessChanged = Events.Provider.Event(1105, event.Info, "Access", "macOS now lets Tenant see the screen: {screen}; click and type: {input}", "screen", "input").
+			Doc("What macOS allows Tenant on this Mac changed since Tenant last looked: seeing the screen, and clicking and typing, each on or off.",
+			"A person at the Mac switched Tenant on or off in System Settings, a management profile did, or an update replaced the binary: macOS ties both permissions to the exact binary until Tenant is signed with a Developer ID.",
+			"Nothing to do if that was meant. If it went off after an update, take Tenant out of both lists and ask again: `tenant child desktop access` on the Mac, or Ask on its screen on the master.")
+
+	AccessNotAsked = Events.Provider.Event(2106, event.Warning, "Access", "macOS's permissions for Tenant could not be read or asked for: {why}", "why").
+			Doc("Tenant could not read what macOS allows it on this Mac, or a request to have macOS show its permission request did not go through or went only part of the way.",
+			"Nobody is logged in at the Mac's screen, the helper script failed or ran out of time, System Settings did not open, or the child's audit log could not take the record of the request.",
+			"Read why. Log in at the Mac and ask again. If System Settings did not open, open Privacy & Security there by hand.")
+
 	SwitchedOff = Events.Provider.Event(2105, event.Warning, "Refusal", "{tool} refused: computer use is switched off on this machine", "tool").
 			Doc("A screen tool was called while the machine's switch for computer use was off. Nothing ran and nobody was asked.",
 			"The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.",
@@ -53,6 +68,7 @@ var (
 			"On macOS the program Tenant was started from (the terminal app, or Tenant itself as a service) is not switched on under Screen & System Audio Recording or under Accessibility. "+
 				"On Windows Tenant runs as a service in session 0, which has no screen; the screen is locked or showing a sign-in or administrator prompt; or the program aimed at runs as administrator and Tenant does not.",
 			"On macOS switch it on in System Settings, Privacy & Security, then quit that program and start it again; `tenant doctor` shows which of the two is missing. "+
+				"On a fleet Mac the child is the program: `tenant child desktop access` there, or Ask on its screen on the master, has macOS ask. "+
 				"On Windows run Tenant in the signed-in person's session (the terminal app, or `tenant service install` without --system), unlock the screen or answer the prompt, or leave that program to the operator.")
 
 	Failed = Events.Provider.Event(3102, event.Error, "Driver", "{tool} failed: {err}", "tool", "err").

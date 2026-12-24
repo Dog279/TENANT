@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/procprotect"
 )
 
 func TestEveryKeyCanBePressed(t *testing.T) {
@@ -458,6 +461,52 @@ func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 		if err != nil || uid != -1 || cmd.Path != osascript {
 			t.Errorf("macCommand for a person: %v, %d, %v", cmd, uid, err)
 		}
+	}
+}
+
+func TestAHelperLeftBehindDoesNotHoldTheCall(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a root child's command goes through launchctl and sudo")
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	cmd, _, err := macCommand(short, "/bin/sh", "-c", "sleep 15 & wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := procprotect.Output(cmd); err == nil {
+		t.Error("a command past its deadline returned no error")
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Errorf("the call took %v past a deadline of 200ms: what it left behind held it", took)
+	}
+}
+
+func TestNobodyLoggedInIsItsOwnError(t *testing.T) {
+	_, _, err := macSession(0, 0)
+	if !errors.Is(err, ErrNobody) || !errors.Is(err, ErrNoAccess) {
+		t.Fatalf("a root child with nobody logged in: %v, want ErrNobody, which is an ErrNoAccess", err)
+	}
+	if want := "the operating system has not allowed Tenant: nobody is logged in at this Mac's screen, and only a logged-in session has one"; err.Error() != want {
+		t.Errorf("it reads %q, want %q", err, want)
+	}
+}
+
+var _ Requester = mac{}
+
+func TestTheAskOpNamesEachListAndAsksNothingUnlessTold(t *testing.T) {
+	for what, want := range map[string]string{
+		AccessScreen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+		AccessInput:  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+	} {
+		pane, opened, err := macAsk(ctx, what, false)
+		if err != nil || pane != want || opened {
+			t.Errorf("%s: list %q, opened %v, %v; want %q, not opened", what, pane, opened, err, want)
+		}
+	}
+	if pane, opened, err := macAsk(ctx, "camera", false); err == nil || !strings.Contains(err.Error(), "unknown-permission") || pane != "" || opened {
+		t.Errorf("a permission Tenant does not use: list %q, opened %v, %v; want it refused", pane, opened, err)
 	}
 }
 

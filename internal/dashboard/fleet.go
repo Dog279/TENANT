@@ -32,6 +32,7 @@ type FleetControl interface {
 	Update(machine, version, build string, allowOlder bool) error
 	Desktop(machine string) (FleetDesktop, error)
 	SetDesktop(machine string, on bool) error
+	AskDesktop(machine string) error
 	Recover(machine, was string, identity []byte) (string, error)
 	Enroll(name, by string, groups []string) (FleetEnrollment, error)
 
@@ -309,6 +310,7 @@ func (s *Server) mountFleetSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /fleet/add", s.handleFleetAdd)
 	mux.HandleFunc("POST /fleet/rename", s.handleFleetRename)
 	mux.HandleFunc("POST /fleet/desktop", needConfirm(confirmUnless("enabled", "", "false"), s.handleFleetDesktop))
+	mux.HandleFunc("POST /fleet/desktop/ask", s.handleFleetDesktopAsk)
 	mux.HandleFunc("POST /fleet/revoke", needConfirm(nil, s.handleFleetRevoke))
 	mux.HandleFunc("POST /fleet/remove", needConfirm(nil, s.handleFleetRemove))
 	mux.HandleFunc("POST /fleet/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleFleetPermission))
@@ -336,9 +338,21 @@ const (
 	fleetAddName      = "No code was made. A name is up to 63 letters, digits, dots, dashes or underscores, starts with a letter or a digit, doesn't look like a machine id (m and 16 hex digits), and isn't another machine's."
 )
 
+type FleetAccess struct {
+	Screen, Input bool
+	Asking        bool
+	Problem       string
+}
+
 type FleetDesktop struct {
-	Built bool
-	On    bool
+	Built  bool
+	On     bool
+	Access *FleetAccess
+}
+
+func (d FleetDesktop) CanAsk() bool {
+	a := d.Access
+	return d.On && a != nil && a.Problem == "" && !a.Asking && !(a.Screen && a.Input)
 }
 
 type fleetPageData struct {
@@ -684,6 +698,27 @@ func (s *Server) handleFleetDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.fleetDone(w, r, m.ID, "Computer use is off for this machine: it serves no screen tool.", "")
+}
+
+func (s *Server) handleFleetDesktopAsk(w http.ResponseWriter, r *http.Request) {
+	if s.fleet == nil {
+		s.fleetDone(w, r, "", "", "")
+		return
+	}
+	m, found := s.fleetMachine(r)
+	if !found {
+		s.fleetDone(w, r, "", "", fleetGone)
+		return
+	}
+	if !s.validCookie(r) {
+		s.fleetDone(w, r, m.ID, "", "macOS on a machine is asked from a signed-in browser or on the machine itself, not with the API key. Nothing was asked.")
+		return
+	}
+	if err := s.fleet.AskDesktop(m.ID); err != nil {
+		s.fleetDone(w, r, m.ID, "", s.flashFor(r.Context(), "fleet computer access", err, "Couldn't ask that machine. It has to be connected, with computer use on."))
+		return
+	}
+	s.fleetDone(w, r, m.ID, "Asked. That Mac opens System Settings at the list to switch Tenant on in. Reload to see when both are on.", "")
 }
 
 func (s *Server) handleFleetRevoke(w http.ResponseWriter, r *http.Request) {

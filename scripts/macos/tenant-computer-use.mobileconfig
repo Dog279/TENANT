@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Tenant: computer use on a managed Mac. This is a template. It does nothing until it is
+  filled in and delivered by a device-management (MDM) server: macOS refuses this payload
+  from a profile installed by hand.
+
+  What it does: Accessibility is allowed for the tenant binary, with nobody asked.
+  Screen & System Audio Recording cannot be allowed by any profile; this one lets a
+  standard user, with no administrator password, switch Tenant on in System Settings.
+
+  Fill in, on the Mac that runs the child:
+    REPLACE-WITH-CODE-REQUIREMENT (twice): the text after "designated => " that
+        codesign -d -r- /usr/local/bin/tenant
+    prints.
+    REPLACE-WITH-A-UUID-1 and REPLACE-WITH-A-UUID-2: one uuidgen each.
+  If the binary is somewhere else, change both Identifier values to its path.
+
+  Until Tenant is signed with a Developer ID, the code requirement is the hash of one
+  binary. It differs on every Mac and changes with every update, so the profile has to be
+  filled in again after each update. Apple marks this payload deprecated from macOS 27.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadType</key>
+  <string>Configuration</string>
+  <key>PayloadVersion</key>
+  <integer>1</integer>
+  <key>PayloadScope</key>
+  <string>System</string>
+  <key>PayloadIdentifier</key>
+  <string>com.tenant.computer-use</string>
+  <key>PayloadUUID</key>
+  <string>REPLACE-WITH-A-UUID-1</string>
+  <key>PayloadDisplayName</key>
+  <string>Tenant: computer use</string>
+  <key>PayloadContent</key>
+  <array>
+    <dict>
+      <key>PayloadType</key>
+      <string>com.apple.TCC.configuration-profile-policy</string>
+      <key>PayloadVersion</key>
+      <integer>1</integer>
+      <key>PayloadIdentifier</key>
+      <string>com.tenant.computer-use.privacy</string>
+      <key>PayloadUUID</key>
+      <string>REPLACE-WITH-A-UUID-2</string>
+      <key>PayloadDisplayName</key>
+      <string>Tenant: Accessibility and Screen Recording</string>
+      <key>Services</key>
+      <dict>
+        <key>Accessibility</key>
+        <array>
+          <dict>
+            <key>Identifier</key>
+            <string>/usr/local/bin/tenant</string>
+            <key>IdentifierType</key>
+            <string>path</string>
+            <key>CodeRequirement</key>
+            <string>REPLACE-WITH-CODE-REQUIREMENT</string>
+            <key>Authorization</key>
+            <string>Allow</string>
+          </dict>
+        </array>
+        <key>ScreenCapture</key>
+        <array>
+          <dict>
+            <key>Identifier</key>
+            <string>/usr/local/bin/tenant</string>
+            <key>IdentifierType</key>
+            <string>path</string>
+            <key>CodeRequirement</key>
+            <string>REPLACE-WITH-CODE-REQUIREMENT</string>
+            <key>Authorization</key>
+            <string>AllowStandardUserToSetSystemService</string>
+          </dict>
+        </array>
+      </dict>
+    </dict>
+  </array>
+</dict>
+</plist>

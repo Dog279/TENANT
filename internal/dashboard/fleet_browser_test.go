@@ -12,6 +12,10 @@ import (
 func TestFleetPageInChrome(t *testing.T) {
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, nil)
 	f := s.fleet.(*fakeFleet)
+	f.mu.Lock()
+	f.desktop = map[string]bool{fleetConfirmed: true}
+	f.access = map[string]*FleetAccess{fleetConfirmed: {Screen: true}}
+	f.mu.Unlock()
 	ctx, srv := chromeSignedIn(t, s, 390, 844, "/fleet")
 
 	for _, p := range []string{"/fleet", "/fleet/" + fleetPending, "/fleet/" + fleetConfirmed, "/fleet/m0000000000000003", "/fleet/m0000000000000004"} {

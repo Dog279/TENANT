@@ -19,6 +19,7 @@ import (
 var (
 	ErrUnsupported = errors.New("working the screen is not built for " + runtime.GOOS + " yet")
 	ErrNoAccess    = errors.New("the operating system has not allowed Tenant")
+	ErrNobody      = fmt.Errorf("%w: nobody is logged in at this Mac's screen, and only a logged-in session has one", ErrNoAccess)
 	ErrStale       = errors.New("look at the screen again first")
 	ErrBlocked     = errors.New("that key combination is never sent")
 	ErrFailed      = errors.New("the screen could not be worked")

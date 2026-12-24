@@ -21,6 +21,8 @@ type fakeFleet struct {
 	desktop    map[string]bool
 	noDesktop  bool
 	desktopErr error
+	access     map[string]*FleetAccess
+	askErr     error
 	mu         sync.Mutex
 	view       FleetView
 	code       string
@@ -173,7 +175,16 @@ func (f *fakeFleet) Desktop(id string) (FleetDesktop, error) {
 	if f.desktopErr != nil {
 		return FleetDesktop{}, f.desktopErr
 	}
-	return FleetDesktop{Built: !f.noDesktop, On: f.desktop[id]}, nil
+	return FleetDesktop{Built: !f.noDesktop, On: f.desktop[id], Access: f.access[id]}, nil
+}
+
+func (f *fakeFleet) AskDesktop(id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, err := f.change("desktop-ask", id); err != nil {
+		return err
+	}
+	return f.askErr
 }
 
 func (f *fakeFleet) SetDesktop(id string, on bool) error {

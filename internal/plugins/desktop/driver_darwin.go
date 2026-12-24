@@ -37,7 +37,7 @@ func macSession(euid int, console uint32) (prefix []string, uid int, err error) 
 	case euid != 0:
 		return nil, -1, nil
 	case console == 0:
-		return nil, -1, fmt.Errorf("%w: nobody is logged in at this Mac's screen, and only a logged-in session has one", ErrNoAccess)
+		return nil, -1, ErrNobody
 	}
 	id := strconv.FormatUint(uint64(console), 10)
 	return []string{launchctl, "asuser", id, sudo, "-n", "-u", "#" + id, "--"}, int(console), nil
@@ -57,13 +57,16 @@ func macCommand(ctx context.Context, name string, args ...string) (*exec.Cmd, in
 	if prefix != nil {
 		name, args = prefix[0], append(append(prefix[1:], name), args...)
 	}
-	return exec.CommandContext(ctx, name, args...), uid, nil
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = macWaitDelay
+	return cmd, uid, nil
 }
 
 const (
-	askTimeout  = 15 * time.Second
-	sendTimeout = 30 * time.Second
-	macCharGap  = 5
+	askTimeout   = 15 * time.Second
+	sendTimeout  = 30 * time.Second
+	macWaitDelay = time.Second
+	macCharGap   = 5
 )
 
 //go:embed darwin.js
@@ -97,6 +100,28 @@ func (mac) State(ctx context.Context) (State, error) {
 		}
 	}
 	return st, nil
+}
+
+func macAsk(ctx context.Context, what string, post bool) (pane string, opened bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
+	var r struct {
+		Pane   string
+		Opened bool
+	}
+	err = osa(ctx, macRequest{Op: "ask", What: what, Post: post}, &r)
+	return r.Pane, r.Opened, err
+}
+
+func (mac) Request(ctx context.Context, what string) error {
+	_, opened, err := macAsk(ctx, what, true)
+	if err != nil {
+		return err
+	}
+	if !opened {
+		return fmt.Errorf("%w: macOS did not open System Settings", ErrFailed)
+	}
+	return nil
 }
 
 const macAlert = "With both switched on, macOS may still ask in a dialog of its own whether that program may " +
@@ -341,6 +366,7 @@ type macRequest struct {
 	Where string    `json:"where,omitempty"`
 	Win   int       `json:"win,omitempty"`
 	Title string    `json:"title,omitempty"`
+	What  string    `json:"what,omitempty"`
 }
 
 type macStep struct {

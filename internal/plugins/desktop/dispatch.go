@@ -39,6 +39,8 @@ type Policy struct {
 	Waiting func() int
 	Own     func(title string) bool
 	Asked   func() int64
+
+	HowAccess string
 }
 
 type Dispatcher struct {
@@ -485,6 +487,9 @@ func (d *Dispatcher) refused(ctx context.Context, tool string, err error) string
 		return err.Error() + ". Call desktop_look to see what is there now."
 	case errors.Is(err, ErrNoAccess):
 		NoAccess.Log(ctx, "tool", tool, "err", err.Error())
+		if d.pol.HowAccess != "" && !errors.Is(err, ErrNobody) {
+			return err.Error() + " " + d.pol.HowAccess
+		}
 	case errors.Is(err, ErrFailed):
 		Failed.Log(ctx, "tool", tool, "err", err.Error())
 	}

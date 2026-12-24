@@ -1481,3 +1481,62 @@ func (r *recorder) Recv(ctx context.Context) ([]byte, error) {
 }
 
 func (r *recorder) Close() error { return nil }
+
+func TestTheMasterCleansWhatAMachineSaysOfItsAccess(t *testing.T) {
+	r := newRig(t)
+	c, id := r.raw(t, "box")
+	type answer struct {
+		st  DesktopState
+		err error
+	}
+	turn := func(do func(context.Context) (DesktopState, error), frame string) (string, DesktopState, error) {
+		t.Helper()
+		done, ctx := make(chan answer, 1), ctxFor(t)
+		go func() {
+			st, err := do(ctx)
+			done <- answer{st, err}
+		}()
+		msg := c.next()
+		if msg.Method != methodDesktop {
+			t.Fatalf("the master sent %s", msg.Method)
+		}
+		if err := c.send(`{"jsonrpc":"2.0","id":` + string(msg.ID.Raw()) + `,` + frame + `}`); err != nil {
+			t.Fatal(err)
+		}
+		got := soon(t, done, "the master's answer")
+		return string(msg.Params), got.st, got.err
+	}
+	read := func(ctx context.Context) (DesktopState, error) { return r.mgr.Desktop(ctx, id, nil) }
+	access := func(ctx context.Context) (DesktopState, error) { return r.mgr.DesktopAccess(ctx, id) }
+	ask := func(ctx context.Context) (DesktopState, error) { return r.mgr.DesktopAsk(ctx, id) }
+
+	params, st, err := turn(access, `"result":{"built":true,"on":true,"access":{"screen":true,"input":true,"asking":true,"problem":"<b>x</b>"}}`)
+	if err != nil || !st.Built || !st.On || st.Access == nil || *st.Access != (DesktopAccess{Problem: AccessFailed}) {
+		t.Errorf("a machine with its own words for the problem = %+v (%+v), %v", st, st.Access, err)
+	}
+	if params != `{"access":true}` {
+		t.Errorf("a read of the access sent %s", params)
+	}
+	params, st, err = turn(ask, `"result":{"built":true,"on":true,"access":{"screen":true,"input":false,"asking":true}}`)
+	if err != nil || st.Access == nil || *st.Access != (DesktopAccess{Screen: true, Asking: true}) {
+		t.Errorf("a machine that is asking = %+v (%+v), %v", st, st.Access, err)
+	}
+	if params != `{"access":true,"ask":true}` {
+		t.Errorf("a request sent %s", params)
+	}
+	params, st, err = turn(read, `"result":{"built":true,"on":false}`)
+	if err != nil || st != (DesktopState{Built: true}) || params != `{}` {
+		t.Errorf("a read of the switch sent %s and got %+v, %v", params, st, err)
+	}
+	if _, st, err = turn(access, `"result":{"built":true,"on":true}`); err != nil || st != (DesktopState{Built: true, On: true}) {
+		t.Errorf("an older machine's access = %+v, %v", st, err)
+	}
+	if _, _, err = turn(ask, `"result":{"built":true,"on":true}`); !errors.Is(err, ErrNoDesktopAccess) {
+		t.Errorf("a request to a machine with nothing to ask = %v", err)
+	}
+	for _, do := range []func(context.Context) (DesktopState, error){read, access, ask} {
+		if _, _, err = turn(do, `"error":{"code":-32601,"message":"no such method"}`); !errors.Is(err, ErrNoDesktopSwitch) {
+			t.Errorf("a machine older than computer use = %v", err)
+		}
+	}
+}
