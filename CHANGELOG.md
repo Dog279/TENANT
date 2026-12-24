@@ -5,6 +5,155 @@ Releases page.
 
 ## Unreleased
 
+- **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
+  line typed into a background command are refused before any approval when their text names
+  a file the file tools refuse as secret, by absolute or relative path and in any letter
+  case. Before, a file `os_read_file` refused could be read with `cat` or `Get-Content`,
+  with `exec` on Allow and also on Ask, where a read-only command runs without a request.
+  Each refusal of a secret is `security/4401`, and the second for one entry of the list in
+  one conversation fires the new built-in alert `secret-file-retry`. **New conversation** and
+  `/clear` do not start that count over. A shell job the agent adds or edits for this
+  computer is refused the same way, and a fleet machine refuses such a command at every run
+  of a job placed on it. This is a check of text and not a boundary: `SECURITY.md` lists
+  what it cannot see, and an enforcing sandbox profile is what keeps a command from these
+  files. What stops working through the agent: `ssh -i` with a key in `~/.ssh`, and any
+  other command that names a file in a credential store (TEN-748).
+- **Security: a call on a fleet machine that can change a privacy or browser security
+  setting asks every time.** With commands allowed on a machine, the agent could turn on a
+  browser's automation switch, run `tccutil`, or read and write the macOS privacy database
+  there without a request. A command, typed text or a write's path that names one of these
+  now asks, whatever the machine's scheme allows, and the card says why. **always** saves
+  nothing, no allow rule answers it, a deny still refuses, and a scheduled job is refused.
+  A job the agent places on a machine is read for the same names, and asks. An approved call
+  is `security/4326`. It reads names in text; `docs/fleet-runbook.md` lists what it misses
+  (TEN-734).
+- **Fleet: the model sees a machine's screen.** The picture of a look, and the one after each
+  action, now comes back over the link and reaches the master's model: at most four pictures
+  and 1.5 MiB an answer, sized on the machine. A picture leaves a machine only with a call
+  its master approved. One that cannot be shown makes the call a failure whose first line
+  says why, and is logged as `fleet/2203`; before, the call passed as a success with a note.
+  Two things change for an existing fleet. `fleet_call` of `os_read_image` and of
+  `web_screenshot`, which ask nobody, now fails and says so: the picture stays on the
+  machine. And a look fails when the master or the machine runs v0.4.3-rc.2 or older, with
+  an older machine only after you approved it, so update both sides. A machine's audit log
+  notes each picture's size and SHA-256, never the picture (TEN-729).
+- **Fleet: a helper works with the fleet as the agent that started it does.** A helper from
+  `spawn_agent` gets the fleet tools its starter has at that moment, under the same origin,
+  machine settings and approvals. The fleet log (`agent`) and a machine's audit log (`by`)
+  name the agent that made a call. A task that names a tool the helper would not have is
+  refused before anything starts, with the names.
+  **`ssh`, `scp` or `sftp` from this computer to a fleet machine now asks first, every
+  time** (`os_exec_around_fleet`, `fleet/2204`), because such a command is in no machine's
+  audit log and its pause and ceiling do not apply. `exec` on Allow does not answer it; with
+  `exec` on Ask there are two requests; a tool rule with that exact name allows it for good.
+  A scheduled job is refused: give the job the machine and let it use the fleet tools. It is
+  a rail and not a boundary: an alias from an ssh config, for one, is not seen (TEN-747).
+- **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
+  `tenant child install` ends by having macOS ask for both, one list after the other, with
+  computer use still off, and at a terminal it waits for the answer.
+  `tenant child desktop access` asks again. A Mac's page on the master shows what macOS
+  allows and has **Ask on its screen** (a signed-in browser, computer use on), and a screen
+  tool refused there tells the model that no command grants it. A profile template for
+  managed Macs is in `scripts/macos/`. macOS gives the two permissions to the Tenant binary,
+  so a command run on that Mac under a `full` ceiling is expected to reach the screen
+  whatever the computer-use switch says; a `no-exec` or `read-only` ceiling closes that.
+  Expect both to be off again after an update, until Tenant is signed with a Developer ID.
+  The request has not been tried on a real Mac's service yet (TEN-733).
+- **Scheduled jobs: defaults, and settings of a job's own.** You set whether jobs make changes
+  (`execute`), which fleet machines and groups they may reach, allow or deny for each kind of
+  action, and what your agent may schedule. A job follows the defaults or has its own value
+  for each, from its next run. `/cron defaults` and `/cron job <id>` show and set them, and
+  `/cron fleet` takes groups too. In `config.json`: `cron.defaults`, `cron.agent_may`,
+  `cron.jobs[].use_default` and `cron.jobs[].permissions`. A changed default is
+  `security/4706`, a job's own setting `security/4702`. An update opens nothing: jobs you
+  have keep their own execute and machines, and the first defaults are the old rule.
+  `sandbox`, `mcp` and `computer` actions are blocked for every job, and Tenant's own
+  config, data and install folders and commands such as `tenant update` stay closed to a job
+  that is allowed irreversible actions (TEN-744).
+- **Your agent schedules within what you set.** `cron_add` takes `exec`, `kind`, `machines`
+  and `runs_on`, and `cron_edit` is new. In the terminal app and in Chat in a signed-in
+  browser, the scheduled-job settings decide each change: allow makes it unasked, ask shows
+  one card with the whole job, deny refuses and names the setting; turning a job off or
+  removing it is then asked about, not refused. A job the agent adds or edits never gets more
+  than the defaults. For a job with execute, allow becomes ask once the
+  task has used any tool other than the cron ones, or while a `/goal` loop runs. This
+  replaces the fixed rule that the agent never makes, turns on or runs a job that runs
+  commands (TEN-670), but opens nothing until you change it: `host` starts at ask, and
+  `host-exec`, `fleet` and `fleet-exec` at deny. From a chat relay, a scheduled job or a
+  script the agent still cannot (TEN-745).
+- **The Scheduled jobs page shows and sets all of this.** A **Defaults for jobs** card with
+  **Edit**, and **Permissions** on each job, open a popup where every control saves at once.
+  The add form has the same settings. They take a signed-in browser; the API key alone gets
+  403. Fixed: with **Scheduled jobs may make changes** off, the page said that a job which
+  makes changes still runs and can only look things up. It fails, and its card now says so
+  and greys **Run now** (TEN-746).
+- **A scheduled job can run on a fleet machine.** Place a command with
+  `/cron add on=<machine> <schedule> | <command>`, with **Where** on the Scheduled jobs page,
+  or let your agent do it. The machine runs it by its own clock, link or no link, under its
+  own pause, ceiling, tool list and sandbox, and reports each run to the master once:
+  `cron/1003`, `cron/2011` when it failed, and `cron/2012` for runs it missed, which fires
+  the new built-in alert `fleet-job-missed`. The page and `/cron` show how each job stands on
+  its machine, and **Runs** opens its records. **A machine that cannot reach its master keeps
+  running the jobs it was last given**, after a revoke too; `tenant child pause` on the
+  machine stops them. A machine on an older Tenant takes none and shows `not placed`. The
+  jobs are in `cron.machine_jobs` in `config.json`, which an older Tenant drops when it
+  saves; new files are `child-jobs.json` on a machine and `fleet-jobs.json` in the master's
+  data folder (TEN-743).
+- **Chat: `/clear` typed in the message box clears the conversation.** It was sent to the model
+  as a message, and the old conversation stayed. `/new` does the same, in the terminal app
+  too. Any other line that starts with `/` is no longer sent to the agent, also behind
+  `!big` or `!local`: the page says so and keeps it in the box. To send one as a message, put
+  a word first. A clear now also drops the prompt router's memory of the old conversation, a
+  pinned role included. Fixed: after a tap on a button or a form the agent drew, what you
+  typed next was sent as that tap's message again until the page was reloaded (TEN-730).
+- **Chat: a message sent while the agent works joins the running task.** It was refused. It
+  waits above the box, marked "waiting", until the agent finishes the step it is on, and then
+  shows in the conversation marked "added mid-task"; up to eight can wait. A tool or a request
+  for your OK finishes first, but a reply being written is thrown away and started again with
+  your message. If the task ends first, the message starts the next one, while a browser is
+  still signed in. **Stop** does not send what was waiting, and shows it. Security: a late
+  message could be read by a later turn of another kind. A dashboard task now reads only its
+  own messages, and one added to your task without a signed-in browser is refused and
+  recorded. `POST /chat/interject` answers 409 with the reason when it adds nothing
+  (TEN-736).
+- **Chat: a context meter and the terminal app's chat commands.** The percent beside the
+  message box shows how full the model's context is; click it for what fills it, and for
+  **Compact**, **Clear** and **New conversation**. The box takes `/clear`, `/compress` (or
+  `/compact`), `/expand`, `/whoami`, `/ack`, `/undo`, `/image <path>` and `/help`, from one
+  list shared with the terminal app, and typing `/` shows them. They take a signed-in
+  browser. `/image` reads any image file on the computer running Tenant by its full path,
+  with no request, unless the file is on the secret list. New route: `POST /chat/compact`;
+  a slow command's result reaches `/ws` clients as an event of kind `command`.
+  Changed in the terminal app too: `/compress` is refused while a task runs, a task that
+  starts during one waits for it (it could lose the task's newest messages before), and Esc
+  ends a running `/compress` or `/expand`, as **Stop** does in Chat (TEN-737).
+- **A running task keeps the start of its prompt fixed, so a model server's prompt cache
+  survives it.** The soul, the user profile and the project notes are read once when a task
+  starts. They were read at every model step, so a profile refresh, a saved fact or a soul
+  edit in the middle of a task made a self-hosted server read the whole conversation again.
+  A change made during a task now shows from the next message. Where the server reports it,
+  the turns log says for each model step how many prompt tokens came from its cache
+  (`turns/1007`); vLLM does when started with `--enable-prompt-tokens-details` (TEN-731).
+- **A reasoning effort now reaches a self-hosted vLLM server.** `/reasoning` works with a
+  provider of kind `vllm` and offers `none` to `max`, sent as `reasoning_effort`. Before,
+  such a server was sent no effort at all. For an existing setup: a `reasoning` value
+  already in `config.json` for a `vllm` provider now applies, and one that is not a vLLM
+  level is not sent (`model/2006`). The picker's first row is now `default`, which sends
+  nothing. The prompt router does not raise the effort on a self-hosted provider. An empty
+  message is no longer sent to the server's `/tokenize`, which refused each one. What was
+  measured, and what is still open about long waits, is in
+  `docs/qa/2026-12-24-model-wait.md` (TEN-732).
+- **Fixed: memory jobs failed on a model server that refuses `guided_json`.** Tenant no longer
+  sends that field. Distillation, consolidation, reflection and the soul nudge send a
+  provider of kind `vllm` their JSON shape as `response_format`; a server that refuses that
+  is asked once more without it, and from then on in the prompt alone (`model/2015`). Every
+  other provider is asked in the prompt alone.
+  **`tenant doctor --fix` now also repairs the log book's search index.** The integrity check
+  says when only the index is damaged. The repair sets a copy aside as
+  `logbook.db.corrupt-<time>-index`, which needs as much disk again as `logbook.db`, and
+  rebuilds the index from the events while Tenant keeps running (`security/4907`).
+  `tenant privacy forget` warns when set-aside log book files exist, since it does not change
+  them (TEN-735).
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`
