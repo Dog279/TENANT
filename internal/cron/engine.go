@@ -345,7 +345,7 @@ func (e *Engine) Add(spec AddSpec) (Job, error) {
 		e.jobs = e.jobs[:len(e.jobs)-1]
 		return Job{}, err
 	}
-	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled, "machine", j.Machine)
+	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.KindOf() == KindShell || j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled, "machine", j.Machine)
 	return e.viewLocked(j), nil
 }
 

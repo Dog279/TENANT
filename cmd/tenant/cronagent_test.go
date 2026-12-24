@@ -16,6 +16,7 @@ import (
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/logs/catalog"
+	"tenant/internal/logs/event"
 	"tenant/internal/model"
 	cronp "tenant/internal/plugins/cron"
 	"tenant/internal/runtrace"
@@ -475,6 +476,31 @@ func TestAgentSchedulesWithinThePreset(t *testing.T) {
 	out, isErr, _ = d.Dispatch(operatorCtx(), model.ToolCall{Name: "cron_add", Arguments: json.RawMessage(`{"spec":"@daily","prompt":"df","machines":["web1"]}`)})
 	if !isErr || !strings.Contains(out, "machines: this Tenant has no fleet") {
 		t.Errorf("a machine with no fleet: %q", out)
+	}
+}
+
+func TestAShellJobsCardAndLogsAgree(t *testing.T) {
+	ev := captureChannelEvents(t)
+	gate := &execGate{}
+	gate.set(true)
+	m := newCronManager(context.Background(), croneng.NewEngine(nil, nil, func([]croneng.JobDef) error { return nil }), gate, nil)
+	l := newGateLab(t)
+	l.g.execOn = m.ExecEnabled
+	l.preset.HostExec = modeAsk
+	d := cronp.NewDispatcher(m, l.g.decide)
+	out, isErr, _ := d.Dispatch(operatorCtx(), model.ToolCall{Name: "cron_add", Arguments: json.RawMessage(`{"spec":"@daily","prompt":"df -h","kind":"shell"}`)})
+	if isErr || len(l.asked) != 1 || !strings.Contains(l.asked[0], `runs a command "df -h", execute on, `) {
+		t.Fatalf("%q, asked %q", out, l.asked)
+	}
+	runs := newCronRunLab(t, croneng.JobDef{ID: "shell", Kind: croneng.KindShell, Prompt: "echo hello-cron"})
+	if rec, err := runs.engine.RunNow(context.Background(), "shell"); err != nil || !rec.OK {
+		t.Fatalf("the run: %+v, %v", rec, err)
+	}
+	for what, got := range map[string][]*event.Event{"the Security record": ev.matching(catalog.ScheduledJobAdded, ""),
+		"the cron log": ev.matching(croneng.JobAdded, ""), "the run": ev.matching(croneng.JobRun, "start")} {
+		if len(got) == 0 || eventField(got[0], "kind").Text() != "shell" || eventField(got[0], "exec").Text() != "true" {
+			t.Errorf("%s: %+v, want exec=true", what, got)
+		}
 	}
 }
 

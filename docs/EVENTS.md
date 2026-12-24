@@ -277,7 +277,7 @@ Writes the `cron` log.
 - **Fields:** `job`, `id`, `kind`, `exec`
 - **Find it:** `provider:cron id:1001`
 
-**What it means.** A scheduled job ran: start, then stop with its duration, or fail with its error.
+**What it means.** A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.
 
 **Why it happens.** Its schedule came due, catch-up fired it, or someone ran it now (cron_run, /cron run, the dashboard).
 
@@ -431,7 +431,7 @@ Writes the `cron` log.
 - **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`, `machine`
 - **Find it:** `provider:cron id:5001`
 
-**What it means.** A cron job was created.
+**What it means.** A cron job was created. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.
 
 **Why it happens.** The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.
 
@@ -6945,7 +6945,7 @@ Writes the `security` log.
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4701`
 
-**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.
+**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.
 
 **Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.
 

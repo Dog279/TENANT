@@ -344,6 +344,27 @@ func TestSettingsAtTheirLimitsAreTaken(t *testing.T) {
 	}
 }
 
+func TestTheLogSaysWhichJobsRunCommands(t *testing.T) {
+	c := eventtest.Capture(t)
+	e, _ := newTestEngine(nil, nil)
+	for _, spec := range []AddSpec{{Name: "reads"}, {Name: "changes", Exec: true}, {Name: "command", Kind: KindShell}, {Name: "there", Kind: KindShell, Machine: "m1"}} {
+		mustAdd(t, e, spec)
+	}
+	got := map[string]string{}
+	for _, ev := range c.Events() {
+		fields := map[string]string{}
+		for _, f := range ev.Data {
+			fields[f.Key] = fmt.Sprint(f.Value)
+		}
+		if ev.Provider == "cron" {
+			got[fields["job"]] = fields["exec"]
+		}
+	}
+	if want := map[string]string{"reads": "false", "changes": "true", "command": "true", "there": "true"}; !maps.Equal(got, want) {
+		t.Errorf("exec in the log = %v, want %v", got, want)
+	}
+}
+
 func TestAddTakesSettings(t *testing.T) {
 	var store savedJobs
 	c := eventtest.Capture(t)

@@ -1,6 +1,7 @@
 package secrets
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -72,23 +73,12 @@ func WriteFile(path string, data []byte) error {
 	if path == "" {
 		return &os.PathError{Op: "write", Path: path, Err: os.ErrInvalid}
 	}
-	dir, base := filepath.Dir(path), filepath.Base(path)
-	if err := ensurePrivateDir(dir, true); err != nil {
-		return fmt.Errorf("secrets: protect parent %s: %w", dir, err)
-	}
-	f, err := os.CreateTemp(dir, base+".*.tmp")
+	tmp, err := writeTemp(path, data)
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
 	defer func() { _ = os.Remove(tmp) }()
-	if err := writeSyncClose(f, data); err != nil {
-		return err
-	}
-	if err := protectPath(tmp, false); err != nil {
-		return fmt.Errorf("secrets: protect temporary file: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := renameFile(tmp, path); err != nil {
 		return err
 	}
 	defer wrote(path)
@@ -105,28 +95,60 @@ func WriteFile(path string, data []byte) error {
 	return nil
 }
 
-var linkFile = os.Link
+func HandOver(path string, data []byte) error {
+	if path == "" {
+		return &os.PathError{Op: "write", Path: path, Err: os.ErrInvalid}
+	}
+	tmp, err := writeTemp(path, data)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp) }()
+	if report := Probe(tmp); !report.Protected {
+		return fmt.Errorf("secrets: %s: %s", path, cmp.Or(report.Detail, "effective protection could not be verified"))
+	}
+	if err := renameFile(tmp, path); err != nil {
+		return err
+	}
+	wrote(path)
+	return nil
+}
+
+func writeTemp(path string, data []byte) (tmp string, err error) {
+	dir, base := filepath.Dir(path), filepath.Base(path)
+	if err := ensurePrivateDir(dir, true); err != nil {
+		return "", fmt.Errorf("secrets: protect parent %s: %w", dir, err)
+	}
+	f, err := os.CreateTemp(dir, base+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmp = f.Name()
+	if err := writeSyncClose(f, data); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := protectPath(tmp, false); err != nil {
+		_ = os.Remove(tmp)
+		return "", fmt.Errorf("secrets: protect temporary file: %w", err)
+	}
+	return tmp, nil
+}
+
+var (
+	linkFile   = os.Link
+	renameFile = os.Rename
+)
 
 func CreateExclusive(path string, data []byte) (created bool, err error) {
 	if path == "" {
 		return false, &os.PathError{Op: "create", Path: path, Err: os.ErrInvalid}
 	}
-	dir, base := filepath.Dir(path), filepath.Base(path)
-	if err := ensurePrivateDir(dir, true); err != nil {
-		return false, fmt.Errorf("secrets: protect parent %s: %w", dir, err)
-	}
-	f, err := os.CreateTemp(dir, base+".*.tmp")
+	tmp, err := writeTemp(path, data)
 	if err != nil {
 		return false, err
 	}
-	tmp := f.Name()
 	defer func() { _ = os.Remove(tmp) }()
-	if err := writeSyncClose(f, data); err != nil {
-		return false, err
-	}
-	if err := protectPath(tmp, false); err != nil {
-		return false, fmt.Errorf("secrets: protect temporary file: %w", err)
-	}
 	if err := linkFile(tmp, path); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return false, nil

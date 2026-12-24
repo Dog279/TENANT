@@ -190,8 +190,8 @@ func TestDashCronAddStartsOnTheDefaults(t *testing.T) {
 			config.CronJob{Kind: "prompt", Exec: true, Fleet: []string{web.id}}, "kind=prompt exec=true fleet=" + web.id},
 		{"a command", dashboard.CronAddSpec{Kind: "shell", OwnFleet: true, Fleet: []string{web.id},
 			Set: map[string]string{"execute": "allow", "category.exec": "deny", "category.write": "deny"}},
-			config.CronJob{Kind: "shell", Permissions: map[string]string{"exec": "deny"}}, "kind=shell exec=false permissions=exec=deny"},
-		{"a plain command", dashboard.CronAddSpec{Kind: "shell"}, config.CronJob{Kind: "shell"}, "kind=shell exec=false"},
+			config.CronJob{Kind: "shell", Permissions: map[string]string{"exec": "deny"}}, "kind=shell exec=true permissions=exec=deny"},
+		{"a plain command", dashboard.CronAddSpec{Kind: "shell"}, config.CronJob{Kind: "shell"}, "kind=shell exec=true"},
 	} {
 		c.spec.Name, c.spec.Spec, c.spec.Prompt = c.name, "@daily", "tidy up"
 		if err := a.Add(c.spec); err != nil {

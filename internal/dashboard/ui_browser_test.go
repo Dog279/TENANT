@@ -211,7 +211,7 @@ func chromeSignedIn(t *testing.T, s *Server, w, h int, page string) (context.Con
 		select {
 		case err = <-done:
 		case <-time.After(time.Minute):
-			cancelAlloc()
+			cancelTimeout()
 			<-done
 			err = errors.New("no sign-in within a minute")
 		}

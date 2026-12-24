@@ -125,7 +125,7 @@ func (d *Dispatcher) job(id string) (JobView, bool) {
 func facts(j JobView) string {
 	what, execute := "prompt", "off"
 	if j.Kind == "shell" {
-		what = "command"
+		what = "runs a command"
 	}
 	if CommandJob(j.Kind, j.Exec) {
 		execute = "on"

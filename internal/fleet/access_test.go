@@ -62,6 +62,35 @@ func TestTheAccessMarkerIsTakenOnce(t *testing.T) {
 	}
 }
 
+func TestAnAccessRequestTakenAtOnceIsNoFailure(t *testing.T) {
+	dir := t.TempDir()
+	stop, done := make(chan struct{}), make(chan int)
+	go func() {
+		taken := 0
+		for {
+			if _, ok := TakeAccessAsk(dir); ok {
+				taken++
+			}
+			select {
+			case <-stop:
+				done <- taken
+				return
+			default:
+			}
+		}
+	}()
+	const asks = 100
+	for i := range asks {
+		if err := AskAccess(dir); err != nil {
+			t.Errorf("request %d: %v", i, err)
+		}
+	}
+	close(stop)
+	if taken := <-done; taken == 0 || taken > asks {
+		t.Errorf("%d of %d requests were taken", taken, asks)
+	}
+}
+
 func TestALinkIsNoAccessRequest(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(t.TempDir(), "target")

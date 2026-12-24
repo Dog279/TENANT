@@ -154,7 +154,7 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 			trace = runtrace.NewID()
 			ctx = runtrace.WithSpan(ctx, runtrace.NewSpan(trace))
 		}
-		ctx, act := event.Start(ctx, croneng.JobRun, "job", job.Label(), "id", job.ID, "kind", job.KindOf(), "exec", job.Exec)
+		ctx, act := event.Start(ctx, croneng.JobRun, "job", job.Label(), "id", job.ID, "kind", job.KindOf(), "exec", cronp.CommandJob(job.KindOf(), job.Exec))
 		defer act.End(&err)
 		if job.KindOf() == croneng.KindShell {
 			if !switchAllows(true, execOn()) {
@@ -646,7 +646,7 @@ func (m *cronManager) addJob(ctx context.Context, s croneng.AddSpec, actor, surf
 	}
 	j, err := m.engine.Add(s)
 	if err == nil {
-		kv := []any{"job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.KindOf(), "exec", j.Exec}
+		kv := []any{"job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.KindOf(), "exec", cronp.CommandJob(j.KindOf(), j.Exec)}
 		if len(j.Fleet) > 0 {
 			kv = append(kv, "fleet", strings.Join(j.Fleet, ","))
 		}

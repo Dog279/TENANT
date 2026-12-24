@@ -10,7 +10,7 @@ var SchedulerStarted = Cron.Event(1, event.Info, "Scheduler", "Scheduler started
 		"None. A job that can't be scheduled is reported on its own (cron/2001).")
 
 var JobRun = Cron.Event(1001, event.Info, "Job run", "Run of job {job}", "job", "id", "kind", "exec").
-	Doc("A scheduled job ran: start, then stop with its duration, or fail with its error.",
+	Doc("A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.",
 		"Its schedule came due, catch-up fired it, or someone ran it now (cron_run, /cron run, the dashboard).",
 		"On a failure, read the error; for a prompt job, open its turn (the trace) to see what it did.")
 
@@ -76,7 +76,7 @@ var MachineRunMissed = Cron.Event(2012, event.Warning, "Schedule", "Job {job} mi
 		"Run the job now if the missed run matters (/cron run, the Scheduled jobs page). The built-in alert rule fleet-job-missed fires on this event.")
 
 var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled", "machine").
-	Doc("A cron job was created.",
+	Doc("A cron job was created. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.",
 		"The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.",
 		"None.")
 
