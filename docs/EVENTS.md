@@ -6236,6 +6236,7 @@ Writes the `security` log.
 | [4323](#security-4323) | info | Fleet | `Fleet machine {name}: {change}` |
 | [4324](#security-4324) | warning | Fleet | `Fleet machine {name} was not confirmed: {reason}` |
 | [4325](#security-4325) | info | Fleet | `Fleet {what}: {change}` |
+| [4326](#security-4326) | info | Fleet | `Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})` |
 | [4401](#security-4401) | warning | File protection | `{tool} was refused a file on the secret list ({entry}), attempt {attempt}` |
 | [4501](#security-4501) | info | Configuration | `{file} changed: {changes} settings` |
 | [4511](#security-4511) | info | Configuration | `Tenant is being updated from {from} to {to}` |
@@ -6587,6 +6588,21 @@ Writes the `security` log.
 **Why it happens.** tenant fleet group, tenant fleet permissions --defaults set|unset|add|rm, /fleet group and /permissions fleet --defaults in the terminal, or the dashboard's Fleet page.
 
 **What to do.** None when intended. A loosened default or an allow rule in a group reaches a machine only when it is applied: check the group's rules before tenant fleet group apply.
+
+### security 4326
+
+`Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})`
+
+- **Level:** info · **Channel:** operational · **Task:** Fleet · **Log:** security
+- **Fields:** `name`, `machine`, `setting`, `tool`, `what`, `origin`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4326`
+
+**What it means.** The operator approved a call on a fleet machine that can change one of that machine's privacy or browser security settings, and the call went ahead. setting says which kind: the macOS privacy database (TCC), tccutil, a browser's settings through defaults, a browser's developer or automation switch, or text too long to check. tool is the machine's tool that was called, what is the command, the path or the process it acts on, cut to 300 bytes (text typed into a process is never recorded), and origin is where the turn came from. The request and its answer are the approval records beside this one (security/4101 and 4102), which hold the whole command. Whether the setting did change is not known here: the fleet log says how the call ended (fleet/1201).
+
+**Why it happens.** The agent ran a command on a fleet machine, typed into a command running there, or wrote a file there, and the text names one of these settings. Such a call asks every time, whatever the machine's scheme allows; an always or session answer covers that one request and saves nothing.
+
+**What to do.** None when you meant it. Otherwise put the setting back on the machine, and read the turn that asked (its trace). A request you deny leaves no record of this kind: it is security/4103, with the same reason in its detail.
 
 ### security 4401
 

@@ -129,6 +129,12 @@ var FleetSettingsChanged = Security.Event(4325, event.Info, "Fleet", "Fleet {wha
 		"tenant fleet group, tenant fleet permissions --defaults set|unset|add|rm, /fleet group and /permissions fleet --defaults in the terminal, or the dashboard's Fleet page.",
 		"None when intended. A loosened default or an allow rule in a group reaches a machine only when it is applied: check the group's rules before tenant fleet group apply.")
 
+var FleetPrivacyChange = Security.Event(4326, event.Info, "Fleet", "Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})", "name", "machine", "setting", "tool", "what", "origin").
+	Keywords("audit.success").
+	Doc("The operator approved a call on a fleet machine that can change one of that machine's privacy or browser security settings, and the call went ahead. setting says which kind: the macOS privacy database (TCC), tccutil, a browser's settings through defaults, a browser's developer or automation switch, or text too long to check. tool is the machine's tool that was called, what is the command, the path or the process it acts on, cut to 300 bytes (text typed into a process is never recorded), and origin is where the turn came from. The request and its answer are the approval records beside this one (security/4101 and 4102), which hold the whole command. Whether the setting did change is not known here: the fleet log says how the call ended (fleet/1201).",
+		"The agent ran a command on a fleet machine, typed into a command running there, or wrote a file there, and the text names one of these settings. Such a call asks every time, whatever the machine's scheme allows; an always or session answer covers that one request and saves nothing.",
+		"None when you meant it. Otherwise put the setting back on the machine, and read the turn that asked (its trace). A request you deny leaves no record of this kind: it is security/4103, with the same reason in its detail.")
+
 var FleetConfirmRefused = Security.Event(4324, event.Warning, "Fleet", "Fleet machine {name} was not confirmed: {reason}", "name", "machine", "reason").
 	Keywords("audit.failure").
 	Doc("A confirmation of a pending fleet machine was refused, and the machine stays pending. On the dashboard the actor is the operator when a browser signed in on the computer running Tenant asked, and otherwise the address the request came from. With remote confirmation turned on, a refusal of a signed-in browser elsewhere has the surface dashboard-remote and names its session and address.",

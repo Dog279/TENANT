@@ -25,8 +25,10 @@ import (
 	"tenant/internal/attach"
 	"tenant/internal/control"
 	"tenant/internal/fleet"
+	"tenant/internal/logs/catalog"
 	"tenant/internal/mcp/transport"
 	"tenant/internal/model"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/runtrace"
 )
 
@@ -719,8 +721,15 @@ func fleetNotMade(ctx context.Context, tool, host, refusal string) {
 }
 
 func fleetAskFirst(o approval.Origin, others []string) approval.Origin {
+	return fleetAskBecause(o, "this turn has read from "+strings.Join(others[:min(len(others), 5)], ", "))
+}
+
+func fleetAskBecause(o approval.Origin, why string) approval.Origin {
 	own := o.Verdict
-	o.Why = "this turn has read from " + strings.Join(others[:min(len(others), 5)], ", ")
+	if o.Why != "" {
+		why = o.Why + "; " + why
+	}
+	o.Why = why
 	o.Verdict = func(action, detail string) approval.Mode {
 		if own != nil && own(action, detail) == approval.ModeDeny {
 			return approval.ModeDeny
@@ -728,6 +737,39 @@ func fleetAskFirst(o approval.Origin, others []string) approval.Origin {
 		return approval.ModeAsk
 	}
 	return o
+}
+
+const fleetSettingWhy = "this can change a privacy or browser security setting: "
+
+func fleetSetting(args json.RawMessage) string {
+	var a struct{ Command, Workdir, Input, Path string }
+	_ = json.Unmarshal(args, &a)
+	for _, text := range []string{a.Command, a.Workdir, a.Input, a.Path} {
+		if what := osys.SettingsChange(text); what != "" {
+			return what
+		}
+	}
+	return ""
+}
+
+func (t *fleetTarget) confirm(ctx context.Context, tool string, args json.RawMessage, read bool, action, detail string) bool {
+	o, setting := t.origin, ""
+	if !read {
+		setting = fleetSetting(args)
+	}
+	if setting != "" {
+		o = fleetAskBecause(o, fleetSettingWhy+setting)
+		o.Once = true
+	}
+	if others := t.turn.others(t.m.ID); !read && len(others) > 0 {
+		fleet.AsksFirst.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "read_from", strings.Join(others, ","))
+		o = fleetAskFirst(o, others)
+	}
+	if !t.deps.schemes.For(o, t.machine()).Confirm(ctx, action, detail) {
+		return false
+	}
+	return setting == "" || catalog.FleetPrivacyChange.Gate(ctx, "name", t.m.Name, "machine", t.m.ID, "setting", setting,
+		"tool", tool, "what", fleetCallWhat(args), "origin", t.origin.Name) == nil
 }
 
 var errFleetTooLarge = errors.New("too large for one call to a machine")
@@ -739,12 +781,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	t.sent = true
 	by, start := fleetAgent(ctx), time.Now()
 	res, err := t.mgr.Call(ctx, t.m.ID, fleet.Call{Tool: tool, Arguments: args, By: by, Confirm: func(cctx context.Context, action, detail string) bool {
-		o := t.origin
-		if others := t.turn.others(t.m.ID); !read && len(others) > 0 {
-			fleet.AsksFirst.Log(cctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "read_from", strings.Join(others, ","))
-			o = fleetAskFirst(o, others)
-		}
-		return t.deps.schemes.For(o, t.machine()).Confirm(cctx, action, detail)
+		return t.confirm(cctx, tool, args, read, action, detail)
 	}})
 	outcome := "ok"
 	switch {
