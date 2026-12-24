@@ -403,13 +403,14 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	}()
 
 	deadline, _ := ctx.Deadline()
+	room := pictureRoom(frameMax(m.ws))
 	var res callResult
 	err = l.request(ctx, 0, methodToolsCall, callParams{CallID: callID, Name: c.Tool, Arguments: c.Arguments,
-		TimeoutMS: max(1, time.Until(deadline).Milliseconds())}, &res)
+		TimeoutMS: max(1, time.Until(deadline).Milliseconds()), Pictures: room, By: CallerName(c.By)}, &res)
 	if err != nil {
 		return Result{CallID: callID}, &CallError{Machine: id, CallID: callID, Err: err}
 	}
-	out := res.result(callID)
+	out := res.result(callID, room)
 	l.mu.Lock()
 	if asks.tooLong {
 		out.Text += "\n" + RefusedByMaster + tooLongToAsk + "]"
@@ -418,12 +419,22 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	return out, nil
 }
 
-func (r callResult) result(callID string) Result {
+func (r callResult) result(callID string, room int) Result {
 	text, clipped := cut(r.Text, maxResultText)
-	res := Result{CallID: callID, Text: text, IsError: r.IsError, Clipped: r.Clipped || clipped}
+	res := Result{CallID: callID, Text: text, IsError: r.IsError, Clipped: r.Clipped || clipped, Unsent: r.Unsent}
 	if _, err := parseDigest(r.Audit, 32); err == nil {
 		res.Audit = r.Audit
 	}
+	switch n := len(r.Pictures); {
+	case r.Unsent || n == 0:
+	case n > maxPictures || room <= 0 || pictureBytes(r.Pictures) > room:
+		res.Unsent = true
+		res.Text, clipped = cut(noPicture(lostUnasked)+"\n"+text, maxResultText)
+		res.Clipped = res.Clipped || clipped
+	default:
+		res.Pictures = r.Pictures
+	}
+	res.IsError = res.IsError || res.Unsent
 	return res
 }
 
@@ -441,7 +452,7 @@ func (m *Manager) Result(ctx context.Context, id, callID string) (Result, error)
 	}
 	switch res.State {
 	case callDone:
-		return res.result(callID), nil
+		return res.result(callID, 0), nil
 	case callRunning:
 		return Result{CallID: callID}, ErrCallRunning
 	}

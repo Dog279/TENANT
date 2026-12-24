@@ -51,6 +51,14 @@ func TestScrub_Corpus(t *testing.T) {
 		{"json token", `{"access_token":"ya29.abc","token_type":"Bearer"}`, `{"access_token":"«secret:json»","token_type":"Bearer"}`},
 		{"json in a string", `{"text":"{\"secret\":\"shh-it-is\",\"n\":1}"}`, `{"text":"{\"secret\":\"«secret:json»\",\"n\":1}"}`},
 
+		{"sshpass", "sshpass -p hunter22 ssh web1", "sshpass -p «secret:sshpass» ssh web1"},
+		{"sshpass glued", "/usr/bin/sshpass -phunter22 ssh web1", "/usr/bin/sshpass -p«secret:sshpass» ssh web1"},
+		{"sshpass quoted", `sshpass -v -P 'Pass phrase' -p 'my "pass word' scp a web1:`, `sshpass -v -P 'Pass phrase' -p «secret:sshpass» scp a web1:`},
+		{"sshpass in json", `{"command":"sshpass -p \"pass word\" ssh web1"}`, `{"command":"sshpass -p «secret:sshpass» ssh web1"}`},
+		{"sshpass over two lines", "sshpass \\\n -p \\\n hunter22 ssh web1", "sshpass \\\n -p \\\n «secret:sshpass» ssh web1"},
+		{"sshpass from the environment", "SSHPASS='hunter22' sshpass -e ssh -p 22 web1", "SSHPASS=«secret:sshpass» sshpass -e ssh -p 22 web1"},
+
+		{"sshpass from a file", "sshpass -f pw.txt ssh -p 22 web1", ""},
 		{"plain", "tool call web_search", ""},
 		{"token counts", "team budget tokens=1234/50000 max_tokens=4096 est_tokens=12", ""},
 		{"token type", `{"token_type":"Bearer","expires_in":3600,"max_tokens":100}`, ""},

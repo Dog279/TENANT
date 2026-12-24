@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -55,7 +56,7 @@ func TestChildClipsResults(t *testing.T) {
 	}
 	res := big(3<<20, "b")
 	again, err := r.mgr.Result(ctxFor(t), id, res.CallID)
-	if err != nil || again != res {
+	if err != nil || !reflect.DeepEqual(again, res) {
 		t.Errorf("the kept result: %d bytes, clipped=%v, %v", len(again.Text), again.Clipped, err)
 	}
 	r.echo(t, id)

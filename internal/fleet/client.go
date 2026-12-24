@@ -454,9 +454,9 @@ func (l *childLink) call(ctx context.Context, params json.RawMessage) (json.RawM
 			cancel()
 		}
 	})()
-	ask := &asker{id: p.CallID, sess: l.sess}
+	ask := &asker{id: p.CallID, sess: l.sess, by: CallerName(p.By), room: min(max(p.Pictures, 0), pictureRoom(frameMax(c.ws)))}
 	res := c.dispatch(context.WithValue(tctx, askKey{}, ask), p)
-	res.Audit = ask.audit
+	res.Audit, res.Pictures, res.Unsent = ask.audit, ask.pictures, ask.unsent
 	return c.finish(p.CallID, res), nil
 }
 
@@ -492,12 +492,18 @@ func (c *Client) dispatch(ctx context.Context, p callParams) (res callResult) {
 
 func (c *Client) finish(id string, res callResult) json.RawMessage {
 	res, raw := fit(res, frameMax(c.ws))
+	kept := res
+	if len(res.Pictures) > 0 {
+		kept.Pictures, kept.Unsent, kept.IsError = nil, true, true
+		kept.Text = noPicture(lostNotKept) + "\n" + res.Text
+		kept, _ = fit(kept, frameMax(c.ws))
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.running, id)
 	c.calls.Done()
-	c.kept = append(c.kept, keptResult{id: id, at: time.Now(), res: res})
-	c.keptLen += len(res.Text)
+	c.kept = append(c.kept, keptResult{id: id, at: time.Now(), res: kept})
+	c.keptLen += len(kept.Text)
 	c.expire()
 	return raw
 }
@@ -605,9 +611,13 @@ func (c *Client) update(ctx context.Context, params json.RawMessage) (json.RawMe
 type askKey struct{}
 
 type asker struct {
-	id    string
-	sess  *mcp.Session
-	audit string
+	id       string
+	sess     *mcp.Session
+	by       string
+	audit    string
+	room     int
+	pictures []Picture
+	unsent   bool
 }
 
 func Confirm(ctx context.Context, action, detail string) bool {

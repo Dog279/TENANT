@@ -340,7 +340,7 @@ func cronExecApproverWith(cfgDir, dataDir string, writeRoots func() []string) of
 
 func cronExecAllows(cfgDir, dataDir string, writeRoots func() []string) func(action, detail string) bool {
 	return func(action, detail string) bool {
-		if defaultToolRules.Denies(action, detail) || strings.HasPrefix(action, "cron_") {
+		if defaultToolRules.Denies(action, detail) || strings.HasPrefix(action, "cron_") || action == actionAroundFleet {
 			return false
 		}
 		switch categorize(action) {

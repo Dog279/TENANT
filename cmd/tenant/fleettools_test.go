@@ -1164,7 +1164,7 @@ func gatedChild(t *testing.T, r *fleetToolRig, name string, svc *osys.Service) *
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = audit.Close() })
-	gate := fleet.NewGate(k.dir, audit, childRunsCommand)
+	gate := childGate(k.dir, audit)
 	remote := newToolMux()
 	remote.Add("os", osys.NewDispatcher(svc, osys.Policy{Confirm: gate.Confirm}))
 	r.run(k, gate.Tools(remote))

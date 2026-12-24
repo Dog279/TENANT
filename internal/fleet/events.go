@@ -152,18 +152,28 @@ var AddressesNotTaken = Events.Event(2113, event.Warning, "Link", "Machine {name
 		"The link dropped as the list was sent, or the machine runs a Tenant too old to take it.",
 		"None for a dropped link: the list is sent again when the machine connects. For an old Tenant, update the machine.")
 
-var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "what", "call", "origin", "outcome", "took", "audit").
-	Doc("The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.",
+var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "what", "call", "origin", "agent", "outcome", "took", "audit", "pictures").
+	Doc("The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256. agent is the agent that made the call: the main agent, a scheduled job's agent, or a sub-agent by its id (the last 64 bytes of it, in letters, digits and - _ . : @). A machine on this version writes the same name in its audit record, as by.",
 		"A turn used one of the fleet tools on this machine, and the machine's approval settings let it.",
 		"None. For a call that was not done or a tool that failed, outcome says why, in the machine's words.")
 
-var CallNotMade = Events.Event(2202, event.Warning, "Call", "A call of {tool} to {name} was not made: {reason}", "name", "tool", "origin", "reason").
-	Doc("The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.",
+var CallNotMade = Events.Event(2202, event.Warning, "Call", "A call of {tool} to {name} was not made: {reason}", "name", "tool", "origin", "agent", "reason").
+	Doc("The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet. agent is the agent that tried.",
 		"The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.",
 		"None when intended. reason says which; an approval that was denied or timed out is in the Security log.")
 
-var CallResult = Events.Event(1202, event.Info, "Call", "The rest of call {call}'s result on {name} was read", "host", "name", "call", "origin", "audit").
-	Doc("The agent read a further page of a call's result that the machine kept for it.",
+var PictureNotShown = Events.Event(2203, event.Warning, "Call", "A picture from {name} did not reach the model: {why}", "host", "name", "tool", "call", "origin", "why").
+	Doc("A tool on a fleet machine made a picture and the master's model was not shown it. The call was handed to the model as a failure whose first line says so, so the model does not take the picture as seen.",
+		"The tool that made the picture asks nobody before it runs (an image file read, a page's screenshot: a picture leaves a machine only with a call its master approved), the master or the machine runs a Tenant from before pictures travelled over the link, the picture could not be sized or was too large for one answer, the answer was read again later (a picture goes with a call's first answer only), or what arrived was not a whole png or jpeg of the size a model is given.",
+		"Read why. A tool that asks nobody: none, the picture stays on the machine by design. An older Tenant: update that side (tenant fleet update NAME for a machine). Too large: have the agent look at a smaller part of the screen. Something that is not a picture, from a machine that should send one: the machine runs a different or modified Tenant, as in fleet/2111.")
+
+var ReachedAround = Events.Event(2204, event.Warning, "Call", "A command asked to go around the fleet to {name} by {program}: {outcome}", "host", "name", "program", "what", "origin", "agent", "outcome").
+	Doc("The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, the fleet's machine list could not be read and name is the destination as the command gave it.",
+		"The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.",
+		"If it was not meant, take the SSH login the command used off this computer. The approval, with the whole command, is in the Security log.")
+
+var CallResult = Events.Event(1202, event.Info, "Call", "The rest of call {call}'s result on {name} was read", "host", "name", "call", "origin", "agent", "audit").
+	Doc("The agent read a further page of a call's result that the machine kept for it. agent is the agent that read it.",
 		"A call returned more than one answer holds, and the turn asked for the rest.",
 		"None.")
 
@@ -172,9 +182,9 @@ var AsksFirst = Events.Event(1203, event.Info, "Call", "A call of {tool} on {nam
 		"One turn touched more than one machine, and this call is not a read.",
 		"Answer the approval card. To avoid it, keep a turn to one machine.")
 
-var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's work on {name} was kept for its memory", "host", "name", "origin").
-	Doc("What the agent did on a machine in this turn was written down, to go into that machine's own memory when the turn ends.",
-		"A turn made calls on the machine.",
+var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's work on {name} was kept for its memory", "host", "name", "origin", "agent").
+	Doc("The agent wrote a fact about a machine into the memory kept for that machine. Nothing was sent to the machine, so its audit log has no record of it. agent is the agent that wrote it.",
+		"The agent used fleet_note.",
 		"None.")
 
 var WorkRemembered = Events.Event(1205, event.Info, "Call", "This turn's work went into the memory of {hosts}", "hosts").

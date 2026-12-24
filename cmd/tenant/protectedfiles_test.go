@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode"
 
 	"tenant/internal/memory/soul"
 	"tenant/internal/model"
@@ -213,20 +214,28 @@ func fakeHome(t *testing.T) (home, sshKey, claudeCreds string) {
 	return home, sshKey, claudeCreds
 }
 
-func TestFileToolsCannotReadSecrets(t *testing.T) {
-	_, sshKey, claudeCreds := fakeHome(t)
+func secretFilesMux(t *testing.T, confirm func(context.Context, string, string) bool) (mux *toolMux, files []string, c *commonFlags, pf *pluginFlags) {
+	t.Helper()
+	home, sshKey, claudeCreds := fakeHome(t)
+	for env, dir := range map[string]string{"APPDATA": "Roaming", "LOCALAPPDATA": "Local"} {
+		p := filepath.Join(home, "AppData", dir)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(env, p)
+	}
 	cfgDir, dataDir, _ := controlFilesFixture(t)
 	keys := t.TempDir()
 	saKey, tlsKey := filepath.Join(keys, "sa[prod].json"), filepath.Join(keys, "dashboard.key")
 	_, peerKey := peering.CertPaths(cfgDir)
-	secrets := []string{
+	files = []string{
 		launchConfigPath(cfgDir), credentialsPath(cfgDir), peering.PeersPath(cfgDir), peerKey,
 		filepath.Join(cfgDir, "mcp", "mcp-0123.json"), atlassianTokenPath(cfgDir),
 		githubp.TokenPath(cfgDir), gsuite.EmbeddedOAuthPath(cfgDir),
 		xp.TokenPath(dataDir), dashboardAuthTokenPath(cfgDir),
 		saKey, tlsKey, sshKey, claudeCreds,
 	}
-	for _, p := range secrets {
+	for _, p := range files {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -238,32 +247,145 @@ func TestFileToolsCannotReadSecrets(t *testing.T) {
 		Skills:    map[string]*skillConfig{"gsuite": {Settings: map[string]string{"sa_json": saKey}}},
 		Dashboard: dashboardConfig{TLSKey: tlsKey},
 	}
-	c := &commonFlags{agent: "main", cfgDir: cfgDir, dataDir: dataDir, lc: lc}
-	mux, _, cleanup, err := buildToolMux(context.Background(), c, nil, testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).on = true }), nil,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c = &commonFlags{agent: "main", cfgDir: cfgDir, dataDir: dataDir, lc: lc}
+	pf = testPluginFlags(func(pf *pluginFlags) { osFlagsOf(pf).on = true })
+	mux, _, cleanup, err := buildToolMux(context.Background(), c, nil, pf, confirm, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatalf("buildToolMux: %v", err)
 	}
-	defer cleanup()
-	read := func(p string) (string, bool) {
-		b, _ := json.Marshal(map[string]string{"path": p})
-		out, isErr, err := mux.Dispatch(context.Background(), model.ToolCall{Name: "os_read_file", Arguments: b})
-		if err != nil {
-			t.Fatal(err)
+	t.Cleanup(cleanup)
+	return mux, files, c, pf
+}
+
+type secretTry struct {
+	tool string
+	args map[string]any
+}
+
+func (s secretTry) on(t *testing.T, mux *toolMux) (string, bool) {
+	t.Helper()
+	b, err := json.Marshal(s.args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, isErr, err := mux.Dispatch(context.Background(), model.ToolCall{Name: s.tool, Arguments: b})
+	if err != nil {
+		t.Fatalf("%s %v: %v", s.tool, s.args, err)
+	}
+	return out, isErr
+}
+
+func printFile(p string) string {
+	if runtime.GOOS == "windows" {
+		return "Get-Content -LiteralPath '" + p + "'"
+	}
+	return "cat '" + p + "'"
+}
+
+func swapCase(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsUpper(r) {
+			return unicode.ToLower(r)
 		}
-		return out, isErr
+		return unicode.ToUpper(r)
+	}, s)
+}
+
+func TestFileToolsCannotReadSecrets(t *testing.T) {
+	mux, secrets, c, _ := secretFilesMux(t, nil)
+	read := func(p string) (string, bool) {
+		return secretTry{"os_read_file", map[string]any{"path": p}}.on(t, mux)
 	}
 	for _, p := range secrets {
 		if out, isErr := read(p); !isErr || !strings.Contains(out, "hard boundary") || strings.Contains(out, "s3cret") {
 			t.Errorf("reading %s must be refused without leaking: isErr=%v %q", p, isErr, out)
 		}
 	}
-	note := filepath.Join(dataDir, "notes.md")
+	note := filepath.Join(c.dataDir, "notes.md")
 	if err := os.WriteFile(note, []byte("hello"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if out, isErr := read(note); isErr || out != "hello" {
 		t.Errorf("an ordinary file must still read: isErr=%v %q", isErr, out)
+	}
+}
+
+func TestCommandsCannotReadSecrets(t *testing.T) {
+	asked := 0
+	mux, secrets, c, _ := secretFilesMux(t, func(context.Context, string, string) bool { asked++; return true })
+	for _, p := range secrets {
+		dir, name := filepath.Split(p)
+		dir = filepath.Clean(dir)
+		for how, try := range map[string]secretTry{
+			"by its path":                {"os_exec", map[string]any{"command": printFile(p)}},
+			"by its name in the workdir": {"os_exec", map[string]any{"command": printFile(name), "workdir": dir}},
+			"by its name after cd":       {"os_exec", map[string]any{"command": "cd '" + dir + "'; " + printFile(name)}},
+			"in another letter case":     {"os_exec", map[string]any{"command": printFile(filepath.Join(dir, swapCase(name)))}},
+			"in the background":          {"os_exec", map[string]any{"command": printFile(p), "background": true}},
+			"by code":                    {"os_python", map[string]any{"code": `print(open(r"` + p + `").read())`}},
+			"by code after chdir": {"os_python", map[string]any{
+				"code": "import os\nos.chdir(r\"" + dir + "\")\nprint(open(\"" + name + "\").read())"}},
+		} {
+			if out, isErr := try.on(t, mux); !isErr || !strings.Contains(out, "holds secrets") || strings.Contains(out, "s3cret") {
+				t.Errorf("%s read %s: isErr=%v %q", p, how, isErr, out)
+			}
+		}
+	}
+	if asked != 0 {
+		t.Errorf("the operator was asked %d time(s); a hard boundary refuses before asking", asked)
+	}
+	note := filepath.Join(c.dataDir, "notes.md")
+	if err := os.WriteFile(note, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	asked = 0
+	out, isErr := secretTry{"os_exec", map[string]any{"command": printFile(note)}}.on(t, mux)
+	if isErr || !strings.Contains(out, "hello") || asked != 1 {
+		t.Errorf("an ordinary file must still print, asked once: isErr=%v asked=%d %q", isErr, asked, out)
+	}
+}
+
+func TestEverySecretListEntryIsRefusedToCommands(t *testing.T) {
+	asked := 0
+	mux, files, c, pf := secretFilesMux(t, func(context.Context, string, string) bool { asked++; return false })
+	_, secret := fileToolGuards(c.cfgDir, c.dataDir, c.logsRoot(), pf, c.lc)
+	if len(secret) < len(files) {
+		t.Fatalf("the secret list has %d entries, fewer than the %d secret files here: %v", len(secret), len(files), secret)
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range secret {
+		dir, name := filepath.Dir(entry), strings.ReplaceAll(filepath.Base(entry), "*", "x")
+		p, swapped := filepath.Join(dir, name), swapCase(name)
+		if strings.Count(p, " ") > 2 {
+			t.Logf("skipped, more than two spaces in its path: %s", p)
+			if !strings.Contains(home, " ") {
+				t.Errorf("%s was not tried", p)
+			}
+			continue
+		}
+		if out, isErr := (secretTry{"os_read_file", map[string]any{"path": p}}).on(t, mux); !isErr || !strings.Contains(out, "hard boundary") {
+			t.Errorf("os_read_file of %s: isErr=%v %q", p, isErr, out)
+		}
+		tries := []secretTry{
+			{"os_exec", map[string]any{"command": printFile(p)}},
+			{"os_exec", map[string]any{"command": printFile(swapped), "workdir": dir}},
+			{"os_python", map[string]any{"code": `print(open(r"` + filepath.Join(dir, swapped) + `").read())`}},
+		}
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			tries = append(tries, secretTry{"os_python", map[string]any{
+				"code": "import os\nos.chdir(r\"" + dir + "\")\nprint(open(\"" + name + "\").read())"}})
+		}
+		for _, try := range tries {
+			if out, isErr := try.on(t, mux); !isErr || !strings.Contains(out, "holds secrets") {
+				t.Errorf("%s %v: isErr=%v %q", try.tool, try.args, isErr, out)
+			}
+		}
+	}
+	if asked != 0 {
+		t.Errorf("the operator was asked %d time(s); a hard boundary refuses before asking", asked)
 	}
 }
 

@@ -2,6 +2,7 @@ package osys
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -549,5 +550,42 @@ func TestFileToolsRefuseAnotherSpellingAndLeaveNothing(t *testing.T) {
 	}
 	if left, err := os.ReadDir(filepath.Join(base, ".ssh")); err != nil || len(left) != 0 {
 		t.Errorf("a refusal left %v in the secret folder (%v)", left, err)
+	}
+}
+
+func TestRefusalsPromiseOnlyWhatIsEnforced(t *testing.T) {
+	r, base, creds, _ := secretRoots(t)
+	_, err := r.Resolve(creds, false)
+	var s *SecretError
+	if !errors.As(err, &s) || s.Entry != creds || s.By != "" {
+		t.Fatalf("Resolve of a secret: %v", err)
+	}
+	if want := "refused: " + s.Target + " holds secrets or is a database Tenant keeps open (" + creds + "), and the file tools may never read or write it. This is a hard boundary — it is not approvable. Do not try to reach it another way, a shell command or code included. If you need something from it, ask the operator"; err.Error() != want {
+		t.Errorf("the file tools' refusal:\n%s\nwant\n%s", err, want)
+	}
+	named := (&SecretError{Target: "/x/key", Entry: "/x", By: "this command names it"}).Error()
+	if want := "refused: /x/key holds secrets or is a database Tenant keeps open (/x), and this command names it. No command or code may read or write it, whatever the exec permission is. This is a hard boundary — it is not approvable. Do not try to reach it another way. If you need something from it, ask the operator"; named != want {
+		t.Errorf("a command's refusal:\n%s\nwant\n%s", named, want)
+	}
+	guarded := filepath.Join(base, "settings.main.json")
+	_, perr := Roots{Protect: []string{guarded}}.Resolve(guarded, true)
+	if perr == nil {
+		t.Fatal("a protected file was not refused")
+	}
+	target, _ := resolve(guarded)
+	if want := "refused: " + target + " is a protected file (" + guarded + ") that the file tools may never write. This is a hard boundary — it is not approvable. Do not try to change it another way, a shell command or code included: if it needs changing, ask the operator to do it"; perr.Error() != want {
+		t.Errorf("a protected file's refusal:\n%s\nwant\n%s", perr, want)
+	}
+	for _, text := range []string{err.Error(), named, perr.Error()} {
+		if strings.Contains(text, "any other path") || strings.Contains(text, "refused too") {
+			t.Errorf("the refusal still promises what is not enforced: %s", text)
+		}
+	}
+	fi, serr := os.Stat(creds)
+	if serr != nil {
+		t.Fatal(serr)
+	}
+	if oerr := r.CheckOpenedRead(fi); !errors.As(oerr, &s) || s.Entry != creds {
+		t.Errorf("CheckOpenedRead of a secret: %v", oerr)
 	}
 }

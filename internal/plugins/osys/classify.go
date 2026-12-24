@@ -47,7 +47,7 @@ func Classify(command string) (dangerous bool, reason string) {
 			return true, p.reason
 		}
 	}
-	if selfCommand(c, 0) {
+	if selfCommand(c, 0, nil) {
 		return true, "tenant service/update/child/fleet (changes how Tenant itself runs, or what it may do on its fleet)"
 	}
 	return destructiveTarget(c)
@@ -65,11 +65,21 @@ var (
 	selfEvals       = map[string]bool{"eval": true, "iex": true, "invoke-expression": true}
 	selfAssignment  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	selfDuration    = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[smhd]?$`)
+	lineContinued   = regexp.MustCompile("[\\\\`]\r?\n")
 	selfStartValues = []string{"credential", "workingdirectory", "redirectstandarderror", "redirectstandardinput",
 		"redirectstandardoutput", "verb", "windowstyle"}
 )
 
-func selfCommand(line string, depth int) bool {
+func Runs(command string, hit func(program string, args []string) bool) bool {
+	if hit == nil {
+		return false
+	}
+	c := strings.TrimSpace(command)
+	joined := lineContinued.ReplaceAllString(c, " ")
+	return selfCommand(joined, 0, hit) || (joined != c && selfCommand(c, 0, hit))
+}
+
+func selfCommand(line string, depth int, hit func(program string, args []string) bool) bool {
 	if depth > 8 {
 		return false
 	}
@@ -85,7 +95,7 @@ func selfCommand(line string, depth int) bool {
 					words = append(words, strings.Trim(f, `"'`))
 				}
 			}
-			if selfRuns(words, depth) {
+			if selfRuns(words, depth, hit) {
 				return true
 			}
 		}
@@ -132,7 +142,7 @@ func selfSegments(line string, sh bool) []string {
 	return append(segs, line[start:])
 }
 
-func selfRuns(w []string, depth int) bool {
+func selfRuns(w []string, depth int, hit func(program string, args []string) bool) bool {
 	if depth > 8 {
 		return false
 	}
@@ -145,11 +155,14 @@ func selfRuns(w []string, depth int) bool {
 	name := strings.ToLower(w[0])
 	name = strings.TrimSuffix(name[strings.LastIndexAny(name, `\/`)+1:], ".exe")
 	rest := w[1:]
+	if hit != nil && hit(name, rest) {
+		return true
+	}
 	switch {
 	case name == "tenant":
-		return len(rest) > 0 && selfVerbs[strings.ToLower(rest[0])]
+		return hit == nil && len(rest) > 0 && selfVerbs[strings.ToLower(rest[0])]
 	case selfEvals[name]:
-		return selfCommand(strings.Join(rest, " "), depth+1)
+		return selfCommand(strings.Join(rest, " "), depth+1, hit)
 	case selfShells[name]:
 		ps := name == "powershell" || name == "pwsh"
 		for i, a := range rest {
@@ -159,42 +172,45 @@ func selfRuns(w []string, depth int) bool {
 			case name == "cmd" && (l == "/c" || l == "/k"),
 				ps && flag && strings.HasPrefix("command", l[1:]),
 				!ps && name != "cmd" && flag && l[1] != '-' && strings.Contains(l, "c"):
-				return selfCommand(strings.Join(rest[i+1:], " "), depth+1)
+				return selfCommand(strings.Join(rest[i+1:], " "), depth+1, hit)
 			case ps && flag && strings.HasPrefix("file", l[1:]):
 				return false
 			case name == "powershell" && !flag:
-				return selfCommand(strings.Join(rest[i:], " "), depth+1) ||
-					(i > 0 && strings.HasPrefix(rest[i-1], "-") && selfCommand(strings.Join(rest[i+1:], " "), depth+1))
+				return selfCommand(strings.Join(rest[i:], " "), depth+1, hit) ||
+					(i > 0 && strings.HasPrefix(rest[i-1], "-") && selfCommand(strings.Join(rest[i+1:], " "), depth+1, hit))
 			}
 		}
 	case selfLaunchers[name]:
-		if (name == "start" || name == "start-process" || name == "saps") && selfStart(rest) {
+		if (name == "start" || name == "start-process" || name == "saps") && selfStart(rest, hit) {
 			return true
 		}
 		for i, a := range rest {
 			if a == "-S" || a == "--split-string" {
-				return selfCommand(strings.Join(rest[i+1:], " "), depth+1)
+				return selfCommand(strings.Join(rest[i+1:], " "), depth+1, hit)
 			}
 			if a == "" || strings.HasPrefix(a, "-") || (len(a) == 2 && a[0] == '/') || selfAssignment.MatchString(a) || selfDuration.MatchString(a) {
 				continue
 			}
-			return selfRuns(rest[i:], depth+1) ||
-				(i > 0 && strings.HasPrefix(rest[i-1], "-") && selfRuns(append([]string{w[0]}, rest[i+1:]...), depth+1))
+			return selfRuns(rest[i:], depth+1, hit) ||
+				(i > 0 && strings.HasPrefix(rest[i-1], "-") && selfRuns(append([]string{w[0]}, rest[i+1:]...), depth+1, hit))
 		}
 	}
 	return false
 }
 
-func selfStart(rest []string) bool {
+func selfStart(rest []string, hit func(program string, args []string) bool) bool {
 	var file, args string
-	var bare []string
+	var bare, list []string
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if !strings.HasPrefix(a, "-") {
-			bare = append(bare, a)
+			if bare = append(bare, a); list == nil {
+				list = rest[i+1:]
+			}
 			continue
 		}
-		p, v, glued := strings.Cut(strings.ToLower(a[1:]), ":")
+		p, v, glued := strings.Cut(a[1:], ":")
+		p = strings.ToLower(p)
 		if !glued && i+1 < len(rest) {
 			v = rest[i+1]
 		}
@@ -204,7 +220,10 @@ func selfStart(rest []string) bool {
 		case strings.HasPrefix("filepath", p) || p == "path" || p == "pspath":
 			file = v
 		case strings.HasPrefix("argumentlist", p) || p == "args":
-			args = v
+			args, list = v, append([]string{v}, rest[min(i+2, len(rest)):]...)
+			if glued {
+				list = append([]string{v}, rest[i+1:]...)
+			}
 		case !slices.ContainsFunc(selfStartValues, func(s string) bool { return strings.HasPrefix(s, p) }):
 			continue
 		}
@@ -220,7 +239,14 @@ func selfStart(rest []string) bool {
 	}
 	verb, _, _ := strings.Cut(strings.Trim(strings.ToLower(args), ` '",`), ",")
 	verb, _, _ = strings.Cut(strings.Trim(verb, ` '"`), " ")
-	return len(file) > 0 && selfRuns([]string{file, verb}, 8)
+	if file == "" {
+		return false
+	}
+	if selfRuns([]string{file, verb}, 8, hit) {
+		return true
+	}
+	words := strings.FieldsFunc(strings.Join(list, " "), func(r rune) bool { return strings.ContainsRune(", \t'\"", r) })
+	return hit != nil && selfRuns(append([]string{file}, words...), 8, hit)
 }
 
 var segmentSplit = regexp.MustCompile("&&|\\|\\||[;&|\n`(]|\\$\\(")

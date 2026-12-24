@@ -1279,6 +1279,8 @@ Writes the `fleet` log.
 | [2114](#fleet-2114) | warning (retired) | Link | `Machine {name} was not moved to a new certificate: {err}` |
 | [2201](#fleet-2201) | warning | Call | `This turn's work on machine {host} did not go into its memory: {err}` |
 | [2202](#fleet-2202) | warning | Call | `A call of {tool} to {name} was not made: {reason}` |
+| [2203](#fleet-2203) | warning | Call | `A picture from {name} did not reach the model: {why}` |
+| [2204](#fleet-2204) | warning | Call | `A command asked to go around the fleet to {name} by {program}: {outcome}` |
 | [2301](#fleet-2301) | warning | Update | `Update of {name} {stage}: {line}` |
 | [2302](#fleet-2302) | warning | Update | `The rollout started {started} was cut short when this Tenant stopped` |
 | [2401](#fleet-2401) | warning | Memory | `The fleet key is held in memory that is not locked against the swap file: {why}` |
@@ -1481,10 +1483,10 @@ Writes the `fleet` log.
 `Call {tool} on {name}: {outcome}`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `outcome`, `took`, `audit`
+- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `agent`, `outcome`, `took`, `audit`, `pictures`
 - **Find it:** `provider:fleet id:1201`
 
-**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.
+**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256. agent is the agent that made the call: the main agent, a scheduled job's agent, or a sub-agent by its id (the last 64 bytes of it, in letters, digits and - _ . : @). A machine on this version writes the same name in its audit record, as by.
 
 **Why it happens.** A turn used one of the fleet tools on this machine, and the machine's approval settings let it.
 
@@ -1495,10 +1497,10 @@ Writes the `fleet` log.
 `The rest of call {call}'s result on {name} was read`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `call`, `origin`, `audit`
+- **Fields:** `host`, `name`, `call`, `origin`, `agent`, `audit`
 - **Find it:** `provider:fleet id:1202`
 
-**What it means.** The agent read a further page of a call's result that the machine kept for it.
+**What it means.** The agent read a further page of a call's result that the machine kept for it. agent is the agent that read it.
 
 **Why it happens.** A call returned more than one answer holds, and the turn asked for the rest.
 
@@ -1523,12 +1525,12 @@ Writes the `fleet` log.
 `A note of this turn's work on {name} was kept for its memory`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `origin`
+- **Fields:** `host`, `name`, `origin`, `agent`
 - **Find it:** `provider:fleet id:1204`
 
-**What it means.** What the agent did on a machine in this turn was written down, to go into that machine's own memory when the turn ends.
+**What it means.** The agent wrote a fact about a machine into the memory kept for that machine. Nothing was sent to the machine, so its audit log has no record of it. agent is the agent that wrote it.
 
-**Why it happens.** A turn made calls on the machine.
+**Why it happens.** The agent used fleet_note.
 
 **What to do.** None.
 
@@ -1889,14 +1891,42 @@ Writes the `fleet` log.
 `A call of {tool} to {name} was not made: {reason}`
 
 - **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `name`, `tool`, `origin`, `reason`
+- **Fields:** `name`, `tool`, `origin`, `agent`, `reason`
 - **Find it:** `provider:fleet id:2202`
 
-**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.
+**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet. agent is the agent that tried.
 
 **Why it happens.** The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.
 
 **What to do.** None when intended. reason says which; an approval that was denied or timed out is in the Security log.
+
+### fleet 2203
+
+`A picture from {name} did not reach the model: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
+- **Fields:** `host`, `name`, `tool`, `call`, `origin`, `why`
+- **Find it:** `provider:fleet id:2203`
+
+**What it means.** A tool on a fleet machine made a picture and the master's model was not shown it. The call was handed to the model as a failure whose first line says so, so the model does not take the picture as seen.
+
+**Why it happens.** The tool that made the picture asks nobody before it runs (an image file read, a page's screenshot: a picture leaves a machine only with a call its master approved), the master or the machine runs a Tenant from before pictures travelled over the link, the picture could not be sized or was too large for one answer, the answer was read again later (a picture goes with a call's first answer only), or what arrived was not a whole png or jpeg of the size a model is given.
+
+**What to do.** Read why. A tool that asks nobody: none, the picture stays on the machine by design. An older Tenant: update that side (tenant fleet update NAME for a machine). Too large: have the agent look at a smaller part of the screen. Something that is not a picture, from a machine that should send one: the machine runs a different or modified Tenant, as in fleet/2111.
+
+### fleet 2204
+
+`A command asked to go around the fleet to {name} by {program}: {outcome}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
+- **Fields:** `host`, `name`, `program`, `what`, `origin`, `agent`, `outcome`
+- **Find it:** `provider:fleet id:2204`
+
+**What it means.** The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, the fleet's machine list could not be read and name is the destination as the command gave it.
+
+**Why it happens.** The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.
+
+**What to do.** If it was not meant, take the SSH login the command used off this computer. The approval, with the whole command, is in the Security log.
 
 ### fleet 2301
 
@@ -6296,6 +6326,8 @@ Writes the `security` log.
 | [4323](#security-4323) | info | Fleet | `Fleet machine {name}: {change}` |
 | [4324](#security-4324) | warning | Fleet | `Fleet machine {name} was not confirmed: {reason}` |
 | [4325](#security-4325) | info | Fleet | `Fleet {what}: {change}` |
+| [4326](#security-4326) | info | Fleet | `Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})` |
+| [4401](#security-4401) | warning | File protection | `{tool} was refused a file on the secret list ({entry}), attempt {attempt}` |
 | [4501](#security-4501) | info | Configuration | `{file} changed: {changes} settings` |
 | [4511](#security-4511) | info | Configuration | `Tenant is being updated from {from} to {to}` |
 | [4601](#security-4601) | info | Secret | `Secret {secret} stored from {surface}` |
@@ -6647,6 +6679,36 @@ Writes the `security` log.
 **Why it happens.** tenant fleet group, tenant fleet permissions --defaults set|unset|add|rm, /fleet group and /permissions fleet --defaults in the terminal, or the dashboard's Fleet page.
 
 **What to do.** None when intended. A loosened default or an allow rule in a group reaches a machine only when it is applied: check the group's rules before tenant fleet group apply.
+
+### security 4326
+
+`Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})`
+
+- **Level:** info · **Channel:** operational · **Task:** Fleet · **Log:** security
+- **Fields:** `name`, `machine`, `setting`, `tool`, `what`, `origin`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4326`
+
+**What it means.** The operator approved a call on a fleet machine that can change one of that machine's privacy or browser security settings, and the call went ahead. setting says which kind: the macOS privacy database (TCC), tccutil, a browser's settings through defaults, a browser's developer or automation switch, or text too long to check. tool is the machine's tool that was called, what is the command, the path or the process it acts on, cut to 300 bytes (text typed into a process is never recorded), and origin is where the turn came from. The request and its answer are the approval records beside this one (security/4101 and 4102), which hold the whole command. Whether the setting did change is not known here: the fleet log says how the call ended (fleet/1201).
+
+**Why it happens.** The agent ran a command on a fleet machine, typed into a command running there, or wrote a file there, and the text names one of these settings. Such a call asks every time, whatever the machine's scheme allows; an always or session answer covers that one request and saves nothing.
+
+**What to do.** None when you meant it. Otherwise put the setting back on the machine, and read the turn that asked (its trace). A request you deny leaves no record of this kind: it is security/4103, with the same reason in its detail.
+
+### security 4401
+
+`{tool} was refused a file on the secret list ({entry}), attempt {attempt}`
+
+- **Level:** warning · **Channel:** operational · **Task:** File protection · **Log:** security
+- **Fields:** `tool`, `path`, `entry`, `attempt`, `asked`, `agent`
+- **Keywords:** `audit.failure`
+- **Find it:** `provider:security id:4401`
+
+**What it means.** A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.
+
+**Why it happens.** The agent asked for a secret file: by mistake, because a task or a page it read told it to, or by another way after a first refusal.
+
+**What to do.** Read the turn (trace). One refusal needs nothing. A second means the agent kept going after it was told to stop: read what it was working from, and if its commands run on the host, give the surface an enforcing sandbox profile (exec_profiles), which is what keeps a command from these files.
 
 ### security 4501
 
@@ -7169,9 +7231,9 @@ Writes the `subagents` log.
 
 **What it means.** The orchestrator asked for a sub-agent, and the team runtime refused. The orchestrator is told why.
 
-**Why it happens.** Too many sub-agents are running at once, or the team run's budget (agents, tokens, cost or wall time) is spent.
+**Why it happens.** Too many sub-agents are running at once, the team run's budget (agents, tokens, cost or wall time) is spent, or the task names tools a sub-agent does not have.
 
-**What to do.** None when the orchestrator waits for the running ones. Raise the limits in config.json (budgets) if they are too tight.
+**What to do.** None when the orchestrator waits for the running ones, or does that part itself. Raise the limits in config.json (budgets) if they are too tight.
 
 ### subagents 2101
 

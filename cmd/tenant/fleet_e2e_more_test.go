@@ -303,7 +303,7 @@ func TestFleetBrowserOnAChild(t *testing.T) {
 	} else {
 		t.Logf("the screenshot is %d bytes on the machine's disk", len(raw))
 	}
-	if !strings.Contains(turn.Results[1], "1 picture(s) this tool made stayed on this machine") {
+	if !strings.Contains(turn.Results[1], "NO PICTURE REACHED THE MODEL") {
 		t.Errorf("the result does not say the picture was not sent:\n%s", turn.Results[1])
 	}
 	if !strings.Contains(turn.Results[2], "blocked") {
