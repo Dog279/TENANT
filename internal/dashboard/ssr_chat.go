@@ -865,6 +865,9 @@ func (s *Server) componentAnswer(in chatInput) (string, map[string]any, error) {
 			if err != nil {
 				return "", nil, err
 			}
+			if chatCommandLine(text) {
+				return "", nil, errors.New(c.Kind + ": the message must not start with /; a component never sends a command")
+			}
 			return text, uicomp.Meta(c, tc.ID), nil
 		}
 	}

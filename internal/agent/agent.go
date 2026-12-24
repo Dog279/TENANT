@@ -1220,6 +1220,7 @@ func (a *Agent) ClearContext() (messages int, cleared bool) {
 	a.takeInjections()
 	a.cfg.Working.Reset()
 	a.stickyTools = nil
+	a.forgetRoute()
 	if a.compaction != nil {
 		a.compaction.armed = false
 	}
@@ -1971,6 +1972,13 @@ func (a *Agent) noteRouteContext(tokens, workingBytes int) {
 	a.routeContextTokens = tokens
 	a.routeContextBytes = workingBytes
 	a.routeContextKnown = true
+	a.routeMu.Unlock()
+}
+
+func (a *Agent) forgetRoute() {
+	a.routeMu.Lock()
+	a.previousRoute, a.stickyRoute = "", ""
+	a.routeContextTokens, a.routeContextBytes, a.routeContextKnown = 0, 0, false
 	a.routeMu.Unlock()
 }
 

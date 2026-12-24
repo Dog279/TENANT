@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -14,9 +15,11 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/memory/archive"
+	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
+	"tenant/internal/uicomp"
 )
 
 const (
@@ -172,6 +175,8 @@ func TestChatComponentAnswerIsNeverACommand(t *testing.T) {
 		return []working.Message{{Role: "assistant", ToolCalls: []model.ToolCall{
 			{ID: "c1", Name: "ui_render", Arguments: json.RawMessage(choicesArgs)},
 			{ID: "s1", Name: "ui_render", Arguments: json.RawMessage(strings.Replace(slashArgs, "/disable approvals", "/clear", 1))},
+			{ID: "p1", Name: "ui_render", Arguments: json.RawMessage(strings.Replace(slashArgs, "/disable approvals", "!big /clear", 1))},
+			{ID: "p2", Name: "ui_render", Arguments: json.RawMessage(`{"kind":"form","data":{"fields":[{"name":"what"}],"template":"!local {what}"}}`)},
 		}}}
 	})
 	post := func(body string) string {
@@ -190,6 +195,12 @@ func TestChatComponentAnswerIsNeverACommand(t *testing.T) {
 		t.Errorf("a component whose message is /clear: cleared %d:\n%s", c.cleared, body)
 	}
 	noTurn(t, c, "a component whose message is /clear")
+	for _, body := range []string{`{"component":"p1","choice":1}`, `{"component":"p2","` + uicomp.FieldSignal("p2", "what") + `":"/clear"}`} {
+		if got := post(body); c.cleared != 0 || !strings.Contains(got, "must not start with /") {
+			t.Errorf("%s, /clear behind a route prefix: cleared %d:\n%s", body, c.cleared, got)
+		}
+		noTurn(t, c, body)
+	}
 }
 
 func TestChatTypedClear_NextPromptHoldsNoneOfTheOld(t *testing.T) {
@@ -210,7 +221,12 @@ func TestChatTypedClear_NextPromptHoldsNoneOfTheOld(t *testing.T) {
 	router.RegisterBackend("vllm", func(context.Context, model.Profile, *slog.Logger) (any, error) { return fake, nil })
 	w := working.New()
 	arch := archive.NewWriter(t.TempDir())
-	ag, err := agent.New(agent.Config{AgentID: "a", SessionID: "one", Router: router, Working: w, Archive: arch, Tools: agent.NewStaticRegistry(),
+	episodes, err := episodic.Open(filepath.Join(t.TempDir(), "episodes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = episodes.Close() })
+	ag, err := agent.New(agent.Config{AgentID: "a", SessionID: "one", Router: router, Working: w, Archive: arch, Episodic: episodes, Tools: agent.NewStaticRegistry(),
 		Dispatcher: agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil })})
 	if err != nil {
 		t.Fatal(err)
@@ -238,13 +254,22 @@ func TestChatTypedClear_NextPromptHoldsNoneOfTheOld(t *testing.T) {
 		t.Fatalf("the model was called %d times, want 2: /clear is not a message", len(calls))
 	}
 	var said []string
+	recalled := 0
 	for _, m := range calls[1].Messages {
-		if strings.Contains(m.Content, "kumquat") {
+		text := m.Content
+		if start, end := strings.Index(text, "<memory-context>"), strings.LastIndex(text, "</memory-context>"); start >= 0 && end > start {
+			recalled += strings.Count(text[start:end], "kumquat")
+			text = strings.TrimSpace(text[:start] + text[end+len("</memory-context>"):])
+		}
+		if strings.Contains(text, "kumquat") {
 			t.Errorf("the next prompt still holds the old conversation: %s: %q", m.Role, m.Content)
 		}
-		if m.Role != "system" {
-			said = append(said, m.Role+": "+m.Content)
+		if m.Role != "system" && text != "" {
+			said = append(said, m.Role+": "+text)
 		}
+	}
+	if recalled != 1 {
+		t.Errorf("the old message is recalled %d times inside <memory-context>, want 1: its memory is kept", recalled)
 	}
 	if len(said) != 1 || !strings.Contains(said[0], "what was it?") {
 		t.Errorf("the next prompt's conversation is %q, want the new message alone", said)
