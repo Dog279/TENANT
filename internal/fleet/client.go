@@ -78,6 +78,7 @@ type ClientConfig struct {
 	Update        func(ctx context.Context, u Update) (UpdateAck, error)
 	Hello         func() *UpdateReport
 	Memory        *shadow.ChildStore
+	Jobs          *JobRunner
 	DesktopBuilt  bool
 	DesktopSet    func(on bool)
 	Log           *slog.Logger
@@ -372,6 +373,14 @@ func (l *childLink) HandleRequest(ctx context.Context, method string, params jso
 			return nil, mcp.NewError(codeIncompatible, incompatible("this machine", c.linkVersion, v))
 		}
 		return c.memory(method, params)
+	case methodJobs:
+		if c.cfg.Jobs == nil {
+			break
+		}
+		if v := int(l.master.Load()); !speaks(c.linkVersion, v) {
+			return nil, mcp.NewError(codeIncompatible, incompatible("this machine", c.linkVersion, v))
+		}
+		return c.cfg.Jobs.serve(params)
 	case methodToolsList, methodToolsCall, methodResult:
 		if v := int(l.master.Load()); !speaks(c.linkVersion, v) {
 			return nil, mcp.NewError(codeIncompatible, incompatible("this machine", c.linkVersion, v))

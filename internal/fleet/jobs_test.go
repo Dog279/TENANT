@@ -28,10 +28,16 @@ type jobsRig struct {
 
 func newJobsRig(t *testing.T) *jobsRig {
 	t.Helper()
-	j := &jobsRig{t: t, dir: t.TempDir(), now: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)}
-	if err := SaveChild(ChildPath(j.dir), gateChild()); err != nil {
+	dir := t.TempDir()
+	if err := SaveChild(ChildPath(dir), gateChild()); err != nil {
 		t.Fatal(err)
 	}
+	return jobsRigIn(t, dir)
+}
+
+func jobsRigIn(t *testing.T, dir string) *jobsRig {
+	t.Helper()
+	j := &jobsRig{t: t, dir: dir, now: time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)}
 	j.audit, _ = openAudit(t, j.dir)
 	j.run = func(context.Context, string, JobSpec) JobOutcome { return JobOutcome{End: JobEnded} }
 	j.restart()

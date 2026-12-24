@@ -379,6 +379,7 @@ type kid struct {
 	tools  *fakeTools
 	c      *Client
 	memory *shadow.ChildStore
+	jobs   *JobRunner
 
 	cancel context.CancelFunc
 	done   chan error
@@ -412,7 +413,7 @@ func (r *rig) kidIn(t *testing.T, dir string, mach Machine) *kid {
 
 func (k *kid) client() *Client {
 	k.t.Helper()
-	c := must(NewClient(ClientConfig{Dir: k.dir, Tools: k.tools, Version: "1.2.3", User: "root", Log: quiet, Memory: k.memory,
+	c := must(NewClient(ClientConfig{Dir: k.dir, Tools: k.tools, Version: "1.2.3", User: "root", Log: quiet, Memory: k.memory, Jobs: k.jobs,
 		Update: func(_ context.Context, u Update) (UpdateAck, error) {
 			return UpdateAck{Received: u.Offset + int64(len(u.Data)), Applying: u.Offset+int64(len(u.Data)) == u.Size}, nil
 		}}))(k.t)
