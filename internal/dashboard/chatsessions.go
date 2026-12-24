@@ -2,13 +2,35 @@ package dashboard
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"slices"
 	"time"
+
+	"tenant/internal/agent"
+	"tenant/internal/httplimits"
 )
 
-const chatSessionsShown = 30
+const (
+	chatSessionsShown  = 30
+	maxChatSessionID   = 128
+	chatOpenWait       = 150 * time.Second
+	chatSessionsUnread = "Couldn't read your earlier conversations. Reload the page to try again."
+	chatSessionsOff    = "Earlier conversations aren't available on this Tenant."
+	chatSessionsSignIn = "Nothing changed: an earlier conversation is opened or renamed from the Chat page in a signed-in browser."
+	chatSessionOpened  = "Conversation opened."
+	chatSessionIsOpen  = "That conversation is already open."
+	chatSessionGone    = "That conversation is no longer in the list. Nothing changed."
+	chatSessionBusy    = "Not opened: your agent is still answering. Try again when it's done, or press Stop."
+	chatSessionBusyNow = "Not opened: your agent is busy right now. Try again in a moment."
+	chatSessionStopped = "Not opened: stopped. Nothing changed."
+	chatSessionSlow    = "Not opened: that conversation took too long to read. Nothing changed."
+	chatSessionFailed  = "Couldn't open that conversation. The Logs page has the reason."
+)
 
-const chatSessionsUnread = "Couldn't read your earlier conversations. Reload the page to try again."
+type sessionLoader interface {
+	LoadSession(ctx context.Context, id string) (agent.LoadedSession, error)
+}
 
 type ChatSessionControl interface {
 	Sessions() ([]ChatSession, error)
@@ -61,4 +83,87 @@ func (s *Server) chatPickerView(ctx context.Context) *chatPicker {
 	}
 	p.Rows = rows[:min(len(rows), chatSessionsShown)]
 	return p
+}
+
+func (s *Server) chatChange(w http.ResponseWriter, r *http.Request) bool {
+	if s.chats == nil {
+		s.formDone(w, r, "/chat", "", chatSessionsOff, nil)
+		return false
+	}
+	if _, ok := s.signedInBrowser(r); !ok {
+		refused(r, "chat conversation change without a signed-in browser", r.Pattern)
+		http.Error(w, chatSessionsSignIn, http.StatusForbidden)
+		return false
+	}
+	return true
+}
+
+func (s *Server) chatSession(ctx context.Context, id string) (row ChatSession, errMsg string) {
+	if id == "" || len(id) > maxChatSessionID {
+		return ChatSession{}, chatSessionGone
+	}
+	rows, err := s.chats.Sessions()
+	if err != nil {
+		return ChatSession{}, s.flashFor(ctx, "chat sessions list", err, chatSessionsUnread)
+	}
+	rows = rows[:min(len(rows), chatSessionsShown)]
+	i := slices.IndexFunc(rows, func(c ChatSession) bool { return c.ID == id })
+	if i < 0 {
+		return ChatSession{}, chatSessionGone
+	}
+	return rows[i], ""
+}
+
+func (s *Server) handleChatSessionOpen(w http.ResponseWriter, r *http.Request) {
+	if !s.chatChange(w, r) {
+		return
+	}
+	row, errMsg := s.chatSession(r.Context(), r.FormValue("session"))
+	l, can := s.agent.(sessionLoader)
+	msg := ""
+	switch {
+	case errMsg != "":
+	case !can:
+		errMsg = chatSessionsOff
+	case row.Current:
+		msg = chatSessionIsOpen
+	case s.turnRunning():
+		errMsg = chatSessionBusy
+	default:
+		msg, errMsg = s.openChatSession(w, r, l, row.ID)
+	}
+	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return `<div id="chat-sessions"></div>`, nil })
+	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
+		writeAll(w, [][]byte{shownChat(s.conversation(), s.messages())})
+	}
+}
+
+func (s *Server) openChatSession(w http.ResponseWriter, r *http.Request, l sessionLoader, id string) (msg, errMsg string) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(chatOpenWait + httplimits.ResponseWriteTimeout))
+	ctx, cancel := context.WithTimeout(agent.ByOperator(r.Context()), chatOpenWait)
+	defer cancel()
+	if !s.coord.hold(cancel) {
+		return "", chatSessionBusyNow
+	}
+	defer s.coord.release()
+	got, err := l.LoadSession(ctx, id)
+	switch {
+	case err == nil && got.Current:
+		return chatSessionIsOpen, ""
+	case err == nil:
+		if s.chat.Drop != nil {
+			s.chat.Drop()
+		}
+		return chatSessionOpened, ""
+	case errors.Is(err, agent.ErrSessionBusy):
+		return "", chatSessionBusyNow
+	case errors.Is(err, agent.ErrSessionNotFound):
+		return "", chatSessionGone
+	case errors.Is(err, context.Canceled):
+		return "", chatSessionStopped
+	case errors.Is(err, context.DeadlineExceeded):
+		ActionFailed.Log(r.Context(), "action", "chat session open", "target", id, "err", err)
+		return "", chatSessionSlow
+	}
+	return "", s.flashFor(r.Context(), "chat session open", err, chatSessionFailed)
 }

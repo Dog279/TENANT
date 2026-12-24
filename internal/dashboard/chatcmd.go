@@ -28,6 +28,7 @@ const (
 	chatPlainFailed    = "it didn't work. The Logs page has the reason."
 	chatImageNext      = ": it goes with your next message"
 	chatImageLater     = ": it waits until this task is done, then goes with your next message"
+	chatImageOpening   = "Not attached: a conversation is opening. Try again in a moment."
 	chatImagesHeld     = "Sent without the attached images: they wait until this task is done, then go with your next message."
 	wsNoCommands       = "not sent: commands are taken on the Chat page only"
 )
@@ -176,6 +177,9 @@ func (s *Server) chatHost() *cmdreg.ChatHost {
 	}
 	if image := h.Image; image != nil {
 		h.Image = func(ctx context.Context, arg string) (string, bool) {
+			if s.coord.isOpening() {
+				return chatImageOpening, false
+			}
 			said, ran := image(ctx, arg)
 			if !ran {
 				return said, false

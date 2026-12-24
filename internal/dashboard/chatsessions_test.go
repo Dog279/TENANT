@@ -1,17 +1,22 @@
 package dashboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/cmdreg"
 )
 
 type pastChat struct {
@@ -20,6 +25,42 @@ type pastChat struct {
 	err     error
 	renamed []string
 	running atomic.Bool
+
+	loads    []string
+	unmarked int
+	loadErr  error
+	same     bool
+	entered  chan struct{}
+	release  chan struct{}
+}
+
+func (p *pastChat) loaded() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.loads)
+}
+
+func (p *pastChat) LoadSession(ctx context.Context, id string) (agent.LoadedSession, error) {
+	p.mu.Lock()
+	p.loads = append(p.loads, id)
+	n := len(p.loads)
+	if !agent.FromOperator(ctx) {
+		p.unmarked++
+	}
+	p.mu.Unlock()
+	if p.entered != nil {
+		p.entered <- struct{}{}
+		select {
+		case <-p.release:
+		case <-ctx.Done():
+			return agent.LoadedSession{}, fmt.Errorf("session %s can't be read: %w", id, ctx.Err())
+		}
+	}
+	if p.loadErr != nil || p.same {
+		return agent.LoadedSession{SessionID: id, Current: p.same}, p.loadErr
+	}
+	p.show(fmt.Sprintf("open%d", n), talk("question of "+id, "answer of "+id)...)
+	return agent.LoadedSession{SessionID: id, Messages: 2}, nil
 }
 
 func (p *pastChat) Sessions() ([]ChatSession, error) { return p.rows, p.err }
@@ -173,5 +214,262 @@ func TestChatSessions_PopupPassesThePageSweeps(t *testing.T) {
 	}
 	if bad := injectedExprs(body); len(bad) > 0 {
 		t.Errorf("a Datastar expression holds the injection: %q", bad)
+	}
+}
+
+const sessionOpen = "/chat/sessions/open"
+
+func pressOpen(s *Server, id string, set func(*http.Request)) *httptest.ResponseRecorder {
+	return sendForm(s.Handler(), http.MethodPost, sessionOpen, url.Values{"session": {id}}, set)
+}
+
+func TestChatSessionOpen(t *testing.T) {
+	p := &pastChat{rows: pastRows(chatSessionsShown + 1)}
+	s := pastServer(p)
+	dropped := 0
+	s.SetChat(ChatControl{Drop: func() { dropped++ }})
+	p.show("before", talk("old question", "old answer")...)
+	body := pressOpen(s, "sess_02", and(here, inPlace)).Body.String()
+	for _, want := range []string{chatSessionOpened, "data: elements " + closedPicker, drawnAs("open1", p.transcript())} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the answer lacks %q:\n%s", want, body)
+		}
+	}
+	if !strings.Contains(body, "answer of sess_02") || strings.Contains(body, "old answer") {
+		t.Errorf("not the opened conversation's messages:\n%s", body)
+	}
+	if got := p.loaded(); !slices.Equal(got, []string{"sess_02"}) || p.unmarked != 0 || dropped != 1 {
+		t.Errorf("loads %q, %d without the operator's mark, waiting pictures dropped %d times", got, p.unmarked, dropped)
+	}
+
+	rec := pressOpen(s, "sess_03", here)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("a plain post = %d", rec.Code)
+	}
+	page := sendForm(s.Handler(), http.MethodGet, rec.Header().Get("Location"), nil, here).Body.String()
+	if !strings.Contains(page, `<div class="banner ok" role="status">`+chatSessionOpened+`</div>`) || !strings.Contains(page, "answer of sess_03") {
+		t.Errorf("the page a plain post lands on:\n%s", page)
+	}
+}
+
+func TestChatSessionOpen_Refusals(t *testing.T) {
+	const secret = "/data/archive/2026-12/sess_02.jsonl"
+	noLoader := func(p *pastChat) *Server {
+		s := withSession(New(Config{}, &chatRunner{}, &fakeTools{}, nil, nil, nil))
+		s.SetChatSessions(p)
+		return s
+	}
+	for _, tc := range []struct {
+		name, id, want string
+		set            func(*pastChat)
+		server         func(*pastChat) *Server
+		calls          int
+		ok, logged     bool
+	}{
+		{name: "no id", want: chatSessionGone},
+		{name: "an unknown id", id: "../sess_02", want: chatSessionGone},
+		{name: "an id over 128 bytes", id: strings.Repeat("s", 129), want: chatSessionGone, set: func(p *pastChat) { p.rows[2].ID = strings.Repeat("s", 129) }},
+		{name: "the 31st", id: "sess_30", want: chatSessionGone},
+		{name: "a list that can't be read", id: "sess_02", want: chatSessionsUnread, logged: true, set: func(p *pastChat) { p.err = errors.New("open " + secret) }},
+		{name: "the open row", id: "sess_01", want: chatSessionIsOpen, ok: true},
+		{name: "opened meanwhile", id: "sess_02", want: chatSessionIsOpen, ok: true, calls: 1, set: func(p *pastChat) { p.same = true }},
+		{name: "a task", id: "sess_02", want: chatSessionBusy, set: func(p *pastChat) { p.running.Store(true) }},
+		{name: "busy at the agent", id: "sess_02", want: chatSessionBusyNow, calls: 1, set: func(p *pastChat) { p.loadErr = agent.ErrSessionBusy }},
+		{name: "gone at the agent", id: "sess_02", want: chatSessionGone, calls: 1, set: func(p *pastChat) { p.loadErr = agent.ErrSessionNotFound }},
+		{name: "too slow", id: "sess_02", want: chatSessionSlow, calls: 1, logged: true, set: func(p *pastChat) { p.loadErr = fmt.Errorf("open %s: %w", secret, context.DeadlineExceeded) }},
+		{name: "a read error", id: "sess_02", want: chatSessionFailed, calls: 1, logged: true, set: func(p *pastChat) { p.loadErr = errors.New("open " + secret + ": denied") }},
+		{name: "a runner that can't load", id: "sess_02", want: chatSessionsOff, server: noLoader},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := installCapture(t)
+			p := &pastChat{rows: pastRows(chatSessionsShown + 1)}
+			if tc.set != nil {
+				tc.set(p)
+			}
+			if tc.server == nil {
+				tc.server = pastServer
+			}
+			s := tc.server(p)
+			dropped := false
+			s.SetChat(ChatControl{Drop: func() { dropped = true }})
+			body := pressOpen(s, tc.id, and(here, inPlace)).Body.String()
+			if !strings.Contains(body, htmlText(tc.want)) || strings.Contains(body, chatSessionOpened) {
+				t.Errorf("want %q:\n%s", tc.want, body)
+			}
+			if strings.Contains(body, closedPicker) != tc.ok || strings.Contains(body, "#chat-log") != tc.ok {
+				t.Errorf("the popup closes and the log is drawn only when nothing is wrong (%v):\n%s", tc.ok, body)
+			}
+			if got := p.loaded(); len(got) != tc.calls || dropped {
+				t.Errorf("loads %q, want %d; waiting pictures dropped: %v", got, tc.calls, dropped)
+			}
+			if strings.Contains(body, secret) {
+				t.Errorf("the page shows a file's path:\n%s", body)
+			}
+			if c.has("2201 ", secret) != tc.logged {
+				t.Errorf("logged %v, want %v: %q", !tc.logged, tc.logged, c.lines())
+			}
+		})
+	}
+	off := withSession(New(Config{}, &pastChat{}, &fakeTools{}, nil, nil, nil))
+	if body := pressOpen(off, "sess_02", and(here, inPlace)).Body.String(); !strings.Contains(body, htmlText(chatSessionsOff)) {
+		t.Errorf("no control:\n%s", body)
+	}
+}
+
+func TestChatSessionOpen_NotDuringThisPagesTask(t *testing.T) {
+	p := &pastChat{rows: pastRows(3)}
+	p.turns = make(chan string)
+	s := pastServer(p)
+	if got := s.coord.send("work", nil, true, true); got != sendStarted {
+		t.Fatalf("send = %v", got)
+	}
+	if body := pressOpen(s, "sess_02", and(here, inPlace)).Body.String(); !strings.Contains(body, htmlText(chatSessionBusy)) || len(p.loaded()) != 0 {
+		t.Errorf("loads %q:\n%s", p.loaded(), body)
+	}
+	if s.coord.hold(func() {}) {
+		t.Error("the chat is held while a task runs")
+	}
+	<-p.turns
+}
+
+func TestChatSessionOpen_HoldsTheChatWhileItOpens(t *testing.T) {
+	p := &pastChat{rows: pastRows(4), entered: make(chan struct{}), release: make(chan struct{})}
+	p.turns, p.idle = make(chan string, 8), true
+	s := pastServer(p)
+	images := 0
+	s.SetChat(ChatControl{Commands: cmdreg.ChatHost{Image: func(context.Context, string) (string, bool) { images++; return "attached", true }}})
+	post := func(path string, form url.Values) *httptest.ResponseRecorder {
+		return sendForm(s.Handler(), http.MethodPost, path, form, and(here, inPlace))
+	}
+	send := func(text string) string { return post("/chat/send", url.Values{"text": {text}}).Body.String() }
+	open := func() <-chan string {
+		t.Helper()
+		done := make(chan string, 1)
+		go func() { done <- pressOpen(s, "sess_02", and(here, inPlace)).Body.String() }()
+		select {
+		case <-p.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the load did not start")
+		}
+		return done
+	}
+	answers := func(done <-chan string, want string) {
+		t.Helper()
+		select {
+		case body := <-done:
+			if !strings.Contains(body, want) || strings.Contains(body, "opening a conversation") {
+				t.Errorf("the open answers, want %q and no status of an open:\n%s", want, body)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the open did not answer")
+		}
+	}
+	takesMessages := func(after string) {
+		t.Helper()
+		if body := send("after " + after); !strings.Contains(body, clearChatBox) {
+			t.Errorf("after %s, a message is refused:\n%s", after, body)
+		}
+		select {
+		case <-p.turns:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("after %s, no task starts", after)
+		}
+		for deadline := time.Now().Add(5 * time.Second); s.turnRunning() && time.Now().Before(deadline); {
+			time.Sleep(time.Millisecond)
+		}
+	}
+
+	done := open()
+	if body := send("for the one on screen"); !strings.Contains(body, htmlText(notSent(sendBusy))) || strings.Contains(body, clearChatBox) {
+		t.Errorf("a message while it opens:\n%s", body)
+	}
+	if body := send("/image /tmp/a.png"); !strings.Contains(body, chatImageOpening) || strings.Contains(body, clearChatBox) || images != 0 {
+		t.Errorf("a picture while it opens (%d attached):\n%s", images, body)
+	}
+	if body := post("/chat/clear", url.Values{"confirm": {"yes"}}).Body.String(); !strings.Contains(body, "Not cleared: ") || p.cleared != 0 {
+		t.Errorf("New conversation while it opens, cleared %d:\n%s", p.cleared, body)
+	}
+	if rec := post("/chat/interject", url.Values{"text": {"also"}}); rec.Code != http.StatusConflict || len(s.coord.waiting()) != 0 {
+		t.Errorf("an added message while it opens = %d, waiting %q", rec.Code, s.coord.waiting())
+	}
+	if body := pressOpen(s, "sess_03", and(here, inPlace)).Body.String(); !strings.Contains(body, htmlText(chatSessionBusy)) || len(p.loaded()) != 1 {
+		t.Errorf("a second open, loads %q:\n%s", p.loaded(), body)
+	}
+	if status := get(t, s, "/ui/status").Body.String(); !strings.Contains(status, "Your agent is opening a conversation") || !strings.Contains(status, `action="/chat/stop"`) {
+		t.Errorf("the status:\n%s", status)
+	}
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	conn := wsDial(t, ts)
+	writeClientMsg(t, conn, wsClientMsg{Type: "turn", Text: "from the socket"})
+	if ev := readClientEvent(t, conn); ev.Kind != "notice" || ev.Text != "a turn is already running" {
+		t.Errorf("the socket's message while it opens: %+v", ev)
+	}
+	post("/chat/stop", nil)
+	answers(done, chatSessionStopped)
+	if len(p.turns) != 0 {
+		t.Errorf("a task ran while the conversation opened: %q", <-p.turns)
+	}
+	takesMessages("a stop")
+
+	done = open()
+	p.release <- struct{}{}
+	answers(done, chatSessionOpened)
+	takesMessages("an open")
+
+	p.loadErr = errors.New("unreadable")
+	done = open()
+	p.release <- struct{}{}
+	answers(done, htmlText(chatSessionFailed))
+	takesMessages("a failure")
+}
+
+func TestChatSessionRoutesTakeASignedInBrowserOnly(t *testing.T) {
+	c := installCapture(t)
+	for _, tc := range []struct {
+		path   string
+		form   url.Values
+		called func(*pastChat) []string
+	}{
+		{sessionOpen, url.Values{"session": {"sess_02"}}, (*pastChat).loaded},
+	} {
+		p := &pastChat{rows: pastRows(3)}
+		s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret"}, p, nil, nil, nil, nil))
+		s.SetChatSessions(p)
+		h := s.served()
+		for _, set := range []struct {
+			name   string
+			set    func(*http.Request)
+			code   int
+			reason string
+		}{
+			{"the API key", func(r *http.Request) { r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"; bearer("s3cret")(r) }, http.StatusForbidden, ""},
+			{"the API key with the page's Origin", func(r *http.Request) { here(r); r.Header.Del("Cookie"); bearer("s3cret")(r) }, http.StatusForbidden, ""},
+			{"the API key beside a stale sign-in", func(r *http.Request) {
+				here(r)
+				r.Header.Set("Cookie", dashCookieName+"=old")
+				bearer("s3cret")(r)
+			}, http.StatusForbidden, ""},
+			{"signed out", func(r *http.Request) { here(r); r.Header.Del("Cookie") }, http.StatusUnauthorized, "token"},
+			{"no Origin", func(r *http.Request) { here(r); r.Header.Del("Origin") }, http.StatusForbidden, "csrf"},
+			{"another site", and(here, header("Origin", "http://evil.example")), http.StatusForbidden, "origin"},
+		} {
+			rec := sendForm(h, http.MethodPost, tc.path, tc.form, set.set)
+			if rec.Code != set.code || envelope(rec) != set.reason {
+				t.Errorf("%s, %s: %d (refused for %q), want %d for %q", tc.path, set.name, rec.Code, envelope(rec), set.code, set.reason)
+			}
+			if set.reason == "" && !strings.Contains(rec.Body.String(), chatSessionsSignIn) {
+				t.Errorf("%s, %s: the refusal doesn't say where it is done:\n%s", tc.path, set.name, rec.Body.String())
+			}
+			if got := tc.called(p); len(got) != 0 {
+				t.Fatalf("%s, %s went through: %q", tc.path, set.name, got)
+			}
+		}
+		if n := c.countSecurity("reason=chat conversation change without a signed-in browser", "route=POST "+tc.path); n != 3 {
+			t.Errorf("%s: %d Security records of the API key's refusals, want 3", tc.path, n)
+		}
+		if rec := sendForm(h, http.MethodPost, tc.path, tc.form, here); rec.Code != http.StatusSeeOther || len(tc.called(p)) != 1 {
+			t.Errorf("%s from the page: %d, calls %q\n%s", tc.path, rec.Code, tc.called(p), rec.Body.String())
+		}
 	}
 }
