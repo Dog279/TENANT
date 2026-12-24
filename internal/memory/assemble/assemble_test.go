@@ -305,6 +305,20 @@ func TestAssemble_TruncatesOverflowingWorkingSet(t *testing.T) {
 	}
 }
 
+func TestAssemble_ReportsTheWorkingSlot(t *testing.T) {
+	a := assemble.New(fakeCounter())
+	w := working.New()
+	w.Append(working.Message{Role: "user", Content: "hello"})
+	system := strings.Repeat("s", 4000)
+	r, err := a.Assemble(context.Background(), assemble.Request{Profile: mkProfile(), SystemPrompt: system, Working: w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int(0.65 * float64(effWritable(1000))); r.BudgetReport.WorkingSlot != want {
+		t.Errorf("WorkingSlot = %d, want %d", r.BudgetReport.WorkingSlot, want)
+	}
+}
+
 func TestAssemble_CompactionRecommendedAt60Percent(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	w := working.New()

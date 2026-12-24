@@ -14,58 +14,6 @@ func slashMemory(m *model, line string) tea.Cmd {
 	return nil
 }
 
-func slashCompress(m *model, line string) tea.Cmd {
-	if m.cfg.Agent == nil {
-		m.sysChat("compaction is not available in this session")
-		return nil
-	}
-	m.sysChat("compacting context…")
-	ag, ctx := m.cfg.Agent, m.ctx
-	return func() tea.Msg {
-		before, after, err := ag.CompactNow(ctx)
-		return compactDoneMsg{before: before, after: after, err: err}
-	}
-}
-
-func slashExpand(m *model, line string) tea.Cmd {
-	if m.cfg.Agent == nil {
-		m.sysChat("expansion is not available in this session")
-		return nil
-	}
-	ag, ctx := m.cfg.Agent, m.ctx
-	m.sysChat("expanding the latest compaction…")
-	return func() tea.Msg {
-		exp, err := ag.ExpandLatestCompaction(ctx)
-		return expandDoneMsg{exp: exp, err: err}
-	}
-}
-
-func slashAck(m *model, line string) tea.Cmd {
-	if m.cfg.Feedback == nil {
-		m.sysChat("feedback isn't available in this session")
-		return nil
-	}
-	if st, err := m.cfg.Feedback.Ack(); err != nil {
-		m.sysChat("✗ " + err.Error())
-	} else {
-		m.sysChat("✓ " + st)
-	}
-	return nil
-}
-
-func slashUndo(m *model, line string) tea.Cmd {
-	if m.cfg.Feedback == nil {
-		m.sysChat("feedback isn't available in this session")
-		return nil
-	}
-	if st, err := m.cfg.Feedback.Undo(); err != nil {
-		m.sysChat("✗ " + err.Error())
-	} else {
-		m.sysChat("✓ " + st)
-	}
-	return nil
-}
-
 func (m *model) handleMemory(arg string) string {
 	if m.cfg.Memory == nil {
 		return "memory controls are not available in this session"
@@ -152,13 +100,5 @@ func memoryCommands() []*slashCommand {
 				{Syntax: "/memory profile [refresh]", Desc: "view / rebuild the learned user model"},
 				{Syntax: "/memory distill", Desc: "run a distillation pass now"},
 			}},
-		{Names: []string{"/compress", "/compact"}, Section: "memory", Run: slashCompress,
-			Summary: "summarize old turns to free up context now"},
-		{Names: []string{"/expand"}, Section: "memory", Run: slashExpand,
-			Summary: "bring the latest compacted span back from the archive (read-only)"},
-		{Names: []string{"/ack"}, Section: "skills", Run: slashAck,
-			Summary: "mark the last turn as good — the self-improvement success signal"},
-		{Names: []string{"/undo"}, Section: "skills", Run: slashUndo,
-			Summary: "mark the last turn as bad (suspends trusted auto-accept)"},
 	}
 }

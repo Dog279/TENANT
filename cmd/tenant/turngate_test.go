@@ -472,6 +472,27 @@ func TestTurnGate_InterjectNotGated(t *testing.T) {
 	_ = awaitTurn(t, active)
 }
 
+type inboxFakeRunner struct {
+	*gateFakeRunner
+	inbox *agent.Inbox
+}
+
+func (r *inboxFakeRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
+	r.inbox = req.Inbox
+	return r.gateFakeRunner.Turn(ctx, req)
+}
+
+func TestTurnGate_HandsTheInboxToTheAgent(t *testing.T) {
+	r := &inboxFakeRunner{gateFakeRunner: newGateFakeRunner()}
+	box := &agent.Inbox{}
+	if _, err := newTurnGate(r).Turn(context.Background(), agent.TurnRequest{UserQuery: "q", Inbox: box}); err != nil {
+		t.Fatal(err)
+	}
+	if r.inbox != box {
+		t.Fatalf("the runner got inbox %p, want %p", r.inbox, box)
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

@@ -28,6 +28,7 @@ func slashFeatures() []func() []*slashCommand {
 		desktopCommands,
 		cronCommands,
 		logsCommands,
+		chatCommands,
 		sessionCommands,
 	}
 }

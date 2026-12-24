@@ -88,7 +88,7 @@ func (m *model) attachFilesCmd(paths []string) tea.Cmd {
 		}
 		var out imagesAttachedMsg
 		for _, p := range paths {
-			data, err := readImageFile(p, refuse)
+			data, err := attach.ReadSource(p, refuse)
 			if err == nil {
 				var img modelpkg.Image
 				if img, err = store.Add(ctx, data, filepath.Base(p)); err == nil {
@@ -125,25 +125,6 @@ func (m *model) finderPasteCmd(name string) tea.Cmd {
 		}
 		return imagesAttachedMsg{text: name}
 	}
-}
-
-func readImageFile(p string, refuse func(string) error) ([]byte, error) {
-	if refuse != nil {
-		if err := refuse(p); err != nil {
-			return nil, err
-		}
-	}
-	fi, err := os.Stat(p)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a file")
-	}
-	if fi.Size() > attach.MaxSourceBytes {
-		return nil, attach.ErrTooLarge
-	}
-	return os.ReadFile(p)
 }
 
 func (m *model) addAttachments(imgs []modelpkg.Image) {

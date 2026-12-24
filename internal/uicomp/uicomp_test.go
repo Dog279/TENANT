@@ -13,7 +13,7 @@ import (
 var (
 	tagRe          = regexp.MustCompile(`<[^>]+>`)
 	ourTag         = regexp.MustCompile(`^</?(div|table|caption|thead|tbody|tr|th|td|ol|li|span)( class="[a-z -]+"| aria-label="[a-z]+")*>$`)
-	ourInteractive = regexp.MustCompile(`^</?(div|form|button|label|span|select|option|input|output)( (class|type|min|max|autocomplete)="[A-Za-z0-9 .-]*"| data-signals__ifmissing="\{[^"]*\}"| data-on:(click|submit__prevent)="[^"]*@post\('/chat/send',\{requestCancellation:'disabled'\}\)"| data-bind:f_[A-Za-z0-9_]+| data-text="\$f_[A-Za-z0-9_]+")*>$`)
+	ourInteractive = regexp.MustCompile(`^</?(div|form|button|label|span|select|option|input|output)( (class|type|min|max|autocomplete)="[A-Za-z0-9 .-]*"| data-signals__ifmissing="\{[^"]*\}"| data-on:(click|submit__prevent)="[^"]*@post\('/chat/send',\{requestCancellation:'disabled',retryMaxCount:0\}\)"| data-bind:f_[A-Za-z0-9_]+| data-text="\$f_[A-Za-z0-9_]+")*>$`)
 	attrRe         = regexp.MustCompile(`(?i)(href|src|on[a-z]+)=`)
 )
 

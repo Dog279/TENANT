@@ -184,7 +184,7 @@ func TestUIStatus_BusyDuringChat(t *testing.T) {
 	chatSend(t, s, "hello")
 	awaitStart(t, b)
 	got := uiStatus(t, s)
-	for _, want := range []string{"Your agent is answering a message", "New messages wait until it", `data-on-interval__duration.3s="@get('/ui/status')"`, `action="/chat/stop"`, ">Stop</button>"} {
+	for _, want := range []string{"Your agent is answering a message", "New messages are added to this task", `data-on-interval__duration.3s="@get('/ui/status')"`, `action="/chat/stop"`, ">Stop</button>"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("busy strip missing %q:\n%s", want, got)
 		}
@@ -318,22 +318,22 @@ func TestLayout_StatusWrapPolls(t *testing.T) {
 	}
 }
 
-func TestChatSend_BusyRejectsWithReason(t *testing.T) {
+func TestChatSend_AMessageDuringATaskWaits(t *testing.T) {
 	b := newBlockRunner()
 	s := New(Config{}, b, nil, nil, nil, nil)
 	chatSend(t, s, "first")
 	awaitStart(t, b)
 	got := chatSend(t, s, "second message")
-	if !strings.Contains(got, "Not sent: your agent is still answering.") || strings.Contains(got, "second message") {
-		t.Errorf("a send while busy should explain and not echo:\n%s", got)
+	if !strings.Contains(got, `<div id="chat-wait"`) || !strings.Contains(got, "second message") || strings.Contains(got, "Not sent") {
+		t.Errorf("a send during a task should show the message waiting:\n%s", got)
 	}
-	if !strings.Contains(got, `id="ui-status"`) || strings.Contains(got, "datastar-patch-signals") {
-		t.Errorf("it refreshes the strip and leaves the text in the box:\n%s", got)
+	if !strings.Contains(got, `id="ui-status"`) || !strings.Contains(got, clearChatBox) {
+		t.Errorf("it refreshes the strip and empties the box:\n%s", got)
 	}
 	close(b.release)
 	awaitIdle(t, s)
-	if n := b.turns.Load(); n != 1 {
-		t.Errorf("Turn called %d times, want 1", n)
+	if n := b.turns.Load(); n != 2 {
+		t.Errorf("Turn called %d times, want 2: this runner never reads what waits", n)
 	}
 }
 
@@ -350,7 +350,7 @@ func TestChatSend_StartedClearsBox(t *testing.T) {
 	close(b.release)
 	awaitIdle(t, s)
 
-	if got := chatSend(t, New(Config{}, nil, nil, nil, nil, nil), "hi"); !strings.Contains(got, "Chat isn't available on this Tenant.") {
+	if got := chatSend(t, New(Config{}, nil, nil, nil, nil, nil), "hi"); !strings.Contains(got, "Chat isn&#39;t available on this Tenant.") {
 		t.Errorf("no agent: %s", got)
 	}
 }

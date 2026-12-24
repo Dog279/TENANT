@@ -134,9 +134,9 @@ func liveCompaction(t *testing.T, s liveServer) {
 	for _, fruit := range []string{"pear", "plum", "fig"} {
 		liveTurn(t, a, "Reply with the single word "+fruit+".")
 	}
-	before, after, err := a.CompactNow(context.Background())
-	if err != nil || after >= before {
-		t.Fatalf("the live session was not compacted: %d to %d messages, %v", before, after, err)
+	before, after, busy, err := a.CompactNow(context.Background())
+	if busy || err != nil || after >= before {
+		t.Fatalf("the live session was not compacted: %d to %d messages, busy %v, %v", before, after, busy, err)
 	}
 	if err := os.CopyFS(copied, os.DirFS(dir)); err != nil {
 		t.Fatal(err)

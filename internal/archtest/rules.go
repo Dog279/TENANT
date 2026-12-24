@@ -77,7 +77,7 @@ var rules = []rule{
 	{Pkg: "internal/script", May: []string{"internal/agent", "internal/model"}, Notes: "tool_script: the Starlark runner (a child process of the binary) and the tool that starts it; logs a stopped runner in the turns log"},
 	{Pkg: "internal/uicomp", May: []string{"internal/model"}, Notes: "the components the model answers with: schema, caps, the note, HTML; the terminal app draws them itself"},
 	{Pkg: "internal/tui", May: []string{"internal/agent", "internal/attach", "internal/cmdreg", "internal/control", "internal/fsperm", "internal/md/**", "internal/model", "internal/uicomp"}, Notes: "never the dashboard"},
-	{Pkg: "internal/dashboard", May: []string{"internal/agent", "internal/control", "internal/httplimits", "internal/logs", "internal/logs/logapi", "internal/logs/query", "internal/logs/store", "internal/md", "internal/memory/working", "internal/orchestra", "internal/uicomp", "internal/version"}, Notes: "never the terminal UI"},
+	{Pkg: "internal/dashboard", May: []string{"internal/agent", "internal/cmdreg", "internal/control", "internal/httplimits", "internal/logs", "internal/logs/logapi", "internal/logs/query", "internal/logs/store", "internal/md", "internal/memory/working", "internal/orchestra", "internal/uicomp", "internal/version"}, Notes: "never the terminal UI"},
 }
 
 var everyone = rule{Pkg: "internal/**", May: []string{"internal/logs/event", "internal/logs/catalog", "internal/logs/capture", "internal/procprotect"}, Notes: "on top of its own row: the event model, the built-in providers (the Security log's records among them) and child capture, so an event is written, and a child filed, where the action happens; and procprotect, through which every command is started"}

@@ -284,8 +284,8 @@ func TestSwitchSession_Resets(t *testing.T) {
 	if msgs := a.cfg.Working.Messages(); len(msgs) != 2 || msgs[0].Content != "first" {
 		t.Errorf("messages = %+v", msgs)
 	}
-	if a.SessionID() != "new" || a.stickyTools != nil || a.hasInjections() || a.compaction.shouldCompact(0.5) {
-		t.Errorf("session %q, sticky %v, queued %v, or the hysteresis is still armed", a.SessionID(), a.stickyTools, a.hasInjections())
+	if a.SessionID() != "new" || a.stickyTools != nil || a.hasInjections(nil) || a.compaction.shouldCompact(0.5) {
+		t.Errorf("session %q, sticky %v, queued %v, or the hysteresis is still armed", a.SessionID(), a.stickyTools, a.hasInjections(nil))
 	}
 	if a.previousRoute != "" || a.stickyRoute != "" || a.routeContextKnown {
 		t.Errorf("route state kept: %q %q %v", a.previousRoute, a.stickyRoute, a.routeContextKnown)

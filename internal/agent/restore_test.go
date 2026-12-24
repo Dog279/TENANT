@@ -346,7 +346,7 @@ func TestLoadSession_RefusedWhileCompacting(t *testing.T) {
 	b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), func(cfg *agent.Config) { cfg.Compactor = c })
 	b.w.Append(working.Message{Role: "user", Content: "current"})
 	ended := make(chan struct{})
-	go func() { defer close(ended); _, _, _ = b.CompactNow(context.Background()) }()
+	go func() { defer close(ended); _, _, _, _ = b.CompactNow(context.Background()) }()
 	<-c.started
 	was := b.state(t)
 	if _, err := b.LoadSession(operator, "sess-a"); !errors.Is(err, agent.ErrSessionBusy) {
@@ -771,8 +771,8 @@ func TestLoadSession_CompactedSessionComesBackInFull(t *testing.T) {
 		ask(t, a.Agent, fmt.Sprintf("question %d", i))
 		want = append(want, fmt.Sprintf("user:question %d", i), "assistant:done")
 	}
-	if before, after, err := a.CompactNow(context.Background()); err != nil || after >= before {
-		t.Fatalf("compaction: %d to %d messages, %v", before, after, err)
+	if before, after, busy, err := a.CompactNow(context.Background()); busy || err != nil || after >= before {
+		t.Fatalf("compaction: %d to %d messages, busy %v, %v", before, after, busy, err)
 	}
 	b := rig(t, dir, "sess-b", nil, dispatchOK("unused"))
 	b.load(t, "sess-a")
@@ -784,12 +784,6 @@ func TestLoadSession_CompactedSessionComesBackInFull(t *testing.T) {
 			t.Errorf("a restored message has kind %q", m.Kind)
 		}
 	}
-}
-
-type compactorFunc func(context.Context, []working.Message) ([]working.Message, bool, error)
-
-func (f compactorFunc) Compact(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
-	return f(ctx, msgs)
 }
 
 func plannerWith(t *testing.T, r *model.Router, tokens int) model.Profile {

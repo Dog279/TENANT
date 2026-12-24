@@ -483,6 +483,8 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 /* The activity rail beside the chat (TEN-520). */
 .chat-new{flex:none;display:flex;justify-content:flex-end;margin-bottom:6px}
 .chat-new:empty{display:none}
+.chat-wait{flex:none;display:flex;flex-direction:column;gap:6px;max-height:25vh;overflow:auto;margin-top:8px}
+.chat-wait:empty{display:none}
 .chat-row{flex:1;min-height:0;display:flex;gap:12px;align-items:stretch}
 .chat-row .chat{flex:1}
 .activity{flex:none;display:flex;flex-direction:column;min-height:0;max-width:40%;overflow:auto}
@@ -772,3 +774,31 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .ov-split span{flex:0 1 0;min-width:2px;border-radius:4px 0 0 4px;background:var(--ov-in)}
 .ov-split span.out{border-radius:0 4px 4px 0}
 
+/* == TEN-737 context meter, popup, command menu == */
+.ctx-meter{flex:none;min-width:52px;justify-content:center;font-variant-numeric:tabular-nums;background:linear-gradient(to right,color-mix(in srgb,var(--cyan) 22%,transparent) var(--p,0%),transparent 0),var(--raised)}
+.ctx-pop{width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:16px 18px;border:1px solid var(--line2);border-radius:var(--wa-border-radius-l);background:var(--card);color:var(--fg);box-shadow:var(--wa-shadow-l)}
+.ctx-pop::backdrop{background:rgba(0,0,0,.5)}
+.ctx-total{font-size:15px;font-weight:650}
+.ctx-bar{display:flex;gap:1px;height:12px;margin:10px 0;border-radius:6px;overflow:hidden}
+.ctx-bar span{flex:0 1 0;min-width:2px;background:var(--ctx)}
+.ctx-rows{margin:0;display:grid;gap:2px}
+.ctx-rows>div{display:flex;justify-content:space-between;gap:12px}
+.ctx-rows dt{display:flex;align-items:center;gap:8px}
+.ctx-rows dt i{flex:none;width:10px;height:10px;border-radius:2px;background:var(--ctx)}
+.ctx-rows dd{margin:0;font-variant-numeric:tabular-nums}
+.p-conv{--ctx:var(--ov-in)}.p-tools{--ctx:var(--ov-out)}
+.p-sys{--ctx:color-mix(in srgb,var(--ov-in) 55%,var(--card))}.p-soul{--ctx:color-mix(in srgb,var(--ov-out) 55%,var(--card))}
+.p-skills{--ctx:color-mix(in srgb,var(--ov-in) 30%,var(--card))}.p-facts{--ctx:color-mix(in srgb,var(--ov-out) 30%,var(--card))}
+.p-past{--ctx:var(--dim)}.p-reply{--ctx:var(--line2)}.p-free{--ctx:var(--raised)}
+.ctx-line{margin-top:8px}
+.ctx-actions{margin-top:14px}
+.ctx-idle,.ctx-held{display:contents}
+/* The list lies over the conversation: in the flow, a full approval queue would push the message box off a phone's screen. */
+.cmd-wrap{flex:none;position:relative;z-index:5}
+.cmd-menu{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
+.cmd-menu:not(:has(>:not([style*=none]))){display:none}
+.cmd-opt{flex:none;display:flex;justify-content:flex-start;gap:10px;align-items:baseline;height:auto;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;cursor:pointer}
+.cmd-opt .nm{flex:0 0 10ch}
+.cmd-opt:hover,.cmd-opt:focus-visible{background:var(--raised)}
+@media (pointer:coarse){.cmd-opt,.ctx-meter{min-height:44px}}
+/* == end TEN-737 == */

@@ -133,6 +133,22 @@ func TestClear_StartsANewSessionEverywhere(t *testing.T) {
 			t.Errorf("run %d carries session %q, want %q", i, run.SessionID, order[i])
 		}
 	}
+
+	box, added := &agent.Inbox{}, false
+	fake.GenerateFn = func(ctx context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
+		if !added {
+			added = box.Add("also mention rivers")
+			if err := awaitCancel(ctx); err != nil {
+				return nil, err
+			}
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "more on bridges", Inbox: box}); err != nil {
+		t.Fatal(err)
+	}
+	checkSessionFile(t, dir, first, "apples", "rivers")
+	checkSessionFile(t, dir, second, "also mention rivers", "apples")
 }
 
 func TestClear_CompactionReadsOnlyTheNewSession(t *testing.T) {
@@ -152,9 +168,9 @@ func TestClear_CompactionReadsOnlyTheNewSession(t *testing.T) {
 	for i := range 5 {
 		ask(t, a, fmt.Sprintf("short question %d", i))
 	}
-	before, after, err := a.CompactNow(context.Background())
-	if err != nil || after >= before {
-		t.Fatalf("compaction: %d to %d messages, %v", before, after, err)
+	before, after, busy, err := a.CompactNow(context.Background())
+	if busy || err != nil || after >= before {
+		t.Fatalf("compaction: %d to %d messages, busy %v, %v", before, after, busy, err)
 	}
 	for _, req := range fake.Generated {
 		for _, m := range req.Messages {
