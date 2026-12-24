@@ -19,6 +19,7 @@ const (
 	evidenceMaxKids  = 8
 	evidenceKidSteps = 3
 	evidenceMaxChars = 24000
+	evidenceSlow     = 30 * time.Second
 )
 
 type Step struct {
@@ -28,6 +29,7 @@ type Step struct {
 	Args    string
 	Result  string
 	Outcome string
+	Took    time.Duration
 }
 
 type Case struct {
@@ -163,6 +165,9 @@ func (c *Case) addRun(run runtrace.Run, kids []runtrace.Brief, bodies bool) {
 	if denied > 0 {
 		c.flag(2, fmt.Sprintf("tool calls denied: %d", denied))
 	}
+	if n, worst := slowCalls(run.ToolCalls); n > 0 {
+		c.flag(1, fmt.Sprintf("slow tool calls: %d took over %s (the longest: %s, %s)", n, evidenceSlow, worst.Name, took(worst).Round(time.Second)))
+	}
 	kidsFailed := 0
 	for _, k := range kids {
 		if k.Outcome == "error" {
@@ -199,8 +204,27 @@ func (e Evidence) addSubSteps(ctx context.Context, c *Case, kids []runtrace.Brie
 	}
 }
 
+func took(tc runtrace.ToolCall) time.Duration { return time.Duration(tc.TookMS) * time.Millisecond }
+
+func slow(tc runtrace.ToolCall) bool {
+	return took(tc) >= evidenceSlow && !strings.HasPrefix(tc.Name, "team_")
+}
+
+func slowCalls(calls []runtrace.ToolCall) (int, runtrace.ToolCall) {
+	n, worst := 0, runtrace.ToolCall{}
+	for _, tc := range calls {
+		if !slow(tc) {
+			continue
+		}
+		if n++; tc.TookMS > worst.TookMS {
+			worst = tc
+		}
+	}
+	return n, worst
+}
+
 func newStep(i int, tc runtrace.ToolCall, agent string, bodies bool) Step {
-	s := Step{N: i + 1, Agent: agent, Tool: tc.Name, Outcome: tc.Outcome}
+	s := Step{N: i + 1, Agent: agent, Tool: tc.Name, Outcome: tc.Outcome, Took: took(tc)}
 	if bodies {
 		s.Args, s.Result = tc.Arguments, tc.Result
 	}
@@ -221,6 +245,11 @@ func pickSteps(calls []runtrace.ToolCall, bodies bool) []Step {
 	}
 	for i, tc := range calls {
 		if tc.Outcome != "success" {
+			mark(i)
+		}
+	}
+	for i, tc := range calls {
+		if slow(tc) {
 			mark(i)
 		}
 	}
@@ -287,6 +316,9 @@ func (s Step) render() string {
 		line += " " + clipStr(s.Args, 200)
 	}
 	line += " → " + s.Outcome
+	if s.Took >= evidenceSlow {
+		line += " after " + s.Took.Round(time.Second).String()
+	}
 	if s.Result != "" {
 		keep := 160
 		if s.Outcome != "success" {

@@ -109,6 +109,43 @@ func TestEvidence_PutsTroubleFirstAndJoinsTheRunRecord(t *testing.T) {
 	}
 }
 
+func TestEvidence_PointsAtSlowStepsButNotAtWaitingOnHelpers(t *testing.T) {
+	es, rs := evidenceStores(t)
+	addTurn(t, es, "render the memo", "r-slow", "")
+	quick := runtrace.ToolCall{Name: "os_list_dir", Outcome: "success", TookMS: 5}
+	calls := make([]runtrace.ToolCall, 14, 23)
+	for i := range calls {
+		calls[i] = quick
+	}
+	calls = append(calls,
+		runtrace.ToolCall{Name: "os_exec", Arguments: `{"cmd":"apt download libreoffice"}`, Outcome: "success", TookMS: 252_000},
+		runtrace.ToolCall{Name: "team_await", Outcome: "success", TookMS: 1_800_000},
+		runtrace.ToolCall{Name: "os_exec", Arguments: `{"cmd":"soffice --convert-to pdf"}`, Outcome: "success", TookMS: 31_000},
+	)
+	for range 6 {
+		calls = append(calls, quick)
+	}
+	addRun(t, rs, runtrace.Run{TraceID: "r-slow", AgentID: "main", Outcome: "success", ToolCalls: calls})
+
+	cases, err := Evidence{Episodic: es, Runs: rs, AgentID: "main", Bodies: true}.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := RenderCases(cases, 1<<20)
+	for _, s := range []string{
+		"slow tool calls: 2 took over 30s (the longest: os_exec, 4m12s)",
+		`15. os_exec {"cmd":"apt download libreoffice"} → success after 4m12s`,
+		`17. os_exec {"cmd":"soffice --convert-to pdf"} → success after 31s`,
+	} {
+		if !strings.Contains(out, s) {
+			t.Errorf("the evidence lacks %q:\n%s", s, out)
+		}
+	}
+	if strings.Contains(out, "team_await") || strings.Contains(out, "os_list_dir → success after") {
+		t.Errorf("waiting on a helper, or a quick step, is shown as slow:\n%s", out)
+	}
+}
+
 func TestEvidence_WithoutBodiesShowsNoToolInputOrOutput(t *testing.T) {
 	es, rs := evidenceStores(t)
 	addTurn(t, es, "clean the work folder", "r-clean", "")

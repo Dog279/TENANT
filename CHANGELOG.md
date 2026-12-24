@@ -82,6 +82,12 @@ Releases page.
   `egress` permission is allow; otherwise the agent's own model does and the job says so.
   With `runs.redact_tool_bodies` on, the verdict is kept without its reason.
   `tenant improve grade` runs it once by hand.
+- **A run record says how long each tool call took.** Tenant timed every tool call for
+  its live view and then dropped the figure. It is now kept on the call (`took_ms` in
+  `tenant runs export`), and the self-improvement evidence uses it: a case says how many
+  of its tool calls took over 30 seconds and which was the longest, and such a step is
+  shown with its time. Waiting on a helper (the `team_` tools) is not counted as slow.
+  Records written before this have no times.
 - **Fixed: the self-improvement jobs read the newest turns, and the soul nudge sees how
   they went.** Skill induction, the soul nudge and reflection asked for a number of
   episodes and were given the oldest ones, so once an agent had more turns than a job

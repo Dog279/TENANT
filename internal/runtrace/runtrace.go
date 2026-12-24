@@ -55,6 +55,7 @@ type ToolCall struct {
 	Result    string `json:"result,omitempty"`
 	Outcome   string `json:"outcome"`
 	Via       string `json:"via,omitempty"`
+	TookMS    int64  `json:"took_ms,omitempty"`
 }
 
 type Approval struct {
