@@ -776,7 +776,7 @@ func (m *cronManager) ListJobs() []cronp.JobView {
 func (m *cronManager) AddJob(ctx context.Context, s cronp.AddSpec) (cronp.JobView, error) {
 	j, err := m.addJob(ctx, croneng.AddSpec{
 		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: s.Enabled, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ,
-		Fleet: machineIDs(s.Fleet),
+		Fleet: machineIDs(s.Fleet), Machine: s.Machine.ID,
 	}, actorAgent, execSurfaceFrom(ctx))
 	if err != nil {
 		return cronp.JobView{}, err

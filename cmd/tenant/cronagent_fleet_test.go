@@ -102,6 +102,89 @@ func TestSchemeSaysWhatTheMachinesBrokerDoes(t *testing.T) {
 	}
 }
 
+func TestCronAddPlacesAJobOnAMachine(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	cards := l.cards(control.ApproveOnce)
+	set := func(setting string, values ...string) {
+		t.Helper()
+		if err := l.m.setPerm("", setting, values, surfaceTUI); err != nil {
+			t.Fatal(err)
+		}
+	}
+	there := func(mode string) {
+		t.Helper()
+		l.must("permissions", "web1", "set", "exec", mode)
+		l.sync()
+	}
+	d := cronp.NewDispatcher(l.m, newCronGate(l.broker, func(context.Context, string, string) bool { return false }, l.m))
+	add := func() (string, bool) {
+		t.Helper()
+		out, isErr, err := d.Dispatch(operatorCtx(), model.ToolCall{Name: "cron_add",
+			Arguments: json.RawMessage(`{"spec":"0 9 * * *","prompt":"uptime","name":"up","kind":"shell","runs_on":"WEB1"}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	set("agent.fleet-exec", "allow")
+	set("fleet", "web1")
+	there("allow")
+
+	out, isErr := add()
+	jobs := l.m.engine.List()
+	if isErr || len(jobs) != 1 || len(cards()) != 0 {
+		t.Fatalf("with everything allowing: %q, jobs %+v, asked %+v", out, jobs, cards())
+	}
+	if want := "scheduled a command on web1 as job " + jobs[0].ID + ": the machine runs it by its own clock and reports each run here"; out != want {
+		t.Errorf("the model is told %q, want %q", out, want)
+	}
+	if j := jobs[0]; j.Machine != l.ch.id || j.KindOf() != croneng.KindShell || j.Prompt != "uptime" || !j.Enabled {
+		t.Errorf("the master's list: %+v", j.JobDef)
+	}
+	lc, err := loadLaunchConfig(l.m.jobs.o.dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := lc.Cron; len(c.MachineJobs) != 1 || c.MachineJobs[0].Machine != l.ch.id || len(c.Jobs) != 0 {
+		t.Errorf("the file: %+v", c)
+	}
+	l.passAtOnce()
+	if f := l.file(); len(f.Jobs) != 1 || f.Jobs[0].ID != jobs[0].ID || f.Jobs[0].Command != "uptime" || !f.Jobs[0].Enabled {
+		t.Errorf("the machine holds %+v", f.Jobs)
+	}
+
+	there("ask")
+	out, isErr = add()
+	if asked := cards(); isErr || len(asked) != 1 || !strings.Contains(asked[0].Detail, "web1's own permissions ask") || !strings.Contains(asked[0].Detail, `command "uptime", execute on, machines none, runs on web1`) {
+		t.Fatalf("a machine that asks: %q, asked %+v", out, asked)
+	}
+	placed, asked := len(l.m.engine.List()), len(cards())
+	if placed != 2 {
+		t.Errorf("the approved job was not made: %d jobs", placed)
+	}
+	refused := func(when, want string) {
+		t.Helper()
+		if out, isErr := add(); !isErr || !strings.Contains(out, want) {
+			t.Errorf("%s: %q, want %q", when, out, want)
+		}
+	}
+	there("deny")
+	refused("the machine on deny", "web1's own permissions block this command there")
+	there("allow")
+	set("fleet", "none")
+	refused("the machine out of the default list", `web1 is not among the fleet machines scheduled jobs may reach by default (the default "fleet")`)
+	set("fleet", "web1")
+	set("agent.fleet-exec", "deny")
+	refused("the cell on deny", "fleet-exec (a job that runs on or reaches a fleet machine, execute on), is set to deny")
+	set("agent.fleet-exec", "allow")
+	l.m.execGate.set(false)
+	refused("the switch off", "/cron exec on")
+	if len(l.m.engine.List()) != placed || len(cards()) != asked {
+		t.Errorf("a refused job was placed or asked about: %d jobs, %+v", len(l.m.engine.List()), cards())
+	}
+}
+
 func TestTheAgentsChangesToAMachineJobAreJudgedThere(t *testing.T) {
 	l := newMachineJobsLab(t)
 	l.up()

@@ -180,7 +180,9 @@ const (
 )
 
 const (
-	errMachinesPrompt = "machines is for a prompt job, which works on them with the fleet tools; a shell job runs its command where it runs"
+	errMachinesPrompt = "machines is for a prompt job, which works on them with the fleet tools; a shell job runs its command where it runs (runs_on, or this computer)"
+	errRunsOnShell    = "a job that runs on a fleet machine is a shell job: set kind to \"shell\" and put the command line in prompt. To have this computer's agent work on a machine on a schedule, leave runs_on out and name the machine in machines."
+	errRunsOnAlone    = "a job that runs on a fleet machine reaches only that machine: leave machines out"
 	errMachineJobEdit = "a job that runs on a fleet machine is not edited: remove it (cron_remove) and add it again (cron_add)"
 	fleetStillChecked = " Each call it makes on a machine is still checked by that machine's own permissions; with nobody there, ask means no."
 )
@@ -204,14 +206,15 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 			Parameters:  obj(``)},
 		{Name: "cron_add",
 			Description: "Schedule a new recurring job that runs UNATTENDED. With spec and prompt alone it is an agent prompt run on this computer, read/comms-safe (it cannot exec, write, send, or schedule more jobs). " +
-				"exec lets a prompt job run commands and make changes; kind \"shell\" makes prompt a command line, run as it is; machines names the fleet machines a prompt job may work on. " +
+				"exec lets a prompt job run commands and make changes; kind \"shell\" makes prompt a command line, run as it is; machines names the fleet machines a prompt job may work on; runs_on places a shell job on one fleet machine. " +
 				"Ask for no more than the task needs. Use this, never a crontab, launchd, timer or Task Scheduler entry made with a command." + decided + " " + specHelp,
 			Parameters: obj(`"spec":{"type":"string","description":"the schedule, e.g. \"0 9 * * 1-5\" or \"@every 30m\""},`+
 				`"prompt":{"type":"string","description":"the instruction to run each time; for kind shell, the command line"},`+
 				`"name":{"type":"string","description":"optional short label"},`+
 				`"enabled":{"type":"boolean","description":"start enabled (default true)"},`+
 				`"tz":{"type":"string","description":"optional IANA timezone, e.g. America/New_York (default: server timezone)"},`+
-				`"kind":{"type":"string","enum":["prompt","shell"],"description":"default prompt"},`+more, "spec", "prompt"),
+				`"kind":{"type":"string","enum":["prompt","shell"],"description":"default prompt"},`+more+
+				`,"runs_on":{"type":"string","description":"the fleet machine a shell job runs on, by name; leave out to run on this computer"}`, "spec", "prompt"),
 			Gated: true},
 		{Name: "cron_edit",
 			Description: "Change a scheduled job that runs on this computer, by id: any of its schedule, prompt, name, timezone, exec or machines; what is left out stays as it is." + decided,
@@ -343,10 +346,11 @@ type addArgs struct {
 	Enabled  *bool    `json:"enabled"`
 	Exec     *bool    `json:"exec"`
 	Machines []string `json:"machines"`
+	RunsOn   string   `json:"runs_on"`
 }
 
 func (d *Dispatcher) planAdd(a addArgs) (JobView, string) {
-	kind := strings.ToLower(strings.TrimSpace(a.Kind))
+	kind, runsOn := strings.ToLower(strings.TrimSpace(a.Kind)), strings.TrimSpace(a.RunsOn)
 	switch {
 	case strings.TrimSpace(a.Spec) == "":
 		return JobView{}, "spec is required (" + specHelp + ")"
@@ -354,6 +358,10 @@ func (d *Dispatcher) planAdd(a addArgs) (JobView, string) {
 		return JobView{}, "prompt is required"
 	case kind != "" && kind != "prompt" && kind != "shell":
 		return JobView{}, `kind must be "prompt" or "shell"`
+	case runsOn != "" && kind != "shell":
+		return JobView{}, errRunsOnShell
+	case runsOn != "" && len(a.Machines) > 0:
+		return JobView{}, errRunsOnAlone
 	case kind == "shell" && len(a.Machines) > 0:
 		return JobView{}, errMachinesPrompt
 	}
@@ -368,6 +376,13 @@ func (d *Dispatcher) planAdd(a addArgs) (JobView, string) {
 	var msg string
 	if j.Fleet, msg = d.machines(a.Machines); msg != "" {
 		return JobView{}, msg
+	}
+	if runsOn != "" {
+		on, msg := d.machines([]string{runsOn})
+		if msg != "" {
+			return JobView{}, msg
+		}
+		j.Machine = on[0]
 	}
 	return j, ""
 }
@@ -391,6 +406,9 @@ func (d *Dispatcher) add(ctx context.Context, args json.RawMessage) (string, boo
 	})
 	if err != nil {
 		return "could not add job: " + err.Error(), true, nil
+	}
+	if j.Machine.ID != "" {
+		return fmt.Sprintf("scheduled a command on %s as job %s: the machine runs it by its own clock and reports each run here", j.Machine.Name, j.ID), false, nil
 	}
 	kind := j.Kind
 	if j.Exec {

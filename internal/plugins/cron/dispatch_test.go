@@ -112,8 +112,8 @@ func TestToolSchemasAreJSON(t *testing.T) {
 		if err := json.Unmarshal(sp.Parameters, &v); err != nil {
 			t.Errorf("%s: %v", sp.Name, err)
 		}
-		if props, _ := v["properties"].(map[string]any); props["runs_on"] != nil {
-			t.Errorf("%s offers runs_on, which nothing here can carry out", sp.Name)
+		if props, _ := v["properties"].(map[string]any); (props["runs_on"] != nil) != (sp.Name == "cron_add") {
+			t.Errorf("%s: runs_on is an argument of cron_add and of no other tool", sp.Name)
 		}
 	}
 }
@@ -172,6 +172,7 @@ func TestLegacyGateKeepsTheOldRule(t *testing.T) {
 		call("cron_add", `{"spec":"@hourly","prompt":"clean up","exec":true}`),
 		call("cron_add", `{"spec":"@hourly","prompt":"x","kind":"Shell"}`),
 		call("cron_add", `{"spec":"@hourly","prompt":"read the log","machines":["web1"]}`),
+		call("cron_add", `{"spec":"@hourly","prompt":"df","kind":"shell","runs_on":"web1"}`),
 		call("cron_edit", `{"id":"safe1","prompt":"summarize twice"}`),
 		call("cron_set_enabled", `{"id":"exec1","enabled":true}`),
 		call("cron_set_enabled", `{"id":"sh1","enabled":true}`),
@@ -277,15 +278,20 @@ func TestAddArgumentRules(t *testing.T) {
 	d := NewDispatcher(f, func(context.Context, Change) (bool, string) { asked++; return true, "" })
 	many, _ := json.Marshal(make([]string, maxMachines+1))
 	for args, want := range map[string]string{
-		`{"spec":"@daily","prompt":"p","kind":"python"}`:                                 `kind must be "prompt" or "shell"`,
-		`{"spec":"@daily","prompt":"df","kind":"shell","machines":["web1"]}`:             errMachinesPrompt,
-		`{"spec":"nonsense","prompt":"p"}`:                                               "could not add job: bad schedule or zone",
-		`{"spec":"@daily","prompt":"p","tz":"Mars), execute off ("}`:                     "could not add job: bad schedule or zone",
-		`{"spec":"@daily","prompt":"p","machines":["ghost1"]}`:                           "machines: no machine named ghost1",
-		`{"spec":"@daily","prompt":"p","machines":[""]}`:                                 "a machine name is empty or over 64 bytes",
-		`{"spec":"@daily","prompt":"p","machines":` + string(many) + `}`:                 "machines lists 65 names; at most 64",
-		`{"spec":"@daily","prompt":"` + strings.Repeat("x", maxPrompt+1) + `"}`:          "prompt is 8193 bytes; at most 8192",
-		`{"spec":"@daily","prompt":"p","name":"` + strings.Repeat("n", maxName+1) + `"}`: "name is 201 bytes; at most 200",
+		`{"spec":"@daily","prompt":"p","kind":"python"}`:                                                   `kind must be "prompt" or "shell"`,
+		`{"spec":"@daily","prompt":"df","kind":"shell","machines":["web1"]}`:                               errMachinesPrompt,
+		`{"spec":"@daily","prompt":"p","runs_on":"web1"}`:                                                  errRunsOnShell,
+		`{"spec":"@daily","prompt":"p","kind":"prompt","runs_on":"web1"}`:                                  errRunsOnShell,
+		`{"spec":"@daily","prompt":"df","kind":"shell","runs_on":"web1","machines":["web2"]}`:              errRunsOnAlone,
+		`{"spec":"@daily","prompt":"df","kind":"shell","runs_on":"ghost1"}`:                                "machines: no machine named ghost1",
+		`{"spec":"@daily","prompt":"df","kind":"shell","runs_on":"` + strings.Repeat("w", maxRef+1) + `"}`: "a machine name is empty or over 64 bytes",
+		`{"spec":"nonsense","prompt":"p"}`:                                                                 "could not add job: bad schedule or zone",
+		`{"spec":"@daily","prompt":"p","tz":"Mars), execute off ("}`:                                       "could not add job: bad schedule or zone",
+		`{"spec":"@daily","prompt":"p","machines":["ghost1"]}`:                                             "machines: no machine named ghost1",
+		`{"spec":"@daily","prompt":"p","machines":[""]}`:                                                   "a machine name is empty or over 64 bytes",
+		`{"spec":"@daily","prompt":"p","machines":` + string(many) + `}`:                                   "machines lists 65 names; at most 64",
+		`{"spec":"@daily","prompt":"` + strings.Repeat("x", maxPrompt+1) + `"}`:                            "prompt is 8193 bytes; at most 8192",
+		`{"spec":"@daily","prompt":"p","name":"` + strings.Repeat("n", maxName+1) + `"}`:                   "name is 201 bytes; at most 200",
 	} {
 		if out, isErr, _ := d.Dispatch(context.Background(), call("cron_add", args)); !isErr || out != want {
 			t.Errorf("%.80s: %q, want %q", args, out, want)
@@ -293,6 +299,28 @@ func TestAddArgumentRules(t *testing.T) {
 	}
 	if asked != 0 || f.addCalls != 0 {
 		t.Errorf("a malformed request was asked about (%d) or reached the manager (%d)", asked, f.addCalls)
+	}
+}
+
+func TestAddPlacesACommandOnAMachine(t *testing.T) {
+	f := &fakeManager{}
+	var got []Change
+	d := NewDispatcher(f, func(_ context.Context, c Change) (bool, string) { got = append(got, c); return true, "" })
+	out, isErr, _ := d.Dispatch(context.Background(), call("cron_add", `{"spec":"0 9 * * *","prompt":"sh ~/export.sh","name":"export","kind":"shell","runs_on":" Mac-Studio "}`))
+	if want := "scheduled a command on mac-studio as job abc123: the machine runs it by its own clock and reports each run here"; isErr || out != want {
+		t.Fatalf("add: %q, want %q", out, want)
+	}
+	card := `schedule a job: schedule "0 9 * * *", command "sh ~/export.sh", execute on, machines none, runs on mac-studio, enabled true, name "export"`
+	far := Machine{ID: "m-mac-studio", Name: "mac-studio"}
+	if len(got) != 1 || got[0].Job.Machine != far || !got[0].Job.OnFleet() || got[0].Detail != card {
+		t.Errorf("the gate saw %+v\nwant card %s", got, card)
+	}
+	if f.lastAdd.Machine != far || len(f.lastAdd.Fleet) != 0 || f.lastAdd.Kind != "shell" {
+		t.Errorf("the manager got %+v", f.lastAdd)
+	}
+	out, isErr, _ = d.Dispatch(context.Background(), call("cron_add", `{"spec":"@daily","prompt":"df","kind":"shell","runs_on":"  "}`))
+	if isErr || f.lastAdd.Machine.ID != "" || out != "scheduled shell job abc123 (next run: soon)" {
+		t.Errorf("an empty runs_on is this computer: %q, %+v", out, f.lastAdd)
 	}
 }
 
