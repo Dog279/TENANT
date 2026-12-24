@@ -346,7 +346,7 @@ func TestLoadSession_RefusedWhileCompacting(t *testing.T) {
 	b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), func(cfg *agent.Config) { cfg.Compactor = c })
 	b.w.Append(working.Message{Role: "user", Content: "current"})
 	ended := make(chan struct{})
-	go func() { defer close(ended); _, _, _, _ = b.CompactNow(context.Background()) }()
+	go func() { defer close(ended); _, _, _, _, _ = b.CompactNow(context.Background()) }()
 	<-c.started
 	was := b.state(t)
 	if _, err := b.LoadSession(operator, "sess-a"); !errors.Is(err, agent.ErrSessionBusy) {
@@ -771,7 +771,7 @@ func TestLoadSession_CompactedSessionComesBackInFull(t *testing.T) {
 		ask(t, a.Agent, fmt.Sprintf("question %d", i))
 		want = append(want, fmt.Sprintf("user:question %d", i), "assistant:done")
 	}
-	if before, after, busy, err := a.CompactNow(context.Background()); busy || err != nil || after >= before {
+	if before, after, _, busy, err := a.CompactNow(context.Background()); busy || err != nil || after >= before {
 		t.Fatalf("compaction: %d to %d messages, busy %v, %v", before, after, busy, err)
 	}
 	b := rig(t, dir, "sess-b", nil, dispatchOK("unused"))

@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -153,7 +154,8 @@ func TestCronPermsInChrome(t *testing.T) {
 		t.Errorf("the defaults' popup is headed %q, open after Escape %v, at 390px: %v, machines left in its list %d (want 1)", head, open, bad, rows)
 	}
 	var back, kept bool
-	var was, listed string
+	var was, listed, picks, first string
+	const targets = `[...document.querySelectorAll('.cronperms select[name=target] option:checked')].map(o => o.value).join()`
 	c.run("a new job's own settings fit, and are not offered for a command",
 		chromedp.Click(`.cronadd .cronperms > summary`, chromedp.ByQuery),
 		chromedp.WaitVisible(`.cronperms select[name=target]`, chromedp.ByQuery),
@@ -168,18 +170,59 @@ func TestCronPermsInChrome(t *testing.T) {
 		chromedp.SetValue(`.cronadd select[name=machine]`, "", chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector('.cronperms').checkVisibility()`, &back),
 		chromedp.SetValue(`.cronperms select[name=set]`, "execute=allow", chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.cronperms option[value=m00000000000000b2]').selected = true`, nil),
+		chromedp.ActionFunc(func(context.Context) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.view.Choices = append([]CronTarget{{ID: "m00000000000000d4", Name: "alpha-box"}}, f.view.Choices...)
+			return nil
+		}),
 		chromedp.Click(`#jobs-defaults a.btn`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#jobs-edit .ghead form button`, chromedp.ByQuery),
 		chromedp.Click(`#jobs-edit .ghead form button`, chromedp.ByQuery),
 		toastSays("ok", "Taken out of the default list: build-box."),
 		chromedp.Text(`.cronperms > label .dim`, &listed, chromedp.ByQuery),
 		chromedp.Evaluate(`document.querySelector('.cronperms').open && document.querySelector('.cronperms select[name=set]').value === 'execute=allow'`, &kept),
+		chromedp.Evaluate(targets, &picks),
+		chromedp.Evaluate(`document.querySelector('.cronperms select[name=target]').options[1].text`, &first),
 	)
+	if first != "alpha-box" || picks != "m00000000000000b2" {
+		t.Errorf("after %q came to the head of the list the picked machine is %q, want build-box still", first, picks)
+	}
 	if !back || len(bad) != 0 {
 		t.Errorf("the add form's settings come back for a prompt %v, and open at 390px: %v", back, bad)
 	}
 	if was != "Default: build-box" || listed != "Default: no fleet machine" || !kept {
 		t.Errorf("after a change to the default list the add form went from %q to %q, and is still open with its pick %v", was, listed, kept)
+	}
+	addJob := func(id string) chromedp.Action {
+		return chromedp.Tasks{
+			tapsOpen,
+			chromedp.SetValue(`.cronadd select[name=preset]`, "@every 1h", chromedp.ByQuery),
+			chromedp.SendKeys(`.cronadd input[name=prompt]`, "Report.", chromedp.ByQuery),
+			chromedp.Click(`.cronadd button[type=submit]`, chromedp.ByQuery),
+			chromedp.WaitVisible(`#cron-`+id, chromedp.ByQuery),
+			toastSays("ok", "Job scheduled."),
+		}
+	}
+	var stale string
+	c.run("the form is empty again after a job is added, its permissions too",
+		tapsOpen,
+		chromedp.Click(`#jobs-edit a.btn.on`, chromedp.ByQuery),
+		addJob("new1"),
+		chromedp.Evaluate(`document.querySelector('.cronperms').open`, &open),
+		chromedp.Evaluate(`[...document.querySelectorAll('.cronperms select[name=set]')].map(s => s.value).join('')`, &stale),
+		chromedp.Evaluate(targets, &picks),
+		addJob("new2"),
+	)
+	if open || stale != "" || picks != "" {
+		t.Errorf("after a job is added its permissions are open %v, with %q and the machines %q still picked", open, stale, picks)
+	}
+	f.mu.Lock()
+	added := f.added
+	f.mu.Unlock()
+	if len(added) != 2 || added[0].Set[CronKeyChanges] != "allow" || fmt.Sprint(added[0].Fleet) != "[m00000000000000b2]" || len(added[1].Set) != 0 || added[1].OwnFleet {
+		t.Errorf("the jobs added are %+v, want the first with its own settings and the second on the defaults", added)
 	}
 	want := `set "j5" category.send=deny; set "j5" execute=allow; fleet "j5" m00000000000000a1; default "j5" ; fleet "" m00000000000000a1,m00000000000000b2; fleet "" m00000000000000b2; fleet "" `
 	if f.said() != want {

@@ -45,8 +45,10 @@ Releases page.
   **`ssh`, `scp` or `sftp` from this computer to a fleet machine now asks first, every
   time** (`os_exec_around_fleet`, `fleet/2204`), because such a command is in no machine's
   audit log and its pause and ceiling do not apply. `exec` on Allow does not answer it; with
-  `exec` on Ask there are two requests; a tool rule with that exact name allows it for good.
-  A scheduled job is refused: give the job the machine and let it use the fleet tools. It is
+  `exec` on Ask there are two requests; a tool rule with that exact name allows it for good, and
+  a rule that denies `os_exec` or the command refuses it without asking.
+  A scheduled job's agent is refused, and so is a shell job the agent makes: give the job the
+  machine and let it use the fleet tools. A shell job of your own is not read for this. It is
   a rail and not a boundary: an alias from an ssh config, for one, is not seen (TEN-747).
 - **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
   `tenant child install` ends by having macOS ask for both, one list after the other, with
@@ -80,7 +82,8 @@ Releases page.
   replaces the fixed rule that the agent never makes, turns on or runs a job that runs
   commands (TEN-670), but opens nothing until you change it: `host` starts at ask, and
   `host-exec`, `fleet` and `fleet-exec` at deny. From a chat relay, a scheduled job or a
-  script the agent still cannot (TEN-745).
+  script with the API key the agent still cannot. A shell job for this computer that opens
+  `ssh`, `scp` or `sftp` to a fleet machine is refused whatever you allow (TEN-745).
 - **The Scheduled jobs page shows and sets all of this.** A **Defaults for jobs** card with
   **Edit**, and **Permissions** on each job, open a popup where every control saves at once.
   The add form has the same settings. They take a signed-in browser; the API key alone gets
@@ -126,7 +129,9 @@ Releases page.
   a slow command's result reaches `/ws` clients as an event of kind `command`.
   Changed in the terminal app too: `/compress` is refused while a task runs, a task that
   starts during one waits for it (it could lose the task's newest messages before), and Esc
-  ends a running `/compress` or `/expand`, as **Stop** does in Chat (TEN-737).
+  ends a running `/compress` or `/expand`, as **Stop** does in Chat. **Stop** and Esc also
+  end a task that waits for a compaction started elsewhere. When only old tool results could
+  be shortened, `/compress` says so instead of "nothing to compact yet" (TEN-737).
 - **A running task keeps the start of its prompt fixed, so a model server's prompt cache
   survives it.** The soul, the user profile and the project notes are read once when a task
   starts. They were read at every model step, so a profile refresh, a saved fact or a soul

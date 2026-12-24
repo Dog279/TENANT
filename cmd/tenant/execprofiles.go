@@ -387,6 +387,23 @@ func commandWorkDir(ctx context.Context, be sandbox.Backend, surface, profileDir
 	return profileDir, nil
 }
 
+func commandStart(ctx context.Context, cfgDir, dataDir string) (string, error) {
+	surface := execSurfaceFrom(ctx)
+	p := resolveExecProfile(surface, cfgDir, dataDir, "")
+	be, err := readyBackend(ctx, p.Backend)
+	if err != nil {
+		if p.Policy.Enforce {
+			return "", err
+		}
+		be = sandbox.Host()
+	}
+	dir, err := commandWorkDir(ctx, be, surface, p.Policy.WorkDir)
+	if err == nil && dir == "" {
+		return os.Getwd()
+	}
+	return dir, err
+}
+
 func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 	return func(ctx context.Context) string {
 		if resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend == "container" || runtime.GOOS != "windows" {

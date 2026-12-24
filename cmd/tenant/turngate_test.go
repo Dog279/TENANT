@@ -493,6 +493,60 @@ func TestTurnGate_HandsTheInboxToTheAgent(t *testing.T) {
 	}
 }
 
+type slowStopRunner struct {
+	started chan *agent.Inbox
+	release chan struct{}
+}
+
+func (r *slowStopRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
+	r.started <- req.Inbox
+	<-r.release
+	return &agent.TurnResult{Error: ctx.Err()}, nil
+}
+
+func (r *slowStopRunner) Interject(string) {}
+
+func TestTurnGate_TheSameTextAfterAStopRunsAgain(t *testing.T) {
+	for _, c := range []struct {
+		what    string
+		inboxes [2]*agent.Inbox
+	}{{"with an inbox", [2]*agent.Inbox{{}, {}}}, {"without one", [2]*agent.Inbox{}}} {
+		r := &slowStopRunner{started: make(chan *agent.Inbox, 2), release: make(chan struct{})}
+		g := newTurnGate(r)
+		ask := func(ctx context.Context, box *agent.Inbox) <-chan asyncTurn {
+			done := make(chan asyncTurn, 1)
+			go func() {
+				res, err := g.Turn(ctx, agent.TurnRequest{UserQuery: "same", RouteSurface: agent.RouteSurfaceDashboard, Inbox: box})
+				done <- asyncTurn{res, err}
+			}()
+			return done
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		first := ask(ctx, c.inboxes[0])
+		<-r.started
+		cancel()
+		if out := awaitTurn(t, first); !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("%s: the stopped task ended with %v", c.what, out.err)
+		}
+		second := ask(context.Background(), c.inboxes[1])
+		waitFor(t, func() bool { return g.TurnQueueStatus().Depth == 1 })
+		close(r.release)
+		if out := awaitTurn(t, second); out.err != nil || out.result.Error != nil {
+			t.Fatalf("%s: the second task got the stopped one's outcome: %+v", c.what, out)
+		}
+		if box := <-r.started; box != c.inboxes[1] {
+			t.Fatalf("%s: the second task ran with inbox %p, want %p", c.what, box, c.inboxes[1])
+		}
+	}
+}
+
+func TestTurnDedupeKey_Inbox(t *testing.T) {
+	a, b := agent.TurnRequest{UserQuery: "q", Inbox: &agent.Inbox{}}, agent.TurnRequest{UserQuery: "q", Inbox: &agent.Inbox{}}
+	if turnDedupeKey(agent.RouteSurfaceDashboard, a) == turnDedupeKey(agent.RouteSurfaceDashboard, b) {
+		t.Fatal("two tasks with their own inboxes coalesced into one")
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

@@ -47,7 +47,8 @@ func AccessPath(dir string) string { return filepath.Join(dir, accessFileName) }
 func AccessAskPath(dir string) string { return filepath.Join(dir, accessAskFileName) }
 
 func AskAccess(dir string) error {
-	if err := writePrivate(AccessAskPath(dir), []byte(time.Now().UTC().Format(time.RFC3339)+"\n")); err != nil {
+	at := []byte(time.Now().UTC().Format(time.RFC3339) + "\n")
+	if err := steady(func() error { return secrets.HandOver(AccessAskPath(dir), at) }); err != nil {
 		return fmt.Errorf("fleet: ask for access: %w", err)
 	}
 	return nil

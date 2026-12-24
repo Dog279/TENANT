@@ -32,7 +32,7 @@ var SecretDeleted = Security.Event(4603, event.Info, "Secret", "Secret {secret} 
 
 var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "fleet", "machine", "owner", "permissions", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.",
+	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.",
 		"The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.",
 		"None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).")
 

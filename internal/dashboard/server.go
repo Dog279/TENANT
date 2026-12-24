@@ -101,6 +101,8 @@ type Server struct {
 	fails  map[string]loginFails
 
 	confirmMu sync.Mutex
+
+	cronFleetMu sync.Mutex
 }
 
 type loginFails struct {

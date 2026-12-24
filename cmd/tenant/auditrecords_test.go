@@ -155,7 +155,7 @@ func TestMachineJobIsAuditedWithItsMachineAndOwner(t *testing.T) {
 			added = append(added, line)
 		}
 	}
-	wantLines(t, added, "security/4701 job=export id="+j.ID+" spec=*/10 * * * * kind=shell exec=false machine="+l.ch.id+" owner=svc actor=operator surface=tui")
+	wantLines(t, added, "security/4701 job=export id="+j.ID+" spec=*/10 * * * * kind=shell exec=true machine="+l.ch.id+" owner=svc actor=operator surface=tui")
 }
 
 func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {

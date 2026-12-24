@@ -262,18 +262,21 @@ func (e *Engine) nextFor(j *Job, after time.Time) time.Time {
 	return j.schedule.Next(after.In(e.effLoc(j)))
 }
 
-func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
-	if !j.Enabled || j.schedule == nil || j.Machine != "" {
-		j.NextRun = time.Time{}
-		return
+func (e *Engine) fromNowLocked(j *Job, now time.Time) {
+	j.NextRun = time.Time{}
+	if j.Enabled && j.Machine == "" {
+		j.NextRun = e.nextFor(j, now)
 	}
-	if !j.LastRun.IsZero() {
+}
+
+func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
+	e.fromNowLocked(j, now)
+	if j.Enabled && j.schedule != nil && j.Machine == "" && !j.LastRun.IsZero() {
 		if due := e.nextFor(j, j.LastRun); !due.IsZero() && !due.After(now) {
 			switch {
 			case e.catchup && j.KindOf() == KindPrompt && !j.execWith(e.defaults):
 				JobCatchup.Log(context.Background(), "job", j.Label(), "id", j.ID, "due", due)
 				j.NextRun = now
-				return
 			case e.catchup:
 				JobMissed.Log(context.Background(), "job", j.Label(), "id", j.ID, "due", due, "reason", "shell and exec jobs never catch up")
 			default:
@@ -281,7 +284,6 @@ func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
 			}
 		}
 	}
-	j.NextRun = e.nextFor(j, now)
 }
 
 func (e *Engine) scheduleAllLocked(now time.Time) {
@@ -343,7 +345,7 @@ func (e *Engine) Add(spec AddSpec) (Job, error) {
 		e.jobs = e.jobs[:len(e.jobs)-1]
 		return Job{}, err
 	}
-	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled, "machine", j.Machine)
+	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.KindOf() == KindShell || j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled, "machine", j.Machine)
 	return e.viewLocked(j), nil
 }
 
@@ -460,7 +462,7 @@ func (e *Engine) Update(id string, edit func(*JobDef) error, checks ...func(Job)
 	}
 	j.JobDef, j.schedule, j.loc = def, sched, loc
 	if def.Spec != prev.schedule.String() || def.TZ != strings.TrimSpace(prev.TZ) {
-		e.scheduleJobLocked(j, e.now())
+		e.fromNowLocked(j, e.now())
 	}
 	if err := e.persistLocked(); err != nil {
 		*j = prev

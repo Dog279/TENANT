@@ -19,7 +19,7 @@ const (
 type ChatHost struct {
 	Busy    func() bool
 	Clear   func() (said string, cleared bool)
-	Compact func(ctx context.Context) (before, after int, busy bool, err error)
+	Compact func(ctx context.Context) (before, after int, changed, busy bool, err error)
 	Expand  func(ctx context.Context) (string, error)
 	Whoami  func() (agent, backend, model string)
 	Ack     func() (string, error)
@@ -105,14 +105,16 @@ func chatCompact(ctx context.Context, h *ChatHost, _ string) (string, bool) {
 	}
 	cctx, cancel := context.WithTimeout(ctx, ChatSlowTimeout)
 	defer cancel()
-	before, after, busy, err := h.Compact(cctx)
+	before, after, changed, busy, err := h.Compact(cctx)
 	switch {
 	case busy:
 		return chatCompactBusy, false
 	case err != nil:
 		return chatFailed(cctx, "not compacted: ", err), true
-	case before == after:
+	case !changed:
 		return "nothing to compact yet (the conversation is still short)", true
+	case before == after:
+		return "shortened old tool results (nothing to summarize yet)", true
 	}
 	return fmt.Sprintf("compacted the conversation: %d → %d messages", before, after), true
 }

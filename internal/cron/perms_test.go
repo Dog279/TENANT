@@ -344,6 +344,27 @@ func TestSettingsAtTheirLimitsAreTaken(t *testing.T) {
 	}
 }
 
+func TestTheLogSaysWhichJobsRunCommands(t *testing.T) {
+	c := eventtest.Capture(t)
+	e, _ := newTestEngine(nil, nil)
+	for _, spec := range []AddSpec{{Name: "reads"}, {Name: "changes", Exec: true}, {Name: "command", Kind: KindShell}, {Name: "there", Kind: KindShell, Machine: "m1"}} {
+		mustAdd(t, e, spec)
+	}
+	got := map[string]string{}
+	for _, ev := range c.Events() {
+		fields := map[string]string{}
+		for _, f := range ev.Data {
+			fields[f.Key] = fmt.Sprint(f.Value)
+		}
+		if ev.Provider == "cron" {
+			got[fields["job"]] = fields["exec"]
+		}
+	}
+	if want := map[string]string{"reads": "false", "changes": "true", "command": "true", "there": "true"}; !maps.Equal(got, want) {
+		t.Errorf("exec in the log = %v, want %v", got, want)
+	}
+}
+
 func TestAddTakesSettings(t *testing.T) {
 	var store savedJobs
 	c := eventtest.Capture(t)
@@ -470,5 +491,34 @@ func TestSwitchingAJobReturnsTheValuesInForce(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantInForce(t, fmt.Sprintf("switched %v", on), got, true, def.Fleet, def.Modes)
+	}
+}
+
+func TestANewScheduleIsNotMeasuredFromTheOldLastRun(t *testing.T) {
+	for _, catchup := range []bool{true, false} {
+		for what, edit := range map[string]func(*JobDef) error{
+			"schedule": func(d *JobDef) error { d.Spec = "0 * * * *"; return nil },
+			"zone":     func(d *JobDef) error { d.TZ = "America/New_York"; return nil },
+		} {
+			e, clk := newTestEngine(func(context.Context, Job) (string, string, error) { return "ok", "", nil }, nil)
+			e.Prime(PrimeOptions{Catchup: catchup})
+			clk.set(time.Date(2026, 6, 7, 9, 0, 0, 0, time.UTC))
+			j, err := e.Add(AddSpec{Name: "daily", Spec: "0 9 * * *", Prompt: "p", Enabled: true, TZ: "UTC"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.RunNow(context.Background(), j.ID); err != nil {
+				t.Fatal(err)
+			}
+			clk.set(clk.now().Add(5 * time.Hour))
+			c := eventtest.Capture(t)
+			got, err := e.Update(j.ID, edit)
+			if err != nil || got.LastRun.IsZero() || !got.NextRun.After(clk.now()) {
+				t.Errorf("new %s, catch-up %v: last run %v, next run %v, %v", what, catchup, got.LastRun, got.NextRun, err)
+			}
+			if evs := c.Events(); len(evs) != 0 {
+				t.Errorf("new %s, catch-up %v logged %+v", what, catchup, evs)
+			}
+		}
 	}
 }

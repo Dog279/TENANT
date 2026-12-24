@@ -169,7 +169,7 @@ func TestCronSettingsRefuseWhatTheyCannotRead(t *testing.T) {
 	before := l.file()
 	const (
 		ask   = "a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny"
-		shell = "a shell job runs one command on this computer, so it has no execute or fleet setting: deny exec for it, or turn it off"
+		shell = "a shell job runs one command, so it has no execute or fleet setting: deny exec for it, or turn it off"
 		cells = "what your agent may schedule is set for host, host-exec, fleet or fleet-exec"
 	)
 	for _, c := range []struct {

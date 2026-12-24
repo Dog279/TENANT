@@ -110,7 +110,8 @@ func fleetOrigin(ctx context.Context) approval.Origin {
 	if unattended || surface == surfaceCronExec || surface == surfaceCronShell {
 		var allows func(action, detail string) bool
 		if modes := cronModesFrom(ctx); offsiteConfirmFrom(ctx) != nil && modes != nil {
-			allows = cronAllows(h.cfgDir, h.dataDir, nil, modes)
+			home, _ := os.UserHomeDir()
+			allows = cronAllows(home, h.cfgDir, h.dataDir, nil, modes)
 		}
 		return approval.CronOrigin(ids, allows)
 	}

@@ -70,9 +70,9 @@ func (f *fakeHost) wait(ctx context.Context) error {
 
 func (f *fakeHost) commands() cmdreg.ChatHost {
 	return cmdreg.ChatHost{
-		Compact: func(ctx context.Context) (int, int, bool, error) {
+		Compact: func(ctx context.Context) (int, int, bool, bool, error) {
 			err := f.note("compact")
-			return 12, 3, false, errors.Join(err, f.wait(ctx))
+			return 12, 3, true, false, errors.Join(err, f.wait(ctx))
 		},
 		Expand: func(ctx context.Context) (string, error) {
 			err := f.note("expand")

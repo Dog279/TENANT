@@ -185,11 +185,10 @@ func (g *turnGate) cancelWaiter(entry *scheduledTurn, w *turnWaiter) {
 		return
 	}
 	entry.cancel()
-	if entry.started {
-		return
-	}
-	g.removeQueuedLocked(entry)
 	delete(g.byKey, entry.key)
+	if !entry.started {
+		g.removeQueuedLocked(entry)
+	}
 }
 
 func (g *turnGate) dispatchLocked() {
@@ -375,7 +374,7 @@ func priorityForTurnSource(source agent.RouteSurface) turnPriority {
 func turnDedupeKey(source agent.RouteSurface, req agent.TurnRequest) string {
 	parts := []string{
 		string(source), req.UserQuery, string(req.RouteSurface),
-		string(req.RouteOverride), strconv.Itoa(req.LoopCeiling),
+		string(req.RouteOverride), strconv.Itoa(req.LoopCeiling), fmt.Sprintf("%p", req.Inbox),
 	}
 	for _, img := range req.Images {
 		parts = append(parts, img.Path)

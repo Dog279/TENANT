@@ -168,7 +168,7 @@ func TestClear_CompactionReadsOnlyTheNewSession(t *testing.T) {
 	for i := range 5 {
 		ask(t, a, fmt.Sprintf("short question %d", i))
 	}
-	before, after, busy, err := a.CompactNow(context.Background())
+	before, after, _, busy, err := a.CompactNow(context.Background())
 	if busy || err != nil || after >= before {
 		t.Fatalf("compaction: %d to %d messages, busy %v, %v", before, after, busy, err)
 	}

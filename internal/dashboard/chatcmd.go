@@ -165,9 +165,9 @@ func (s *Server) chatHost() *cmdreg.ChatHost {
 		return said, said == ""
 	}
 	if compact := h.Compact; compact != nil {
-		h.Compact = func(ctx context.Context) (int, int, bool, error) {
-			before, after, busy, err := compact(ctx)
-			return before, after, busy, s.slowErr(ctx, "chat compact", err)
+		h.Compact = func(ctx context.Context) (int, int, bool, bool, error) {
+			before, after, changed, busy, err := compact(ctx)
+			return before, after, changed, busy, s.slowErr(ctx, "chat compact", err)
 		}
 	}
 	if expand := h.Expand; expand != nil {

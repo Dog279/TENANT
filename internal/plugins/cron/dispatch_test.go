@@ -206,7 +206,7 @@ func TestLegacyGateKeepsTheOldRule(t *testing.T) {
 		`cron_add|schedule a job: schedule "@hourly", prompt "summarize mail", execute off, machines none, runs on this computer, enabled true, name "mail"`,
 		`cron_set_enabled|turn off the job schedule "@daily", prompt "deploy it", execute on, machines none, runs on this computer, job exec1 ("deploy")`,
 		`cron_run_now|run now the job schedule "0 9 * * *", prompt "summarize", execute off, machines none, runs on this computer, job safe1 ("brief")`,
-		`cron_remove|delete the job schedule "@daily", command "tar cz ~", execute on, machines none, runs on this computer, job sh1 ("backup")`,
+		`cron_remove|delete the job schedule "@daily", runs a command "tar cz ~", execute on, machines none, runs on this computer, job sh1 ("backup")`,
 		`cron_run_now|run now the job schedule "@daily", prompt "read the log", execute off, machines web1, runs on this computer, job fleet1 ("look")`,
 	}
 	if strings.Join(asked, "\n") != strings.Join(want, "\n") {
@@ -312,7 +312,7 @@ func TestAddPlacesACommandOnAMachine(t *testing.T) {
 	if want := "scheduled a command on mac-studio as job abc123: the machine runs it by its own clock and reports each run here"; isErr || out != want {
 		t.Fatalf("add: %q, want %q", out, want)
 	}
-	card := `schedule a job: schedule "0 9 * * *", command "sh ~/export.sh", execute on, machines none, runs on mac-studio, enabled true, name "export"`
+	card := `schedule a job: schedule "0 9 * * *", runs a command "sh ~/export.sh", execute on, machines none, runs on mac-studio, enabled true, name "export"`
 	far := Machine{ID: "m-mac-studio", Name: "mac-studio"}
 	if len(got) != 1 || got[0].Job.Machine != far || !got[0].Job.OnFleet() || got[0].Detail != card {
 		t.Errorf("the gate saw %+v\nwant card %s", got, card)

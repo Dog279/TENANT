@@ -84,7 +84,7 @@ func NewDispatcher(mgr Manager, gate Gate) *Dispatcher {
 	return &Dispatcher{mgr: mgr, gate: gate}
 }
 
-const NotFromHere = "refused: from a chat relay, a scheduled job or a script, the agent schedules, turns on or runs only a job that runs no commands, and names no fleet machine for one. " +
+const NotFromHere = "refused: from a chat relay, a scheduled job or a script with the API key, the agent schedules, turns on or runs only a job that runs no commands, and names no fleet machine for one. " +
 	"A job that runs commands (a shell job, or a prompt job with exec) or works on a fleet machine is set up by the operator: with /cron, on the dashboard's Scheduled jobs page, " +
 	"or by asking in the terminal app or the signed-in dashboard chat. Do not set it up another way."
 
@@ -125,7 +125,7 @@ func (d *Dispatcher) job(id string) (JobView, bool) {
 func facts(j JobView) string {
 	what, execute := "prompt", "off"
 	if j.Kind == "shell" {
-		what = "command"
+		what = "runs a command"
 	}
 	if CommandJob(j.Kind, j.Exec) {
 		execute = "on"

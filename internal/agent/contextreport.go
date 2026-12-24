@@ -2,7 +2,6 @@ package agent
 
 import (
 	"cmp"
-	"context"
 	"time"
 
 	"tenant/internal/memory/assemble"
@@ -77,22 +76,24 @@ func (r *ContextReport) fit(total int) {
 	r.Used, r.Exact = total, true
 }
 
-func (a *Agent) noteBudget(iter int, br assemble.BudgetReport, skills, reply int) {
-	a.ctxSnap.Store(&contextSnap{
+func (a *Agent) noteBudget(iter int, br assemble.BudgetReport, skills, reply int) *contextSnap {
+	s := &contextSnap{
 		report: br, skills: skills, reply: reply, conv: a.ConversationID(),
 		compacted: lastCompaction(a.cfg.Working.Messages()),
-	})
+	}
+	a.ctxSnap.Store(s)
 	a.emit(Event{Kind: EventMemory, Iter: iter, Budget: &br})
+	return s
 }
 
-func (a *Agent) noteUsage(_ context.Context, span *runtrace.Span, iter int, u model.Usage) {
+func (a *Agent) noteUsage(sent *contextSnap, span *runtrace.Span, iter int, u model.Usage) {
 	if u.PromptTokens <= 0 && u.CompletionTokens <= 0 {
 		return
 	}
-	if s := a.ctxSnap.Load(); s != nil && u.PromptTokens > 0 && !u.Summed {
-		counted := *s
+	if u.PromptTokens > 0 && !u.Summed {
+		counted := *sent
 		counted.prompt = u.PromptTokens
-		a.ctxSnap.Store(&counted)
+		a.ctxSnap.CompareAndSwap(sent, &counted)
 	}
 	span.AddUsage(u.PromptTokens, u.CompletionTokens)
 	a.emit(Event{Kind: EventUsage, Iter: iter, PromptTokens: u.PromptTokens, CompletionTokens: u.CompletionTokens})

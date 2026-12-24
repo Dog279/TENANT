@@ -55,9 +55,9 @@ type accessWatch struct {
 	done     chan struct{}
 }
 
-func newAccessWatch(dir string, audit *fleet.AuditLog, mux *toolMux) *accessWatch {
+func newAccessWatch(dir string, audit *fleet.AuditLog, mux *toolMux, trial bool) *accessWatch {
 	drv := childScreen()
-	if _, ok := drv.(desktop.Requester); !ok {
+	if _, ok := drv.(desktop.Requester); !ok || trial {
 		return nil
 	}
 	a := &accessWatch{dir: dir, drv: drv, audit: audit}

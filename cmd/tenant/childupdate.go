@@ -385,6 +385,13 @@ func archiveKind(path string) (string, error) {
 
 func childUpdateNow() time.Time { return time.Now().UTC().Truncate(time.Second) }
 
+func childFinishWork(ctx context.Context, client *fleet.Client, jobs *fleet.JobRunner, log *slog.Logger) {
+	if sleepCtx(ctx, time.Second) {
+		jobs.Drain()
+	}
+	childDrain(ctx, func() int { return client.Running() + jobs.Running() }, log)
+}
+
 func childDrain(ctx context.Context, running func() int, log *slog.Logger) {
 	n := running()
 	if n == 0 {

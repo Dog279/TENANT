@@ -506,9 +506,10 @@ apply. So a command of the agent's that opens one of the three to a machine's fl
 without a domain: `web1`, `web1.example.com`), or to the address its link comes from, asks first,
 every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
 session answer, an **always** answer or a rule for the ssh command does not answer it; `exec` on
-deny refuses it, and a tool rule with that exact name allows it for good. After a yes the command
-goes through the usual approval of a command, so with `exec` on ask there are two cards. A
-scheduled job is refused.
+deny, or a rule that denies `os_exec` or the command (`os_exec(ssh *)`), refuses it without a card,
+and a tool rule with that exact name allows it for good. After a yes the command goes through the
+usual approval of a command, so with `exec` on ask there are two cards. The agent of a scheduled
+job is refused, and so is a shell job the agent would make for this computer.
 
 The card shows the command, and after it one of these:
 
@@ -534,7 +535,8 @@ it. Not seen:
 - a machine that is not confirmed yet;
 - rsync, mosh, PuTTY's tools and PowerShell remoting;
 - ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
-  process, or a scheduled shell job;
+  process, or a scheduled shell job of the operator's own (the agent may not add, edit, turn on or
+  run now a shell job for this computer that does it, whatever it may schedule);
 - a command on one fleet machine that opens ssh to another;
 - PowerShell's `Start-Process` with its arguments written as an array, `@('-t','web1')`;
 - a host that comes after a quoted path with a space, on a line that also has an escaped quote
@@ -689,6 +691,13 @@ run, and so is one that names a file the machine keeps secret (the child's folde
 stores, its `secret_paths`), as a call of `os_exec` is; the run's output then says which file.
 A job never overlaps itself, and ends at the time limit for jobs (`cron.per_run_minutes`).
 Its schedule is read in the job's time zone, else in `cron.timezone`, else in the machine's own.
+The output also says when the sandbox ended the command at a limit or refused it a write.
+
+No job starts while `child-jobs.json` cannot be saved: the machine then answers `could not save
+its jobs` with the reason, and sends no result until a save works. A machine that
+waits for its running work to finish before an update starts no job either, nor does the update's
+trial run. Both leave the schedule as it is, so the process that follows starts what came due.
+`/cron run` during an update is refused; ask again in a minute.
 
 **What the master does.** Every 30 seconds, and at once after a change, the Tenant that holds
 the fleet's links sends each connected machine its whole list of jobs and takes the results it
@@ -864,7 +873,10 @@ lists Tenant is still to be tried.
   terminal app's, not Tenant's.
 
 The command reaches the child through a marker file in the child's directory, `child-access-ask`,
-which the child takes away as it reads it; one older than two minutes is dropped. The child writes
+which the child takes away as it reads it; one older than two minutes is dropped. The child may
+take it the moment it is there, so its protection is checked before it is put in place
+(`secrets.HandOver`) and a marker that is gone again is not a failure. The trial run
+of an update leaves the marker for the process that follows, and asks for nothing. The child writes
 what macOS allows to `child-access.json`, which `tenant child status` reads. One wait runs at a
 time, for 5 minutes from the last request made on the machine, with a check every 2 seconds; a
 wait ends early when both are on. Outside a wait the child checks only when its master asks, and
@@ -1436,7 +1448,7 @@ Jobs placed on the machine go on without the link; their results come with the n
 | `fleet: OUTCOME UNKNOWN … call <id>` | the link dropped mid-call. The call was not sent again. When the machine is back: `fleet_process {"host":…,"action":"result","id":"<id>"}`. The machine keeps the last 32 results (2 MiB at most) for ten minutes; a pause or a restart of its child drops them. The id of a call is also in the machine's audit log. |
 | `fleet: OUTCOME UNKNOWN. <name> answered call <id> at a moment when this master could not read its fleet.json` | nothing a machine sends is read while `fleet.json` cannot be read, a tool's result included; a machine's ask whether it may take a gated action is answered no. The call ran and was not sent again; the machine still has the result: `fleet_process {"host":…,"action":"result","id":"<id>"}` once `fleet.json` reads again (`tenant fleet list` says why it does not). |
 | a job on Scheduled jobs: `unknown` | nothing can be said about it now: the machine is offline, paused, revoked or gone, or this Tenant does not hold the fleet's links (another process does). The line under it says which. An offline machine still runs it, and the results come when it links again. |
-| a job on Scheduled jobs: `not placed` | the machine did not take the job. `fleet/2501` in the `fleet` log says why: a Tenant from before jobs on machines (update it), a schedule or time zone it cannot read, a file it could not write. It is tried again every 30 seconds. |
+| a job on Scheduled jobs: `not placed` | the machine did not take the job. `fleet/2501` in the `fleet` log says why: a Tenant from before jobs on machines (update it), a schedule or time zone it cannot read, its `child-jobs.json` that it could not save (then none of its jobs starts). It is tried again every 30 seconds. |
 | `fleet/2502`: a machine "started its record of job results over" | its `child-jobs.json` was deleted, damaged or put back from an older copy. Results it had not reported are lost; its jobs are put back at once. Expected after a reinstall; otherwise find out what changed the file. |
 | `fleet/2503`: a machine "dropped … job results" | it was away for longer than 1,024 results. The runs happened; the oldest results are gone. Schedule the job less often, or keep the master reachable. |
 | `fleet/2504`: a job result "was not recorded" | the job was removed here while the machine was away and still ran there: nothing to do. For a job the machine was never given, treat the machine as compromised and revoke it. |
