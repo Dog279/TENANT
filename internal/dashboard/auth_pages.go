@@ -62,6 +62,18 @@ func (s *Server) validSession(id string) bool {
 	return ok && time.Now().Before(exp)
 }
 
+func (s *Server) anySession() bool {
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	now := time.Now()
+	for _, exp := range s.sessions {
+		if now.Before(exp) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) validCookie(r *http.Request) bool {
 	c, err := r.Cookie(dashCookieName)
 	return err == nil && s.validSession(c.Value)

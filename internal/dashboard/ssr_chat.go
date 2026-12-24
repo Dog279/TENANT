@@ -854,11 +854,11 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		flush(w)
 		return
 	}
-	switch {
-	case s.agent == nil:
+	switch s.coord.send(text, meta, s.validCookie(r), false) {
+	case sendOff:
 		_, _ = w.Write(patchElements("#chat-log", "append",
 			`<div class="msg sys"><div class="dim">Chat isn't available on this Tenant.</div></div>`))
-	case s.coord.startBackground(text, meta, !s.validCookie(r)):
+	case sendStarted:
 		_, _ = w.Write(patchElements("#chat-log", "append", userBubble(text, via)))
 		_, _ = w.Write([]byte(clearChatBox))
 		s.writeStatusPatch(w)
@@ -882,10 +882,19 @@ func (s *Server) handleChatInterject(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, wsNoCommands, http.StatusConflict)
 		return
 	}
-	if t != "" {
-		s.coord.interject(t, s.validCookie(r))
+	if t == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	res := s.coord.interject(t, s.validCookie(r))
+	if res == sendAdded {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if res == sendNotOperator {
+		refused(r, "chat message added without a signed-in browser", r.Pattern)
+	}
+	http.Error(w, res.reason(), http.StatusConflict)
 }
 
 func (s *Server) handleChatStop(w http.ResponseWriter, _ *http.Request) {

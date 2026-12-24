@@ -18,9 +18,9 @@ import (
 )
 
 type wsFakeRunner struct {
-	mu         sync.Mutex
-	turnQuery  []string
-	interjects []string
+	mu        sync.Mutex
+	turnQuery []string
+	inbox     *agent.Inbox
 
 	started  chan string
 	release  chan struct{}
@@ -38,6 +38,7 @@ func newWSFakeRunner() *wsFakeRunner {
 func (f *wsFakeRunner) Turn(ctx context.Context, r agent.TurnRequest) (*agent.TurnResult, error) {
 	f.mu.Lock()
 	f.turnQuery = append(f.turnQuery, r.UserQuery)
+	f.inbox = r.Inbox
 	f.mu.Unlock()
 
 	select {
@@ -57,12 +58,6 @@ func (f *wsFakeRunner) Turn(ctx context.Context, r agent.TurnRequest) (*agent.Tu
 	}
 }
 
-func (f *wsFakeRunner) Interject(msg string) {
-	f.mu.Lock()
-	f.interjects = append(f.interjects, msg)
-	f.mu.Unlock()
-}
-
 func (f *wsFakeRunner) turns() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -72,7 +67,7 @@ func (f *wsFakeRunner) turns() []string {
 func (f *wsFakeRunner) interjections() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]string(nil), f.interjects...)
+	return f.inbox.Waiting()
 }
 
 func wsTestServer(t *testing.T, runner AgentRunner) (*agent.Broker, *httptest.Server) {
@@ -184,6 +179,9 @@ func TestWSInterject(t *testing.T) {
 	conn := wsDial(t, ts)
 
 	writeClientMsg(t, conn, wsClientMsg{Type: "interject", Text: "before any turn"})
+	if ev := readClientEvent(t, conn); ev.Kind != "notice" || ev.Text != "not added: no task is running" {
+		t.Fatalf("a message with no task running: %+v", ev)
+	}
 	writeClientMsg(t, conn, wsClientMsg{Type: "turn", Text: "hi"})
 	select {
 	case <-runner.started:

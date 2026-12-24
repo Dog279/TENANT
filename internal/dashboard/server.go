@@ -26,7 +26,6 @@ const maxDashboardRequestBodyBytes = 1 << 20
 
 type AgentRunner interface {
 	Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error)
-	Interject(msg string)
 }
 
 type ToolControl interface {
@@ -121,6 +120,7 @@ func New(cfg Config, runner AgentRunner, tools ToolControl, mem MemoryControl, b
 		log:    log,
 	}
 	s.coord = newWSCoordinator(runner, broker)
+	s.coord.live = s.anySession
 	s.tmpl = parseSSR()
 	s.routes()
 	return s
