@@ -77,7 +77,10 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   goes through, not in each path that can start one.
 - **What stays refused when `destructive` is allowed:** an action that asks every time (a changed
   tool server, a GitHub merge, `fleet_call`), and a request that names Tenant's own config, data or
-  install folder. A shell job's command that looks destructive is refused at every run. Whatever
+  install folder. A command marked destructive is refused too when it is one of Tenant's own
+  (`tenant fleet`, `service`, `update`, `child`), or when a path in it, once `~`, wildcards and
+  environment variables are read, holds the home folder or one of those three (`~`, `$HOME`,
+  `~/.config`, `/`, `.`). For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
   the modes say, a deny rule, every `cron_*` action and the rule for vault data hold.
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the
   next run. A group that is gone gives no machines, and the run says so (`cron/2006`).
@@ -153,7 +156,9 @@ used: its broker is locked for every action, so it would say no for every machin
 ## Changing a setting
 
 `setPerm` and `resetPerms` are the only way in, for the terminal app and the page. No tool reaches
-them. A change is saved first, then applied, and holds from the next run. Each files `security/4706`
+them. A change is saved first, then applied, and holds for every run that has not started: a job
+that waits behind another takes its settings when its turn comes, and is not run if it was removed.
+A run the agent asked for is compared again then with the job that was judged. Each files `security/4706`
 (a default, with the value before) or `security/4702` (a job). The kinds of action a job is added
 with are in its `security/4701`.
 
@@ -173,6 +178,14 @@ machines. It drops the new keys at its next save.
 
 ## Known limits
 
+- **The guard for Tenant's folders reads the text of a command marked destructive, and no more.**
+  An indirect command is not caught: a script that deletes, a variable the command sets itself,
+  `~name`, a relative path after `cd`, a path from another command, a write to a raw disk. A command
+  that is not marked destructive is not read for paths at all. For a fleet machine the paths are
+  compared with this Tenant's folders, not the machine's own. The sandbox is the wall there.
+- **A due job turned off while it waits behind another still runs that once.**
+- **Two processes that save `config.json` at the same moment can still lose one change.** Within one
+  process saves take turns.
 - **Settings are read at start.** A second Tenant process on the same config keeps its own copy
   of the defaults, the jobs and the switch until it restarts. The list of jobs is still saved
   whole by the process that changes it.

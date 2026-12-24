@@ -53,6 +53,8 @@ func Classify(command string) (dangerous bool, reason string) {
 	return destructiveTarget(c)
 }
 
+func ControlsTenant(command string) bool { return selfCommand(command, 0) }
+
 var selfVerbs = map[string]bool{"service": true, "update": true, "child": true, "fleet": true}
 
 var (

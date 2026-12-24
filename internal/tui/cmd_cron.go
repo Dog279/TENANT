@@ -122,7 +122,7 @@ func (m *model) cronFleet(rest string) {
 	fc, ok := m.cfg.Cron.(CronFleetControl)
 	ff := strings.Fields(rest)
 	if !ok || len(ff) < 2 {
-		m.sysChat("usage: /cron fleet <id> <machine>... | none   (the fleet machines this job may reach; none by default)")
+		m.sysChat("usage: /cron fleet <id> <machine|group>... | none   (the fleet machines and groups this job may reach; none by default)")
 		return
 	}
 	names := ff[1:]

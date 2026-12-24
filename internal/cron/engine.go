@@ -65,6 +65,7 @@ type Job struct {
 
 	schedule *Schedule
 	loc      *time.Location
+	unlisted bool
 }
 
 type AddSpec struct {
@@ -492,7 +493,7 @@ func (e *Engine) RunNow(ctx context.Context, id string, checks ...func(Job) erro
 	if job.Machine != "" {
 		return RunRecord{}, ErrOnMachine
 	}
-	return e.execute(ctx, job), nil
+	return e.execute(ctx, job, checks...), nil
 }
 
 type webhookKey struct{}
@@ -511,16 +512,14 @@ func fromWebhook(ctx context.Context) bool {
 	return ok
 }
 
-func (e *Engine) runOne(ctx context.Context, job Job) (summary, trace string, err error) {
+func (e *Engine) runOne(ctx context.Context, job Job, checks []func(Job) error) (summary, trace string, err error) {
 	if e.runner == nil {
 		return "", "", fmt.Errorf("cron: no runner configured")
 	}
-	if fromWebhook(ctx) {
-		fresh, on := e.stillOn(job.ID)
-		if !on {
-			return "", "", errors.New("not run: the job was turned off or removed while the webhook's run waited")
+	if !job.unlisted {
+		if job, err = e.inForce(job.ID, fromWebhook(ctx), checks); err != nil {
+			return "", "", err
 		}
-		job = fresh
 	}
 	runCtx := ctx
 	if e.perRun > 0 {
@@ -531,20 +530,24 @@ func (e *Engine) runOne(ctx context.Context, job Job) (summary, trace string, er
 	return e.runner(runCtx, job)
 }
 
-func (e *Engine) stillOn(id string) (Job, bool) {
+func (e *Engine) inForce(id string, webhook bool, checks []func(Job) error) (Job, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if i := e.indexLocked(id); i >= 0 && e.jobs[i].Enabled {
-		return e.viewLocked(e.jobs[i]), true
+	i := e.indexLocked(id)
+	switch {
+	case webhook && (i < 0 || !e.jobs[i].Enabled):
+		return Job{}, errors.New("not run: the job was turned off or removed while the webhook's run waited")
+	case i < 0:
+		return Job{}, errors.New("not run: the job was removed while it waited")
 	}
-	return Job{}, false
+	return e.viewLocked(e.jobs[i]), e.checkLocked(e.jobs[i], checks)
 }
 
 func (e *Engine) RunOnce(ctx context.Context, def JobDef) RunRecord {
 	if def.ID == "" {
 		def.ID = newID()
 	}
-	return e.execute(ctx, e.view(Job{JobDef: def}))
+	return e.execute(ctx, e.view(Job{JobDef: def, unlisted: true}))
 }
 
 func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
@@ -574,14 +577,14 @@ func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
 	return out
 }
 
-func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
+func (e *Engine) execute(ctx context.Context, job Job, checks ...func(Job) error) RunRecord {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
 
 	start := e.now()
 	rec := RunRecord{JobID: job.ID, Name: job.Name, StartedAt: start, Webhook: fromWebhook(ctx)}
 
-	summary, trace, err := e.runOne(ctx, job)
+	summary, trace, err := e.runOne(ctx, job, checks)
 	rec.TraceID = trace
 
 	rec.Duration = e.now().Sub(start).Milliseconds()

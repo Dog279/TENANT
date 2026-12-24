@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -13,6 +16,7 @@ import (
 	"tenant/internal/config"
 	croneng "tenant/internal/cron"
 	"tenant/internal/fleet"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/tui"
 )
 
@@ -54,13 +58,85 @@ func cronAllows(cfgDir, dataDir string, writeRoots func() []string, modes map[st
 		switch cat {
 		case catDestructive:
 			return cronExecDestructiveOverride(action) ||
-				(!approval.IsExplicit(action) && cronWriteAllowed(action, detail, cfgDir, dataDir, writeRoots))
+				(!approval.IsExplicit(action) && cronDestructiveAllowed(action, detail, cfgDir, dataDir, writeRoots))
 		case catWrite:
 			return cronWriteAllowed(action, detail, cfgDir, dataDir, writeRoots)
 		case catEgress:
 			return unattendedEgress(detail)
 		}
 		return true
+	}
+}
+
+func cronDestructiveAllowed(action, detail, cfgDir, dataDir string, writeRoots func() []string) bool {
+	switch action {
+	case "os_exec_dangerous":
+		if i := strings.LastIndex(detail, "  [DANGER: "); i >= 0 {
+			detail = detail[:i]
+		}
+		if osys.ControlsTenant(detail) || commandHits(detail, cfgDir, dataDir) {
+			return false
+		}
+	case "os_write_outside":
+		detail, _, _ = strings.Cut(detail, " (outside the writable roots: ")
+	}
+	return cronWriteAllowed(action, detail, cfgDir, dataDir, writeRoots)
+}
+
+var (
+	commandWord  = regexp.MustCompile(`(?:"[^"]*"|'[^']*'|\\.|[^\s;&|()<>\x60"'\\])+`)
+	commandPlain = strings.NewReplacer(`"`, "", "'", "", "`", "", `\ `, " ")
+	windowsVar   = regexp.MustCompile(`(?i)\$\{?env:(\w+)\}?|%(\w+)%`)
+)
+
+func commandHits(command, cfgDir, dataDir string) bool {
+	home, _ := os.UserHomeDir()
+	inside := osys.Roots{Deny: dedupeNonEmpty(cfgDir, dataDir)}
+	kept := dedupeNonEmpty(cfgDir, dataDir, exeDir(), home)
+	for _, word := range append(commandWord.FindAllString(command, -1), strings.Fields(command)...) {
+		target := commandTarget(commandPlain.Replace(word), home)
+		if target == "" || (target == `\` && filepath.Separator == '/') {
+			continue
+		}
+		if strings.Trim(target, `./\*?`) == "" || inside.Check(target, false) != nil {
+			return true
+		}
+		if slices.ContainsFunc(kept, func(dir string) bool { return holdsDir(target, dir) }) {
+			return true
+		}
+	}
+	return false
+}
+
+func commandTarget(word, home string) string {
+	target := os.Expand(windowsVar.ReplaceAllString(word, "$${$1$2}"), func(name string) string {
+		if name == "HOME" {
+			return home
+		}
+		return os.Getenv(name)
+	})
+	if rest, ok := strings.CutPrefix(target, "~"); ok && (rest == "" || strings.ContainsAny(rest[:1], `/\*`)) {
+		target = home + string(filepath.Separator) + rest
+	}
+	if glob := strings.IndexAny(target, "*?[{"); glob >= 0 {
+		if sep := strings.LastIndexAny(target[:glob], `/\`); sep >= 0 {
+			target = target[:sep+1]
+		}
+	}
+	return target
+}
+
+func holdsDir(target, dir string) bool {
+	in := osys.Roots{Deny: []string{target}}
+	for {
+		if in.Check(dir, false) != nil {
+			return true
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
 	}
 }
 

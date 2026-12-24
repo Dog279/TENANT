@@ -423,6 +423,42 @@ func TestTheRunnerGetsTheValuesInForce(t *testing.T) {
 	wantInForce(t, "a webhook run after the defaults changed", ran[3], false, nil, map[string]string{"write": ModeDeny})
 }
 
+func TestAWaitingRunGetsTheValuesInForceWhenItStarts(t *testing.T) {
+	var ran []Job
+	var meanwhile func()
+	e, clk := newTestEngine(func(_ context.Context, j Job) (string, string, error) {
+		if ran = append(ran, j); len(ran) == 1 {
+			meanwhile()
+		}
+		return "", "", nil
+	}, nil)
+	ctx := context.Background()
+	use := []string{SettingExec, SettingFleet}
+	mustAdd(t, e, AddSpec{Name: "first", Enabled: true, UseDefault: use})
+	second := mustAdd(t, e, AddSpec{Name: "second", Enabled: true, UseDefault: use})
+	third := mustAdd(t, e, AddSpec{Name: "third", Enabled: true})
+	def := testDefaults()
+	e.SetDefaults(def)
+	meanwhile = func() {
+		e.SetDefaults(Defaults{Modes: map[string]string{"write": ModeDeny}})
+		if _, err := e.Remove(third.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	clk.set(second.NextRun)
+	recs := e.runDue(ctx, clk.now())
+	if len(ran) != 2 || len(recs) != 3 || recs[2].OK || !strings.Contains(recs[2].Err, "removed") {
+		t.Fatalf("%d runs, records %+v, want two runs and the removed job refused", len(ran), recs)
+	}
+	wantInForce(t, "the first due run", ran[0], true, def.Fleet, def.Modes)
+	wantInForce(t, "a due run that waited", ran[1], false, nil, map[string]string{"write": ModeDeny})
+
+	moved := errors.New("moved")
+	if rec := e.execute(ctx, second, func(Job) error { return moved }); rec.OK || rec.Err != "moved" || len(ran) != 2 {
+		t.Errorf("a run whose job moved while it waited: %+v", rec)
+	}
+}
+
 func TestSwitchingAJobReturnsTheValuesInForce(t *testing.T) {
 	e, _ := newTestEngine(nil, nil)
 	def := testDefaults()

@@ -288,6 +288,28 @@ func TestTwoProcessesKeepEachOthersCronSettings(t *testing.T) {
 	}
 }
 
+func TestSavesAtTheSameMomentKeepEachOther(t *testing.T) {
+	l := newCronSetLab(t, croneng.JobDef{ID: "j"})
+	for i := range 30 {
+		mode, on := croneng.ModeDeny, i%2 == 0
+		if !on {
+			mode = croneng.ModeAllow
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := l.m.engine.SetEnabled("j", !on)
+			done <- err
+		}()
+		l.set("", "category.write", mode)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if got := l.file(); (got.Defaults.Permissions[catWrite] == croneng.ModeDeny) != on || got.Jobs[0].Enabled == on {
+			t.Fatalf("round %d: config.json holds %+v, want write %s and the job enabled=%v", i, got, mode, !on)
+		}
+	}
+}
+
 func TestCronFleetRefs(t *testing.T) {
 	f := newFleetLab(t)
 	f.master()
