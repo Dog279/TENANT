@@ -8138,6 +8138,7 @@ Writes the `turns` log.
 | [1004](#turns-1004) | info | Turn | `operator interjected` |
 | [1005](#turns-1005) | info | Turn | `final response` |
 | [1006](#turns-1006) | info | Judge | `judge checked an answer` |
+| [1007](#turns-1007) | info | Prompt cache | `Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache` |
 | [1101](#turns-1101) | info | Tool call | `Tool {tool} finished in {duration}` |
 | [1201](#turns-1201) | info | Compaction | `working set compacted` |
 | [2001](#turns-2001) | warning | Validation | `tool call rejected {tool}` |
@@ -8265,6 +8266,20 @@ Writes the `turns` log.
 **Why it happens.** The judge loop is on and triage called the prompt a task.
 
 **What to do.** None. A turn sent back repeatedly for the same check suggests the planner can't do that part; read the turn's tool events.
+
+### turns 1007
+
+`Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache`
+
+- **Level:** info · **Channel:** operational · **Task:** Prompt cache · **Log:** turns
+- **Fields:** `agent`, `iter`, `prompt_tokens`, `cached_tokens`
+- **Find it:** `provider:turns id:1007`
+
+**What it means.** One model call of a turn: how much of its prompt the model server took from its cache instead of reading again (TEN-731). The first step of a turn usually reuses the least. Each later step should reuse nearly the whole prompt of the step before it; one that reuses far less lost the cache, and the server read the prompt again.
+
+**Why it happens.** The model's backend reported cached tokens for the call: a vLLM server started with --enable-prompt-tokens-details, another server or provider that sends usage.prompt_tokens_details.cached_tokens, or the claudecode backend. A server that reports none writes no such line.
+
+**What to do.** None while later steps reuse most of the prompt. When one does not, text near the start of the prompt changed during the turn, or the server dropped its cache: a compaction, the oldest messages leaving the context budget, an old image replaced by a note, another client of the same server, or a server restart.
 
 ### turns 1101
 

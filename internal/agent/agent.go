@@ -1527,6 +1527,9 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 		if err == nil {
 			if resp != nil {
 				a.ownCallIDs(ctx, resp.ToolCalls)
+				if u := resp.Usage; u.CacheReported && u.PromptTokens > 0 {
+					StepCache.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "prompt_tokens", u.PromptTokens, "cached_tokens", u.CachedTokens)
+				}
 			}
 			return resp, nil
 		}
