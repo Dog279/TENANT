@@ -70,6 +70,7 @@ var (
 	web1     = cronp.Machine{ID: "m0000000000000001", Name: "web1"}
 	fleetJob = cronp.JobView{ID: "j3", Spec: "@daily", Prompt: "export", Kind: "prompt", Exec: true, Fleet: []cronp.Machine{web1}}
 	farJob   = cronp.JobView{ID: "j4", Spec: "@daily", Prompt: "sh ~/export.sh", Kind: "shell", Machine: web1}
+	farReset = cronp.JobView{ID: "j6", Spec: "@daily", Prompt: "tccutil reset All", Kind: "shell", Machine: web1}
 )
 
 func add(j cronp.JobView) cronp.Change {
@@ -105,6 +106,11 @@ func TestCronGateFollowsThePresetOnAnOperatorTurn(t *testing.T) {
 		{name: "the machine's own permissions block it", change: add(farJob), edit: func(l *gateLab) { l.preset = open; l.says = modeDeny }, refusal: "web1's own permissions block this command there"},
 		{name: "the machine's own permissions ask", change: add(farJob), edit: func(l *gateLab) { l.preset = open; l.says = modeAsk }, ok: true, asked: 1},
 		{name: "the machine asks and so does the cell: one question", change: add(farJob), edit: func(l *gateLab) { l.preset = open; l.preset.FleetExec, l.says = modeAsk, modeAsk }, ok: true, asked: 1},
+		{name: "a privacy setting on a machine", change: add(farReset), edit: func(l *gateLab) { l.preset = open }, ok: true, asked: 1},
+		{name: "a privacy setting and a machine that asks: one question", change: add(farReset), edit: func(l *gateLab) { l.preset = open; l.says = modeAsk }, ok: true, asked: 1},
+		{name: "a privacy setting on a machine that blocks it", change: add(farReset), edit: func(l *gateLab) { l.preset = open; l.says = modeDeny }, refusal: "web1's own permissions block this command there"},
+		{name: "run now of a privacy setting on a machine", change: cronp.Change{Action: "cron_run_now", Detail: "run", Job: farReset}, edit: func(l *gateLab) { l.preset = open }, ok: true, asked: 1},
+		{name: "removing a job with a privacy setting", change: cronp.Change{Action: "cron_remove", Detail: "delete", Job: farReset, Lessens: true}, edit: func(l *gateLab) { l.preset = open }, ok: true},
 		{name: "a destructive command", change: add(cronp.JobView{Spec: "@daily", Prompt: "rm -rf /", Kind: "shell"}), edit: func(l *gateLab) { l.preset = open }, refusal: "the command looks destructive"},
 		{name: "block does not stop turning one off", change: cronp.Change{Action: "cron_set_enabled", Detail: "turn off", Job: execJob, Lessens: true}, ok: true, confirm: 1},
 		{name: "block does not stop removing one", change: cronp.Change{Action: "cron_remove", Detail: "delete", Job: fleetJob, Lessens: true}, ok: true, confirm: 1},
@@ -162,6 +168,11 @@ func TestCronGateAsksFirstAfterOutsideContent(t *testing.T) {
 	l.preset, l.says = open, modeAsk
 	if ok, _ := l.g.decide(operatorCtx(), add(farJob)); !ok || strings.Join(l.asked, "\n") != "cron_add|[asked because web1's own permissions ask before a command runs there] schedule a job: sh ~/export.sh" {
 		t.Errorf("a machine that asks: %q", l.asked)
+	}
+	l = newGateLab(t)
+	l.preset, l.answer = open, control.DenyOnce
+	if ok, refusal := l.g.decide(operatorCtx(), add(farReset)); ok || refusal != "" || strings.Join(l.asked, "\n") != "cron_add|[asked because this can change a privacy or browser security setting: tccutil, which resets macOS privacy permissions] schedule a job: tccutil reset All" {
+		t.Errorf("a privacy setting on a machine, answered no: ok %v, refusal %q, asked %q", ok, refusal, l.asked)
 	}
 	l = newGateLab(t)
 	l.preset = open

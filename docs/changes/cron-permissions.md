@@ -107,8 +107,9 @@ names a machine and every edit, and the rest goes to the ordinary approval.
 3. For an add or an edit, the defaults are a ceiling: execute, `exec` for a shell job, and each
    machine must be allowed there. A shell command that looks destructive is refused here too, and
    so is one for this computer that names a file on the secret list.
-4. For a job on a machine, that machine's own permissions for the command: deny refuses, ask turns
-   an allow into ask.
+4. For a job on a machine, a command that names a privacy or browser security setting turns an
+   allow into ask. Then that machine's own permissions for the command: deny refuses, ask turns an
+   allow into ask.
 5. Allow becomes ask for a job with execute when the task has read outside content, or while a
    goal loop runs.
 6. A rule that denies the tool, and a category on Block, still refuse.
@@ -146,6 +147,14 @@ settings refuse.
   not `security/4401`, so it does not count toward the `secret-file-retry` alert. The run is not
   checked: the operator's own jobs may read what they like, and the agent can still turn on or run
   one of them. What the check misses is in `SECURITY.md`, "What a command can still reach".
+- **A command that names a privacy or browser security setting asks when the job is for a
+  machine**, as `fleet_exec` asks (`osys.SettingsChange`, TEN-734), whatever the cell and the
+  machine allow. Else a cell on allow would let the agent place `tccutil reset All` there unasked.
+  It is read when the agent adds the job, turns it on or runs it now, not at the machine's own
+  runs. The card's detail says why; where the cell is already on ask, the question is the usual one
+  without that note. The answer is the approval's own Security record (`security/4102` or `4103`),
+  not `security/4326`, which is for a call. A shell job for this computer is not read for these
+  settings, as `os_exec` here is not.
 - **"Run commands" on Block wins over what the agent may schedule**, for a shell job on this
   computer: `cron_run_now` would else hand the agent the output of a command that `os_exec`
   refuses. Like the deny rule, it stops the agent's change and not the run. An allow rule for the

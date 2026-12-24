@@ -191,13 +191,17 @@ func (g *cronGate) machine(c cronp.Change, mode permMode) (permMode, string, str
 	if c.Lessens || m.ID == "" {
 		return mode, "", ""
 	}
+	why := ""
+	if what := osys.SettingsChange(c.Job.Prompt); what != "" && mode == modeAllow {
+		mode, why = modeAsk, "[asked because "+fleetSettingWhy+what+"] "
+	}
 	switch says := g.says(m, c.Job.Prompt); {
 	case says == modeDeny:
 		return mode, "", fmt.Sprintf(cronRefusedOwn, m.Name, m.Name)
 	case says == modeAsk && mode == modeAllow:
 		return modeAsk, "[asked because " + m.Name + "'s own permissions ask before a command runs there] ", ""
 	}
-	return mode, "", ""
+	return mode, why, ""
 }
 
 func (g *cronGate) rule(c cronp.Change) (mode permMode, setting, refusal string) {

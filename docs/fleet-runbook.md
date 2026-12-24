@@ -426,7 +426,9 @@ escapes removed. It matches names in text and is not a boundary:
   add a rule: `tenant fleet permissions <name> add "os_exec(spctl *)" ask`.
 - It asks about a mention: `grep tccutil notes.txt` raises a card.
 - The master's own computer is not covered: the same commands there follow the host's modes.
-- Only a call the master makes is read. What a machine runs by itself is not one.
+- Only a call the master makes is read, and the command of a scheduled job the agent places on a
+  machine, when the agent adds the job, turns it on or runs it now. What a machine runs by itself
+  is not read, so the job's own runs ask nobody. Nor is what the operator adds, turns on or runs.
 - `4326` is one record for each approved request, not for each call: a command that the machine's
   sandbox refuses, and that then asks to run outside it, leaves two. One setting is named when a
   call matches two. No setting adds a name to the list or turns the check off.

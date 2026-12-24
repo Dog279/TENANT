@@ -118,15 +118,16 @@ func TestCronAddPlacesAJobOnAMachine(t *testing.T) {
 		l.sync()
 	}
 	d := cronp.NewDispatcher(l.m, newCronGate(l.broker, func(context.Context, string, string) bool { return false }, l.m))
-	add := func() (string, bool) {
+	place := func(command string) (string, bool) {
 		t.Helper()
 		out, isErr, err := d.Dispatch(operatorCtx(), model.ToolCall{Name: "cron_add",
-			Arguments: json.RawMessage(`{"spec":"0 9 * * *","prompt":"uptime","name":"up","kind":"shell","runs_on":"WEB1"}`)})
+			Arguments: json.RawMessage(`{"spec":"0 9 * * *","prompt":"` + command + `","name":"up","kind":"shell","runs_on":"WEB1"}`)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out, isErr
 	}
+	add := func() (string, bool) { t.Helper(); return place("uptime") }
 	set("agent.fleet-exec", "allow")
 	set("fleet", "web1")
 	there("allow")
@@ -159,8 +160,13 @@ func TestCronAddPlacesAJobOnAMachine(t *testing.T) {
 	if asked := cards(); isErr || len(asked) != 1 || !strings.Contains(asked[0].Detail, "web1's own permissions ask") || !strings.Contains(asked[0].Detail, `command "uptime", execute on, machines none, runs on web1`) {
 		t.Fatalf("a machine that asks: %q, asked %+v", out, asked)
 	}
+	there("allow")
+	out, isErr = place("tccutil reset All")
+	if asked := cards(); isErr || len(asked) != 2 || !strings.Contains(asked[1].Detail, "[asked because "+fleetSettingWhy+"tccutil, which resets macOS privacy permissions] ") {
+		t.Fatalf("a privacy setting on a machine that allows: %q, asked %+v", out, asked)
+	}
 	placed, asked := len(l.m.engine.List()), len(cards())
-	if placed != 2 {
+	if placed != 3 {
 		t.Errorf("the approved job was not made: %d jobs", placed)
 	}
 	refused := func(when, want string) {
