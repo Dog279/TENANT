@@ -958,12 +958,16 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 	out := make([]dashboard.CronJobView, 0, len(jobs))
 	for _, j := range jobs {
 		settings, reach := dashCronSettings(cronJobPerms(j).Rows)
-		out = append(out, dashboard.CronJobView{
+		v := dashboard.CronJobView{
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
 			Settings: settings, Fleet: reach,
-		})
+		}
+		if j.Machine != "" {
+			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -974,7 +978,7 @@ func (a dashCron) Add(s dashboard.CronAddSpec) error {
 		return err
 	}
 	_, err = a.m.addJob(context.Background(), spec, actorOperator, surfaceDashboard)
-	return err
+	return dashPlaceError(err)
 }
 
 func (a dashCron) Remove(id string) error {

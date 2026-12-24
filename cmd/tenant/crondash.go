@@ -104,8 +104,8 @@ func (a dashCron) SetAgentRule(key, mode string) error {
 }
 
 func dashCronSpec(s dashboard.CronAddSpec) (croneng.AddSpec, error) {
-	spec := croneng.AddSpec{Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, TZ: s.TZ, Permissions: map[string]string{}}
-	if s.Kind == croneng.KindShell {
+	spec := croneng.AddSpec{Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, TZ: s.TZ, Machine: s.Machine, Permissions: map[string]string{}}
+	if s.Kind == croneng.KindShell || s.Kind == "" && s.Machine != "" {
 		if mode, ok := s.Set[dashboard.CronKeyRun]; ok {
 			spec.Permissions[catExec] = mode
 		}

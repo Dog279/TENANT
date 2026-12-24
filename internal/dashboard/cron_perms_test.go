@@ -202,6 +202,11 @@ func harnessCron(jobs []CronJobView) *fakeCronPerms {
 		case 1:
 			f.jobs[i].Fleet = &CronFleetView{Targets: slices.Clone(f.view.Fleet.Targets)}
 			f.jobs[i].Machine = longName(i)[:40]
+		case 2:
+			f.jobs[i] = CronJobView{ID: f.jobs[i].ID, Name: f.jobs[i].Name, Spec: f.jobs[i].Spec, Prompt: f.jobs[i].Prompt, Enabled: true, Kind: "shell",
+				Machine: longName(i)[:40], State: []string{"unknown", "not placed", "waiting", "held", "running"}[i/3%5],
+				Note: longName(i)[:40] + " is offline since 2026-09-28 03:00", LastRun: "2026-09-28 03:00", LastStatus: "missed",
+				LastError: "missed 1 run, due 2026-09-28 03:00: the machine was paused"}
 		}
 	}
 	return f
@@ -542,13 +547,14 @@ func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 	form := url.Values{"category": {CronKeyRun}, "mode": {"deny"}}
 	for route, v := range map[string]url.Values{"/cron/permission": form, "/cron/fleet": {"action": {"remove"}, "target": {"group:web-servers"}},
 		"/cron/add": {"spec": {"@daily"}, "prompt": {"report"}, "set": {"execute=allow"}}, "/cron/add?x=1": {"spec": {"@daily"}, "prompt": {"report"}, "target": {"m00000000000000a1"}},
-		"/cron/add?x=2": {"spec": {"@daily"}, "prompt": {"report"}, "set": {"nope=allow"}}} {
+		"/cron/add?x=2": {"spec": {"@daily"}, "prompt": {"report"}, "set": {"nope=allow"}},
+		"/cron/add?x=3": {"spec": {"@daily"}, "prompt": {"uptime"}, "kind": {"shell"}, "machine": {"m00000000000000a1"}}} {
 		if rec := sendForm(h, http.MethodPost, route, v, bearer("s3cret")); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), cronSignIn) {
 			t.Errorf("%s with the key alone = %d %q, want 403 and the reason", route, rec.Code, rec.Body)
 		}
 	}
-	if n := c.countSecurity("reason=scheduled", "route=POST"); n != 5 || f.said() != "" || f.addCalls != 0 {
-		t.Errorf("the refusals are recorded %d times, want 5, the control was called with %q and %d jobs were added: %q", n, f.said(), f.addCalls, c.security())
+	if n := c.countSecurity("reason=scheduled", "route=POST"); n != 6 || f.said() != "" || f.addCalls != 0 {
+		t.Errorf("the refusals are recorded %d times, want 6, the control was called with %q and %d jobs were added: %q", n, f.said(), f.addCalls, c.security())
 	}
 	added := func(v url.Values, as func(*http.Request)) CronAddSpec {
 		t.Helper()
@@ -567,6 +573,9 @@ func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 	}
 	if got := added(plain, from("http://example.com")); len(got.Set) != 0 || got.OwnFleet {
 		t.Errorf("the same form in a signed-in browser follows the defaults: %+v", got)
+	}
+	if got := added(url.Values{"spec": {"@daily"}, "prompt": {"uptime"}, "kind": {"shell"}, "machine": {"m00000000000000a1"}}, from("http://example.com")); got.Machine != "m00000000000000a1" {
+		t.Errorf("a machine named in a signed-in browser did not reach the control: %+v", got)
 	}
 	if rec := sendForm(h, http.MethodPost, "/cron/permission", form, from("http://example.com")); rec.Code != http.StatusSeeOther || f.said() != `set "" category.exec=deny` {
 		t.Errorf("the page's own form in a signed-in browser = %d, calls %q", rec.Code, f.said())
@@ -612,6 +621,9 @@ func TestCronPerms_AddWithItsOwnSettings(t *testing.T) {
 		"target=m00000000000000c3":                        cronTargetBad,
 		"target=nope":                                     cronTargetBad,
 		"target=":                                         cronTargetBad,
+		"machine=group:web-servers":                       cronTargetBad,
+		"machine=m00000000000000c3":                       cronTargetBad,
+		"machine=mac-studio":                              cronTargetBad,
 		strings.Repeat("set=execute=deny&", maxCronSet+1): cronSetBad,
 		strings.Repeat("target=group:web-servers&", maxCronTargets+1): cronTargetsMany,
 	} {

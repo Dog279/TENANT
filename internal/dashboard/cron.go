@@ -36,6 +36,7 @@ type CronAddSpec struct {
 	Prompt   string
 	Kind     string
 	TZ       string
+	Machine  string
 	Set      map[string]string
 	OwnFleet bool
 	Fleet    []string
@@ -55,6 +56,9 @@ type CronJobView struct {
 	LastStatus string
 	LastError  string
 	Machine    string
+	State      string
+	Note       string
+	Runs       string
 	Settings   []CronSetting
 	Fleet      *CronFleetView
 }
@@ -136,6 +140,9 @@ func (s *Server) cronData(ctx context.Context) cronPageData {
 		return d
 	}
 	d.Configured, d.Jobs, d.ExecOn = true, s.cron.Jobs(), s.cron.ExecEnabled()
+	for i := range d.Jobs {
+		d.Jobs[i].Runs = cronRunsHref(d.Jobs[i].ID)
+	}
 	if pc, ok := s.cron.(CronPermControl); ok {
 		v := pc.Permissions()
 		d.Perms = &v
@@ -146,6 +153,16 @@ func (s *Server) cronData(ctx context.Context) cronPageData {
 		}
 	}
 	return d
+}
+
+func cronRunsHref(id string) string {
+	plain := func(c rune) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+	}
+	if id == "" || strings.ContainsFunc(id, func(c rune) bool { return !plain(c) }) {
+		return ""
+	}
+	return logsHref("log:cron data.id:" + id)
 }
 
 func (s *Server) handleCronPage(w http.ResponseWriter, r *http.Request) {

@@ -382,3 +382,121 @@ func TestManyResultsAreToldAsOneLine(t *testing.T) {
 		t.Errorf("nothing new was told as %q", l.told[1:])
 	}
 }
+
+func TestWhereAMachineJobStands(t *testing.T) {
+	l := newMachineJobsLab(t)
+	if _, err := l.m.engine.Add(croneng.AddSpec{Spec: "@daily", Prompt: "say hi", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	j := l.add("uptime")
+	soon := time.Now().Add(48 * time.Hour)
+	reported := func(s fleet.JobState) {
+		l.m.jobs.setLive(l.ch.id, func(live *fleetJobsLive) { live.states = map[string]fleet.JobState{j.ID: s} })
+	}
+	stands := func(machine, state, note, next string) {
+		t.Helper()
+		jobs := dashCron{l.m}.Jobs()
+		if here := jobs[0]; here.Machine+here.State+here.Note != "" || here.NextRun == "" {
+			t.Errorf("a job on this computer stands at %+v", here)
+		}
+		got := jobs[1]
+		if got.Machine != machine || got.State != state || got.Note != note || got.NextRun != next {
+			t.Errorf("on %q: %q (%q), next %q; want %q: %q (%q), next %q", got.Machine, got.State, got.Note, got.NextRun, machine, state, note, next)
+		}
+	}
+	stands("web1", "unknown", "web1 has not connected since this Tenant started", "")
+	l.up()
+	stands("web1", "waiting", "", "")
+	l.pass()
+	if _, known := l.m.jobs.liveOf(l.ch.id).states[j.ID]; !known {
+		t.Fatal("the machine did not report the job")
+	}
+	stands("web1", "", "", "")
+	reported(fleet.JobState{ID: j.ID, Next: time.Now().Add(-time.Minute)})
+	stands("web1", "", "", "")
+	reported(fleet.JobState{ID: j.ID, Next: soon.UTC()})
+	next := cronFmtTime(soon)
+	stands("web1", "", "", next)
+	reported(fleet.JobState{ID: j.ID, Next: soon, Running: true})
+	stands("web1", "running", "", next)
+
+	l.m.execGate.set(false)
+	stands("web1", "held", "scheduled jobs may not make changes", next)
+	l.m.execGate.set(true)
+	if err := l.m.setPerm(j.ID, cronPermCategory+catExec, []string{"deny"}, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	reported(fleet.JobState{ID: j.ID})
+	stands("web1", "held", "Run commands is Deny for this job", "")
+	if _, _, err := l.m.engine.SetEnabled(j.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	stands("web1", "", "", "")
+
+	l.m.jobs.setLive(l.ch.id, func(live *fleetJobsLive) { live.problem = "disk full at /home/op" })
+	stands("web1", "not placed", "web1 did not take it", "")
+	l.m.jobs.setLive(l.ch.id, func(live *fleetJobsLive) { live.problem, live.left = "", map[string]string{j.ID: "job export: bad"} })
+	stands("web1", "not placed", "web1 did not take it", "")
+	l.m.jobs.setLive(l.ch.id, func(live *fleetJobsLive) { live.left = nil })
+
+	l.down()
+	eventually(t, "the master sees the machine leave", func() bool { return !online(fleetManager(), l.ch.id) })
+	machines, err := fleetManager().Machines()
+	if err != nil || len(machines) != 1 {
+		t.Fatalf("%d machines: %v", len(machines), err)
+	}
+	stands("web1", "unknown", "web1 is offline since "+cronFmtTime(machines[0].Since), "")
+
+	l.must("pause", "web1")
+	stands("web1", "unknown", "web1 is paused", "")
+	l.must("resume", "web1")
+	tracked := l.m.jobs
+	l.m.jobs = nil
+	stands("web1", "unknown", "this Tenant does not hold the fleet's links", "")
+	o := tracked.o
+	o.mgr = func() *fleet.Manager { return nil }
+	l.m.jobs = newFleetJobs(l.m.engine, l.m.ExecEnabled, o)
+	stands("web1", "unknown", "this Tenant does not hold the fleet's links", "")
+	l.m.jobs = tracked
+	l.must("revoke", "web1", "--keep-scheme")
+	stands("web1", "unknown", "web1 is revoked", "")
+}
+
+func TestWhereAJobStandsWithoutItsMachine(t *testing.T) {
+	l := newMachineJobsLab(t)
+	stands := func(j croneng.Job, machine, state, note string) {
+		t.Helper()
+		if m, s, n, next := l.m.jobs.where(j); m != machine || s != state || n != note || next != "" {
+			t.Errorf("on %q: %q (%q), next %q; want %q: %q (%q)", m, s, n, next, machine, state, note)
+		}
+	}
+	job := func(machine string) croneng.Job {
+		return croneng.Job{JobDef: croneng.JobDef{ID: "j1", Kind: croneng.KindShell, Enabled: true, Machine: machine}}
+	}
+	stands(job("mac-studio"), "mac-studio", "not placed", "its machine is not a fleet machine's id")
+	stands(job("m0123456789abcdef"), "m0123456789abcdef", "unknown", "its machine left the fleet")
+	l.must("revoke", "web1", "--delete-scheme")
+	if m, err := fleetStore().Machine(l.ch.id); err == nil && !m.Wipe {
+		t.Fatalf("the machine did not leave: %+v", m)
+	}
+	name := l.ch.id
+	if m, err := fleetStore().Machine(l.ch.id); err == nil {
+		name = m.Name
+	}
+	stands(job(l.ch.id), name, "unknown", "its machine left the fleet")
+	if err := os.WriteFile(filepath.Join(l.cfg, "fleet.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stands(job(l.ch.id), l.ch.id, "unknown", "the fleet's machines cannot be read")
+}
+
+func TestWhereAnOlderMachineDoesNotTakeAJob(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.ch.start(t, &labTools{})
+	l.awaitOnline()
+	j := l.add("uptime")
+	l.pass()
+	if m, state, note, _ := l.m.jobs.where(j); m != "web1" || state != "not placed" || note != "web1 runs a Tenant from before jobs on machines" {
+		t.Errorf("on %q: %q (%q)", m, state, note)
+	}
+}

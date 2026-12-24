@@ -36,6 +36,7 @@ const (
 	fleetJobMaxSeconds = 24 * 60 * 60
 	fleetJobsRecord    = "the record of fleet job results"
 	fleetJobsEffect    = "results a machine sends again after a restart may be recorded twice"
+	fleetJobsTooOld    = "its Tenant is from before jobs on machines: update it"
 	surfaceFleetGone   = "fleet"
 )
 
@@ -362,7 +363,7 @@ func (fj *fleetJobs) failed(ctx context.Context, m fleet.MachineStatus, jobs int
 	why := fleetShown(err.Error(), fleetJobsWhyMax)
 	switch {
 	case errors.Is(err, fleet.ErrNoJobs):
-		why = "its Tenant is from before jobs on machines: update it"
+		why = fleetJobsTooOld
 	case errors.Is(err, fleet.ErrIncompatible):
 		why = "the link versions do not go together: update the older side"
 	}
@@ -370,6 +371,58 @@ func (fj *fleetJobs) failed(ctx context.Context, m fleet.MachineStatus, jobs int
 		fleet.JobsNotPlaced.Log(ctx, "name", m.Name, "machine", m.ID, "why", why)
 	}
 	return err
+}
+
+func (fj *fleetJobs) where(j croneng.Job) (machine, state, note, next string) {
+	const unknown, notPlaced = "unknown", "not placed"
+	machine = fleetName(j.Machine)
+	if !fleetMachineID.MatchString(j.Machine) {
+		return machine, notPlaced, "its machine is not a fleet machine's id", ""
+	}
+	if st := fleetStore(); st != nil {
+		if m, err := st.Machine(j.Machine); err == nil {
+			machine = fleetName(m.Name)
+		}
+	}
+	if fj == nil || fj.o.mgr() == nil {
+		return machine, unknown, "this Tenant does not hold the fleet's links", ""
+	}
+	machines, err := fj.o.mgr().Machines()
+	if err != nil {
+		return machine, unknown, "the fleet's machines cannot be read", ""
+	}
+	i := slices.IndexFunc(machines, func(m fleet.MachineStatus) bool { return m.ID == j.Machine })
+	switch {
+	case i < 0 || machines[i].Wipe:
+		return machine, unknown, "its machine left the fleet", ""
+	case machines[i].State == fleet.StateRevoked:
+		return machine, unknown, machine + " is revoked", ""
+	case machines[i].State == fleet.StatePaused:
+		return machine, unknown, machine + " is paused", ""
+	}
+	live := fj.liveOf(j.Machine)
+	at, reported := live.states[j.ID]
+	if at.Next.After(time.Now()) {
+		next = cronFmtTime(at.Next.Local())
+	}
+	held := fj.held(j)
+	switch m := machines[i]; {
+	case !m.Online && m.Since.IsZero():
+		state, note = unknown, machine+" has not connected since this Tenant started"
+	case !m.Online:
+		state, note = unknown, machine+" is offline since "+cronFmtTime(m.Since.Local())
+	case live.problem == fleetJobsTooOld:
+		state, note = notPlaced, machine+" runs a Tenant from before jobs on machines"
+	case live.problem != "" || live.left[j.ID] != "":
+		state, note = notPlaced, machine+" did not take it"
+	case !reported:
+		state = "waiting"
+	case j.Enabled && held != "":
+		state, note = "held", held
+	case at.Running:
+		state = "running"
+	}
+	return machine, state, note, next
 }
 
 func machineForJob(s *croneng.AddSpec, have []croneng.Job) (fleet.Machine, error) {

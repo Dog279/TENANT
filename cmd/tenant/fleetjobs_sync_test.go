@@ -27,6 +27,7 @@ type machineJobsLab struct {
 	clock atomic.Int64
 	m     *cronManager
 	ev    *channelEvents
+	down  func()
 }
 
 type machineJobsFile struct {
@@ -86,10 +87,13 @@ func (l *machineJobsLab) up() {
 		defer close(done)
 		_ = client.Run(ctx)
 	}()
-	l.t.Cleanup(func() {
+	l.down = func() {
 		cancel()
 		<-done
 		jobs.Wait()
+	}
+	l.t.Cleanup(func() {
+		l.down()
 		_ = audit.Close()
 	})
 	l.awaitOnline()

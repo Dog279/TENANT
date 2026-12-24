@@ -201,6 +201,10 @@ func (d cronPageData) Choices() []CronTarget {
 	return slices.DeleteFunc(slices.Clone(d.Perms.Choices), func(t CronTarget) bool { return t.Gone })
 }
 
+func (d cronPageData) Machines() []CronTarget {
+	return slices.DeleteFunc(d.Choices(), func(t CronTarget) bool { return t.Group })
+}
+
 type cronAgentRow struct{ Title, Mode string }
 
 func (d cronPageData) AgentRows() []cronAgentRow {
@@ -519,7 +523,8 @@ func cronFleetChange(d cronPageData, job *CronJobView, action string, targets []
 
 func cronOwn(f url.Values, d cronPageData) (spec CronAddSpec, fresh bool, problem string) {
 	set, targets := slices.DeleteFunc(slices.Clone(f["set"]), func(pair string) bool { return pair == "" }), f["target"]
-	fresh = len(set) > 0 || len(targets) > 0
+	spec.Machine = f.Get("machine")
+	fresh = len(set) > 0 || len(targets) > 0 || spec.Machine != ""
 	switch {
 	case len(set) > maxCronSet:
 		return spec, fresh, cronSetBad
@@ -527,6 +532,8 @@ func cronOwn(f url.Values, d cronPageData) (spec CronAddSpec, fresh bool, proble
 		return spec, fresh, cronTargetsMany
 	case len(targets) > 1 && slices.Contains(targets, "none"):
 		return spec, fresh, cronNoneAndSome
+	case spec.Machine != "" && !hasTarget(d.Machines(), spec.Machine):
+		return spec, fresh, cmp.Or(d.FleetErr, cronTargetBad)
 	}
 	spec.Set = map[string]string{}
 	if v := f.Get("exec"); v == "true" || v == "on" {

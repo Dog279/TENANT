@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -239,5 +240,34 @@ func TestDashCronKeysAreTheManagersSettings(t *testing.T) {
 		if !strings.Contains(popup, "<b>"+html.EscapeString(title)+"</b>") {
 			t.Errorf("the popup has no row %q:\n%s", title, popup)
 		}
+	}
+}
+
+func TestDashCronPlacesAJobOnAMachine(t *testing.T) {
+	f := wiredLab(t)
+	web := f.machine("web1", false)
+	l := newCronSetLab(t)
+	a := dashCron{l.m}
+	for _, kind := range []string{"shell", ""} {
+		if err := a.Add(dashboard.CronAddSpec{Spec: "@daily", Prompt: "uptime", Kind: kind, Machine: web.id}); err != nil {
+			t.Fatalf("kind %q: %v", kind, err)
+		}
+	}
+	for _, j := range l.m.engine.List() {
+		if j.Machine != web.id || j.KindOf() != croneng.KindShell {
+			t.Errorf("the job was not placed: %+v", j)
+		}
+	}
+	err := a.Add(dashboard.CronAddSpec{Spec: "@daily", Prompt: "say hi", Kind: "prompt", Machine: web.id})
+	want := dashboard.PlainError("A job on another machine runs a command there, since only this computer has a model to ask: make it a command.")
+	if err != want {
+		t.Errorf("a job for the agent on a machine: %T %v, want %v", err, err, want)
+	}
+	var plain dashboard.PlainError
+	if err := a.Add(dashboard.CronAddSpec{Spec: "nope", Prompt: "uptime", Kind: "shell", Machine: web.id}); err == nil || errors.As(err, &plain) {
+		t.Errorf("a schedule that does not read: %T %v, want an error the page words itself", err, err)
+	}
+	if n := len(l.m.engine.List()); n != 2 {
+		t.Errorf("%d jobs, want 2", n)
 	}
 }

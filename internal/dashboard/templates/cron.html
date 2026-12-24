@@ -45,9 +45,15 @@
           <option value="custom">Custom…</option>
         </select>
       </label>
+      {{with .Machines}}<label>Where
+        <select name="machine">
+          <option value="">This computer</option>
+          {{range .}}<option value="{{.ID}}">{{visibleText .Name}}</option>{{end}}
+        </select>
+      </label>{{end}}
       <label>Time zone
         <select name="tz">
-          <option value="">the computer running Tenant</option>
+          <option value="">the computer it runs on</option>
           <option>UTC</option>
           <option>America/New_York</option>
           <option>America/Chicago</option>
@@ -140,7 +146,7 @@
       <label>What it does
         <select name="kind">
           <option value="prompt">Ask your agent (safe)</option>
-          <option value="shell">Run a command on the computer running Tenant (risky)</option>
+          <option value="shell">Run a command (risky)</option>
         </select>
       </label>
       {{if not .Perms}}<label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>{{end}}
@@ -154,7 +160,7 @@
      follows the default, and says what that is, so a change to the defaults
      in the popup draws it again (cronEdited): what is picked in it stays,
      and so does its being open. CSS hides it for a job that runs a
-     command. */}}
+     command, here or on a fleet machine. */}}
 {{define "jobs-own"}}{{with .AddRows}}
 <details class="advanced cronperms" id="jobs-own" data-preserve-attr="open"><summary>Permissions</summary>
   <div class="crow">
@@ -212,11 +218,13 @@
     {{if .MakesChanges}}<span class="risk">makes changes</span>{{end}}
     {{if .HasOwn}}<span class="tag">own settings</span>{{end}}
     {{with $.Stopped .}}<span class="act-errtag">{{.}}</span>{{end}}
+    {{if .State}}<span class="{{if eq .State "running"}}on-tag{{else}}risk{{end}}">{{.State}}</span>{{end}}
     {{if .TZ}}<span class="dim">{{.TZ}}</span>{{end}}
   </div>
   <div class="dim">id {{.ID}} · next {{if .NextRun}}{{.NextRun}}{{else}}—{{end}}{{if .LastStatus}} · last {{.LastStatus}}{{if .LastRun}} at {{.LastRun}}{{end}}{{end}}</div>
   <div class="dim">runs on {{.Where}}{{if .Fleet}} · reaches {{.Reach}}{{end}}</div>
-  {{if .LastError}}<div class="risk">last run failed: {{visibleText .LastError}}</div>{{end}}
+  {{if .Note}}<div class="dim">{{visibleText .Note}}</div>{{end}}
+  {{if .LastError}}<div class="risk">{{if ne .LastStatus "missed"}}last run failed: {{end}}{{visibleText .LastError}}</div>{{end}}
   <div class="prompt">{{visibleText .Prompt}}</div>
   <div class="cronactions">
     <form method="POST" action="/cron/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/run', {contentType:'form', retryMaxCount:0})">
@@ -228,6 +236,7 @@
       <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
       <button type="submit" class="btn sm">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
     </form>
+    {{if .Runs}}<a class="btn sm" href="{{.Runs}}">Runs</a>{{end}}
     {{if and $.Perms (not $.PermsErr)}}{{if .Editable}}<a class="btn sm" href="/cron?job={{.ID}}" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>{{else}}<button type="button" class="btn sm" disabled>Permissions</button>{{end}}{{end}}
     {{template "ui-confirm" (inline (confirm "/cron/delete" "Delete" "This job is deleted and won't run again. To bring it back you add it again." "job" .ID))}}
   </div>

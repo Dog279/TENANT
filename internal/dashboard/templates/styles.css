@@ -714,7 +714,8 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .cronfact>.dim{flex:none;min-width:104px}
 .cronfact>.dim+span,.cronfact>span:first-child:not(.dim){flex:1 1 180px;min-width:0}
 .cronperms>label{margin-top:12px}
-.cronadd:has(select[name=kind] option[value=shell]:checked) .cronperms{display:none}
+.cronadd:has(select[name=kind] option[value=shell]:checked) .cronperms,
+.cronadd:has(select[name=machine] option:not([value=""]):checked) .cronperms{display:none}
 #jobs-edit .ghead{padding:8px 0;border-bottom:1px solid var(--line3);background:none}
 /* == end TEN-547 == */
 /* == Overview (overview.go): what needs the operator, the range's figures,
