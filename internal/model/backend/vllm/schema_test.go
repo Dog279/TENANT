@@ -29,6 +29,7 @@ type schemaServer struct {
 	status     int
 	message    string
 	schemaOnly bool
+	bareStatus int
 }
 
 func (s *schemaServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +38,9 @@ func (s *schemaServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.bodies = append(s.bodies, body)
 	status, message, schemaOnly := s.status, s.message, s.schemaOnly
+	if body["response_format"] == nil && s.bareStatus != 0 {
+		status = s.bareStatus
+	}
 	s.mu.Unlock()
 	how := "without"
 	if body["response_format"] != nil {
@@ -187,6 +191,28 @@ func TestVLLM_GenerateRefusalOfTheRequestItself(t *testing.T) {
 	wantFormats(t, srv, wireFormat, "", wireFormat, "")
 	if got := refusals(rec); len(got) != 0 {
 		t.Errorf("%d model/2015 events, want none: nothing says the server refuses the field", len(got))
+	}
+}
+
+func TestVLLM_GenerateReportsAPassingFailureOfTheSecondRequest(t *testing.T) {
+	for status, want := range map[int]error{
+		http.StatusTooManyRequests:     model.ErrRateLimited,
+		http.StatusInternalServerError: model.ErrInternal,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			rec := eventtest.Capture(t)
+			srv := &schemaServer{status: http.StatusBadRequest, message: "no", bareStatus: status}
+			llm := newGrammarBackend(t, startSchemaServer(t, srv))
+			for range 2 {
+				if _, err := llm.Generate(context.Background(), schemaRequest()); !errors.Is(err, want) || !strings.Contains(err.Error(), "sent without the field") {
+					t.Fatalf("err = %v, want the second answer, %v", err, want)
+				}
+			}
+			wantFormats(t, srv, wireFormat, "", wireFormat, "")
+			if got := refusals(rec); len(got) != 0 {
+				t.Errorf("%d model/2015 events, want none", len(got))
+			}
+		})
 	}
 }
 

@@ -5804,11 +5804,11 @@ Writes the `privacy` log.
 - **Fields:** `warning`, `reason`
 - **Find it:** `provider:privacy id:2001`
 
-**What it means.** The data was deleted, but a clean-up step after it did not finish, so copies may linger until later.
+**What it means.** The data was deleted, but a clean-up step after it did not finish, or files the deletion does not change may still hold it. warning says which.
 
-**Why it happens.** A running Tenant was reading the store, so its WAL still holds old pages, or its search index could not be compacted.
+**Why it happens.** A running Tenant was reading the store, so its WAL still holds old pages, or its search index could not be compacted. Or the logs folder holds set-aside log books (logbook.db.corrupt-<time>), which a deletion does not change.
 
-**What to do.** None usually: the store's next checkpoint clears its WAL. A deletion run while Tenant is stopped leaves no copies.
+**What to do.** When warning names set-aside log book files, delete them: they never go away by themselves and may hold everything that was deleted. Otherwise none usually: the store's next checkpoint clears its WAL, and a deletion run while Tenant is stopped leaves nothing in it.
 
 ## research
 
@@ -6256,7 +6256,7 @@ Writes the `security` log.
 | [4904](#security-4904) | info | Log book | `Sensitive field revealed in {log}: {details}` |
 | [4905](#security-4905) | info | Log book | `Log {log} verified: {details}` |
 | [4906](#security-4906) | error | Log book | `Log {log} failed verification: {details}` |
-| [4907](#security-4907) | info | Log book | `Log book search index rebuilt: {details}` |
+| [4907](#security-4907) | info | Log book | `Log book search index repair: {details}` |
 
 ### security 4101
 
@@ -6890,18 +6890,17 @@ Writes the `security` log.
 
 ### security 4907
 
-`Log book search index rebuilt: {details}`
+`Log book search index repair: {details}`
 
 - **Level:** info · **Channel:** operational · **Task:** Log book · **Log:** security
 - **Fields:** `log`, `details`, `actor`, `surface`
-- **Keywords:** `audit.success`
 - **Find it:** `provider:security id:4907`
 
-**What it means.** The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed.
+**What it means.** The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed. When details says the rebuild stopped, the index is not whole yet.
 
 **Why it happens.** The operator ran tenant doctor --fix on a log book whose integrity check named only the search index.
 
-**What to do.** None when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.
+**What to do.** When details says the rebuild stopped, run tenant doctor --fix again. Otherwise none when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.
 
 ## skills
 

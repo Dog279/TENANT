@@ -20,6 +20,6 @@ var Removed = Privacy.Event(1003, event.Info, "Deletion", "{action} {count} {dat
 		"None.")
 
 var Unfinished = Privacy.Event(2001, event.Warning, "Deletion", "A privacy deletion did not fully finish: {warning}", "warning", "reason").
-	Doc("The data was deleted, but a clean-up step after it did not finish, so copies may linger until later.",
-		"A running Tenant was reading the store, so its WAL still holds old pages, or its search index could not be compacted.",
-		"None usually: the store's next checkpoint clears its WAL. A deletion run while Tenant is stopped leaves no copies.")
+	Doc("The data was deleted, but a clean-up step after it did not finish, or files the deletion does not change may still hold it. warning says which.",
+		"A running Tenant was reading the store, so its WAL still holds old pages, or its search index could not be compacted. Or the logs folder holds set-aside log books (logbook.db.corrupt-<time>), which a deletion does not change.",
+		"When warning names set-aside log book files, delete them: they never go away by themselves and may hold everything that was deleted. Otherwise none usually: the store's next checkpoint clears its WAL, and a deletion run while Tenant is stopped leaves nothing in it.")

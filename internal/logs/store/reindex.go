@@ -28,7 +28,7 @@ func (s *Store) Reindex(ctx context.Context) (Reindexed, error) {
 		return Reindexed{}, err
 	}
 	if kept := s.keptCopy(ctx, path); kept != "" {
-		return s.rebuild(ctx, kept)
+		return s.rebuild(ctx, kept, false)
 	}
 	return s.reindexTo(ctx, path+".corrupt-"+time.Now().UTC().Format("20060102-150405")+"-index")
 }
@@ -37,7 +37,7 @@ func (s *Store) reindexTo(ctx context.Context, to string) (Reindexed, error) {
 	if err := s.copyTo(ctx, to); err != nil {
 		return Reindexed{}, err
 	}
-	return s.rebuild(ctx, to)
+	return s.rebuild(ctx, to, true)
 }
 
 func (s *Store) keptCopy(ctx context.Context, path string) string {
@@ -59,11 +59,14 @@ func (s *Store) keptCopy(ctx context.Context, path string) string {
 	return kept
 }
 
-func (s *Store) rebuild(ctx context.Context, kept string) (Reindexed, error) {
+func (s *Store) rebuild(ctx context.Context, kept string, made bool) (Reindexed, error) {
 	res := Reindexed{Copy: kept}
 	mark := time.Now().UTC().Format(time.RFC3339Nano) + " " + filepath.Base(kept)
 	hi, err := s.emptyIndex(ctx, mark)
 	if err != nil {
+		if made && s.dropCopy(ctx, kept, mark) {
+			res.Copy = ""
+		}
 		return res, err
 	}
 	for cur := int64(0); cur < hi; {
@@ -77,6 +80,11 @@ func (s *Store) rebuild(ctx context.Context, kept string) (Reindexed, error) {
 		cur, res.Events = next, res.Events+n
 	}
 	return res, s.finish(ctx, mark)
+}
+
+func (s *Store) dropCopy(ctx context.Context, made, mark string) bool {
+	now, err := s.Meta(context.WithoutCancel(ctx), rebuildKey)
+	return err == nil && now != mark && os.Remove(made) == nil
 }
 
 func (s *Store) copyTo(ctx context.Context, to string) error {

@@ -262,6 +262,41 @@ func TestReindexStopsBeforeTheIndexWhenTheCopyFails(t *testing.T) {
 	}
 }
 
+func TestReindexKeepsNoCopyWhenTheIndexWasNotEmptied(t *testing.T) {
+	s := open(t, tempDB(t), "")
+	fillWords(t, s, 3000)
+	damageIndex(t, s)
+	before := s.Check(ctx).Error()
+	path := bookFile(t, s)
+	run(t, s, `CREATE TRIGGER stop BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT, 'stopped here'); END`)
+	for range 2 {
+		res, err := s.Reindex(ctx)
+		if err == nil || !strings.Contains(err.Error(), "stopped here") || res != (Reindexed{}) {
+			t.Fatalf("Reindex = %+v, %v; want no copy named", res, err)
+		}
+		if found, _ := filepath.Glob(path + ".corrupt-*"); len(found) != 0 {
+			t.Fatalf("the folder holds %v, want no copy", found)
+		}
+	}
+	if err := s.Check(ctx); err == nil || err.Error() != before {
+		t.Errorf("Check = %v, want %s", err, before)
+	}
+
+	run(t, s, `DROP TRIGGER stop`)
+	to := path + ".corrupt-20260101-000000-index"
+	if err := s.copyTo(ctx, to); err != nil {
+		t.Fatal(err)
+	}
+	startRebuild(t, s, "2026-01-01T00:00:00Z "+filepath.Base(to))
+	run(t, s, `CREATE TRIGGER stop BEFORE INSERT ON meta BEGIN SELECT RAISE(ABORT, 'stopped here'); END`)
+	if res, err := s.Reindex(ctx); err == nil || res.Copy != to {
+		t.Fatalf("Reindex with a copy from before = %+v, %v; want %s kept", res, err, to)
+	}
+	if _, err := os.Stat(to); err != nil {
+		t.Errorf("the copy from before: %v", err)
+	}
+}
+
 func TestReindexAfterAStoppedRebuildReusesTheCopy(t *testing.T) {
 	s := open(t, tempDB(t), "")
 	fillWords(t, s, 3000)
