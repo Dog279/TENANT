@@ -409,7 +409,7 @@ func TestChildRehomeIsStartedOnlyOnTheMachine(t *testing.T) {
 	}
 	slices.Sort(methods)
 	methods = slices.Compact(methods)
-	link := []string{"fleet/addresses", "fleet/confirm", "fleet/desktop", "fleet/hello", "fleet/memory/get", "fleet/memory/list",
+	link := []string{"fleet/addresses", "fleet/confirm", "fleet/desktop", "fleet/hello", "fleet/jobs", "fleet/memory/get", "fleet/memory/list",
 		"fleet/memory/purge", "fleet/memory/put", "fleet/result", "fleet/revoked", "fleet/update"}
 	if !slices.Equal(methods, link) {
 		t.Errorf("the link's methods are %q, want %q: a new one is reviewed here, and none may change which master a child trusts", methods, link)
