@@ -202,6 +202,14 @@ machine's own permissions. `cron_edit` refuses such a job; it is removed and add
   stopped would keep answering, with nothing to report, and no missed run would ever show. The
   master does not work out due times itself: they are by the machine's clock, nothing measures the
   difference, and a slow clock would raise an alert at every run.
+- **The machine reads a job's command for the names of its secret files at every run**
+  (`childSecretNames`), after the destructive check and before its gate is asked. `os_exec` over
+  the link refuses `cat <child folder>/child.json`; without this a job would be a second way to
+  the same file, since its output comes back to the master. The master cannot do it: the names are
+  the machine's. So the refusal comes with the first run, not when the job is placed, and it holds
+  for the operator's jobs too. The run is reported as refused, with the reason, and is a failed
+  `os_exec` in the machine's audit log. The master writes no `security/4401` for it. Relative names
+  are read from the account's home folder, where the command starts.
 - **A result is stored before it is acknowledged**, so a full disk on the master makes the machine
   send it again. The number the machine gave it stops a second record.
 

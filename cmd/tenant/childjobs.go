@@ -23,6 +23,7 @@ const (
 
 type childJobTool struct {
 	profile func(context.Context) (execProfile, string, error)
+	named   func(command string) error
 	confirm confirmFunc
 }
 
@@ -50,6 +51,11 @@ func (t childJobTool) Dispatch(ctx context.Context, call model.ToolCall) (string
 	}
 	if bad, why := osys.Classify(a.Command); bad {
 		return "", true, fmt.Errorf("refused: the command looks destructive (%s): a scheduled job does not run it", why)
+	}
+	if t.named != nil {
+		if err := t.named(a.Command); err != nil {
+			return err.Error(), true, nil
+		}
 	}
 	if !t.confirm(ctx, childJobAction, a.Command) {
 		return "", true, errors.New("blocked: this machine does not let its master run this command")
@@ -118,8 +124,18 @@ func childJobRun(tools fleet.Tools) func(ctx context.Context, call string, job f
 	}
 }
 
+func childSecretNames(dir string, current func() (fleet.Child, error)) func(command string) error {
+	lc, _ := loadLaunchConfig(dir)
+	roots := childRootsNow(dir, lc, current)
+	return func(command string) error { return roots().Named(command, "", "this command names it") }
+}
+
 func childJobsConfig(dir string, gate *fleet.Gate, audit *fleet.AuditLog, log *slog.Logger) fleet.JobRunnerConfig {
-	tool := childJobTool{profile: childExecProfile(dir, childDataDir(dir), gate.Current), confirm: gate.Confirm}
+	tool := childJobTool{
+		profile: childExecProfile(dir, childDataDir(dir), gate.Current),
+		named:   childSecretNames(dir, gate.Current),
+		confirm: gate.Confirm,
+	}
 	return fleet.JobRunnerConfig{
 		Dir:    dir,
 		Audit:  audit,

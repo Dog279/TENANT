@@ -685,7 +685,9 @@ moved: remove it and add it again.
 child's folder. A command runs as the account the child runs as (root or SYSTEM for the
 machine's own child), through the same gate as a call from the master: pause, the ceiling, the
 tool list, the audit log and the sandbox. A command that looks destructive is refused at every
-run. A job never overlaps itself, and ends at the time limit for jobs (`cron.per_run_minutes`).
+run, and so is one that names a file the machine keeps secret (the child's folder, the credential
+stores, its `secret_paths`), as a call of `os_exec` is; the run's output then says which file.
+A job never overlaps itself, and ends at the time limit for jobs (`cron.per_run_minutes`).
 Its schedule is read in the job's time zone, else in `cron.timezone`, else in the machine's own.
 
 **What the master does.** Every 30 seconds, and at once after a change, the Tenant that holds

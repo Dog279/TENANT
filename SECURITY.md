@@ -346,7 +346,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - The machine takes jobs only from its master, over the pinned link, and
     checks each before it keeps it. At every run its pause, its ceiling, its
     tool list, its audit log and its sandbox apply as they do to a call from the
-    master, and a command that looks destructive is refused. The approval a run
+    master, and a command that looks destructive, or that names a file on the
+    machine's own secret list, is refused. The approval a run
     carries is for that one command and nothing else.
   - The master can hold a job with the switch for jobs that make changes, the
     job's own "Run commands", or a deny in the machine's permissions. **A machine
@@ -448,7 +449,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - A shell job for this computer that the agent adds or edits is refused the
     same way when its command names such a file. That refusal is recorded with
     the scheduled-job decisions, not as `security/4401`, and does not count
-    toward the alert.
+    toward the alert. A job placed on a fleet machine is read by that machine,
+    at every run, whoever placed it.
 - **What a command can still reach.** The check above reads the text of a
   command, of code or of a typed line. **It is not a boundary.** What keeps a
   command from a file is an enforcing sandbox profile (`exec_profiles`): the
@@ -474,9 +476,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     over Tenant's config or data folder reads or copies what is in it, and a
     copy is not on the list.
   - Not seen: a script or program on disk, a scheduled shell job the operator
-    made, the arguments of `skill_script` (which asks every time), and Tenant's
-    own commands (`tenant backup --passphrase-file ...` writes an archive that
-    holds the secrets).
+    made for this computer, the arguments of `skill_script` (which asks every
+    time), and Tenant's own commands (`tenant backup --passphrase-file ...`
+    writes an archive that holds the secrets).
   - Not seen, because the command is somewhere else than the check thinks:
     - after a `cd` that fails: `cd /nope; cat .ssh/config` reads from the
       folder it started in;
@@ -828,7 +830,8 @@ What a proof does not cover:
 - 2026-12-24 (TEN-748): added to the Permission model the check that refuses a
   command, code or a typed line that names a secret file, its Security record
   and alert, and what a command can still reach. The Sandbox gaps row points
-  there. The same check reads a shell job the agent adds or edits.
+  there. The same check reads a shell job the agent adds or edits, and a fleet
+  machine reads the jobs it runs with it.
 - 2026-12-24 (TEN-729, TEN-747): added to the Permission model which pictures
   may leave a fleet machine and what bounds them, what a helper has of its
   starter's fleet access, and the check on `ssh`, `scp` and `sftp` to a fleet

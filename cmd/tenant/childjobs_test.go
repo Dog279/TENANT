@@ -164,6 +164,44 @@ func TestChildJobRefusesADestructiveCommand(t *testing.T) {
 	jobAudit(t, dir)
 }
 
+func TestChildJobRefusesACommandThatNamesASecret(t *testing.T) {
+	m, dir, mach := upChild(t, childInstallOpts{})
+	marker := filepath.Join(realTemp(t), "ran.txt")
+	job := childJobSpec(printFile(fleet.ChildPath(dir))+"; "+beat(marker), 60)
+	m.startJob(mach.ID, job)
+	run := m.awaitJobRun(mach.ID, job)
+	if run.End != fleet.JobRefused || run.Exit != 0 || !strings.HasPrefix(run.Tail, "refused: ") ||
+		!strings.Contains(run.Tail, "holds secrets") || !strings.Contains(run.Tail, "this command names it") {
+		t.Errorf("the run is %+v", run)
+	}
+	if exists(marker) {
+		t.Error("the command ran")
+	}
+	call, done := jobAudit(t, dir)
+	if call.Tool != "os_exec" || !strings.Contains(call.Args, "child.json") || done.Outcome != fleet.AuditError || len(done.Asked) != 0 {
+		t.Errorf("the audit record of the call: %+v, and of its end: %+v", call, done)
+	}
+
+	vault := filepath.Join(realTemp(t), "vault.txt")
+	for _, c := range []struct{ id, command, end, tail string }{
+		{"plain", say("hi"), fleet.JobEnded, "hi"},
+		{"listed", printFile(vault), fleet.JobRefused, "holds secrets"},
+	} {
+		if c.id == "listed" {
+			if err := fleet.UpdateChild(fleet.ChildPath(dir), func(c *fleet.Child) error { c.SecretPaths = []string{vault}; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		job := childJobSpec(c.command, 60)
+		job.ID = c.id
+		m.jobs(mach.ID, fleet.JobsRequest{Epoch: m.jobs(mach.ID, fleet.JobsRequest{}).Epoch, Ack: run.Seq, Jobs: []fleet.JobSpec{job}, Run: []string{job.ID}})
+		run = m.awaitJobRun(mach.ID, job)
+		if run.Job != c.id || run.End != c.end || !strings.Contains(run.Tail, c.tail) {
+			t.Errorf("%s: the run is %+v", c.id, run)
+		}
+	}
+}
+
 func TestChildPauseStopsARunningJob(t *testing.T) {
 	m, dir, mach := upChild(t, childInstallOpts{})
 	marker := filepath.Join(realTemp(t), "beat.txt")
