@@ -727,7 +727,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	}
 	gate := childGate(dir, audit)
 	mux, stopTools := buildChildMux(ctx, dir, gate.Confirm, gate.Current, log)
-	screen := &desktopWatch{access: newAccessWatch(dir, audit, mux)}
+	screen := &desktopWatch{access: newAccessWatch(dir, audit, mux, upd == nil)}
 	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
 	seeSwitch()
 	defer mux.Close()
@@ -770,14 +770,14 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		}
 		told = ""
 		linkCtx, drop := context.WithCancel(ctx)
-		go func() {
-			for sleepCtx(linkCtx, childPoll) {
+		go func(poll time.Duration) {
+			for sleepCtx(linkCtx, poll) {
 				seeSwitch()
 				if fleet.Paused(dir) {
 					drop()
 				}
 			}
-		}()
+		}(childPoll)
 		var staged *childStaged
 		got := make(chan childStaged, 1)
 		go func() {

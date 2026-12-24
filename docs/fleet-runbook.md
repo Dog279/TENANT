@@ -872,7 +872,8 @@ lists Tenant is still to be tried.
   terminal app's, not Tenant's.
 
 The command reaches the child through a marker file in the child's directory, `child-access-ask`,
-which the child takes away as it reads it; one older than two minutes is dropped. The child writes
+which the child takes away as it reads it; one older than two minutes is dropped. The trial run
+of an update leaves the marker for the process that follows, and asks for nothing. The child writes
 what macOS allows to `child-access.json`, which `tenant child status` reads. One wait runs at a
 time, for 5 minutes from the last request made on the machine, with a check every 2 seconds; a
 wait ends early when both are on. Outside a wait the child checks only when its master asks, and
