@@ -390,7 +390,7 @@ machine's scheme allows (TEN-734). The settings are:
 |---|---|
 | `the macOS privacy database (TCC)` | `TCC.db` or `com.apple.TCC`: a read or a copy of it too |
 | `tccutil, which resets macOS privacy permissions` | `tccutil` |
-| `a browser's settings (defaults)` | `defaults` with `write`, `delete`, `rename` or `import`, and a browser: Safari, Chrome, Chromium, Edge, Firefox, Brave, Arc, Opera, Vivaldi |
+| `a browser's settings (defaults)` | `defaults` with `write`, `delete`, `rename` or `import`, and a browser: Safari, Chrome, Chromium, Edge, Firefox, Brave, Arc, Opera, Vivaldi; or the name of its preferences file (`com.apple.Safari.plist`), a read or a copy of it too |
 | `a browser's developer or automation switch` | "Allow JavaScript from Apple Events", "Allow Remote Automation", the Develop menu, `safaridriver --enable` |
 
 - The card's detail says why: `[asked because this can change a privacy or browser security
@@ -411,14 +411,16 @@ Tenant too. It reads each simple command twice, as `sh` and as PowerShell, with 
 escapes removed. It matches names in text and is not a boundary:
 
 - Not seen: a name built from a variable, a wildcard or command substitution; an encoded command;
-  a name cut in two by a backslash and a line break; a script already on the machine, or written
+  a name cut in two by a backslash and a line break; a `defaults` command whose words are on
+  separate lines (a multi-line script) or on both sides of a pipe; a script already on the machine, or written
   there with `fleet_write` and run by its file name; a program that changes the setting without
   naming it; a profile that is opened or installed.
 - With computer use on for a machine, the agent can click through System Settings or a browser's
   menus. Those tools have their own category.
 - Only the names above count. Gatekeeper (`spctl`), System Integrity Protection (`csrutil`), the
   macOS firewall (`socketfilterfw`), remote login, Windows Defender, UAC, the Windows firewall,
-  SELinux, AppArmor, `ufw` and a browser's policy files and registry keys do not. For one of them
+  SELinux, AppArmor, `ufw`, the files in a browser's profile folder, and its policy files and registry
+  keys do not (a policy file named like the preferences file, `com.google.Chrome.plist`, does). For one of them
   add a rule: `tenant fleet permissions <name> add "os_exec(spctl *)" ask`.
 - It asks about a mention: `grep tccutil notes.txt` raises a card.
 - The master's own computer is not covered: the same commands there follow the host's modes.

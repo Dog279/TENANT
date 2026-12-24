@@ -62,6 +62,44 @@ func shellWords(seg string, sh bool) []string {
 	return words
 }
 
+func settingLines(text string, sh bool) []string {
+	var lines []string
+	var open []byte
+	start, esc := 0, byte('`')
+	if sh {
+		esc = '\\'
+	}
+	for i := 0; i < len(text); i++ {
+		ch, in := text[i], byte(0)
+		if len(open) > 0 {
+			in = open[len(open)-1]
+		}
+		switch {
+		case in == '\'' && ch != '\'':
+		case in != 0 && ch == in:
+			open = open[:len(open)-1]
+		case ch == esc:
+			i++
+		case ch == '$' && i+1 < len(text) && text[i+1] == '(':
+			open = append(open, ')')
+			i++
+		case ch == '$' && i+1 < len(text) && text[i+1] == '{':
+			open = append(open, '}')
+			i++
+		case ch == '(' && in == ')':
+			open = append(open, ')')
+		case ch == '"' || ch == '`' || (ch == '\'' && in != '"'):
+			open = append(open, ch)
+		case in != 0:
+		case ch == '&' && ((i > 0 && strings.IndexByte("<>", text[i-1]) >= 0) || (i+1 < len(text) && text[i+1] == '>')):
+		case strings.IndexByte(";&|\n\r", ch) >= 0:
+			lines = append(lines, text[start:i])
+			start = i + 1
+		}
+	}
+	return append(lines, text[start:])
+}
+
 type settingFamily struct {
 	what string
 	re   *regexp.Regexp
@@ -74,6 +112,7 @@ var settingFamilies = []settingFamily{
 	{"tccutil, which resets macOS privacy permissions", regexp.MustCompile(`(?i)\btccutil\b`)},
 	{"a browser's settings (defaults)", regexp.MustCompile(`(?is)\bdefaults\b.*\b(write|delete|rename|import)\b.*(` + settingBrowsers + `|-app +(safari|google chrome|chromium|microsoft edge|firefox|brave browser|arc|opera|vivaldi)\b)`)},
 	{"a browser's developer or automation switch", regexp.MustCompile(`(?is)allow[ _]*javascript[ _]*(from[ _]*)?apple[ _]*events|allow[ _]*remote[ _]*automation|(include|show)[ _]*develop[ _]*menu|\bsafaridriver\b.*--enable\b`)},
+	{"a browser's settings (defaults)", regexp.MustCompile(`(?i)(` + settingBrowsers + `)[^ /]*\.plist\b`)},
 }
 
 var settingQuotes = strings.NewReplacer(`"`, "", `'`, "")
@@ -90,6 +129,11 @@ func SettingsChange(command string) string {
 	var texts []string
 	for _, words := range commandWords(command) {
 		texts = append(texts, settingQuotes.Replace(strings.Join(words, " ")))
+	}
+	for _, sh := range []bool{true, false} {
+		for _, line := range settingLines(command, sh) {
+			texts = append(texts, settingQuotes.Replace(strings.Join(shellWords(line, sh), " ")))
+		}
 	}
 	for _, f := range settingFamilies {
 		for _, text := range texts {

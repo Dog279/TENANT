@@ -31,6 +31,7 @@ var machineID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 const (
 	maxNameRunes = 48
+	maxWhyRunes  = 400
 	MaxDetail    = 16 << 10
 	maxAction    = 200
 )
@@ -640,7 +641,7 @@ func (d Decider) refuse(ctx context.Context, action, detail, via string, why err
 func (d Decider) view(b *Broker, mustAsk bool) *Broker {
 	m := d.m.safe()
 	if mustAsk {
-		m.why = plain(d.o.Why, 160)
+		m.why = plain(d.o.Why, maxWhyRunes)
 	}
 	b.mu.Lock()
 	v := &Broker{

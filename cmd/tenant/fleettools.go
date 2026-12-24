@@ -769,7 +769,7 @@ func (t *fleetTarget) confirm(ctx context.Context, tool string, args json.RawMes
 		return false
 	}
 	return setting == "" || catalog.FleetPrivacyChange.Gate(ctx, "name", t.m.Name, "machine", t.m.ID, "setting", setting,
-		"tool", tool, "what", fleetCallWhat(args), "origin", t.origin.Name) == nil
+		"tool", tool, "what", fleetCallWhat(tool, args), "origin", t.origin.Name) == nil
 }
 
 var errFleetTooLarge = errors.New("too large for one call to a machine")
@@ -793,7 +793,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 	if err == nil {
 		t.turn.touch(t.m)
 	}
-	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(args), "call", res.CallID,
+	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(tool, args), "call", res.CallID,
 		"origin", t.origin.Name, "agent", by, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit, "pictures", len(res.Pictures))
 	return res, err
 }
@@ -814,10 +814,20 @@ func fleetWhyFailed(text string) string {
 	return fleetQuoteN(strings.TrimSpace(lines[0]), 200)
 }
 
-func fleetCallWhat(args json.RawMessage) string {
+func fleetCallWhat(tool string, args json.RawMessage) string {
 	var a struct{ Command, Path, Action, ID string }
 	_ = json.Unmarshal(args, &a)
-	return fleetCut(cmp.Or(a.Command, a.Path, strings.TrimSpace(a.Action+" "+a.ID)), 300)
+	process := strings.TrimSpace(a.Action + " " + a.ID)
+	what := cmp.Or(a.Command, a.Path, process)
+	switch {
+	case tool == "os_exec":
+		what = a.Command
+	case tool == "os_process":
+		what = process
+	case strings.HasPrefix(tool, "os_"):
+		what = a.Path
+	}
+	return fleetCut(what, 300)
 }
 
 func (t *fleetTarget) askBefore(ctx context.Context, a fleetArgs) string {

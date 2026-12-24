@@ -50,6 +50,7 @@ func TestFleetTools_ASettingsChangeAsksWhateverTheSchemeAllows(t *testing.T) {
 		{"fleet_exec", map[string]any{"host": "mac-studio", "command": `sudo safaridriver --enable`}, settingSwitch, ""},
 		{"fleet_exec", map[string]any{"host": "mac-mini", "command": "sqlite3 T*.db .dump", "workdir": "/Users/op/Library/Application Support/com.apple.TCC"}, settingDB, ""},
 		{"fleet_process", map[string]any{"host": "mac-mini", "action": "write", "id": "abc123", "input": "tccutil reset All"}, settingUtil, "write abc123"},
+		{"fleet_call", map[string]any{"host": "mac-mini", "tool": "os_process", "arguments": map[string]any{"action": "write", "id": "abc123", "input": "tccutil reset All", "command": "uptime"}}, settingUtil, "write abc123"},
 		{"fleet_call", map[string]any{"host": "mac-mini", "tool": "os_exec", "arguments": map[string]any{"command": "tccutil reset All"}}, settingUtil, ""},
 		{"fleet_write", map[string]any{"host": "mac-mini", "path": "/Users/op/Library/Application Support/com.apple.TCC/TCC.db", "content": "x"}, settingDB, ""},
 		{"fleet_process", map[string]any{"host": "mac-mini", "action": "write", "id": "abc123", "input": strings.Repeat("a", 64<<10+1)}, osys.SettingsTooLong, ""},
@@ -132,19 +133,24 @@ func TestFleetTools_ASettingsChangeAsksWhateverTheSchemeAllows(t *testing.T) {
 
 func TestFleetTools_ASettingsChangeAfterAReadElsewhereSaysBoth(t *testing.T) {
 	r := newFleetToolRig(t)
-	r.child("alpha", &kidTools{})
+	names := []string{"build-box-frankfurt-01", "build-box-frankfurt-02", "database-primary-london"}
+	for _, name := range names {
+		r.child(name, &kidTools{})
+	}
 	b := r.child("beta", &kidTools{})
 	if err := r.schemes.Put(b.id, approval.Scheme{Permissions: map[string]string{"exec": "allow"}}); err != nil {
 		t.Fatal(err)
 	}
 	turn := fleetTurnCtx()
-	if out, isErr := r.call(turn, "fleet_read", map[string]any{"host": "alpha", "path": "/etc/app.conf"}); isErr {
-		t.Fatal(out)
+	for _, name := range names {
+		if out, isErr := r.call(turn, "fleet_read", map[string]any{"host": name, "path": "/etc/app.conf"}); isErr {
+			t.Fatal(out)
+		}
 	}
 	r.answers(control.ApproveOnce)
 	r.call(turn, "fleet_exec", map[string]any{"host": "beta", "command": "tccutil reset All"})
 	n, card := r.prompts()
-	want := `[host ` + b.id + ` "beta"] [asked because this can change a privacy or browser security setting: tccutil, which resets macOS privacy permissions; this turn has read from alpha] tccutil reset All`
+	want := `[host ` + b.id + ` "beta"] [asked because this can change a privacy or browser security setting: tccutil, which resets macOS privacy permissions; this turn has read from ` + strings.Join(names, ", ") + `] tccutil reset All`
 	if n != 1 || card.Detail != want || !card.Once {
 		t.Fatalf("%d prompts, the card %+v\nwant %s", n, card, want)
 	}
@@ -189,6 +195,21 @@ func TestFleetSetting(t *testing.T) {
 	} {
 		if got := fleetSetting([]byte(raw)); got != want {
 			t.Errorf("fleetSetting(%s) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestFleetCallWhat(t *testing.T) {
+	for _, c := range []struct{ tool, args, want string }{
+		{"os_process", `{"action":"write","id":"x","input":"tccutil reset All","command":"uptime","path":"/tmp/a"}`, "write x"},
+		{"os_write_file", `{"path":"/etc/app.conf","command":"uptime"}`, "/etc/app.conf"},
+		{"os_exec", `{"command":"ls","path":"/tmp/a","action":"list"}`, "ls"},
+		{"os_exec", `{"path":"/tmp/a"}`, ""},
+		{"other_tool", `{"command":"ls","path":"/tmp/a"}`, "ls"},
+		{"other_tool", `{"action":"list"}`, "list"},
+	} {
+		if got := fleetCallWhat(c.tool, []byte(c.args)); got != c.want {
+			t.Errorf("fleetCallWhat(%s, %s) = %q, want %q", c.tool, c.args, got, c.want)
 		}
 	}
 }
