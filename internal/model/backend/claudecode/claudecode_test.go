@@ -65,6 +65,9 @@ func TestBuildResponsePlainText(t *testing.T) {
 	if out.Usage.PromptTokens != 12+25000+3000 || out.Usage.CompletionTokens != 40 {
 		t.Fatalf("usage mapping wrong: %+v", out.Usage)
 	}
+	if out.Usage.CachedTokens != 25000 || !out.Usage.CacheReported {
+		t.Fatalf("cached tokens = %+v, want 25000 reported", out.Usage)
+	}
 }
 
 func TestBuildResponseExtractsQwenToolCalls(t *testing.T) {

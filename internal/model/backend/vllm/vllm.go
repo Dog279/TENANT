@@ -24,6 +24,7 @@ type Backend struct {
 	client      *http.Client
 	log         *slog.Logger
 	streamUsage atomic.Int32
+	cacheSeen   atomic.Bool
 }
 
 func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
@@ -189,11 +190,7 @@ type chatResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
+	Usage wireUsage `json:"usage"`
 }
 
 func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -234,11 +231,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	out := &model.GenerateResponse{
 		Text:         adapter.CleanText(content),
 		FinishReason: ch.FinishReason,
-		Usage: model.Usage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		},
+		Usage:        *b.usageOf(resp.Usage),
 	}
 	if len(ch.Message.ToolCalls) > 0 {
 		out.ToolCalls = make([]model.ToolCall, len(ch.Message.ToolCalls))
