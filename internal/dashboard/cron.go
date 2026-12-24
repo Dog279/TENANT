@@ -31,12 +31,14 @@ type CronControl interface {
 }
 
 type CronAddSpec struct {
-	Name   string
-	Spec   string
-	Prompt string
-	Kind   string
-	Exec   bool
-	TZ     string
+	Name     string
+	Spec     string
+	Prompt   string
+	Kind     string
+	TZ       string
+	Set      map[string]string
+	OwnFleet bool
+	Fleet    []string
 }
 
 type CronJobView struct {
@@ -190,12 +192,25 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 	prompt := strings.TrimSpace(r.FormValue("prompt"))
 	kind := strings.TrimSpace(r.FormValue("kind"))
 	tz := strings.TrimSpace(r.FormValue("tz"))
-	exec := r.FormValue("exec") == "true" || r.FormValue("exec") == "on"
 	if spec == "" || prompt == "" {
 		s.cronDone(w, r, "", "A job needs a schedule and something to do.", false)
 		return
 	}
-	if err := s.cron.Add(CronAddSpec{Name: name, Spec: spec, Prompt: prompt, Kind: kind, Exec: exec, TZ: tz}); err != nil {
+	add, fresh, problem := cronOwn(r.Form, s.cronData(r.Context()))
+	_, signedIn := s.signedInBrowser(r)
+	switch {
+	case fresh && !signedIn:
+		refused(r, "scheduled job settings without a signed-in browser", r.Pattern)
+		http.Error(w, cronSignIn, http.StatusForbidden)
+		return
+	case problem != "":
+		s.cronDone(w, r, "", problem, false)
+		return
+	case !signedIn:
+		add = add.asBefore()
+	}
+	add.Name, add.Spec, add.Prompt, add.Kind, add.TZ = name, spec, prompt, kind, tz
+	if err := s.cron.Add(add); err != nil {
 		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron add", err,
 			"Couldn't schedule that job. Check the schedule (for example 0 9 * * 1-5, or @every 30m) and the time zone."), false)
 		return

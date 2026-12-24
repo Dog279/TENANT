@@ -26,6 +26,7 @@ const (
 	CronKeyAll     = "all"
 
 	maxCronTargets = 64
+	maxCronSet     = 32
 
 	cronSignIn       = "Nothing changed: what scheduled jobs and your agent may do is set on the Scheduled jobs page in a signed-in browser."
 	cronPermsBroken  = "The settings for scheduled jobs can't be read right now. The Logs page has the reason."
@@ -37,6 +38,7 @@ const (
 	cronTargetBad    = "That isn't one of the fleet's machines or groups. Nothing changed."
 	cronTargetsMany  = "A job reaches at most 64 fleet machines and groups. Nothing changed."
 	cronTargetsNone  = "Pick at least one machine or group. Nothing changed."
+	cronNoneAndSome  = "Pick fleet machines, or No fleet machine, not both."
 	cronFleetFailed  = "Couldn't change the fleet machines. Nothing changed."
 	cronAddJobSaid   = "This job can then work on what you add, with nobody watching. Each machine's own settings still apply."
 	cronAddDefSaid   = "Every job that uses the default list can then work on what you add, with nobody watching. Each machine's own settings still apply."
@@ -175,7 +177,25 @@ func (d cronPageData) Denied() string { return d.titles("deny") }
 
 func (d cronPageData) DefaultReach() string { return cronNames(d.Perms.Fleet.Targets) }
 
+type cronAddRow struct{ Key, Title, Word string }
+
+func (d cronPageData) AddRows() []cronAddRow {
+	if d.Perms == nil || d.PermsErr != "" {
+		return nil
+	}
+	out := make([]cronAddRow, 0, len(d.Perms.Settings))
+	for _, st := range d.Perms.Settings {
+		if !st.Fixed {
+			out = append(out, cronAddRow{st.Key, cronTitle(st), cronWord[st.Mode]})
+		}
+	}
+	return out
+}
+
 func (d cronPageData) Choices() []CronTarget {
+	if d.Perms == nil || d.PermsErr != "" {
+		return nil
+	}
 	return slices.DeleteFunc(slices.Clone(d.Perms.Choices), func(t CronTarget) bool { return t.Gone })
 }
 
@@ -340,7 +360,7 @@ func (s *Server) cronEdited(w http.ResponseWriter, r *http.Request, job, msg, er
 	s.formDone(w, r, page, msg, errMsg, func() (string, error) {
 		d := s.cronData(r.Context())
 		d.open(job, job == "")
-		return cronParts(s.tmpl.cron, d, "jobs-flash", "jobs-body", "jobs-edit")
+		return cronParts(s.tmpl.cron, d, "jobs-flash", "jobs-body", "jobs-own", "jobs-edit")
 	})
 }
 
@@ -489,4 +509,48 @@ func cronFleetChange(d cronPageData, job *CronJobView, action string, targets []
 		return nil, "", cronTargetsMany
 	}
 	return list, said + whose + ": " + cronNames(moved) + ".", ""
+}
+
+func cronOwn(f url.Values, d cronPageData) (spec CronAddSpec, fresh bool, problem string) {
+	set, targets := slices.DeleteFunc(slices.Clone(f["set"]), func(pair string) bool { return pair == "" }), f["target"]
+	fresh = len(set) > 0 || len(targets) > 0
+	switch {
+	case len(set) > maxCronSet:
+		return spec, fresh, cronSetBad
+	case len(targets) > maxCronTargets:
+		return spec, fresh, cronTargetsMany
+	case len(targets) > 1 && slices.Contains(targets, "none"):
+		return spec, fresh, cronNoneAndSome
+	}
+	spec.Set = map[string]string{}
+	if v := f.Get("exec"); v == "true" || v == "on" {
+		spec.Set[CronKeyChanges] = "allow"
+	}
+	rows, choices := d.AddRows(), d.Choices()
+	for _, pair := range set {
+		key, mode, _ := strings.Cut(pair, "=")
+		if (mode != "allow" && mode != "deny") || !slices.ContainsFunc(rows, func(row cronAddRow) bool { return row.Key == key }) {
+			return spec, fresh, cronSetBad
+		}
+		spec.Set[key] = mode
+	}
+	spec.OwnFleet = len(targets) > 0
+	for _, id := range targets {
+		switch {
+		case id == "none" || slices.Contains(spec.Fleet, id):
+		case !hasTarget(choices, id):
+			return spec, fresh, cronTargetBad
+		default:
+			spec.Fleet = append(spec.Fleet, id)
+		}
+	}
+	return spec, fresh, ""
+}
+
+func (a CronAddSpec) asBefore() CronAddSpec {
+	if a.Set[CronKeyChanges] == "" {
+		a.Set[CronKeyChanges] = "deny"
+	}
+	a.OwnFleet, a.Fleet = true, nil
+	return a
 }

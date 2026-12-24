@@ -809,7 +809,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 
 func (a dashCron) Add(s dashboard.CronAddSpec) error {
 	_, err := a.m.addJob(context.Background(), croneng.AddSpec{
-		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ,
+		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Set[dashboard.CronKeyChanges] == "allow", TZ: s.TZ,
 	}, actorOperator, surfaceDashboard)
 	return err
 }

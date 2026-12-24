@@ -6,6 +6,7 @@ import (
 	"html"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -251,12 +252,14 @@ func TestCronPerms_PageShowsStateOnly(t *testing.T) {
 		`runs on the computer running Tenant</div>`, `runs on build-box</div>`,
 		`<a class="btn sm" href="/cron?job=j1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>`,
 		`<a class="btn sm" href="/cron?job=j2"`, `<button type="button" class="btn sm" disabled>Permissions</button>`, `<div id="jobs-edit"></div>`,
+		`<summary>Permissions</summary>`, `<option value="">Default: Deny</option>`, `<option value="category.exec=allow">Allow</option>`, `<option value="none">No fleet machine</option>`,
+		`<option value="group:web-servers">web-servers (group)</option>`, `Fleet machines <span class="dim">Default: no fleet machine</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page is missing %q", want)
 		}
 	}
-	for _, gone := range []string{"While this is off", "Tick the", "What you type here", "old-box"} {
+	for _, gone := range []string{"While this is off", "Tick the", "What you type here", "old-box", `name="exec"`, `value="category.sandbox=allow"`} {
 		if strings.Contains(body, gone) {
 			t.Errorf("the page still says %q", gone)
 		}
@@ -271,7 +274,7 @@ func TestCronPerms_PageShowsStateOnly(t *testing.T) {
 		t.Errorf("a long list is its first three names and a count:\n%s", body)
 	}
 	plain := get(t, cronServer(&fakeCronCtl{jobs: []CronJobView{{ID: "j1", Spec: "@daily"}}}), "/cron").Body.String()
-	if strings.Contains(plain, "Defaults for jobs") || strings.Contains(plain, ">Permissions<") || !strings.Contains(plain, `name="exec"`) {
+	if strings.Contains(plain, "Defaults for jobs") || strings.Contains(plain, ">Permissions<") || strings.Contains(plain, "cronperms") || !strings.Contains(plain, `name="exec"`) {
 		t.Errorf("a control without the settings shows them, or lost its own box:\n%s", plain)
 	}
 }
@@ -537,16 +540,84 @@ func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 	s.SetCron(f)
 	h := s.served()
 	form := url.Values{"category": {CronKeyRun}, "mode": {"deny"}}
-	for route, v := range map[string]url.Values{"/cron/permission": form, "/cron/fleet": {"action": {"remove"}, "target": {"group:web-servers"}}} {
+	for route, v := range map[string]url.Values{"/cron/permission": form, "/cron/fleet": {"action": {"remove"}, "target": {"group:web-servers"}},
+		"/cron/add": {"spec": {"@daily"}, "prompt": {"report"}, "set": {"execute=allow"}}, "/cron/add?x=1": {"spec": {"@daily"}, "prompt": {"report"}, "target": {"m00000000000000a1"}},
+		"/cron/add?x=2": {"spec": {"@daily"}, "prompt": {"report"}, "set": {"nope=allow"}}} {
 		if rec := sendForm(h, http.MethodPost, route, v, bearer("s3cret")); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), cronSignIn) {
 			t.Errorf("%s with the key alone = %d %q, want 403 and the reason", route, rec.Code, rec.Body)
 		}
 	}
-	if n := c.countSecurity("reason=scheduled", "route=POST"); n != 2 || f.said() != "" {
-		t.Errorf("the refusals are recorded %d times, want 2, and the control was called with %q: %q", n, f.said(), c.security())
+	if n := c.countSecurity("reason=scheduled", "route=POST"); n != 5 || f.said() != "" || f.addCalls != 0 {
+		t.Errorf("the refusals are recorded %d times, want 5, the control was called with %q and %d jobs were added: %q", n, f.said(), f.addCalls, c.security())
+	}
+	added := func(v url.Values, as func(*http.Request)) CronAddSpec {
+		t.Helper()
+		n := len(f.added)
+		if rec := sendForm(h, http.MethodPost, "/cron/add", v, as); rec.Code != http.StatusSeeOther || len(f.added) != n+1 {
+			t.Fatalf("adding %v = %d, %d jobs added, want 303 and one", v, rec.Code, len(f.added)-n)
+		}
+		return f.added[n]
+	}
+	plain := url.Values{"spec": {"@daily"}, "prompt": {"report"}, "set": {""}}
+	if got := added(url.Values{"spec": {"@daily"}, "prompt": {"report"}, "exec": {"true"}, "kind": {"shell"}}, bearer("s3cret")); got.Set[CronKeyChanges] != "allow" || !got.OwnFleet || got.Fleet != nil {
+		t.Errorf("the key can still add what it could before this page had settings: %+v", got)
+	}
+	if got := added(plain, bearer("s3cret")); got.Set[CronKeyChanges] != "deny" || !got.OwnFleet || got.Fleet != nil {
+		t.Errorf("a job added with the key alone has its own values, as it always had (no changes, no machine), not the defaults': %+v", got)
+	}
+	if got := added(plain, from("http://example.com")); len(got.Set) != 0 || got.OwnFleet {
+		t.Errorf("the same form in a signed-in browser follows the defaults: %+v", got)
 	}
 	if rec := sendForm(h, http.MethodPost, "/cron/permission", form, from("http://example.com")); rec.Code != http.StatusSeeOther || f.said() != `set "" category.exec=deny` {
 		t.Errorf("the page's own form in a signed-in browser = %d, calls %q", rec.Code, f.said())
+	}
+}
+
+func TestCronPerms_AddWithItsOwnSettings(t *testing.T) {
+	f := twoJobs()
+	s := cronPermsServer(f)
+	add := func(form string) (*httptest.ResponseRecorder, CronAddSpec) {
+		v, _ := url.ParseQuery("spec=@daily&prompt=report&" + form)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/add", v, inPlace)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.added) == 0 {
+			return rec, CronAddSpec{}
+		}
+		return rec, f.added[len(f.added)-1]
+	}
+	if _, got := add("set=&set=&set="); len(got.Set) != 0 || got.OwnFleet || got.Fleet != nil {
+		t.Errorf("a job added with every box at Default has settings of its own: %+v", got)
+	}
+	_, got := add("set=execute=allow&set=&set=category.write=deny&target=m00000000000000b2&target=group:web-servers&target=group:web-servers")
+	if fmt.Sprint(got.Set) != "map[category.write:deny execute:allow]" || !got.OwnFleet || fmt.Sprint(got.Fleet) != "[m00000000000000b2 group:web-servers]" {
+		t.Errorf("own settings reached the control as %+v", got)
+	}
+	if _, got = add("set=&target=none"); !got.OwnFleet || len(got.Fleet) != 0 {
+		t.Errorf("No fleet machine is a list of the job's own, with nothing in it: %+v", got)
+	}
+	rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", url.Values{"category": {CronKeyChanges}, "mode": {"allow"}, "confirm": {"yes"}}, inPlace)
+	if _, own, _ := strings.Cut(rec.Body.String(), `id="jobs-own"`); !strings.Contains(own, `<option value="">Default: Allow</option>`) {
+		t.Errorf("a change to a default redraws what the add form says it is:\n%s", rec.Body)
+	}
+	n := f.addCalls
+	for form, alert := range map[string]string{
+		"set=execute=ask":                                 cronSetBad,
+		"set=nope=allow":                                  cronSetBad,
+		"set=agent.host=allow":                            cronSetBad,
+		"set=category.sandbox=allow":                      cronSetBad,
+		"set=allow":                                       cronSetBad,
+		"set=" + url.QueryEscape(injection+"=allow"):      cronSetBad,
+		"target=none&target=group:web-servers":            cronNoneAndSome,
+		"target=m00000000000000c3":                        cronTargetBad,
+		"target=nope":                                     cronTargetBad,
+		"target=":                                         cronTargetBad,
+		strings.Repeat("set=execute=deny&", maxCronSet+1): cronSetBad,
+		strings.Repeat("target=group:web-servers&", maxCronTargets+1): cronTargetsMany,
+	} {
+		if rec, _ := add(form); !strings.Contains(rec.Body.String(), `role="alert"><span class="toast-text">`+html.EscapeString(alert)) || f.addCalls != n {
+			t.Errorf("%s: want the alert %q and no job added (%d):\n%s", form, alert, f.addCalls-n, rec.Body)
+		}
 	}
 }
 
@@ -559,7 +630,7 @@ func TestCronPerms_SettingsThatCannotBeRead(t *testing.T) {
 	if !strings.Contains(body, `<div class="banner err" role="alert">`+html.EscapeString(cronPermsBroken)+`</div>`) || strings.Contains(body, rawStoreClosed) {
 		t.Errorf("settings that can't be read: want the plain banner without the control's words:\n%s", body)
 	}
-	if strings.Contains(body, `class="cronfact"`) || strings.Contains(body, `class="modal"`) || strings.Contains(body, ">Edit<") || strings.Contains(body, ">Permissions<") {
+	if strings.Contains(body, `class="cronfact"`) || strings.Contains(body, `class="modal"`) || strings.Contains(body, ">Edit<") || strings.Contains(body, ">Permissions<") || strings.Contains(body, `id="jobs-own"`) {
 		t.Errorf("settings that can't be read are shown, or can be set, all the same:\n%s", body)
 	}
 	if !c.has("2201 ", "action=cron settings") {

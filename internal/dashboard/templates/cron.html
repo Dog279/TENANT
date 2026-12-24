@@ -14,8 +14,8 @@
      field (F1). #jobs-flash empties with the first in-place answer, #jobs-body
      shows every change, #jobs-add comes back only after a job is added,
      with a new form id so its boxes are empty again, and #jobs-edit (the
-     permissions popup) is drawn again by every change made in it
-     (cronEdited). The ids aren't cron-<id>, which a job's card uses. */}}
+     permissions popup) is drawn again by every change made in it, with
+     #jobs-own (cronEdited). The ids aren't cron-<id>, which a job's card uses. */}}
 {{define "jobs-flash"}}<div id="jobs-flash">{{template "ui-flash" .}}</div>{{end}}
 
 {{/* jobs-add is the add form (TEN-547). When is a list of common schedules
@@ -143,11 +143,41 @@
           <option value="shell">Run a command on the computer running Tenant (risky)</option>
         </select>
       </label>
-      <label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>
+      {{if not .Perms}}<label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>{{end}}
     </div>
+    {{template "jobs-own" .}}
     <div class="actions"><button type="submit" class="btn on">Schedule</button></div>
   </form>
 </div>{{end}}
+
+{{/* jobs-own is a new job's own settings (TEN-746). A box left at Default
+     follows the default, and says what that is, so a change to the defaults
+     in the popup draws it again (cronEdited): what is picked in it stays,
+     and so does its being open. CSS hides it for a job that runs a
+     command. */}}
+{{define "jobs-own"}}{{with .AddRows}}
+<details class="advanced cronperms" id="jobs-own" data-preserve-attr="open"><summary>Permissions</summary>
+  <div class="crow">
+    {{range .}}
+    <label>{{.Title}}
+      <select name="set">
+        <option value="">Default: {{.Word}}</option>
+        <option value="{{.Key}}=allow">Allow</option>
+        <option value="{{.Key}}=deny">Deny</option>
+      </select>
+    </label>
+    {{end}}
+  </div>
+  {{with $.Choices}}
+  <label>Fleet machines <span class="dim">Default: {{$.DefaultReach}}</span>
+    <select name="target" multiple size="4">
+      <option value="none">No fleet machine</option>
+      {{range .}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}
+    </select>
+  </label>
+  {{end}}
+</details>
+{{end}}{{end}}
 
 {{define "jobs-body"}}<div id="jobs-body">
 {{if not .Configured}}

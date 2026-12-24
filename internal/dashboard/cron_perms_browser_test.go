@@ -152,7 +152,33 @@ func TestCronPermsInChrome(t *testing.T) {
 	if !strings.EqualFold(head, "Defaults for jobs") || open || len(bad) != 0 || rows != 1 {
 		t.Errorf("the defaults' popup is headed %q, open after Escape %v, at 390px: %v, machines left in its list %d (want 1)", head, open, bad, rows)
 	}
-	want := `set "j5" category.send=deny; set "j5" execute=allow; fleet "j5" m00000000000000a1; default "j5" ; fleet "" m00000000000000a1,m00000000000000b2; fleet "" m00000000000000b2`
+	var back, kept bool
+	var was, listed string
+	c.run("a new job's own settings fit, and are not offered for a command",
+		chromedp.Click(`.cronadd .cronperms > summary`, chromedp.ByQuery),
+		chromedp.WaitVisible(`.cronperms select[name=target]`, chromedp.ByQuery),
+		chromedp.Evaluate(fitsJS, &bad),
+		chromedp.Text(`.cronperms > label .dim`, &was, chromedp.ByQuery),
+		c.shot("add-permissions"),
+		chromedp.SetValue(`.cronadd select[name=kind]`, "shell", chromedp.ByQuery),
+		chromedp.WaitNotVisible(`.cronperms`, chromedp.ByQuery),
+		chromedp.SetValue(`.cronadd select[name=kind]`, "prompt", chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.cronperms').checkVisibility()`, &back),
+		chromedp.SetValue(`.cronperms select[name=set]`, "execute=allow", chromedp.ByQuery),
+		chromedp.Click(`#jobs-defaults a.btn`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#jobs-edit .ghead form button`, chromedp.ByQuery),
+		chromedp.Click(`#jobs-edit .ghead form button`, chromedp.ByQuery),
+		toastSays("ok", "Taken out of the default list: build-box."),
+		chromedp.Text(`.cronperms > label .dim`, &listed, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('.cronperms').open && document.querySelector('.cronperms select[name=set]').value === 'execute=allow'`, &kept),
+	)
+	if !back || len(bad) != 0 {
+		t.Errorf("the add form's settings come back for a prompt %v, and open at 390px: %v", back, bad)
+	}
+	if was != "Default: build-box" || listed != "Default: no fleet machine" || !kept {
+		t.Errorf("after a change to the default list the add form went from %q to %q, and is still open with its pick %v", was, listed, kept)
+	}
+	want := `set "j5" category.send=deny; set "j5" execute=allow; fleet "j5" m00000000000000a1; default "j5" ; fleet "" m00000000000000a1,m00000000000000b2; fleet "" m00000000000000b2; fleet "" `
 	if f.said() != want {
 		t.Errorf("the control was called with\n%s\nwant\n%s", f.said(), want)
 	}
