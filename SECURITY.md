@@ -326,13 +326,27 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   another way in, not a boundary against a command written to get past it.**
   - It sees a machine's fleet name, with or without a domain, and the address
     its link comes from, also as a jump host (`-J`, `-o ProxyJump`) or
-    `-o HostName`, and inside `sh -c` and the like. While the machine list
-    cannot be read, every such command asks.
-  - It does not see an alias from an ssh config, another DNS name, the address
-    of a machine that is not connected, rsync, mosh, PuTTY or PowerShell
-    remoting, or ssh opened from `os_python`, a script, a skill, a running
-    process or a scheduled shell job of the operator's own, or from one fleet
-    machine to another. A shell job for this computer whose command does this is
+    `-o HostName`, and inside `sh -c` and the like. It asks OpenSSH what the
+    destination means (`ssh -G`, which opens no connection to it), so an alias
+    from the ssh configuration is seen, and so are the jump hosts it names.
+  - A command that brings ssh settings of its own (`-F`, `-o ProxyCommand`)
+    asks whatever its destination: that file is never read here. So does one
+    ssh gives no answer about in 2 seconds, or with more than 8 destinations to
+    look up, and every one while the machine list cannot be read. With no ssh
+    installed the word is compared as written.
+  - **The lookup runs before you are asked, and before a rule refuses the
+    command.** It reads the ssh configuration of the account Tenant runs as,
+    and `ssh -G` runs the `Match exec` lines in it, as any ssh does. The
+    command supplies one word, the host name, and only letters, digits and
+    `. _ : -`. Keep the configuration, and every file it includes or runs, out
+    of the folders the agent may write to.
+  - It does not see another DNS name, the address of a machine that is not
+    connected to this Tenant process (also as the `HostName` of an alias), a
+    name written with a variable, what only `Match user` or `Match tagged`
+    would change, a `ProxyCommand` in the configuration, `scp -S`, rsync, mosh,
+    PuTTY or PowerShell remoting, or ssh opened from `os_python`, a script, a
+    skill, a running process or a scheduled shell job of the operator's own, or
+    from one fleet machine to another. A shell job for this computer whose command does this is
     refused when the agent adds it, edits it, turns it on or runs it now. That
     refusal is with the scheduled-job decisions, not `fleet/2204`.
     Nor does it see `Start-Process` arguments written as `@( )`, or a host after

@@ -25,33 +25,46 @@ var sshValueFlags = map[string]string{
 
 var sshHostRE = regexp.MustCompile(`^(?i:(?:ssh|scp|sftp)://)?(?:[^/:\[\]]+@)?(?:\[([^\]]+)\]|([^:/\[\]]+))`)
 
-func sshHost(word string) string {
+func sshWord(word string) string {
 	m := sshHostRE.FindStringSubmatch(word)
 	if m == nil {
 		return ""
 	}
-	return strings.ToLower(strings.TrimSuffix(cmp.Or(m[1], m[2]), "."))
+	return cmp.Or(m[1], m[2])
 }
 
-func sshOption(value string) []string {
-	kv := strings.FieldsFunc(value, func(r rune) bool { return r == '=' || r == ' ' })
-	if len(kv) == 2 && (strings.EqualFold(kv[0], "hostname") || strings.EqualFold(kv[0], "proxyjump")) {
-		return strings.Split(kv[1], ",")
+func sshHost(word string) string { return strings.ToLower(strings.TrimSuffix(sshWord(word), ".")) }
+
+func sshOption(value string) (hosts []string, own bool) {
+	value = strings.TrimSpace(value)
+	at := strings.IndexAny(value, "= \t")
+	if at < 0 {
+		return nil, false
 	}
-	return nil
+	v := strings.Trim(value[at:], "= \t\"")
+	switch strings.ToLower(strings.Trim(value[:at], "\"")) {
+	case "hostname", "proxyjump":
+		return strings.Split(v, ","), false
+	case "proxycommand":
+		return nil, !strings.EqualFold(v, "none")
+	}
+	return nil, false
 }
 
-func sshTargets(program string, args []string) []string {
-	takes := sshValueFlags[program]
-	var out []string
+func sshTargets(program string, args []string) (out []string, own bool) {
+	takes, dest := sshValueFlags[program], false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if len(a) < 2 || a[0] != '-' {
 			if program == "scp" && !strings.Contains(a, ":") {
 				continue
 			}
-			if out = append(out, a); program != "scp" {
-				return out
+			if dest {
+				return out, own
+			}
+			out, dest = append(out, a), program == "ssh"
+			if program == "sftp" {
+				return out, own
 			}
 			continue
 		}
@@ -65,19 +78,24 @@ func sshTargets(program string, args []string) []string {
 			value = args[i]
 		}
 		switch flag {
+		case 'F':
+			own = own || !strings.EqualFold(value, "none")
 		case 'J':
 			out = append(out, strings.Split(value, ",")...)
 		case 'o':
-			out = append(out, sshOption(value)...)
+			hosts, brings := sshOption(value)
+			out, own = append(out, hosts...), own || brings
 		}
 	}
-	return out
+	return out, own
 }
 
 type aroundHit struct {
-	program, host string
-	m             fleet.MachineStatus
-	known         bool
+	program, host, word string
+	own, alias          bool
+	why                 string
+	m                   fleet.MachineStatus
+	known               bool
 }
 
 type aroundHits []aroundHit
@@ -102,12 +120,18 @@ func (hs *aroundHits) in(words []string) {
 			continue
 		}
 		looked++
-		for _, t := range sshTargets(p, words[i+1:]) {
-			host := sshHost(t)
-			if strings.Trim(host, "\\`") == "" || slices.ContainsFunc(*hs, func(h aroundHit) bool { return h.host == host }) {
+		targets, own := sshTargets(p, words[i+1:])
+		for _, t := range targets {
+			hit := aroundHit{program: p, host: sshHost(t)}
+			if looked == 1 {
+				hit.word, hit.own = sshWord(t), own
+			}
+			if strings.Trim(hit.host, "\\`") == "" || slices.ContainsFunc(*hs, func(h aroundHit) bool {
+				return h.host == hit.host && h.word == hit.word && h.own == hit.own
+			}) {
 				continue
 			}
-			*hs = append(*hs, aroundHit{program: p, host: host})
+			*hs = append(*hs, hit)
 		}
 		if p == "ssh" && looked == 1 {
 			remote := strings.FieldsFunc(strings.Join(words[i+1:], " "), func(r rune) bool {
@@ -118,8 +142,25 @@ func (hs *aroundHits) in(words []string) {
 	}
 }
 
-func fleetReachedAround(command string) aroundHits {
-	if fleetDeps == nil {
+func fleetAt(list []fleet.MachineStatus, host string) int {
+	return slices.IndexFunc(list, func(c fleet.MachineStatus) bool {
+		name := strings.ToLower(c.Name)
+		from, _, _ := net.SplitHostPort(c.Remote)
+		return host == name || strings.HasPrefix(host, name+".") || (from != "" && host == from)
+	})
+}
+
+func (hs *aroundHits) add(h aroundHit) {
+	if !slices.ContainsFunc(*hs, func(f aroundHit) bool {
+		return f.known == h.known && f.m.ID == h.m.ID && (h.known || f.host == h.host)
+	}) {
+		*hs = append(*hs, h)
+	}
+}
+
+func fleetReachedAround(ctx context.Context, command string) aroundHits {
+	d := fleetDeps
+	if d == nil {
 		return nil
 	}
 	var asked, found aroundHits
@@ -131,21 +172,40 @@ func fleetReachedAround(command string) aroundHits {
 		return nil
 	}
 	list, _, err := fleetChildren()
+	if err == nil && len(list) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sshLookupTime)
+	defer cancel()
+	look := &sshLookup{goes: d.sshGoes, said: map[string]sshRoute{}, left: sshLookupMax}
 	for _, h := range asked {
-		at := slices.IndexFunc(list, func(c fleet.MachineStatus) bool {
-			name := strings.ToLower(c.Name)
-			from, _, _ := net.SplitHostPort(c.Remote)
-			return h.host == name || strings.HasPrefix(h.host, name+".") || (from != "" && h.host == from)
-		})
-		if at < 0 && err == nil {
+		hosts, sure := []string{h.host}, true
+		if err == nil && h.word != "" && !h.own && fleetAt(list, h.host) < 0 {
+			var names []string
+			names, sure = look.names(ctx, h.word)
+			hosts = append(hosts, names...)
+		}
+		known := false
+		for i, host := range hosts {
+			if at := fleetAt(list, host); at >= 0 {
+				k := h
+				k.m, k.known, k.alias, known = list[at], true, i > 0, true
+				found.add(k)
+			}
+		}
+		switch {
+		case known:
+			continue
+		case err != nil:
+			h.why = aroundNoList
+		case h.own:
+			h.why = aroundOwn
+		case !sure:
+			h.why = aroundNoAnswer
+		default:
 			continue
 		}
-		if at >= 0 {
-			h.m, h.known = list[at], true
-		}
-		if !h.known || !slices.ContainsFunc(found, func(f aroundHit) bool { return f.m.ID == h.m.ID }) {
-			found = append(found, h)
-		}
+		found.add(h)
 	}
 	return found
 }
@@ -161,12 +221,59 @@ func (hs aroundHits) known() bool {
 	return !slices.ContainsFunc(hs, func(h aroundHit) bool { return !h.known })
 }
 
+const (
+	aroundNoList   = "list"
+	aroundOwn      = "own"
+	aroundNoAnswer = "answer"
+)
+
+func aroundUnsure(why string) (card, blocked string) {
+	switch why {
+	case aroundOwn:
+		return "The command brings ssh settings of its own (-F or ProxyCommand), which Tenant does not read", "with ssh settings of its own (-F or ProxyCommand)"
+	case aroundNoAnswer:
+		return "Tenant could not find out from ssh (ssh -G) where this goes", "and ssh did not say where that goes"
+	}
+	return "The fleet's machine list (fleet.json) cannot be read right now", "while the fleet's machine list cannot be read"
+}
+
+func (hs aroundHits) why() (card, blocked string) {
+	at := slices.IndexFunc(hs, func(h aroundHit) bool { return !h.known })
+	if at < 0 {
+		return "", ""
+	}
+	return aroundUnsure(hs[at].why)
+}
+
+func (hs aroundHits) untold() string {
+	card, _ := hs.why()
+	return ". " + card + ", so Tenant cannot tell whether "
+}
+
+func (hs aroundHits) unsure() string {
+	_, how := hs.why()
+	switch {
+	case how == "":
+		return ""
+	case len(hs) == 1:
+		return " " + how + ", so it may be one of this Tenant's fleet machines"
+	}
+	return " " + how + ", so they may be this Tenant's fleet machines"
+}
+
 func (hs aroundHits) places(ids bool) string {
 	var out []string
 	for _, h := range hs[:min(len(hs), aroundMaxNamed)] {
 		to := h.program + " to " + h.name()
+		var in []string
 		if ids && h.known {
-			to += " (" + h.m.ID + ")"
+			in = append(in, h.m.ID)
+		}
+		if h.alias {
+			in = append(in, fleetQuote(h.word)+" in the ssh configuration")
+		}
+		if len(in) > 0 {
+			to += " (" + strings.Join(in, ", ") + ")"
 		}
 		out = append(out, to)
 	}
@@ -182,16 +289,15 @@ func (hs aroundHits) places(ids bool) string {
 func (hs aroundHits) card() string {
 	const around = " the command is not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and approval settings do not apply."
 	const aroundAll = " the command is not a fleet call: the machines' audit logs have no record of it, and their pause, ceiling and approval settings do not apply."
-	const unread = ". The fleet's machine list (fleet.json) cannot be read right now, so Tenant cannot tell whether "
 	switch one := len(hs) == 1; {
 	case hs.known() && one:
 		return hs.places(true) + ", one of your fleet machines. Sent this way" + around
 	case hs.known():
 		return hs.places(true) + ", all of them your fleet machines. Sent this way" + aroundAll
 	case one:
-		return hs.places(true) + unread + "this is one of your fleet machines. If it is," + around
+		return hs.places(true) + hs.untold() + "this is one of your fleet machines. If it is," + around
 	}
-	return hs.places(true) + unread + "these are your fleet machines. For those that are," + aroundAll
+	return hs.places(true) + hs.untold() + "all of these are your fleet machines. For those that are," + aroundAll
 }
 
 func (hs aroundHits) blocked() string {
@@ -204,16 +310,12 @@ func (hs aroundHits) blocked() string {
 		}
 		return fmt.Sprintf("blocked: this command opens %s, %s, and that was not approved. A command sent that way goes around the fleet. Work on %s with the fleet_* tools instead (fleet_exec, fleet_read, fleet_write, fleet_edit, fleet_copy); if you have none, say so in your answer.", hs.places(false), which, them) + end
 	}
-	may := "they may be this Tenant's fleet machines"
-	if one {
-		may = "it may be one of this Tenant's fleet machines"
-	}
-	return fmt.Sprintf("blocked: this command opens %s while the fleet's machine list cannot be read, so %s, and that was not approved. Work on a fleet machine with the fleet_* tools; if you have none, say so in your answer.", hs.places(false), may) + end
+	return fmt.Sprintf("blocked: this command opens %s%s, and that was not approved. Work on a fleet machine with the fleet_* tools; if you have none, say so in your answer.", hs.places(false), hs.unsure()) + end
 }
 
 func aroundFleet(confirm confirmFunc) func(ctx context.Context, command string) error {
 	return func(ctx context.Context, command string) error {
-		hits := fleetReachedAround(command)
+		hits := fleetReachedAround(ctx, command)
 		if len(hits) == 0 {
 			return nil
 		}

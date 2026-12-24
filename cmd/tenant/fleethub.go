@@ -27,7 +27,7 @@ var fleetWatchInterval = settingsWatchInterval
 var fleetListenGuard func(addr string) error
 
 func wireFleetTools() {
-	fleetDeps = &fleetToolDeps{manager: fleetManager, store: fleetStore, origin: fleetOrigin, schemes: defaultFleet, heldBy: fleetHeldElsewhere}
+	fleetDeps = &fleetToolDeps{manager: fleetManager, store: fleetStore, origin: fleetOrigin, schemes: defaultFleet, heldBy: fleetHeldElsewhere, sshGoes: sshGoes}
 }
 
 func fleetRelayRoster(surface string) string {

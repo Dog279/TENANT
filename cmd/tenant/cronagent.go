@@ -154,7 +154,7 @@ func (g *cronGate) decide(ctx context.Context, c cronp.Change) (bool, string) {
 		return g.legacy(ctx, c)
 	}
 	cat, exec := categorize(c.Action), cronp.CommandJob(c.Job.Kind, c.Job.Exec)
-	mode, setting, refusal := g.rule(c)
+	mode, setting, refusal := g.rule(ctx, c)
 	why := ""
 	if refusal == "" {
 		if mode, why, refusal = g.machine(c, mode); refusal != "" {
@@ -206,7 +206,7 @@ func (g *cronGate) machine(c cronp.Change, mode permMode) (permMode, string, str
 	return mode, why, ""
 }
 
-func (g *cronGate) rule(c cronp.Change) (mode permMode, setting, refusal string) {
+func (g *cronGate) rule(ctx context.Context, c cronp.Change) (mode permMode, setting, refusal string) {
 	p, j := g.preset(), c.Job
 	exec := cronp.CommandJob(j.Kind, j.Exec)
 	mode, cell, what := p.cell(j.OnFleet(), exec)
@@ -227,8 +227,8 @@ func (g *cronGate) rule(c cronp.Change) (mode permMode, setting, refusal string)
 		return mode, title, fmt.Sprintf(cronRefusedCategory, title)
 	}
 	if j.Kind == "shell" && j.Machine.ID == "" {
-		if hits := fleetReachedAround(j.Prompt); len(hits) > 0 {
-			return mode, "the check for a way around the fleet", fmt.Sprintf(cronRefusedAround, hits.places(false))
+		if hits := fleetReachedAround(ctx, j.Prompt); len(hits) > 0 {
+			return mode, "the check for a way around the fleet", fmt.Sprintf(cronRefusedAround, hits.places(false)+hits.unsure())
 		}
 	}
 	if c.Action == "cron_add" || c.Action == "cron_edit" {

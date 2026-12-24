@@ -314,7 +314,19 @@ func TestCronGateRefusesACommandARuleDenies(t *testing.T) {
 func TestCronGateRefusesAShellJobThatGoesAroundTheFleet(t *testing.T) {
 	r := newFleetToolRig(t)
 	r.child("web1", &kidTools{})
-	around := cronp.JobView{ID: "j7", Spec: "@daily", Prompt: "ssh op@web1 uptime", Kind: "shell"}
+	sshFakeFor(map[string]sshRoute{"build": {host: "web1"}})
+	for _, tc := range []struct{ command, opens string }{
+		{"ssh op@web1 uptime", "ssh to web1"},
+		{"ssh build uptime", `ssh to web1 ("build" in the ssh configuration)`},
+		{"ssh -F cfg nas", `ssh to "nas" with ssh settings of its own (-F or ProxyCommand), so it may be one of this Tenant's fleet machines`},
+	} {
+		t.Run(tc.command, func(t *testing.T) { cronGateRefusesAround(t, tc.command, tc.opens) })
+	}
+}
+
+func cronGateRefusesAround(t *testing.T, command, opens string) {
+	t.Helper()
+	around := cronp.JobView{ID: "j7", Spec: "@daily", Prompt: command, Kind: "shell"}
 	placed, elsewhere := around, around
 	placed.Machine, elsewhere.Prompt = web1, "ssh nas uptime"
 	for _, cell := range []permMode{modeAllow, modeAsk} {
@@ -322,7 +334,7 @@ func TestCronGateRefusesAShellJobThatGoesAroundTheFleet(t *testing.T) {
 			l := newGateLab(t)
 			l.preset = cronAgentPreset{HostExec: cell, FleetExec: modeAllow, Exec: true, RunCommands: true, Reaches: func(string) bool { return true }}
 			ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: action, Job: around})
-			if ok || refusal != fmt.Sprintf(cronRefusedAround, "ssh to web1") || len(l.asked)+len(l.confirmed) != 0 {
+			if ok || refusal != fmt.Sprintf(cronRefusedAround, opens) || len(l.asked)+len(l.confirmed) != 0 {
 				t.Errorf("%s with the cell on %v: ok %v, %q, asked %q %q", action, cell, ok, refusal, l.asked, l.confirmed)
 			}
 			for name, j := range map[string]cronp.JobView{"placed on a machine": placed, "to a host that is not the fleet's": elsewhere} {

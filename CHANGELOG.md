@@ -48,8 +48,12 @@ Releases page.
   `exec` on Ask there are two requests; a tool rule with that exact name allows it for good, and
   a rule that denies `os_exec` or the command refuses it without asking.
   A scheduled job's agent is refused, and so is a shell job the agent makes: give the job the
-  machine and let it use the fleet tools. A shell job of your own is not read for this. It is
-  a rail and not a boundary: an alias from an ssh config, for one, is not seen (TEN-747).
+  machine and let it use the fleet tools. A shell job of your own is not read for this. An
+  alias from the ssh configuration is seen: Tenant asks `ssh -G` where the destination goes,
+  which runs before you are asked and opens no connection to the machine. A command that brings
+  its own settings (`-F`, `-o ProxyCommand`) asks whatever its destination, once the fleet has a
+  machine. It is a rail and not a boundary: another DNS name for the machine, for one, is not
+  seen (TEN-747).
 - **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
   `tenant child install` ends by having macOS ask for both, one list after the other, with
   computer use still off, and at a terminal it waits for the answer.

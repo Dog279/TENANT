@@ -503,8 +503,9 @@ writes (`web1: picture 1 of 1`).
 `ssh`, `scp` or `sftp` run on the master to one of its machines is not a fleet call: the
 machine's audit log has no record of it, and its pause, ceiling and approval settings do not
 apply. So a command of the agent's that opens one of the three to a machine's fleet name (with or
-without a domain: `web1`, `web1.example.com`), or to the address its link comes from, asks first,
-every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
+without a domain: `web1`, `web1.example.com`), or to the address its link comes from, or to an
+alias of either in the ssh configuration (Tenant asks `ssh -G`, which opens no connection to it),
+asks first, every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
 session answer, an **always** answer or a rule for the ssh command does not answer it; `exec` on
 deny, or a rule that denies `os_exec` or the command (`os_exec(ssh *)`), refuses it without a card,
 and a tool rule with that exact name allows it for good. After a yes the command goes through the
@@ -516,11 +517,31 @@ The card shows the command, and after it one of these:
 - `[AROUND THE FLEET: ssh to web1 (m…), one of your fleet machines. Sent this way the command is
   not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
   approval settings do not apply.]`
+- `[AROUND THE FLEET: ssh to web1 (m…, "build" in the ssh configuration), one of your fleet
+  machines. Sent this way …]`, the rest as above: `build` is what the command says, and the ssh
+  configuration leads from it to web1, as its host or as a jump host.
+- `[AROUND THE FLEET: ssh to "nas". The command brings ssh settings of its own (-F or
+  ProxyCommand), which Tenant does not read, so Tenant cannot tell whether this is one of your
+  fleet machines. If it is, the command is not a fleet call: …]` Any destination asks, once the
+  fleet has a machine. The way out for a scheduled job's agent, which is refused: put the host in
+  the default ssh configuration.
+- `[AROUND THE FLEET: ssh to "nas". Tenant could not find out from ssh (ssh -G) where this goes, so
+  Tenant cannot tell whether this is one of your fleet machines. If it is, the command is not a
+  fleet call: …]` ssh failed (an error in the configuration, or a `${VARIABLE}` in it that Tenant
+  does not pass on), gave no answer in 2 seconds, or the command has more than 8 destinations to
+  look up.
 - `[AROUND THE FLEET: ssh to "web1". The fleet's machine list (fleet.json) cannot be read right
   now, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
   not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
   approval settings do not apply.]` While the list cannot be read, every `ssh`, `scp` and `sftp`
   with a destination asks.
+
+To see what Tenant sees: `ssh -G <alias>`, the lines `hostname` and `proxyjump`. The lookup runs
+before the card, and before a rule refuses the command. It reads the ssh configuration of the
+account Tenant runs as, and runs the `Match exec` lines in it, as any ssh does. The command supplies
+one word, the host name, and only letters, digits and `. _ : -`. Keep the configuration, and every
+file it includes or runs, out of the folders the agent may write to. With no ssh installed the
+word is compared as written.
 
 A command that opens several machines asks once: the one card names them all (at most 16, then how
 many more). `fleet/2204` records each named machine with the answer to this request. Approved there
@@ -529,9 +550,12 @@ does not mean the command ran: the usual approval of a command comes after it.
 It catches an agent looking for another way in. It does not stop a command written to get past
 it. Not seen:
 
-- an alias from an ssh config, a DNS name that is not the machine's fleet name, the address of a
-  machine that is not connected to this process (a paused one is not), an IPv6 address without
-  brackets, and any `-o` option but `HostName` and `ProxyJump`;
+- a DNS name that is not the machine's fleet name, also as the `HostName` of an alias, the address
+  of a machine that is not connected to this process (a paused one is not), also as the `HostName`
+  of an alias, an IPv6 address without brackets, and any `-o` option but `HostName`, `ProxyJump`
+  and `ProxyCommand`;
+- a name written with a variable, what only `Match user` or `Match tagged` would change, a
+  `ProxyCommand` in the configuration, and `scp -S`;
 - a machine that is not confirmed yet;
 - rsync, mosh, PuTTY's tools and PowerShell remoting;
 - ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
