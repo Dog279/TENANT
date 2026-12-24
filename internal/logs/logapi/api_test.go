@@ -624,10 +624,12 @@ func TestRecover(t *testing.T) {
 	if !slices.Contains(evs[0].Keywords, "recovered") || evs[0].Msg != "old one" {
 		t.Errorf("recovered = %+v", evs[0])
 	}
-	if err := os.WriteFile(filepath.Join(b.h.Root(), "logbook.db.corrupt-20260101-000000-journal"), nil, 0o600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"logbook.db.corrupt-20260101-000000-journal", "logbook.db.corrupt-20270101-000000-index"} {
+		if err := os.WriteFile(filepath.Join(b.h.Root(), name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if r := decode[Recovered](t, b.do(t, "POST", "/api/logbook/recover", "", ""), 200); r.File != "logbook.db.corrupt-20260101-000000" {
-		t.Errorf("the newest quarantined database is the one recovered, not its journal: %+v", r)
+		t.Errorf("the newest quarantined database is the one recovered, not its journal or a copy made before an index rebuild: %+v", r)
 	}
 }
