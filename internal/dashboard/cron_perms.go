@@ -20,10 +20,11 @@ type CronPermControl interface {
 }
 
 const (
-	CronKeyChanges = "execute"
-	CronKeyRun     = "category.exec"
-	CronKeyFleet   = "fleet"
-	CronKeyAll     = "all"
+	CronKeyChanges      = "execute"
+	CronKeyRun          = "category.exec"
+	CronKeyIrreversible = "category.destructive"
+	CronKeyFleet        = "fleet"
+	CronKeyAll          = "all"
 
 	maxCronTargets = 64
 	maxCronSet     = 32
@@ -449,21 +450,26 @@ func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode 
 }
 
 func (s *Server) handleCronFleet(w http.ResponseWriter, r *http.Request) {
+	if msg, problem, ok := s.cronFleetSave(w, r); ok {
+		s.cronEdited(w, r, r.FormValue("job"), msg, problem)
+	}
+}
+
+func (s *Server) cronFleetSave(w http.ResponseWriter, r *http.Request) (msg, problem string, ok bool) {
+	s.cronFleetMu.Lock()
+	defer s.cronFleetMu.Unlock()
 	pc, d, job, ok := s.cronChange(w, r)
 	if !ok {
-		return
+		return "", "", false
 	}
-	id := r.FormValue("job")
 	list, msg, problem := cronFleetChange(d, job, r.FormValue("action"), r.Form["target"])
-	if problem == "" {
-		if err := pc.SetFleet(id, list); err != nil {
-			problem = s.flashFor(r.Context(), "cron fleet", err, cronFleetFailed)
-		}
-	}
 	if problem != "" {
-		msg = ""
+		return "", problem, true
 	}
-	s.cronEdited(w, r, id, msg, problem)
+	if err := pc.SetFleet(r.FormValue("job"), list); err != nil {
+		return "", s.flashFor(r.Context(), "cron fleet", err, cronFleetFailed), true
+	}
+	return msg, "", true
 }
 
 func cronFleetChange(d cronPageData, job *CronJobView, action string, targets []string) (list []string, msg, problem string) {
@@ -551,6 +557,7 @@ func (a CronAddSpec) asBefore() CronAddSpec {
 	if a.Set[CronKeyChanges] == "" {
 		a.Set[CronKeyChanges] = "deny"
 	}
+	a.Set[CronKeyIrreversible] = "deny"
 	a.OwnFleet, a.Fleet = true, nil
 	return a
 }

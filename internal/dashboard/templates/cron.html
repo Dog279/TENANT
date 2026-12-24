@@ -12,8 +12,9 @@
 {{/* The parts a Scheduled jobs form re-renders in place (cronDone). Every
      form posts through Datastar to its own fixed URL; a job's id is a form
      field (F1). #jobs-flash empties with the first in-place answer, #jobs-body
-     shows every change, #jobs-add comes back only after a job is added,
-     with a new form id so its boxes are empty again, and #jobs-edit (the
+     shows every change, #jobs-add comes back only after a job is added
+     and replaces the old form instead of being merged into it, so every box
+     and pick is empty again (cronDone), and #jobs-edit (the
      permissions popup) is drawn again by every change made in it, with
      #jobs-own (cronEdited). The ids aren't cron-<id>, which a job's card uses. */}}
 {{define "jobs-flash"}}<div id="jobs-flash">{{template "ui-flash" .}}</div>{{end}}
@@ -153,7 +154,8 @@
 {{/* jobs-own is a new job's own settings (TEN-746). A box left at Default
      follows the default, and says what that is, so a change to the defaults
      in the popup draws it again (cronEdited): what is picked in it stays,
-     and so does its being open. CSS hides it for a job that runs a
+     and so does its being open. A machine's option has an id made from its
+     value, so a pick stays on the machine when the list changes. CSS hides it for a job that runs a
      command. */}}
 {{define "jobs-own"}}{{with .AddRows}}
 <details class="advanced cronperms" id="jobs-own" data-preserve-attr="open"><summary>Permissions</summary>
@@ -172,7 +174,7 @@
   <label>Fleet machines <span class="dim">Default: {{$.DefaultReach}}</span>
     <select name="target" multiple size="4">
       <option value="none">No fleet machine</option>
-      {{range .}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}
+      {{range .}}<option id="own-{{.ID}}" value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}
     </select>
   </label>
   {{end}}

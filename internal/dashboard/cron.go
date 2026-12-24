@@ -161,15 +161,21 @@ func (s *Server) handleCronPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cronDone(w http.ResponseWriter, r *http.Request, msg, errMsg string, added bool) {
+	var form string
 	s.formDone(w, r, "/cron", msg, errMsg, func() (string, error) {
 		d := s.cronData(r.Context())
-		parts := []string{"jobs-flash", "jobs-body"}
+		var ferr error
 		if added && d.Configured {
 			d.AddKey = "-" + rand.Text()
-			parts = append(parts, "jobs-add")
+			form, ferr = part(s.tmpl.cron, "jobs-add", d)
 		}
-		return cronParts(s.tmpl.cron, d, parts...)
+		body, err := cronParts(s.tmpl.cron, d, "jobs-flash", "jobs-body")
+		return body, errors.Join(ferr, err)
 	})
+	if form != "" {
+		_, _ = w.Write(patchElements("", "replace", form))
+		flush(w)
+	}
 }
 
 func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
