@@ -21,6 +21,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 
+	"tenant/internal/attach"
 	"tenant/internal/config"
 	"tenant/internal/fleet"
 	"tenant/internal/fleet/shadow"
@@ -682,6 +683,12 @@ func childRun(ctx context.Context, dir string, log *slog.Logger, o childRunOpts)
 	}
 }
 
+func childGate(dir string, audit *fleet.AuditLog) *fleet.Gate {
+	gate := fleet.NewGate(dir, audit, childRunsCommand)
+	gate.Fit = attach.Fit
+	return gate
+}
+
 func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() *fleet.UpdateReport, upd *childUpdater) (*childStaged, error) {
 	var oslog func(string)
 	if write, done, err := openChildOSLog(); err != nil {
@@ -716,7 +723,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	if err := fsperm.MkdirAll(childDataDir(dir)); err != nil {
 		log.Warn("fleet child: the working directory could not be made", "dir", childDataDir(dir), "err", err)
 	}
-	gate := fleet.NewGate(dir, audit, childRunsCommand)
+	gate := childGate(dir, audit)
 	mux, stopTools := buildChildMux(ctx, dir, gate.Confirm, gate.Current, log)
 	screen := &desktopWatch{}
 	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
