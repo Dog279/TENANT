@@ -5,7 +5,10 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"tenant/internal/agent"
 	"tenant/internal/httplimits"
@@ -14,6 +17,7 @@ import (
 const (
 	chatSessionsShown  = 30
 	maxChatSessionID   = 128
+	maxChatTitle       = 80
 	chatOpenWait       = 150 * time.Second
 	chatSessionsUnread = "Couldn't read your earlier conversations. Reload the page to try again."
 	chatSessionsOff    = "Earlier conversations aren't available on this Tenant."
@@ -26,6 +30,9 @@ const (
 	chatSessionStopped = "Not opened: stopped. Nothing changed."
 	chatSessionSlow    = "Not opened: that conversation took too long to read. Nothing changed."
 	chatSessionFailed  = "Couldn't open that conversation. The Logs page has the reason."
+	chatRenamed        = "Renamed."
+	chatTitleBad       = "Nothing changed: a name is 1 to 80 characters."
+	chatRenameFailed   = "Couldn't rename that conversation. Nothing changed."
 )
 
 type sessionLoader interface {
@@ -55,7 +62,7 @@ type chatPicker struct {
 func (s *Server) SetChatSessions(c ChatSessionControl) { s.chats = c }
 
 func (c ChatSession) Name() string {
-	if n := snippetStr(c.Title, 120); n != "" {
+	if n := snippetStr(c.Title, maxChatTitle*utf8.UTFMax); n != "" {
 		return n
 	}
 	return "Conversation of " + c.When()
@@ -166,4 +173,33 @@ func (s *Server) openChatSession(w http.ResponseWriter, r *http.Request, l sessi
 		return "", chatSessionSlow
 	}
 	return "", s.flashFor(r.Context(), "chat session open", err, chatSessionFailed)
+}
+
+func chatTitle(typed string) (title string, ok bool) {
+	title = strings.TrimFunc(strings.ToValidUTF8(typed, ""), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	return title, title != "" && utf8.RuneCountInString(title) <= maxChatTitle
+}
+
+func (s *Server) handleChatSessionRename(w http.ResponseWriter, r *http.Request) {
+	if !s.chatChange(w, r) {
+		return
+	}
+	ctx := r.Context()
+	row, errMsg := s.chatSession(ctx, r.FormValue("session"))
+	title, ok := chatTitle(r.FormValue("title"))
+	msg := ""
+	switch {
+	case errMsg != "":
+	case !ok:
+		errMsg = chatTitleBad
+	default:
+		if err := s.chats.Rename(row.ID, title); err != nil {
+			errMsg = s.flashFor(ctx, "chat session rename", err, chatRenameFailed)
+		} else {
+			msg = chatRenamed
+		}
+	}
+	s.formDone(w, r, "/chat?sessions=1", msg, errMsg, func() (string, error) {
+		return part(s.tmpl.chat, "chat-sessions", chatPageData{Picker: s.chatPickerView(ctx)})
+	})
 }

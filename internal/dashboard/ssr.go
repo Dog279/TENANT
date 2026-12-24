@@ -193,6 +193,7 @@ func (s *Server) mountSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /chat/clear", needConfirm(nil, s.handleChatClear))
 	mux.HandleFunc("POST /chat/compact", s.handleChatCompact)
 	mux.HandleFunc("POST /chat/sessions/open", s.handleChatSessionOpen)
+	mux.HandleFunc("POST /chat/sessions/rename", s.handleChatSessionRename)
 
 	mux.HandleFunc("POST /memory/soul/edit", s.handleMemorySoulEditForm)
 	mux.HandleFunc("POST /memory/facts/resolve", s.handleMemoryResolveForm)

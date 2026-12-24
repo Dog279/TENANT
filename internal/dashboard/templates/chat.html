@@ -40,6 +40,13 @@
           <span class="dim">{{.When}} · {{.Count}}{{if .Tokens}} · {{.Size}}{{end}}</span>
         </button>
       </form>
+      <details class="sess-rename"><summary class="btn sm">Rename</summary>
+        <form method="POST" action="/chat/sessions/rename" class="cronactions" data-on:submit__prevent__throttle.1s="@post('/chat/sessions/rename', {contentType:'form', retryMaxCount:0})">
+          <input type="hidden" name="session" value="{{.ID}}">
+          <input type="text" name="title" class="cinput" maxlength="80" required value="{{.Title}}" aria-label="Name">
+          <button type="submit" class="btn sm on">Save</button>
+        </form>
+      </details>
     </div>
     {{else}}{{if not .Err}}{{template "ui-empty" "No earlier conversations yet."}}{{end}}{{end}}
   </div>

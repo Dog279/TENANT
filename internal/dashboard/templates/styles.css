@@ -818,4 +818,9 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .sess-pick:focus-visible{outline:var(--wa-focus-ring);outline-offset:-2px}
 .sess-pick:disabled{opacity:.45;cursor:default;background:none}
 .sess-row[aria-current] .sess-pick:disabled{opacity:1}
+.sess-rename[open]{flex-basis:100%}
+.sess-rename>summary{display:inline-flex;align-items:center;list-style:none}
+.sess-rename>summary::-webkit-details-marker{display:none}
+.sess-rename>form{margin:8px 0 0}
+.sess-rename .cinput{flex:1 1 200px;width:auto;min-width:0}
 /* == end TEN-742 == */

@@ -26,6 +26,8 @@ type pastChat struct {
 	renamed []string
 	running atomic.Bool
 
+	renameErr error
+
 	loads    []string
 	unmarked int
 	loadErr  error
@@ -67,7 +69,15 @@ func (p *pastChat) Sessions() ([]ChatSession, error) { return p.rows, p.err }
 
 func (p *pastChat) Rename(id, title string) error {
 	p.renamed = append(p.renamed, id+"|"+title)
-	return p.err
+	if p.renameErr != nil {
+		return p.renameErr
+	}
+	for i := range p.rows {
+		if p.rows[i].ID == id {
+			p.rows[i].Title = title
+		}
+	}
+	return nil
 }
 
 func (p *pastChat) ActiveTurn() (bool, time.Duration) { return p.running.Load(), 0 }
@@ -424,6 +434,85 @@ func TestChatSessionOpen_HoldsTheChatWhileItOpens(t *testing.T) {
 	takesMessages("a failure")
 }
 
+const sessionRename = "/chat/sessions/rename"
+
+func pressRename(s *Server, id, title string, set func(*http.Request)) *httptest.ResponseRecorder {
+	return sendForm(s.Handler(), http.MethodPost, sessionRename, url.Values{"session": {id}, "title": {title}}, set)
+}
+
+func TestChatSessionRename(t *testing.T) {
+	p := &pastChat{rows: pastRows(4)}
+	s := pastServer(p)
+	saved := func(id, typed, title string) {
+		t.Helper()
+		p.renamed = nil
+		body := pressRename(s, id, typed, and(here, inPlace)).Body.String()
+		for _, want := range []string{chatRenamed, `id="chat-sessions-head"`, `<span class="nm">` + title + `</span>`, `name="title" class="cinput" maxlength="80" required value="` + title + `"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the answer lacks %q:\n%s", want, body)
+			}
+		}
+		if len(rowsOf(body)) != len(p.rows) || !slices.Equal(p.renamed, []string{id + "|" + title}) {
+			t.Errorf("%d rows drawn, saved %q", len(rowsOf(body)), p.renamed)
+		}
+	}
+	saved("sess_02", "  Trip plans\n", "Trip plans")
+	saved("sess_01", strings.Repeat("é", 80), strings.Repeat("é", 80))
+	p.running.Store(true)
+	saved("sess_02", "During a task", "During a task")
+	p.running.Store(false)
+	if !s.coord.hold(func() {}) {
+		t.Fatal("the chat can't be held")
+	}
+	saved("sess_03", "While one opens", "While one opens")
+	s.coord.release()
+	if got := p.loaded(); len(got) != 0 {
+		t.Errorf("a rename opened %q", got)
+	}
+
+	rec := pressRename(s, "sess_02", "Plain post", here)
+	at := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(at, "/chat?sessions=1&") {
+		t.Fatalf("a plain post = %d to %q", rec.Code, at)
+	}
+	page := sendForm(s.Handler(), http.MethodGet, at, nil, here).Body.String()
+	if !strings.Contains(page, chatRenamed) || !strings.Contains(page, `<span class="nm">Plain post</span>`) {
+		t.Errorf("the page a plain post lands on:\n%s", page)
+	}
+}
+
+func TestChatSessionRename_Refusals(t *testing.T) {
+	const secret = "/data/archive/2026-12/sess_02.jsonl"
+	for _, tc := range []struct {
+		name, id, title, want string
+		set                   func(*pastChat)
+		calls                 int
+		logged                bool
+	}{
+		{name: "empty", id: "sess_02", title: " \t\n", want: chatTitleBad},
+		{name: "nothing that can be saved", id: "sess_02", title: "\x00 \x1b\xff", want: chatTitleBad},
+		{name: "81 characters", id: "sess_02", title: strings.Repeat("é", 81), want: chatTitleBad},
+		{name: "an unknown id", id: "sess_99", title: "Trip plans", want: chatSessionGone},
+		{name: "a list that can't be read", id: "sess_02", title: "Trip plans", want: chatSessionsUnread, logged: true, set: func(p *pastChat) { p.err = errors.New("open " + secret) }},
+		{name: "a failure", id: "sess_02", title: "Trip plans", want: chatRenameFailed, calls: 1, logged: true, set: func(p *pastChat) { p.renameErr = errors.New("write " + secret) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := installCapture(t)
+			p := &pastChat{rows: pastRows(3)}
+			if tc.set != nil {
+				tc.set(p)
+			}
+			body := pressRename(pastServer(p), tc.id, tc.title, and(here, inPlace)).Body.String()
+			if !strings.Contains(body, htmlText(tc.want)) || strings.Contains(body, chatRenamed) || strings.Contains(body, `id="chat-sessions"`) {
+				t.Errorf("want %q and the popup left as it is:\n%s", tc.want, body)
+			}
+			if len(p.renamed) != tc.calls || strings.Contains(body, secret) || c.has("2201 ", secret) != tc.logged {
+				t.Errorf("saved %q, want %d; logged %q, want %v:\n%s", p.renamed, tc.calls, c.lines(), tc.logged, body)
+			}
+		})
+	}
+}
+
 func TestChatSessionRoutesTakeASignedInBrowserOnly(t *testing.T) {
 	c := installCapture(t)
 	for _, tc := range []struct {
@@ -432,6 +521,7 @@ func TestChatSessionRoutesTakeASignedInBrowserOnly(t *testing.T) {
 		called func(*pastChat) []string
 	}{
 		{sessionOpen, url.Values{"session": {"sess_02"}}, (*pastChat).loaded},
+		{sessionRename, url.Values{"session": {"sess_02"}, "title": {"Trip plans"}}, func(p *pastChat) []string { return p.renamed }},
 	} {
 		p := &pastChat{rows: pastRows(3)}
 		s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret"}, p, nil, nil, nil, nil))
