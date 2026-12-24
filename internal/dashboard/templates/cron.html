@@ -6,14 +6,16 @@
 <div class="col">{{template "jobs-body" .}}</div>
 </div>
 {{else}}{{template "jobs-body" .}}{{end}}
+{{template "jobs-edit" .}}
 {{end}}
 
 {{/* The parts a Scheduled jobs form re-renders in place (cronDone). Every
      form posts through Datastar to its own fixed URL; a job's id is a form
      field (F1). #jobs-flash empties with the first in-place answer, #jobs-body
-     shows every change, and #jobs-add comes back only after a job is added,
-     with a new form id so its boxes are empty again. The ids aren't
-     cron-<id>, which a job's card uses. */}}
+     shows every change, #jobs-add comes back only after a job is added,
+     with a new form id so its boxes are empty again, and #jobs-edit (the
+     permissions popup) is drawn again by every change made in it
+     (cronEdited). The ids aren't cron-<id>, which a job's card uses. */}}
 {{define "jobs-flash"}}<div id="jobs-flash">{{template "ui-flash" .}}</div>{{end}}
 
 {{/* jobs-add is the add form (TEN-547). When is a list of common schedules
@@ -196,6 +198,7 @@
       <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
       <button type="submit" class="btn sm">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
     </form>
+    {{if and $.Perms (not $.PermsErr)}}{{if .Editable}}<a class="btn sm" href="/cron?job={{.ID}}" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>{{else}}<button type="button" class="btn sm" disabled>Permissions</button>{{end}}{{end}}
     {{template "ui-confirm" (inline (confirm "/cron/delete" "Delete" "This job is deleted and won't run again. To bring it back you add it again." "job" .ID))}}
   </div>
 </div>
@@ -211,11 +214,12 @@
 {{define "cron-mode"}}<span class="{{if eq . "deny"}}act-errtag{{else if eq . "ask"}}risk{{else}}tag{{end}}">{{if eq . "deny"}}Deny{{else if eq . "ask"}}Ask{{else}}Allow{{end}}</span>{{end}}
 
 {{/* jobs-defaults shows what a job starts with and what the agent may
-     schedule (TEN-746): state only. It is inside #jobs-body, so every
-     change redraws it. */}}
+     schedule (TEN-746): state only. Edit opens the popup that changes
+     them. It is inside #jobs-body, so every change redraws it. */}}
 {{define "jobs-defaults"}}<div class="card" id="jobs-defaults">
   <div class="row">
     <strong>Defaults for jobs</strong>
+    {{if not .PermsErr}}<div class="cronactions"><a class="btn sm" href="/cron?defaults=1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Edit</a></div>{{end}}
   </div>
   {{if .PermsErr}}<div class="banner err" role="alert">{{.PermsErr}}</div>{{else}}
   {{with .ChangesMode}}<div class="cronfact"><span class="dim">Make changes</span> {{template "cron-mode" .}}</div>{{end}}
@@ -228,3 +232,40 @@
   {{end}}
   {{end}}
 </div>{{end}}
+
+{{/* jobs-edit is the popup that sets permissions (TEN-746): the defaults,
+     or one job's own. #jobs-edit is always on the page, empty while no popup
+     is open, so the answer to a tap on Edit or Permissions has somewhere to
+     go. Every control saves at once and the answer redraws the popup, so
+     there is no OK: Done and Escape close it. The controls are the ones
+     Approvals & safety uses (perm-seg in ui.html), without Ask, since a job
+     runs with nobody to ask, and for a job with a fourth state, Default,
+     which names the value it gives. A job is named by its id in a field
+     called job; no job means the defaults. */}}
+{{define "jobs-edit"}}<div id="jobs-edit">{{with .Edit}}
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="jobs-edit-head" data-on:keydown__window="evt.key === 'Escape' && document.getElementById('jobs-edit').replaceChildren()">
+  <div class="modal-card wide">
+    <div class="card-head" id="jobs-edit-head">{{.Head}}</div>
+    {{range .Segs}}
+    <div class="perm">
+      <div class="perm-text"><b>{{.Title}}</b></div>
+      {{if .Fixed}}<div class="seg" role="group" aria-label="{{.Title}}"><button type="button" class="btn sm on" disabled aria-pressed="true">{{.Fixed}}</button></div>{{else}}{{template "perm-seg" .PermSeg}}{{end}}
+    </div>
+    {{end}}
+    {{with .AgentSegs}}
+    <h2>What your agent may schedule</h2>
+    {{range .}}
+    <div class="perm">
+      <div class="perm-text"><b>{{.Title}}</b></div>
+      {{template "perm-seg" .}}
+    </div>
+    {{end}}
+    {{end}}
+    <div class="cronactions mt">
+      <a class="btn on" href="/cron" data-on:click__prevent="document.getElementById('jobs-edit').replaceChildren()">Done</a>
+      <span class="sp"></span>
+      {{if .Job}}{{if .Job.HasOwn}}{{template "ui-confirm" .ResetStep}}{{else}}<button type="button" class="btn sm" disabled>Use the defaults</button>{{end}}{{end}}
+    </div>
+  </div>
+</div>
+{{end}}</div>{{end}}

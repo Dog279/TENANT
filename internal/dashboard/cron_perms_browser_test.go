@@ -1,0 +1,111 @@
+package dashboard
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/chromedp/chromedp"
+)
+
+func TestCronPermsInChrome(t *testing.T) {
+	var jobs []CronJobView
+	for i := 1; i <= 6; i++ {
+		jobs = append(jobs, CronJobView{ID: fmt.Sprintf("j%d", i), Name: fmt.Sprintf("job %d", i), Spec: "0 9 * * 1-5",
+			Prompt: "Read the day's messages and post a short summary to Discord.", Enabled: true, NextRun: "2026-09-29 09:00"})
+	}
+	f := newCronPerms(jobs...)
+	s := New(Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, nil, nil, nil, nil, nil)
+	s.SetCron(f)
+	c := newInlineChrome(t, s, "/cron", "cronperms")
+
+	const seg = `#jobs-edit .seg[aria-label="Send messages"]`
+	var head, pressed, card string
+	var bad []string
+	var at []float64
+	c.run("Permissions opens the popup over the page",
+		tapsOpen,
+		markPlace(`#cron-j5`, `#cron-j5`, &at),
+		chromedp.Click(`#cron-j5 a[href="/cron?job=j5"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#jobs-edit .modal-card`, chromedp.ByQuery),
+		chromedp.Text(`#jobs-edit-head`, &head, chromedp.ByQuery),
+		chromedp.Evaluate(fitsJS, &bad),
+		c.shot("popup"),
+		stayed(t, "Permissions", `#cron-j5`, &at),
+	)
+	if !strings.EqualFold(head, "Permissions for job 5") || len(bad) != 0 {
+		t.Errorf("the popup is headed %q and at 390px: %v", head, bad)
+	}
+
+	var scrolled, after float64
+	c.run("a double tap on Deny saves once, in place",
+		chromedp.Evaluate(`(c => (c.scrollTop = c.scrollHeight, c.scrollTop))(document.querySelector('#jobs-edit .modal-card'))`, &scrolled),
+		doubleTap(seg+` button[value=deny]`),
+		toastSays("ok", "Send messages: Deny for job 5."),
+		tapsOpen,
+		chromedp.Text(seg+` button[aria-pressed=true]`, &pressed, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal-card').scrollTop`, &after),
+		chromedp.Text(`#cron-j5 .ghead`, &card, chromedp.ByQuery),
+		c.shot("deny"),
+	)
+	if pressed != "Deny" || !strings.Contains(card, "own settings") || f.said() != `set "j5" category.send=deny` || (scrolled > 0 && after == 0) {
+		t.Errorf("Deny: pressed %q, the card says %q, calls %q, the popup scrolled %.0fpx then %.0fpx", pressed, card, f.said(), scrolled, after)
+	}
+
+	const changes = `#jobs-edit .seg[aria-label="Make changes"]`
+	c.run("Allow asks first",
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal-card').scrollTop = 0`, nil),
+		chromedp.Click(changes+` details.confirm-step > summary`, chromedp.ByQuery),
+		tapsOpen,
+		chromedp.WaitVisible(changes+` details[open] .confirm-box button`, chromedp.ByQuery),
+		chromedp.Evaluate(fitsJS, &bad),
+		c.shot("allow-step"),
+		chromedp.Click(changes+` details[open] .confirm-box button`, chromedp.ByQuery),
+		toastSays("ok", "Make changes: Allow for job 5."),
+		tapsOpen,
+		chromedp.Text(`#cron-j5 .ghead`, &card, chromedp.ByQuery),
+	)
+	if !strings.Contains(card, "own settings") || len(bad) != 0 {
+		t.Errorf("Allow: the card says %q; the open step at 390px: %v", card, bad)
+	}
+
+	var open, disabled bool
+	c.run("Use the defaults puts the job back, and Done closes the popup",
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal-card > div.cronactions details.confirm-step > summary').scrollIntoView({block: 'center'})`, nil),
+		chromedp.Click(`#jobs-edit .modal-card > div.cronactions details.confirm-step > summary`, chromedp.ByQuery),
+		tapsOpen,
+		chromedp.WaitVisible(`#jobs-edit .modal-card > div.cronactions details[open] .confirm-box button`, chromedp.ByQuery),
+		chromedp.Click(`#jobs-edit .modal-card > div.cronactions details[open] .confirm-box button`, chromedp.ByQuery),
+		toastSays("ok", "job 5 is back on the defaults."),
+		tapsOpen,
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal-card > div.cronactions > button').disabled`, &disabled),
+		chromedp.Text(`#cron-j5 .ghead`, &card, chromedp.ByQuery),
+		c.shot("defaults"),
+		chromedp.Click(`#jobs-edit a.btn.on`, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal') !== null`, &open),
+		stayed(t, "Done", `#cron-j5`, &at),
+	)
+	if !disabled || strings.Contains(card, "own settings") || open {
+		t.Errorf("Use the defaults: its button greyed %v, the card says %q, the popup still open %v", disabled, card, open)
+	}
+
+	c.run("the defaults' popup",
+		tapsOpen,
+		chromedp.Evaluate(`document.querySelector('#jobs-defaults a.btn').scrollIntoView({block: 'center'})`, nil),
+		chromedp.Click(`#jobs-defaults a.btn`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#jobs-edit .modal-card`, chromedp.ByQuery),
+		chromedp.Text(`#jobs-edit-head`, &head, chromedp.ByQuery),
+		chromedp.Evaluate(fitsJS, &bad),
+		c.shot("defaults-popup"),
+	)
+	c.run("Escape closes the popup",
+		chromedp.KeyEvent("\x1b"),
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal') !== null`, &open),
+	)
+	if !strings.EqualFold(head, "Defaults for jobs") || open || len(bad) != 0 {
+		t.Errorf("the defaults' popup is headed %q, open after Escape %v, at 390px: %v", head, open, bad)
+	}
+	if want := `set "j5" category.send=deny; set "j5" execute=allow; default "j5" `; f.said() != want {
+		t.Errorf("the control was called with\n%s\nwant\n%s", f.said(), want)
+	}
+}

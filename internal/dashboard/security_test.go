@@ -221,6 +221,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /cron/delete":                           always,
 	"POST /cron/run":                              noStep,
 	"POST /api/cron/{id}/run":                     noStep,
+	"POST /cron/permission":                       unless("mode", "ask", "deny"),
 	"POST /cron/exec":                             unless("enabled", "", "false"),
 	"POST /settings/keys/set":                     noStep,
 	"POST /settings/keys/remove":                  always,
@@ -858,7 +859,8 @@ func TestNoRawInputInDatastarExpressions(t *testing.T) {
 	}
 	pages := append(slices.Clone(harnessPages), "/ui/status", "/logs/components", "/logs/rows", "/logs/count",
 		"/logs/detail/"+seq+"?tab=details", "/logs/event/"+seq, "/settings",
-		"/agents?edit="+url.QueryEscape(injection+longName(2)), "/research/"+url.PathEscape(injection+"r-1"))
+		"/agents?edit="+url.QueryEscape(injection+longName(2)), "/research/"+url.PathEscape(injection+"r-1"),
+		"/cron?job="+url.QueryEscape(injection+"j0"))
 	for _, p := range pages {
 		sep := map[bool]string{true: "&", false: "?"}[strings.Contains(p, "?")]
 		for _, k := range requestFields {

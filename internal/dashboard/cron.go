@@ -66,6 +66,7 @@ func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /cron/delete", needConfirm(nil, s.handleCronDeleteForm))
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
 	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
+	mux.HandleFunc("POST /cron/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleCronPermission))
 	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
 }
 
@@ -122,6 +123,7 @@ type cronPageData struct {
 	Msg        string
 	Perms      *CronPermsView
 	PermsErr   string
+	Edit       *cronEdit
 }
 
 func (s *Server) cronData(ctx context.Context) cronPageData {
@@ -141,8 +143,17 @@ func (s *Server) cronData(ctx context.Context) cronPageData {
 }
 
 func (s *Server) handleCronPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	d := s.cronData(r.Context())
-	d.Msg, d.Err = issuedFlash(r.URL.Query())
+	problem := d.PermsErr
+	if d.open(q.Get("job"), q.Get("defaults") != "") {
+		problem = cronGone
+	}
+	if r.Header.Get("Datastar-Request") != "" {
+		s.formReply(w, r, "/cron", "", problem, func() (string, error) { return part(s.tmpl.cron, "jobs-edit", d) })
+		return
+	}
+	d.Msg, d.Err = issuedFlash(q)
 	s.render(w, s.tmpl.cron, d)
 }
 
@@ -154,13 +165,7 @@ func (s *Server) cronDone(w http.ResponseWriter, r *http.Request, msg, errMsg st
 			d.AddKey = "-" + rand.Text()
 			parts = append(parts, "jobs-add")
 		}
-		var buf bytes.Buffer
-		for _, p := range parts {
-			if err := s.tmpl.cron.ExecuteTemplate(&buf, p, d); err != nil {
-				return "", err
-			}
-		}
-		return buf.String(), nil
+		return cronParts(s.tmpl.cron, d, parts...)
 	})
 }
 
