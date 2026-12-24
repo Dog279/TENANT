@@ -1279,6 +1279,7 @@ Writes the `fleet` log.
 | [2114](#fleet-2114) | warning (retired) | Link | `Machine {name} was not moved to a new certificate: {err}` |
 | [2201](#fleet-2201) | warning | Call | `This turn's work on machine {host} did not go into its memory: {err}` |
 | [2202](#fleet-2202) | warning | Call | `A call of {tool} to {name} was not made: {reason}` |
+| [2203](#fleet-2203) | warning | Call | `A picture from {name} did not reach the model: {why}` |
 | [2301](#fleet-2301) | warning | Update | `Update of {name} {stage}: {line}` |
 | [2302](#fleet-2302) | warning | Update | `The rollout started {started} was cut short when this Tenant stopped` |
 | [2401](#fleet-2401) | warning | Memory | `The fleet key is held in memory that is not locked against the swap file: {why}` |
@@ -1480,10 +1481,10 @@ Writes the `fleet` log.
 `Call {tool} on {name}: {outcome}`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `outcome`, `took`, `audit`
+- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `outcome`, `took`, `audit`, `pictures`
 - **Find it:** `provider:fleet id:1201`
 
-**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.
+**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256.
 
 **Why it happens.** A turn used one of the fleet tools on this machine, and the machine's approval settings let it.
 
@@ -1896,6 +1897,20 @@ Writes the `fleet` log.
 **Why it happens.** The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.
 
 **What to do.** None when intended. reason says which; an approval that was denied or timed out is in the Security log.
+
+### fleet 2203
+
+`A picture from {name} did not reach the model: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
+- **Fields:** `host`, `name`, `tool`, `call`, `origin`, `why`
+- **Find it:** `provider:fleet id:2203`
+
+**What it means.** A tool on a fleet machine made a picture and the master's model was not shown it. The call was handed to the model as a failure whose first line says so, so the model does not take the picture as seen.
+
+**Why it happens.** The tool that made the picture asks nobody before it runs (an image file read, a page's screenshot: a picture leaves a machine only with a call its master approved), the master or the machine runs a Tenant from before pictures travelled over the link, the picture could not be sized or was too large for one answer, the answer was read again later (a picture goes with a call's first answer only), or what arrived was not a whole png or jpeg of the size a model is given.
+
+**What to do.** Read why. A tool that asks nobody: none, the picture stays on the machine by design. An older Tenant: update that side (tenant fleet update NAME for a machine). Too large: have the agent look at a smaller part of the screen. Something that is not a picture, from a machine that should send one: the machine runs a different or modified Tenant, as in fleet/2111.
 
 ### fleet 2301
 

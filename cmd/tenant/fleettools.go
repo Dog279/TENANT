@@ -22,6 +22,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	"tenant/internal/attach"
 	"tenant/internal/control"
 	"tenant/internal/fleet"
 	"tenant/internal/mcp/transport"
@@ -86,7 +87,7 @@ func fleetToolSpecs() []model.ToolSpec {
 			Gated:      true, Outbound: true},
 		{Name: "fleet_tools", Description: "List the other tools a fleet machine serves right now (its browser, SQL, wiki, local MCP servers), with their argument schemas, for fleet_call. Asked of the machine each time.",
 			Parameters: obj(host, "host")},
-		{Name: "fleet_call", Description: "Call any tool a fleet machine serves, by name, with that tool's own arguments (fleet_tools lists them). GATED: a tool that asks for itself asks the operator as usual, and a tool Tenant does not ship asks before it is sent.",
+		{Name: "fleet_call", Description: "Call any tool a fleet machine serves, by name, with that tool's own arguments (fleet_tools lists them). The picture a screen tool makes on the machine (a look, and the picture after an action) comes back with its result. A picture from a tool that asks nobody (os_read_image, web_screenshot) stays on the machine: that call fails and its first line says so. GATED: a tool that asks for itself asks the operator as usual, and a tool Tenant does not ship asks before it is sent.",
 			Parameters: obj(host+`,"tool":{"type":"string"},"arguments":{"type":"object","description":"the tool's own arguments"}`, "host", "tool"),
 			Gated:      true, Outbound: true},
 		{Name: "fleet_note", Description: "Record a fact about a fleet machine in that machine's memory, in your own words: one sentence, at most 1000 characters. Nothing is sent to the machine. It is recalled later as a note made with fleet_note.",
@@ -349,6 +350,9 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 	}
 	remote, args, read := fleetForward(tool, a)
 	res, err := t.run(ctx, remote, args, read)
+	if tool != "fleet_call" {
+		res.Pictures = nil
+	}
 	return t.say(ctx, remote, res, err)
 }
 
@@ -682,7 +686,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 		t.turn.touch(t.m)
 	}
 	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(args), "call", res.CallID,
-		"origin", t.origin.Name, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit)
+		"origin", t.origin.Name, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit, "pictures", len(res.Pictures))
 	return res, err
 }
 
@@ -797,6 +801,15 @@ func fleetFrame(m fleet.Machine, what, notes, body string) string {
 		m.Name, m.ID, fleetOS(m.Reported.OS), what, notes, mark, body, mark)
 }
 
+func fleetPictures(pics []fleet.Picture) ([]fleet.Picture, string) {
+	for _, p := range pics {
+		if err := attach.Fitted(p.Data); err != nil {
+			return nil, fleetShown(err.Error(), 200)
+		}
+	}
+	return pics, ""
+}
+
 func (t *fleetTarget) say(ctx context.Context, what string, res fleet.Result, err error) (string, bool, error) {
 	if err != nil {
 		text, theirs := t.problem(res.CallID, err)
@@ -806,9 +819,22 @@ func (t *fleetTarget) say(ctx context.Context, what string, res fleet.Result, er
 		t.body = text
 		return text, true, nil
 	}
-	notes := ""
-	if res.IsError {
+	pics, bad := fleetPictures(res.Pictures)
+	failed, notes := res.IsError || res.Unsent || bad != "", ""
+	switch {
+	case bad != "":
+		notes += "; NO PICTURE: what the machine sent as a picture was not taken (" + bad + "), so the model has not seen it"
+	case res.Unsent:
+		notes += "; NO PICTURE: the picture this tool made did not reach the model, and the first line below says why"
+	case res.IsError:
 		notes += "; the tool reported a failure"
+	case len(pics) > 0:
+		notes += fmt.Sprintf("; with %d picture(s): they are that machine's output too", len(pics))
+	}
+	if bad != "" || res.Unsent {
+		first, _, _ := strings.Cut(res.Text, "\n")
+		fleet.PictureNotShown.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", what, "call", res.CallID,
+			"origin", t.origin.Name, "why", cmp.Or(bad, fleetShown(first, 300)))
 	}
 	if res.Clipped {
 		notes += "; CLIPPED: the machine cut this to fit, so it is not the whole output"
@@ -816,7 +842,12 @@ func (t *fleetTarget) say(ctx context.Context, what string, res fleet.Result, er
 	body := fleetShown(res.Text, fleetMaxShown)
 	t.label(ctx, body)
 	t.answered, t.body = true, body
-	return fleetFrame(t.m, what, notes, body), res.IsError, nil
+	if !failed {
+		for i, p := range pics {
+			model.AttachImage(ctx, p.Data, fmt.Sprintf("%s: picture %d of %d", t.m.Name, i+1, len(pics)))
+		}
+	}
+	return fleetFrame(t.m, what, notes, body), failed, nil
 }
 
 func (t *fleetTarget) problem(callID string, err error) (text, theirs string) {

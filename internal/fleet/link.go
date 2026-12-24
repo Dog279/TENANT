@@ -149,11 +149,13 @@ type Call struct {
 }
 
 type Result struct {
-	CallID  string
-	Text    string
-	IsError bool
-	Clipped bool
-	Audit   string
+	CallID   string
+	Text     string
+	IsError  bool
+	Clipped  bool
+	Audit    string
+	Pictures []Picture
+	Unsent   bool
 }
 
 type Update struct {
