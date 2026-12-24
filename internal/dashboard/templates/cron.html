@@ -241,7 +241,11 @@
      Approvals & safety uses (perm-seg in ui.html), without Ask, since a job
      runs with nobody to ask, and for a job with a fourth state, Default,
      which names the value it gives. A job is named by its id in a field
-     called job; no job means the defaults. */}}
+     called job; no job means the defaults.
+     The fleet machines are a list: Take out is one tap, Add is a step. The
+     Add form's id is new in every answer, so nothing stays picked in it; a
+     row has no id, so its form (and the throttle that stops a double tap
+     from taking two out) passes to the row that moves up. */}}
 {{define "jobs-edit"}}<div id="jobs-edit">{{with .Edit}}
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jobs-edit-head" data-on:keydown__window="evt.key === 'Escape' && document.getElementById('jobs-edit').replaceChildren()">
   <div class="modal-card wide">
@@ -251,6 +255,31 @@
       <div class="perm-text"><b>{{.Title}}</b></div>
       {{if .Fixed}}<div class="seg" role="group" aria-label="{{.Title}}"><button type="button" class="btn sm on" disabled aria-pressed="true">{{.Fixed}}</button></div>{{else}}{{template "perm-seg" .PermSeg}}{{end}}
     </div>
+    {{end}}
+    {{with .Fleet}}
+    <div class="perm">
+      <div class="perm-text"><b>Fleet machines</b></div>
+      {{if .JobID}}{{if .Own}}{{template "ui-confirm" .DefaultStep}}{{else}}<button type="button" class="btn sm on" disabled aria-pressed="true">Default</button>{{end}}{{end}}
+    </div>
+    {{$job := .JobID}}
+    {{range .Targets}}
+    <div class="ghead">
+      <span class="nm">{{visibleText (or .Name .ID)}}</span>{{if .Group}} <span class="tag">group</span>{{end}}{{if .Gone}} <span class="dim">no longer in the fleet</span>{{end}}
+      <span class="sp"></span>
+      <form method="POST" action="/cron/fleet" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/fleet', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="job" value="{{$job}}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{.ID}}"><button type="submit" class="btn sm">Take out</button></form>
+    </div>
+    {{else}}
+    {{template "ui-empty" "No fleet machine."}}
+    {{end}}
+    {{if .Addable}}
+    <form method="POST" action="/cron/fleet" class="cronactions mt" id="jobs-fleet-add-{{.Key}}" data-on:submit__prevent__throttle.1s="@post('/cron/fleet', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="job" value="{{$job}}">
+      <input type="hidden" name="action" value="add">
+      <input type="hidden" name="confirm" value="yes">
+      <select name="target" multiple size="4" aria-label="Machines and groups to add" required>{{range .Addable}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}</select>
+      <details class="confirm-step go"><summary class="btn sm"><span class="c-open">Add</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Add"><p>{{.AddSaid}}</p><button type="submit" class="btn sm">Yes, add</button></div></details>
+    </form>
+    {{end}}
     {{end}}
     {{with .AgentSegs}}
     <h2>What your agent may schedule</h2>

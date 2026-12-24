@@ -69,6 +69,38 @@ func TestCronPermsInChrome(t *testing.T) {
 		t.Errorf("Allow: the card says %q; the open step at 390px: %v", card, bad)
 	}
 
+	var reach string
+	var picked int
+	var cancel bool
+	c.run("a machine is added behind a step",
+		chromedp.Evaluate(`document.querySelector('#jobs-edit select[name=target] option[value=m00000000000000a1]').selected = true`, nil),
+		chromedp.Evaluate(`document.querySelector('#jobs-edit form[action="/cron/fleet"] details.confirm-step > summary').scrollIntoView({block: 'center'})`, nil),
+		chromedp.Click(`#jobs-edit form.cronactions[action="/cron/fleet"] details.confirm-step > summary`, chromedp.ByQuery),
+		tapsOpen,
+		chromedp.WaitVisible(`#jobs-edit form.cronactions details[open] .confirm-box button`, chromedp.ByQuery),
+		chromedp.Evaluate(fitsJS, &bad),
+		c.shot("add-step"),
+		chromedp.Evaluate(`(() => {
+			const card = document.querySelector('#jobs-edit .modal-card'), step = card.querySelector('details[open]'), was = card.scrollTop;
+			card.scrollTop = card.scrollHeight;
+			const clear = step.querySelector('summary').getBoundingClientRect().bottom <= step.querySelector('.confirm-box').getBoundingClientRect().top;
+			card.scrollTop = was;
+			return clear;
+		})()`, &cancel),
+		chromedp.Click(`#jobs-edit form.cronactions details[open] .confirm-box button`, chromedp.ByQuery),
+		toastSays("ok", "Added to job 5's list: mac-studio."),
+		tapsOpen,
+		chromedp.Text(`#cron-j5 > .dim:nth-of-type(3)`, &reach, chromedp.ByQuery),
+		chromedp.Evaluate(`document.querySelectorAll('#jobs-edit select[name=target] option:checked').length`, &picked),
+		c.shot("machine"),
+	)
+	if !cancel {
+		t.Error("the open step covers its own Cancel, and the popup can't be scrolled to bring it out")
+	}
+	if !strings.Contains(reach, "reaches mac-studio") || picked != 0 || len(bad) != 0 {
+		t.Errorf("after a machine is added the job's card says %q, and %d of the machines left are still picked; the open step at 390px: %v", reach, picked, bad)
+	}
+
 	var open, disabled bool
 	c.run("Use the defaults puts the job back, and Done closes the popup",
 		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal-card > div.cronactions details.confirm-step > summary').scrollIntoView({block: 'center'})`, nil),
@@ -98,14 +130,30 @@ func TestCronPermsInChrome(t *testing.T) {
 		chromedp.Evaluate(fitsJS, &bad),
 		c.shot("defaults-popup"),
 	)
-	c.run("Escape closes the popup",
+	var rows int
+	c.run("a double tap on Take out takes one machine out, and Escape closes the popup",
+		chromedp.Evaluate(`document.querySelectorAll('#jobs-edit select[name=target] option').forEach(o => { o.selected = o.value !== 'group:web-servers' })`, nil),
+		chromedp.Evaluate(`document.querySelector('#jobs-edit form.cronactions details.confirm-step > summary').scrollIntoView({block: 'center'})`, nil),
+		chromedp.Click(`#jobs-edit form.cronactions details.confirm-step > summary`, chromedp.ByQuery),
+		tapsOpen,
+		chromedp.WaitVisible(`#jobs-edit form.cronactions details[open] .confirm-box button`, chromedp.ByQuery),
+		chromedp.Click(`#jobs-edit form.cronactions details[open] .confirm-box button`, chromedp.ByQuery),
+		toastSays("ok", "Added to the default list: mac-studio, build-box."),
+		tapsOpen,
+		chromedp.Evaluate(`document.querySelector('#jobs-edit .ghead form button').scrollIntoView({block: 'center'})`, nil),
+		doubleTap(`#jobs-edit .ghead form button`),
+		toastSays("ok", "Taken out of the default list: mac-studio."),
+		tapsOpen,
+		chromedp.Evaluate(`document.querySelectorAll('#jobs-edit .ghead').length`, &rows),
+		c.shot("take-out"),
 		chromedp.KeyEvent("\x1b"),
 		chromedp.Evaluate(`document.querySelector('#jobs-edit .modal') !== null`, &open),
 	)
-	if !strings.EqualFold(head, "Defaults for jobs") || open || len(bad) != 0 {
-		t.Errorf("the defaults' popup is headed %q, open after Escape %v, at 390px: %v", head, open, bad)
+	if !strings.EqualFold(head, "Defaults for jobs") || open || len(bad) != 0 || rows != 1 {
+		t.Errorf("the defaults' popup is headed %q, open after Escape %v, at 390px: %v, machines left in its list %d (want 1)", head, open, bad, rows)
 	}
-	if want := `set "j5" category.send=deny; set "j5" execute=allow; default "j5" `; f.said() != want {
+	want := `set "j5" category.send=deny; set "j5" execute=allow; fleet "j5" m00000000000000a1; default "j5" ; fleet "" m00000000000000a1,m00000000000000b2; fleet "" m00000000000000b2`
+	if f.said() != want {
 		t.Errorf("the control was called with\n%s\nwant\n%s", f.said(), want)
 	}
 }

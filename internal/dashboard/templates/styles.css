@@ -339,6 +339,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
   .msg{max-width:100%}
   .toast-wrap{top:10px;left:16px;right:88px;max-width:none} /* clear of Menu */
   .page:has(.confirm-step[open]){padding-bottom:50vh} /* room to scroll a step's Cancel above its sheet */
+  #jobs-edit .modal-card:has(.perm~.perm):has(.confirm-step[open]){padding-bottom:50vh} /* the same, in a tall popup */
   .confirm-step[open] .confirm-box{bottom:16px}
 }
 /* touch: 44px targets */
@@ -706,10 +707,12 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .wk input[type=checkbox]:focus-visible{outline:var(--wa-focus-ring)}
 .cronjob .prompt{margin:8px 0;white-space:pre-wrap}
 .cronjob .ghead{margin:-16px -18px 10px;border-radius:var(--wa-border-radius-l) var(--wa-border-radius-l) 0 0;flex-wrap:wrap}
-/* Scheduled jobs (TEN-746): the lines of the defaults card */
+/* Scheduled jobs (TEN-746): the lines of the defaults card, and the
+   popup's list of machines */
 .cronfact{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:3px 0}
 .cronfact>.dim{flex:none;min-width:104px}
 .cronfact>.dim+span,.cronfact>span:first-child:not(.dim){flex:1 1 180px;min-width:0}
+#jobs-edit .ghead{padding:8px 0;border-bottom:1px solid var(--line3);background:none}
 /* == end TEN-547 == */
 /* == Overview (overview.go): what needs the operator, the range's figures,
    a chart of tokens and what happened. The chart is bars sized on the

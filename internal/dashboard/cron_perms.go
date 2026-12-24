@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"cmp"
+	"crypto/rand"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -24,12 +25,21 @@ const (
 	CronKeyFleet   = "fleet"
 	CronKeyAll     = "all"
 
+	maxCronTargets = 64
+
 	cronSignIn       = "Nothing changed: what scheduled jobs and your agent may do is set on the Scheduled jobs page in a signed-in browser."
 	cronPermsBroken  = "The settings for scheduled jobs can't be read right now. The Logs page has the reason."
 	cronNoSetting    = "That setting doesn't exist. Nothing changed."
 	cronFixed        = "That setting is fixed for scheduled jobs. Nothing changed."
 	cronPermFailed   = "Couldn't change that setting. Nothing changed."
 	cronResetSaid    = "Every setting of this job goes back to the default, its fleet machines too. What it has of its own is dropped."
+	cronSetBad       = "Those settings didn't come through. Reload the page and try again."
+	cronTargetBad    = "That isn't one of the fleet's machines or groups. Nothing changed."
+	cronTargetsMany  = "A job reaches at most 64 fleet machines and groups. Nothing changed."
+	cronTargetsNone  = "Pick at least one machine or group. Nothing changed."
+	cronFleetFailed  = "Couldn't change the fleet machines. Nothing changed."
+	cronAddJobSaid   = "This job can then work on what you add, with nobody watching. Each machine's own settings still apply."
+	cronAddDefSaid   = "Every job that uses the default list can then work on what you add, with nobody watching. Each machine's own settings still apply."
 	cronOffSaid      = "fails while changes are off"
 	cronDeniedSaid   = "fails while Run commands is Deny"
 	cronHere         = "the computer running Tenant"
@@ -165,6 +175,10 @@ func (d cronPageData) Denied() string { return d.titles("deny") }
 
 func (d cronPageData) DefaultReach() string { return cronNames(d.Perms.Fleet.Targets) }
 
+func (d cronPageData) Choices() []CronTarget {
+	return slices.DeleteFunc(slices.Clone(d.Perms.Choices), func(t CronTarget) bool { return t.Gone })
+}
+
 type cronAgentRow struct{ Title, Mode string }
 
 func (d cronPageData) AgentRows() []cronAgentRow {
@@ -271,6 +285,36 @@ func (e cronEdit) AgentSegs() []PermSeg {
 		}
 	}
 	return out
+}
+
+type cronFleetEdit struct {
+	CronFleetView
+	Key, JobID string
+	Addable    []CronTarget
+	AddSaid    string
+	Default    string
+}
+
+func (e cronEdit) Fleet() *cronFleetEdit {
+	f := &cronFleetEdit{CronFleetView: e.page.Perms.Fleet, Key: rand.Text(), JobID: e.JobID(), AddSaid: cronAddDefSaid, Default: e.page.DefaultReach()}
+	if e.Job != nil {
+		if e.Job.Fleet == nil {
+			return nil
+		}
+		f.CronFleetView, f.AddSaid = *e.Job.Fleet, cronAddJobSaid
+	}
+	f.Addable = slices.DeleteFunc(e.page.Choices(), func(c CronTarget) bool { return hasTarget(f.Targets, c.ID) })
+	return f
+}
+
+func hasTarget(ts []CronTarget, id string) bool {
+	return slices.ContainsFunc(ts, func(t CronTarget) bool { return t.ID == id })
+}
+
+func (f cronFleetEdit) DefaultStep() (ConfirmView, error) {
+	said := "This job then follows the default list, which is " + f.Default + " now."
+	v, err := confirmGo("/cron/permission", "Default", said, "job", f.JobID, "category", CronKeyFleet, "mode", "unset")
+	return inlineStep(v), err
 }
 
 func (e cronEdit) ResetStep() (ConfirmView, error) {
@@ -382,4 +426,67 @@ func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode 
 		return "", "Choose Allow, Deny or Default. Nothing changed.", nil
 	}
 	return "", "Choose Allow or Deny. Nothing changed.", nil
+}
+
+func (s *Server) handleCronFleet(w http.ResponseWriter, r *http.Request) {
+	pc, d, job, ok := s.cronChange(w, r)
+	if !ok {
+		return
+	}
+	id := r.FormValue("job")
+	list, msg, problem := cronFleetChange(d, job, r.FormValue("action"), r.Form["target"])
+	if problem == "" {
+		if err := pc.SetFleet(id, list); err != nil {
+			problem = s.flashFor(r.Context(), "cron fleet", err, cronFleetFailed)
+		}
+	}
+	if problem != "" {
+		msg = ""
+	}
+	s.cronEdited(w, r, id, msg, problem)
+}
+
+func cronFleetChange(d cronPageData, job *CronJobView, action string, targets []string) (list []string, msg, problem string) {
+	cur, whose := d.Perms.Fleet.Targets, "the default list"
+	if job != nil {
+		if job.Fleet == nil {
+			return nil, "", cronNoSetting
+		}
+		cur, whose = job.Fleet.Targets, job.Label()+"'s list"
+	}
+	from, said := cur, "Taken out of "
+	switch action {
+	case "remove":
+	case "add":
+		from, said = d.Choices(), "Added to "
+	default:
+		return nil, "", cronSetBad
+	}
+	if len(targets) == 0 || len(targets) > maxCronTargets {
+		return nil, "", cronTargetsNone
+	}
+	var moved []CronTarget
+	for _, id := range targets {
+		i := slices.IndexFunc(from, func(t CronTarget) bool { return t.ID == id })
+		if i < 0 {
+			return nil, "", cronTargetBad
+		}
+		if !hasTarget(moved, id) {
+			moved = append(moved, from[i])
+		}
+	}
+	for _, t := range cur {
+		if !t.Gone && (action == "add" || !hasTarget(moved, t.ID)) {
+			list = append(list, t.ID)
+		}
+	}
+	for _, t := range moved {
+		if action == "add" && !slices.Contains(list, t.ID) {
+			list = append(list, t.ID)
+		}
+	}
+	if action == "add" && len(list) > maxCronTargets {
+		return nil, "", cronTargetsMany
+	}
+	return list, said + whose + ": " + cronNames(moved) + ".", ""
 }

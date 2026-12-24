@@ -319,14 +319,15 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 		`<h2>What your agent may schedule</h2>`, `aria-label="A job that uses a fleet machine and makes changes"`,
 		`<p>In a conversation you start in the terminal app or in Chat, your agent can then schedule, change, run and remove a job that uses a fleet machine and makes changes without asking you.</p>`,
 		`<button type="button" class="btn sm on" disabled aria-pressed="true">Ask</button>`,
-		`>Done</a>`,
+		`<option value="m00000000000000a1">mac-studio</option>`, `<option value="group:web-servers">web-servers (group)</option>`, `No fleet machine.`,
+		`<p>Every job that uses the default list can then work on what you add, with nobody watching. Each machine&#39;s own settings still apply.</p>`, `>Done</a>`,
 	} {
 		if !strings.Contains(popup, want) {
 			t.Errorf("the defaults popup is missing %q:\n%s", want, popup)
 		}
 	}
-	if strings.Contains(popup, ">Default<") || strings.Contains(popup, ">Default:") || strings.Contains(popup, "Use the defaults") || strings.Contains(popup, `value="category.sandbox"`) {
-		t.Errorf("the defaults popup offers Default, or a form for a fixed setting:\n%s", popup)
+	if strings.Contains(popup, ">Default<") || strings.Contains(popup, ">Default:") || strings.Contains(popup, "Use the defaults") || strings.Contains(popup, "old-box") || strings.Contains(popup, `value="category.sandbox"`) {
+		t.Errorf("the defaults popup offers Default, a machine that left the fleet, or a form for a fixed setting:\n%s", popup)
 	}
 	if n := strings.Count(popup, ">Ask<"); n != 4 {
 		t.Errorf("Ask shows %d times, want 4: once for each rule about your agent, never for a job's setting (a job has nobody to ask)", n)
@@ -340,6 +341,8 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 		`<button type="button" class="btn sm on" disabled aria-pressed="true">Default: Allow</button>`,
 		`<input type="hidden" name="job" value="j1">`, `<p>This job can then change things without asking you, even while nobody is watching.</p>`,
 		`<button type="button" class="btn sm" disabled>Use the defaults</button>`,
+		`<div class="perm-text"><b>Fleet machines</b></div>`, `<button type="button" class="btn sm on" disabled aria-pressed="true">Default</button>`,
+		`<p>This job can then work on what you add, with nobody watching. Each machine&#39;s own settings still apply.</p>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("a job's popup is missing %q:\n%s", want, body)
@@ -350,7 +353,7 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 	}
 	body = sendForm(s.Handler(), http.MethodGet, "/cron?job=j2", nil, datastar).Body.String()
 	if !strings.Contains(body, `id="jobs-edit-head">Permissions for sweep</div>`) || !strings.Contains(body, `aria-label="Run commands"`) ||
-		strings.Contains(body, "Make changes") || strings.Contains(body, "Change files") {
+		strings.Contains(body, "Make changes") || strings.Contains(body, "Change files") || strings.Contains(body, "Fleet machines") {
 		t.Errorf("a job that runs a command has one setting, Run commands:\n%s", body)
 	}
 	body = sendForm(s.Handler(), http.MethodGet, "/cron?job=gone", nil, datastar).Body.String()
@@ -436,6 +439,97 @@ func TestCronPerms_SetOneAtATime(t *testing.T) {
 	}
 }
 
+func TestCronPerms_FleetMachines(t *testing.T) {
+	f := twoJobs()
+	s := cronPermsServer(f)
+	post := func(form string) (int, string) {
+		v, _ := url.ParseQuery(form)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/fleet", v, inPlace)
+		return rec.Code, rec.Body.String()
+	}
+	if code, _ := post("action=add&target=m00000000000000a1"); code != http.StatusPreconditionRequired || f.said() != "" {
+		t.Fatalf("adding a machine without its confirm step = %d, calls %q; want 428 and none", code, f.said())
+	}
+	for _, c := range []struct{ form, toast, shows string }{
+		{"action=add&confirm=yes&target=m00000000000000a1&target=group:web-servers", "Added to the default list: mac-studio, web-servers.", `<span class="dim">Fleet machines</span> <span>mac-studio, web-servers</span>`},
+		{"job=j1&action=add&confirm=yes&target=m00000000000000b2", "Added to nightly&#39;s list: build-box.", `reaches mac-studio, web-servers, build-box`},
+		{"action=remove&target=group:web-servers", "Taken out of the default list: web-servers.", `<span class="dim">Fleet machines</span> <span>mac-studio</span></div>`},
+		{"job=j1&action=remove&target=m00000000000000a1", "Taken out of nightly&#39;s list: mac-studio.", `reaches web-servers, build-box`},
+	} {
+		code, body := post(c.form)
+		if code != http.StatusOK || !strings.Contains(body, `<span class="toast-text">`+c.toast+`</span>`) || !strings.Contains(body, c.shows) || !strings.Contains(body, `<div class="modal" role="dialog"`) {
+			t.Errorf("%s = %d, want the toast %q and %q on the page, the popup still open:\n%s", c.form, code, c.toast, c.shows, body)
+		}
+	}
+	want := `fleet "" m00000000000000a1,group:web-servers; fleet "j1" m00000000000000a1,group:web-servers,m00000000000000b2; fleet "" m00000000000000a1; fleet "j1" group:web-servers,m00000000000000b2`
+	if f.said() != want {
+		t.Errorf("the control was called with\n%s\nwant\n%s (a job on the default list starts its own from a copy of it)", f.said(), want)
+	}
+	if _, body := post("job=j1&action=remove&target=group:web-servers"); !strings.Contains(body, `<span class="c-open">Default</span>`) ||
+		!strings.Contains(body, "This job then follows the default list, which is mac-studio now.") {
+		t.Errorf("a job with its own list is offered the default's, by what it holds:\n%s", body)
+	}
+	many := url.Values{"action": {"add"}, "confirm": {"yes"}}
+	for i := range maxCronTargets + 1 {
+		many.Add("target", fmt.Sprintf("m%016x", i))
+	}
+	for form, alert := range map[string]string{
+		"action=add&confirm=yes&target=m00000000000000c3":             cronTargetBad,
+		"action=add&confirm=yes&target=m0000000000000fff":             cronTargetBad,
+		"action=add&confirm=yes&target=" + url.QueryEscape(injection): cronTargetBad,
+		"action=remove&target=m00000000000000b2":                      cronTargetBad,
+		"action=add&confirm=yes":                                      cronTargetsNone,
+		many.Encode():                                                 cronTargetsNone,
+		"action=purge&confirm=yes&target=m00000000000000a1":           cronSetBad,
+		"action=purge&confirm=yes&target=m0000000000000fff":           cronSetBad,
+		"job=j2&action=add&confirm=yes&target=group:web-servers":      cronNoSetting,
+		"job=gone&action=remove&target=group:web-servers":             cronGone,
+	} {
+		before := f.said()
+		if _, body := post(form); !strings.Contains(body, `role="alert"><span class="toast-text">`+html.EscapeString(alert)) || f.said() != before {
+			t.Errorf("%s: want the alert %q and no call (%q):\n%s", form, alert, f.said(), body)
+		}
+	}
+	if _, body := post("action=add&confirm=yes&target=m00000000000000b2&target=m00000000000000b2"); !strings.Contains(body, "Added to the default list: build-box.") ||
+		!strings.HasSuffix(f.said(), `; fleet "" m00000000000000a1,m00000000000000b2`) {
+		t.Errorf("a machine sent twice is added, and named, once: %q\n%s", f.said(), body)
+	}
+	f.set(func() {
+		f.view.Choices = nil
+		for i := range maxCronTargets + 1 {
+			f.view.Choices = append(f.view.Choices, CronTarget{ID: fmt.Sprintf("m%016x", i), Name: fmt.Sprintf("box-%d", i)})
+		}
+		f.view.Fleet.Targets = slices.Clone(f.view.Choices[:maxCronTargets])
+	})
+	before := f.said()
+	if _, body := post("action=add&confirm=yes&target=" + f.view.Choices[maxCronTargets].ID); !strings.Contains(body, cronTargetsMany) || f.said() != before {
+		t.Errorf("one more than %d: want the alert %q and no call (%q):\n%s", maxCronTargets, cronTargetsMany, f.said(), body)
+	}
+	f.set(func() { f.err = errors.New("config.json is locked") })
+	if _, body := post("action=remove&target=" + f.view.Choices[0].ID); !strings.Contains(body, html.EscapeString(cronFleetFailed)) || strings.Contains(body, "locked") {
+		t.Errorf("a failed change: want the plain alert, not the control's words:\n%s", body)
+	}
+}
+
+func TestCronPerms_AChangeDropsWhatLeftTheFleet(t *testing.T) {
+	f := twoJobs()
+	f.view.Fleet.Targets = []CronTarget{f.view.Choices[3], f.view.Choices[0], f.view.Choices[1], {ID: "m00000000000000d4", Gone: true}}
+	s := cronPermsServer(f)
+	page := get(t, s, "/cron?defaults=1").Body.String()
+	if !strings.Contains(page, `<span class="nm">old-box</span> <span class="dim">no longer in the fleet</span>`) || !strings.Contains(page, `<span class="nm">m00000000000000d4</span>`) {
+		t.Fatalf("a machine that left the fleet is not marked in the list:\n%s", page)
+	}
+	rec := sendForm(s.Handler(), http.MethodPost, "/cron/fleet", url.Values{"action": {"remove"}, "target": {"m00000000000000a1"}}, inPlace)
+	if !strings.Contains(rec.Body.String(), "Taken out of the default list: mac-studio.") || f.said() != `fleet "" m00000000000000b2` {
+		t.Errorf("taking one machine out: %q, want the list without it and without the one that left the fleet:\n%s", f.said(), rec.Body)
+	}
+	f.set(func() { f.view.Fleet.Targets = []CronTarget{f.view.Choices[3]} })
+	rec = sendForm(s.Handler(), http.MethodPost, "/cron/fleet", url.Values{"action": {"remove"}, "target": {"m00000000000000c3"}}, inPlace)
+	if !strings.Contains(rec.Body.String(), "Taken out of the default list: old-box.") || !strings.HasSuffix(f.said(), `; fleet "" `) {
+		t.Errorf("the departed machine itself can be taken out: %q\n%s", f.said(), rec.Body)
+	}
+}
+
 func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 	c := installCapture(t)
 	f := twoJobs()
@@ -443,11 +537,13 @@ func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 	s.SetCron(f)
 	h := s.served()
 	form := url.Values{"category": {CronKeyRun}, "mode": {"deny"}}
-	if rec := sendForm(h, http.MethodPost, "/cron/permission", form, bearer("s3cret")); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), cronSignIn) {
-		t.Errorf("a setting with the key alone = %d %q, want 403 and the reason", rec.Code, rec.Body)
+	for route, v := range map[string]url.Values{"/cron/permission": form, "/cron/fleet": {"action": {"remove"}, "target": {"group:web-servers"}}} {
+		if rec := sendForm(h, http.MethodPost, route, v, bearer("s3cret")); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), cronSignIn) {
+			t.Errorf("%s with the key alone = %d %q, want 403 and the reason", route, rec.Code, rec.Body)
+		}
 	}
-	if n := c.countSecurity("reason=scheduled", "route=POST"); n != 1 || f.said() != "" {
-		t.Errorf("the refusal is recorded %d times, want 1, and the control was called with %q: %q", n, f.said(), c.security())
+	if n := c.countSecurity("reason=scheduled", "route=POST"); n != 2 || f.said() != "" {
+		t.Errorf("the refusals are recorded %d times, want 2, and the control was called with %q: %q", n, f.said(), c.security())
 	}
 	if rec := sendForm(h, http.MethodPost, "/cron/permission", form, from("http://example.com")); rec.Code != http.StatusSeeOther || f.said() != `set "" category.exec=deny` {
 		t.Errorf("the page's own form in a signed-in browser = %d, calls %q", rec.Code, f.said())

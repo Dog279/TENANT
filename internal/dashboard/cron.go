@@ -67,6 +67,7 @@ func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
 	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
 	mux.HandleFunc("POST /cron/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleCronPermission))
+	mux.HandleFunc("POST /cron/fleet", needConfirm(confirmUnless("action", "remove"), s.handleCronFleet))
 	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
 }
 
