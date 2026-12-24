@@ -279,6 +279,22 @@ func (g *turnGate) ClearIdle() bool {
 	return ok && g.active == nil && len(g.queue) == 0 && c.ClearIdle()
 }
 
+func (g *turnGate) LoadSession(ctx context.Context, id string) (agent.LoadedSession, error) {
+	l, ok := g.inner.(interface {
+		LoadSession(ctx context.Context, id string) (agent.LoadedSession, error)
+	})
+	if !ok {
+		return agent.LoadedSession{}, agent.ErrSessionNotFound
+	}
+	g.mu.Lock()
+	busy := g.active != nil || len(g.queue) > 0
+	g.mu.Unlock()
+	if busy {
+		return agent.LoadedSession{}, agent.ErrSessionBusy
+	}
+	return l.LoadSession(ctx, id)
+}
+
 func (g *turnGate) ConversationID() string {
 	if c, ok := g.inner.(interface{ ConversationID() string }); ok {
 		return c.ConversationID()

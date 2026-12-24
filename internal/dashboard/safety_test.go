@@ -234,7 +234,7 @@ func TestSafety_RendersModes(t *testing.T) {
 	body := html.UnescapeString(page)
 	for _, want := range []string{
 		`<p class="dim">Discord and iMessage conversations have their own settings on the <a href="/access">Access</a> page.</p>`,
-		"Allowed without asking until Tenant restarts.",
+		"Allowed without asking until you open an earlier conversation or Tenant restarts.",
 		"Can create and change files on this computer without asking you.",
 		"Can't do things that can't be undone, like deleting files, dropping database tables or buying something. It won't ask.",
 		"Asks you before it can click, type and submit forms on websites.",
@@ -302,7 +302,7 @@ func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 			if web := rows[3].Allow; web != "Let your agent click, type and submit forms on websites without asking you?" {
 				t.Errorf("Act on websites: %q", web)
 			}
-			if got := rows[0].Consequence; !strings.HasPrefix(got, "Allowed without asking until Tenant restarts.") || strings.Contains(got, self) != tc.execHasSelf {
+			if got := rows[0].Consequence; !strings.HasPrefix(got, "Allowed without asking until you open an earlier conversation or Tenant restarts.") || strings.Contains(got, self) != tc.execHasSelf {
 				t.Errorf("Run commands, granted: %q", got)
 			}
 		})
@@ -473,7 +473,7 @@ func TestSafety_QueueRender(t *testing.T) {
 	w := item(t, page, "ap-write")
 	for _, want := range []string{
 		`<details class="confirm-step go q-session" data-preserve-attr="open">`,
-		"Your agent can create and change files on this computer without asking again until you turn it off on this page or Tenant restarts.",
+		"Your agent can create and change files on this computer without asking again until you turn it off on this page, open an earlier conversation, or Tenant restarts.",
 		`data-indicator:_sending data-attr:disabled="$_sending"`,
 		`<button type="button" class="btn" data-indicator:_sending`,
 	} {

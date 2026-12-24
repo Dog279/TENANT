@@ -92,3 +92,18 @@ func TestSessionOrigin_EveryArchivingAgentNamesIt(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionLoad_ServeDropsSessionGrants(t *testing.T) {
+	var serve []packageLiteral
+	for _, lit := range packageLiterals(t, "agent.Config") {
+		if lit.file == "serve.go" {
+			serve = append(serve, lit)
+		}
+	}
+	if len(serve) != 1 {
+		t.Fatalf("serve.go holds %d agent.Config literals, want 1", len(serve))
+	}
+	if got := serve[0].keys["OnSessionLoad"]; got != "broker.DropSessionGrants" {
+		t.Errorf("%s: OnSessionLoad is %q, want broker.DropSessionGrants: a reopened session must ask for every approval again", serve[0].pos, got)
+	}
+}
