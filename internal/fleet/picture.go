@@ -18,7 +18,7 @@ const (
 	lostTooMany     = "the tool made %d pictures and one answer carries at most %d"
 	lostNotReady    = "the picture could not be made ready to send (%s)"
 	lostNoFit       = "this Tenant has nothing to size a picture with"
-	lostNotKept     = "the picture went with this call's first answer, and the machine does not keep it"
+	lostNotKept     = "a picture is sent only with a call's first answer, and the machine does not keep it. If you did not get it, look again"
 	lostNoFrame     = "the picture does not fit in one frame of the link"
 	lostOlderChild  = "the machine runs an older Tenant, whose link carries text only, so the picture stayed there. Update Tenant on that machine (tenant fleet update)"
 	lostUnasked     = "the machine sent more pictures than this master asked for, so none was taken"

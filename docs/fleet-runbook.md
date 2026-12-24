@@ -465,7 +465,8 @@ writes (`web1: picture 1 of 1`).
 - The machine sizes a picture before it sends it: at most 1568 pixels on the long side and 1.15
   megapixels, as a png or a jpeg. The master says with each call how much it takes. One answer
   carries at most four pictures and 1.5 MiB of them, and the master takes a whole png or jpeg of
-  that size and nothing else.
+  that size and nothing else. A jpeg of more than 100 scans is refused before it is decoded: each
+  scan costs the sender a few bytes and the master a pass over the whole picture.
 - A picture goes with a call's first answer only: `fleet_process` with `result` has none.
 - When a picture cannot go, none of that call's pictures do, the call fails, and its first line
   says why. A master or a machine on v0.4.3-rc.2 or older carries text only: the look fails and

@@ -294,6 +294,38 @@ func pngHeader(t *testing.T, w, h uint32) []byte {
 	return header
 }
 
+func progressiveJPEG(scans int) []byte {
+	segment := func(marker byte, payload ...byte) []byte {
+		return append([]byte{0xff, marker, 0, byte(len(payload) + 2)}, payload...)
+	}
+	b := []byte{0xff, 0xd8}
+	b = append(b, segment(0xdb, append([]byte{0}, bytes.Repeat([]byte{1}, 64)...)...)...)
+	b = append(b, segment(0xc2, 8, 0, 64, 0, 64, 1, 1, 0x11, 0)...)
+	b = append(b, segment(0xc4, append(append([]byte{0x10, 1}, make([]byte, 15)...), 0x60)...)...)
+	scan := append(segment(0xda, 1, 1, 0, 1, 63, 0), 0x01)
+	return append(append(b, bytes.Repeat(scan, scans)...), 0xff, 0xd9)
+}
+
+func TestAJPEGOfManyScansIsNotDecoded(t *testing.T) {
+	few, many := progressiveJPEG(maxJPEGScans), progressiveJPEG(maxJPEGScans+1)
+	for name, b := range map[string][]byte{"few": few, "many": many} {
+		if _, _, err := image.Decode(bytes.NewReader(b)); err != nil {
+			t.Fatalf("%s: the decoder refuses it itself, so this proves nothing: %v", name, err)
+		}
+	}
+	if out, err := Fit(context.Background(), few, MaxImageBytes); err != nil || !bytes.Equal(out, few) {
+		t.Errorf("%d scans: %d bytes, err = %v, want the same picture", maxJPEGScans, len(out), err)
+	}
+	for _, most := range []int{MaxImageBytes, len(many) - 1} {
+		if out, err := Fit(context.Background(), many, most); out != nil || !errors.Is(err, ErrTooLarge) || !strings.Contains(err.Error(), "scans") {
+			t.Errorf("room for %d: %d bytes, err = %v, want ErrTooLarge for its scans", most, len(out), err)
+		}
+	}
+	if err := Fitted(many); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("Fitted: err = %v, want ErrTooLarge", err)
+	}
+}
+
 func wantPicture(t *testing.T, b []byte, mime string, w, h int) {
 	t.Helper()
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))

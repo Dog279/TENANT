@@ -21,7 +21,7 @@ const (
 	toolSaid     = "looked at the screen"
 	whyUnasked   = "nothing in this call was approved by the machine's master (a tool that only reads asks for nothing), and a picture leaves a machine only with a call that was approved"
 	whyOldMaster = "this machine's master did not ask for pictures, as a master on an older Tenant never does. Update Tenant on the master"
-	whyNotKept   = "the picture went with this call's first answer, and the machine does not keep it"
+	whyNotKept   = "a picture is sent only with a call's first answer, and the machine does not keep it. If you did not get it, look again"
 	whyNoFrame   = "the picture does not fit in one frame of the link"
 	whyOlderKid  = "the machine runs an older Tenant, whose link carries text only, so the picture stayed there. Update Tenant on that machine (tenant fleet update)"
 	whyTooMany   = "the machine sent more pictures than this master asked for, so none was taken"

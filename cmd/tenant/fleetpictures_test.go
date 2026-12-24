@@ -337,12 +337,19 @@ func TestAFleetLookIsThePictureItsNumbersSpeakOf(t *testing.T) {
 }
 
 func TestAFleetPictureReachesTheModelUnderTheMachinesLabels(t *testing.T) {
+	for _, vision := range []string{"on", "off"} {
+		t.Run("vision "+vision, func(t *testing.T) { fleetPictureReachesTheModel(t, vision) })
+	}
+}
+
+func fleetPictureReachesTheModel(t *testing.T, vision string) {
+	t.Helper()
 	r := newFleetToolRig(t)
 	k := pictureKid(t, r, "box", shotTools(fleetPNG(t, 3000, 2000, 10)))
 	r.answers(control.ApproveOnce)
 	local := newToolMux()
 	tools := composite{local: local, refresh: fleetToolSync(local, nil)}
-	s := newScriptedFleetAgent(t, tools, tools, nil)
+	s := newScriptedFleetAgent(t, tools, tools, nil, vision)
 
 	res := s.turn(t, fleetCall("1", "fleet_call", map[string]any{"host": "box", "tool": "shot_take"}))
 	if res.Error != nil || len(res.ToolTrace) != 1 || res.ToolTrace[0].IsError || len(res.ToolTrace[0].Images) != 1 {
@@ -361,9 +368,11 @@ func TestAFleetPictureReachesTheModelUnderTheMachinesLabels(t *testing.T) {
 	seen := lastToolMessage(t, s)
 	frame, after, closed := strings.Cut(seen.Content, "\n[/fleet ")
 	_, after, _ = strings.Cut(after, "]")
-	shown := len(seen.Images) == 1 && seen.Images[0].Path == img.Path
-	noted := len(seen.Images) == 0 && strings.HasSuffix(after, "\n"+model.ImageNote(img, model.ReasonNoVision))
-	if !closed || strings.Contains(after, "the kid") || !strings.Contains(frame, "the kid took a picture") || strings.Contains(seen.Content, kidsPictureName) || (!shown && !noted) {
+	arrived := len(seen.Images) == 1 && seen.Images[0].Path == img.Path && !strings.Contains(seen.Content, model.ReasonNoVision)
+	if vision == "off" {
+		arrived = len(seen.Images) == 0 && strings.HasSuffix(after, "\n"+model.ImageNote(img, model.ReasonNoVision))
+	}
+	if !closed || strings.Contains(after, "the kid") || !strings.Contains(frame, "the kid took a picture") || strings.Contains(seen.Content, kidsPictureName) || !arrived {
 		t.Errorf("the model's next request has %d images and:\n%s", len(seen.Images), seen.Content)
 	}
 

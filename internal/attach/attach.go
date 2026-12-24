@@ -31,6 +31,7 @@ const (
 	MaxLongEdge    = model.MaxImageLongEdge
 	MaxArea        = model.MaxImageArea
 	MaxPixels      = 40_000_000
+	maxJPEGScans   = 100
 	keepPNGBytes   = 1 << 20
 	jpegQuality    = 85
 )
@@ -74,6 +75,9 @@ func Fit(ctx context.Context, src []byte, most int) ([]byte, error) {
 	if len(src) > MaxSourceBytes {
 		return nil, fmt.Errorf("%w: %d MB (the limit is %d MB)", ErrTooLarge, len(src)>>20, MaxSourceBytes>>20)
 	}
+	if err := fewScans(src); err != nil {
+		return nil, err
+	}
 	out, mime, _, _, err := normalize(ctx, src)
 	if err != nil {
 		return nil, err
@@ -107,8 +111,21 @@ func Fitted(src []byte) error {
 	if w, h := model.FitImage(cfg.Width, cfg.Height); cfg.Width < 1 || cfg.Height < 1 || w != cfg.Width || h != cfg.Height || len(src) > MaxImageBytes {
 		return fmt.Errorf("%w: %d×%d pixels in %d bytes, more than a model is given", ErrTooLarge, cfg.Width, cfg.Height, len(src))
 	}
+	if err := fewScans(src); err != nil {
+		return err
+	}
 	if _, _, err := image.Decode(bytes.NewReader(src)); err != nil {
 		return fmt.Errorf("%w: %v", ErrNotImage, err)
+	}
+	return nil
+}
+
+func fewScans(src []byte) error {
+	if Sniff(src) != "image/jpeg" {
+		return nil
+	}
+	if n := bytes.Count(src, []byte{0xff, 0xda}); n > maxJPEGScans {
+		return fmt.Errorf("%w: a jpeg of %d scans (the limit is %d)", ErrTooLarge, n, maxJPEGScans)
 	}
 	return nil
 }

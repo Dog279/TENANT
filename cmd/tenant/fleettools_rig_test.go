@@ -354,11 +354,11 @@ type scriptedFleetAgent struct {
 	allow  bool
 }
 
-func fleetTestRouter(t *testing.T, planner *testllm.Fake) *model.Router {
+func fleetTestRouter(t *testing.T, planner *testllm.Fake, vision ...string) *model.Router {
 	t.Helper()
 	reg := model.NewEmptyRegistry()
 	for _, p := range []model.Profile{
-		{ID: "plan", Role: model.RolePlanner, Backend: "plan", ProviderKind: "vllm", Endpoint: "http://plan", ContextLength: 64000},
+		{ID: "plan", Role: model.RolePlanner, Backend: "plan", ProviderKind: "vllm", Endpoint: "http://plan", ContextLength: 64000, Vision: strings.Join(vision, "")},
 		{ID: "embed", Role: model.RoleEmbedder, Backend: "embed", ProviderKind: "vllm", Endpoint: "http://embed", ContextLength: 8000},
 	} {
 		if err := reg.Add(p); err != nil {
@@ -372,7 +372,7 @@ func fleetTestRouter(t *testing.T, planner *testllm.Fake) *model.Router {
 	return router
 }
 
-func newScriptedFleetAgent(t *testing.T, tools agent.ToolRegistry, disp agent.ToolDispatcher, render func() string) *scriptedFleetAgent {
+func newScriptedFleetAgent(t *testing.T, tools agent.ToolRegistry, disp agent.ToolDispatcher, render func() string, vision ...string) *scriptedFleetAgent {
 	t.Helper()
 	s := &scriptedFleetAgent{planner: testllm.New()}
 	s.planner.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -385,7 +385,7 @@ func newScriptedFleetAgent(t *testing.T, tools agent.ToolRegistry, disp agent.To
 		s.script = s.script[1:]
 		return &model.GenerateResponse{ToolCalls: []model.ToolCall{next}}, nil
 	}
-	router := fleetTestRouter(t, s.planner)
+	router := fleetTestRouter(t, s.planner, vision...)
 	var err error
 	s.ag, err = agent.New(agent.Config{
 		AgentID: "main", SessionID: "fleet", Router: router, Working: working.New(),
