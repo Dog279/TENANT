@@ -130,6 +130,7 @@ becomes a master, and a Tenant with no fleet has none.
 | a machine connected, disconnected and why | `fleet/1101`, `1102` |
 | each call on a machine, with the hash of the machine's own audit record | `fleet/1201` |
 | each step of an update, and one that did not go through | `fleet/1301`, `2301` |
+| a machine took its scheduled jobs, or did not; its record of their results started over, dropped some, or held one that was refused (section 3b) | `fleet/1501`, `2501` to `2504` |
 | the machines' memory: open or unavailable, copies, forgets, and what went wrong | `fleet/3`, `2003`, `1401` to `1408`, `2401` to `2414` |
 
 The Security log keeps the audit record of each operator change and each refusal
@@ -140,7 +141,8 @@ nothing runs is still written to the fleet log before the command returns. `docs
 has every event's meaning, cause and what to do.
 
 A child machine's own process has no log book: it keeps its audit log and writes to its own
-log and the system's.
+log and the system's. The results of its scheduled jobs reach the master's `cron` log
+(section 3b).
 
 ## 1a. Where the machines reach the master: three routes (TEN-541)
 
@@ -462,6 +464,10 @@ schedules on your own turn, within the default list and only if you let it
 (`/cron defaults agent fleet ask`; `fleet-exec` for a job with execute; both start at deny). Each
 call the job makes still meets that machine's own scheme, and with nobody there, ask means no.
 
+That is reach: the job runs on the master and works on the machine through the `fleet_*`
+tools, so it needs the link. A job can also be **placed** on a machine, which then runs it by
+itself: section 3b.
+
 What comes back from a machine is framed (`[fleet web1 (m…, linux): os_exec. …]` down to
 `[/fleet …]`) and labelled untrusted. Text one machine returned that turns up in a later
 outbound call meets the egress check; after a turn has read from one machine, anything but a
@@ -656,11 +662,80 @@ These changes take a signed-in browser. The API key gets no more than it had: it
 update one machine (`tenant fleet update` uses it), and it makes none of the changes in this
 section.
 
+## 3b. Scheduled jobs on a machine (TEN-743)
+
+A job placed on a machine is one command. The machine runs it by its own clock, link or no
+link, and reports every run to the master once. Place one from the terminal app, with
+**Where** on the dashboard's Scheduled jobs page, or let the agent do it (`runs_on`, within
+what you let it schedule: `docs/changes/cron-permissions.md`):
+
+```
+/cron add on=web1 @daily | df -h /
+/cron                       # where each job runs, how it stands there, its next run
+/cron run <job-id>          # now, on the machine; refused when it is offline
+/cron rm <job-id>
+```
+
+It is a command and not a prompt, because only the master has a model. It is not edited or
+moved: remove it and add it again.
+
+**What the machine does.** It keeps its jobs and their results in `child-jobs.json` in the
+child's folder. A command runs as the account the child runs as (root or SYSTEM for the
+machine's own child), through the same gate as a call from the master: pause, the ceiling, the
+tool list, the audit log and the sandbox. A command that looks destructive is refused at every
+run. A job never overlaps itself, and ends at the time limit for jobs (`cron.per_run_minutes`).
+Its schedule is read in the job's time zone, else in `cron.timezone`, else in the machine's own.
+
+**What the master does.** Every 30 seconds, and at once after a change, the Tenant that holds
+the fleet's links sends each connected machine its whole list of jobs and takes the results it
+does not have yet. The machine numbers its results and keeps each until the master says it has
+it, so a lost link loses none and repeats none. A result is a run in the `cron` log
+(`cron/1003`, `cron/2011` when it failed): start, duration, exit code and the last 2,000 bytes
+of output, with secrets masked, marked as that machine's words and untrusted. **Runs** on the
+job's card opens them; `log:cron data.name:web1` finds every run of one machine. How far the
+master has taken each machine's results is in `<data dir>/fleet-jobs.json`.
+
+**Missed and unknown.** A run found due more than 5 minutes late is not started. It is counted
+as missed, and so is one that came due while the machine was paused or while the job's last run
+was still going. The machine reports it when it next can: `cron/2012`, and the built-in alert
+`fleet-job-missed`. While a machine is out of reach the master does not guess: the job is
+`unknown`, not failed.
+
+**What holds a job.** A held job stays on the machine, turned off, and its runs are not counted
+as missed. Three things on the master hold one: the switch (`/cron exec off`), **Run commands**
+on Deny for the job, and a deny for the command in the machine's own scheme. Ask in that scheme
+does not hold a job you placed.
+
+| You do | Its jobs |
+|---|---|
+| `tenant child pause` on the machine | what runs is ended; nothing starts until `resume` |
+| pause it on the master | the same, once the machine has heard; the jobs show as `unknown` |
+| revoke it, and keep its scheme | they stay on the master as `unknown`; the machine's child stops |
+| revoke it and delete its scheme, or remove it | they are removed on the master (`security/4703`, `cron/5011`) |
+| `tenant child rehome` to another master | the machine drops the old master's jobs and results |
+| `tenant child uninstall`, or a wipe | `child-jobs.json` is deleted |
+
+**A machine that cannot hear its master keeps its last jobs.** A job turned off or removed, the
+switch, and a pause or revoke on the master all wait for a link. On the machine itself
+`tenant child pause` stops them at once, and a lower ceiling or a shorter tool list refuses the
+next run. A run the machine refuses is reported as failed, with the reason.
+
+**Limits.** 16 jobs a machine; 8,188 bytes a command (put a longer script in a file there and
+run the file); 24 hours a run; the newest 1,024 results kept while the master is away. A
+machine on an older Tenant takes no jobs: they show as `not placed` until you update it.
+`tenant child status` does not list the jobs. A crontab, launchd job or scheduled task made on
+the machine by hand, or by a command, is not seen or touched.
+
+**In the logs.** Who added, changed or removed a job is in the Security log (`security/4701`
+to `4703`; `4701` names the machine and the account). Whether the machine took its jobs is in
+the `fleet` log (`fleet/1501`, `2501` to `2504`). The machine's audit log has each change of its
+jobs (`fleet/jobs`) and each run (`os_exec`), written before it happens.
+
 ## 4. On the machine
 
 ```
 tenant child status      # connected / waiting for confirmation (with the digits) / paused / rejected / offline; exit 3 unless connected
-tenant child pause       # drops the link, stops running calls and background commands; survives restarts
+tenant child pause       # drops the link, stops running calls, background commands and scheduled jobs; survives restarts
 tenant child resume
 tenant child audit       # checks the chain of the audit log of the master's calls
 tenant child uninstall   # removes the service and the machine's key; the audit log stays
@@ -845,8 +920,8 @@ An older Tenant's `tenant child audit` also refuses a log that holds a `desktop`
 
 ```
 tenant fleet revoke web1                    # at a terminal: asks whether to keep or delete its scheme
-tenant fleet revoke web1 --keep-scheme      # the record and the scheme stay under its id
-tenant fleet revoke web1 --delete-scheme    # both go
+tenant fleet revoke web1 --keep-scheme      # the record and the scheme stay under its id; its scheduled jobs stay, held
+tenant fleet revoke web1 --delete-scheme    # both go, and its scheduled jobs here
 ```
 
 From then on the master refuses the machine's certificate. The process that holds the fleet
@@ -886,8 +961,8 @@ child then deletes, in this order:
 
 1. its fleet key and `child.json`: from here it cannot connect, whatever else fails;
 2. the rest of its own files: the copies of its memory, its audit log, `config.json` and
-   `credentials.json`, its link and update records, the pause mark, its working directory
-   (`<child dir>-data`), and the Tenant binary kept from before the last update;
+   `credentials.json`, its scheduled jobs, its link and update records, the pause mark, its
+   working directory (`<child dir>-data`), and the Tenant binary kept from before the last update;
 3. its directory: the machine's own (`/etc/tenant/child` and the like) goes whole; one you named
    with `--dir` goes only if nothing else is in it, and what is not the child's stays;
 4. its own service, from inside it: the unit file first, then the job (launchd), a disable and
@@ -1346,6 +1421,9 @@ A call made while the machine is offline fails at once; nothing is queued. A cal
 when the link drops returns "OUTCOME UNKNOWN" (below). The machine dials again by itself and is
 online as soon as a link is made; there is no command to bring it back.
 
+Jobs placed on the machine go on without the link; their results come with the next one
+(section 3b).
+
 ## 7. When things go wrong
 
 | You see | It means |
@@ -1353,6 +1431,11 @@ online as soon as a link is made; there is no command to bring it back.
 | `fleet: <name> is offline: offline since …` | no link. Nothing was sent, nothing is queued. A dead link is noticed within a minute (two missed 30 s pings). |
 | `fleet: OUTCOME UNKNOWN … call <id>` | the link dropped mid-call. The call was not sent again. When the machine is back: `fleet_process {"host":…,"action":"result","id":"<id>"}`. The machine keeps the last 32 results (2 MiB at most) for ten minutes; a pause or a restart of its child drops them. The id of a call is also in the machine's audit log. |
 | `fleet: OUTCOME UNKNOWN. <name> answered call <id> at a moment when this master could not read its fleet.json` | nothing a machine sends is read while `fleet.json` cannot be read, a tool's result included; a machine's ask whether it may take a gated action is answered no. The call ran and was not sent again; the machine still has the result: `fleet_process {"host":…,"action":"result","id":"<id>"}` once `fleet.json` reads again (`tenant fleet list` says why it does not). |
+| a job on Scheduled jobs: `unknown` | nothing can be said about it now: the machine is offline, paused, revoked or gone, or this Tenant does not hold the fleet's links (another process does). The line under it says which. An offline machine still runs it, and the results come when it links again. |
+| a job on Scheduled jobs: `not placed` | the machine did not take the job. `fleet/2501` in the `fleet` log says why: a Tenant from before jobs on machines (update it), a schedule or time zone it cannot read, a file it could not write. It is tried again every 30 seconds. |
+| `fleet/2502`: a machine "started its record of job results over" | its `child-jobs.json` was deleted, damaged or put back from an older copy. Results it had not reported are lost; its jobs are put back at once. Expected after a reinstall; otherwise find out what changed the file. |
+| `fleet/2503`: a machine "dropped … job results" | it was away for longer than 1,024 results. The runs happened; the oldest results are gone. Schedule the job less often, or keep the master reachable. |
+| `fleet/2504`: a job result "was not recorded" | the job was removed here while the machine was away and still ran there: nothing to do. For a job the machine was never given, treat the machine as compromised and revoke it. |
 | `tenant serve (process N) holds the fleet, on …` | this process does not hold the links; work from that one. |
 | every call refused: "fleet.json cannot be read: fleet.json was here and is gone" | `fleet.json` was moved or deleted while this Tenant was running. Tenant does not take that for an empty fleet: no machine is told it is revoked and none loses its link (a machine that asks to take a gated action is told no), calls and enrollments are refused, and no new file is written in its place. Put the file back and the fleet carries on by itself. Until it is back, run no `tenant fleet` command that changes the fleet from a shell: a command started without the file sees no fleet and writes a new, empty `fleet.json`, which the running master then reads as its fleet, and every connected machine is told it is revoked. To start the fleet over on purpose, move `fleet-identity.pem` away as well and run `fleet init`, from a shell or in the running Tenant. |
 | Update page: ERROR 31, and on the machine's page "has not redialled since …" | the machine took an update, never said how it went, and has no link now. It may be restarting, rolled back and unable to reach the master, or off. Look at it: `tenant child status` on the machine shows its last update. Its word is recorded here when it links again. |

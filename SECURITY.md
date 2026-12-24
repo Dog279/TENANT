@@ -334,6 +334,30 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     a quoted path with a space when the line also has an escaped quote.
     An SSH login that the agent should not use has to be taken off the
     computer.
+- **Scheduled jobs on a fleet machine.** A command placed on a machine keeps
+  running there on its schedule, as the account the machine's Tenant runs as
+  (root or SYSTEM for the machine's own), with no link to the master and nobody
+  asked at run time.
+  - Only the operator places one, in the terminal app or from a signed-in
+    browser (the dashboard's API key alone gets 403), or the agent on the
+    operator's own turn, within what the operator set (`cron.agent_may`, the
+    defaults for jobs, the machine's own permissions). A relay, a scheduled job
+    or a script cannot. A webhook can start a job that is there, with no payload.
+  - The machine takes jobs only from its master, over the pinned link, and
+    checks each before it keeps it. At every run its pause, its ceiling, its
+    tool list, its audit log and its sandbox apply as they do to a call from the
+    master, and a command that looks destructive is refused. The approval a run
+    carries is for that one command and nothing else.
+  - The master can hold a job with the switch for jobs that make changes, the
+    job's own "Run commands", or a deny in the machine's permissions. **A machine
+    that cannot reach its master keeps running the jobs it was last given**,
+    after a revoke too, until it hears. `tenant child pause` on the machine stops
+    them at once.
+  - What a machine reports is its own word. The master records a result only for
+    a job it has on that machine, checks its values, limits its size, masks
+    secrets in its output and marks the output untrusted. A compromised machine
+    can lie about its own jobs, not about another's. A machine that has not
+    reported is shown as unknown, never as fine or failed.
 - **Offsite surfaces.** A turn from the Discord relay or the iMessage responder
   is approved by that surface's own broker, never the local one. iMessage modes
   default to `deny`; Discord's default to `ask`, a button in the channel. Tool

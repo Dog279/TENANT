@@ -206,8 +206,8 @@ func (f fleetTUIControl) Revoke(name, scheme string) (string, error) {
 	switch scheme {
 	case "":
 		return fmt.Sprintf("Revoke %s (%s)? Its certificate is refused from then on and its link is closed.\n"+
-			"  /fleet revoke %s keep     keeps its approval scheme under its id, for a machine enrolled later to adopt\n"+
-			"  /fleet revoke %s delete   deletes its approval scheme and its record", n, m.ID, n, n), nil
+			"  /fleet revoke %s keep     keeps its approval scheme under its id, for a machine enrolled later to adopt; its scheduled jobs stay here, held\n"+
+			"  /fleet revoke %s delete   deletes its approval scheme and its record, and its scheduled jobs are removed", n, m.ID, n, n), nil
 	case "keep", "delete":
 		if _, err := f.ops.revoke(m.ID, scheme == "delete"); err != nil {
 			return "", err
