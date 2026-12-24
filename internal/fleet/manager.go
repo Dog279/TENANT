@@ -406,7 +406,7 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	room := pictureRoom(frameMax(m.ws))
 	var res callResult
 	err = l.request(ctx, 0, methodToolsCall, callParams{CallID: callID, Name: c.Tool, Arguments: c.Arguments,
-		TimeoutMS: max(1, time.Until(deadline).Milliseconds()), Pictures: room}, &res)
+		TimeoutMS: max(1, time.Until(deadline).Milliseconds()), Pictures: room, By: CallerName(c.By)}, &res)
 	if err != nil {
 		return Result{CallID: callID}, &CallError{Machine: id, CallID: callID, Err: err}
 	}

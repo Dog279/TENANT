@@ -1481,10 +1481,10 @@ Writes the `fleet` log.
 `Call {tool} on {name}: {outcome}`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `outcome`, `took`, `audit`, `pictures`
+- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `agent`, `outcome`, `took`, `audit`, `pictures`
 - **Find it:** `provider:fleet id:1201`
 
-**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256.
+**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256. agent is the agent that made the call: the main agent, a scheduled job's agent, or a sub-agent by its id (the last 64 bytes of it, in letters, digits and - _ . : @). A machine on this version writes the same name in its audit record, as by.
 
 **Why it happens.** A turn used one of the fleet tools on this machine, and the machine's approval settings let it.
 
@@ -1495,10 +1495,10 @@ Writes the `fleet` log.
 `The rest of call {call}'s result on {name} was read`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `call`, `origin`, `audit`
+- **Fields:** `host`, `name`, `call`, `origin`, `agent`, `audit`
 - **Find it:** `provider:fleet id:1202`
 
-**What it means.** The agent read a further page of a call's result that the machine kept for it.
+**What it means.** The agent read a further page of a call's result that the machine kept for it. agent is the agent that read it.
 
 **Why it happens.** A call returned more than one answer holds, and the turn asked for the rest.
 
@@ -1889,10 +1889,10 @@ Writes the `fleet` log.
 `A call of {tool} to {name} was not made: {reason}`
 
 - **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `name`, `tool`, `origin`, `reason`
+- **Fields:** `name`, `tool`, `origin`, `agent`, `reason`
 - **Find it:** `provider:fleet id:2202`
 
-**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.
+**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet. agent is the agent that tried.
 
 **Why it happens.** The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.
 

@@ -453,7 +453,7 @@ func (l *childLink) call(ctx context.Context, params json.RawMessage) (json.RawM
 			cancel()
 		}
 	})()
-	ask := &asker{id: p.CallID, sess: l.sess, room: min(max(p.Pictures, 0), pictureRoom(frameMax(c.ws)))}
+	ask := &asker{id: p.CallID, sess: l.sess, by: CallerName(p.By), room: min(max(p.Pictures, 0), pictureRoom(frameMax(c.ws)))}
 	res := c.dispatch(context.WithValue(tctx, askKey{}, ask), p)
 	res.Audit, res.Pictures, res.Unsent = ask.audit, ask.pictures, ask.unsent
 	return c.finish(p.CallID, res), nil
@@ -605,6 +605,7 @@ type askKey struct{}
 type asker struct {
 	id       string
 	sess     *mcp.Session
+	by       string
 	audit    string
 	room     int
 	pictures []Picture

@@ -296,6 +296,49 @@ func TestGateRecordsEveryCall(t *testing.T) {
 	}
 }
 
+func TestGateRecordsWhoCalled(t *testing.T) {
+	const helper = "main-programmer-7"
+	r := newGateRig(t, func(c *Child) { c.Tools = []string{"read"} })
+	call := func(ctx context.Context, tool string) {
+		t.Helper()
+		if _, _, err := r.tools.Dispatch(ctx, model.ToolCall{ID: "c1", Name: tool}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	named := context.WithValue(context.Background(), askKey{}, &asker{id: "c1", by: helper})
+	call(named, "read")
+	call(named, "act")
+	if err := SetPaused(r.dir, true); err != nil {
+		t.Fatal(err)
+	}
+	call(named, "read")
+	if err := SetPaused(r.dir, false); err != nil {
+		t.Fatal(err)
+	}
+	call(context.WithValue(context.Background(), askKey{}, &asker{id: "c1"}), "read")
+	call(context.Background(), "read")
+
+	recs, lines := r.records(), readLines(t, r.dir)
+	if len(recs) != 10 {
+		t.Fatalf("%d records for five calls", len(recs))
+	}
+	for i, rec := range recs {
+		want := ""
+		if i < 6 {
+			want = helper
+		}
+		if rec.By != want || (want == "") == strings.Contains(string(lines[i]), `"by"`) {
+			t.Errorf("record %d names %q, want %q: %s", i+1, rec.By, want, lines[i])
+		}
+	}
+	if recs[3].Note != "not served" || recs[5].Note != "paused" {
+		t.Errorf("the refused calls ended with %q and %q", recs[3].Note, recs[5].Note)
+	}
+	if sum, err := VerifyAudit(r.dir); err != nil || sum.Records != 10 {
+		t.Errorf("verify = %+v, %v", sum, err)
+	}
+}
+
 func TestGateRecordIsBounded(t *testing.T) {
 	r := newGateRig(t, func(c *Child) { c.Ceiling = CeilingReadOnly })
 	long := `{"action":"` + strings.Repeat("é", 4000) + `"}`

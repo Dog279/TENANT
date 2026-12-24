@@ -353,7 +353,7 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 		res, err := t.mgr.Result(ctx, t.m.ID, a.ID)
 		if err == nil {
 			t.turn.touch(t.m)
-			fleet.CallResult.Log(ctx, "host", t.m.ID, "name", t.m.Name, "call", a.ID, "origin", t.origin.Name, "audit", res.Audit)
+			fleet.CallResult.Log(ctx, "host", t.m.ID, "name", t.m.Name, "call", a.ID, "origin", t.origin.Name, "agent", fleetAgent(ctx), "audit", res.Audit)
 		}
 		return t.say(ctx, "the result of call "+a.ID, fleet.OlderChildKept(res), err)
 	case tool == "fleet_call":
@@ -658,13 +658,15 @@ func fleetReach(ctx context.Context, host string) (*fleetTarget, string) {
 	return t, ""
 }
 
+func fleetAgent(ctx context.Context) string { return fleet.CallerName(agent.Caller(ctx)) }
+
 func fleetNotMade(ctx context.Context, tool, host, refusal string) {
 	d := fleetDeps
 	if d == nil || d.store == nil || d.origin == nil || d.store() == nil {
 		return
 	}
 	fleet.CallNotMade.Log(ctx, "name", fleetQuote(host), "tool", tool, "origin", d.origin(ctx).Name,
-		"reason", fleetCut(strings.TrimPrefix(refusal, "fleet: "), 300))
+		"agent", fleetAgent(ctx), "reason", fleetCut(strings.TrimPrefix(refusal, "fleet: "), 300))
 }
 
 func fleetAskFirst(o approval.Origin, others []string) approval.Origin {
@@ -686,8 +688,8 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 		return fleet.Result{}, fmt.Errorf("%w: its arguments are %d bytes as JSON, and the link's frame is %d with the escaping counted", errFleetTooLarge, len(args), transport.DefaultMaxFrameSize)
 	}
 	t.sent = true
-	start := time.Now()
-	res, err := t.mgr.Call(ctx, t.m.ID, fleet.Call{Tool: tool, Arguments: args, Confirm: func(cctx context.Context, action, detail string) bool {
+	by, start := fleetAgent(ctx), time.Now()
+	res, err := t.mgr.Call(ctx, t.m.ID, fleet.Call{Tool: tool, Arguments: args, By: by, Confirm: func(cctx context.Context, action, detail string) bool {
 		o := t.origin
 		if others := t.turn.others(t.m.ID); !read && len(others) > 0 {
 			fleet.AsksFirst.Log(cctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "read_from", strings.Join(others, ","))
@@ -706,7 +708,7 @@ func (t *fleetTarget) run(ctx context.Context, tool string, args json.RawMessage
 		t.turn.touch(t.m)
 	}
 	fleet.Called.Log(ctx, "host", t.m.ID, "name", t.m.Name, "tool", tool, "what", fleetCallWhat(args), "call", res.CallID,
-		"origin", t.origin.Name, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit, "pictures", len(res.Pictures))
+		"origin", t.origin.Name, "agent", by, "outcome", outcome, "took", time.Since(start).Round(time.Millisecond), "audit", res.Audit, "pictures", len(res.Pictures))
 	return res, err
 }
 

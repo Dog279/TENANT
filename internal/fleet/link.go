@@ -146,6 +146,7 @@ type Call struct {
 	Tool      string
 	Arguments json.RawMessage
 	Confirm   func(ctx context.Context, action, detail string) bool
+	By        string
 }
 
 type Result struct {
@@ -270,6 +271,22 @@ type callParams struct {
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 	TimeoutMS int64           `json:"timeout_ms"`
 	Pictures  int             `json:"pictures,omitempty"`
+	By        string          `json:"by,omitempty"`
+}
+
+const maxByLen = 64
+
+func CallerName(s string) string {
+	b := []byte(s[max(0, len(s)-maxByLen):])
+	for i, c := range b {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '-', c == '_', c == '.', c == ':', c == '@':
+		default:
+			b[i] = '_'
+		}
+	}
+	return string(b)
 }
 
 type callResult struct {

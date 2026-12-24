@@ -161,14 +161,14 @@ func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool,
 	g := s.g
 	said := auditArgs(call)
 	args, _ := cut(string(said), maxAuditArgs)
-	hash, err := g.record(AuditRecord{Event: AuditCall, Call: call.ID, Tool: call.Name,
+	hash, err := g.record(AuditRecord{Event: AuditCall, Call: call.ID, Tool: call.Name, By: calledBy(ctx),
 		Args: args, ArgsSHA256: sha256Hex(said)})
 	if err != nil {
 		return "fleet: this machine could not write its audit record, so it did not run the call: " + err.Error(), true, nil
 	}
 	setAudit(ctx, hash)
 
-	done := AuditRecord{Event: AuditDone, Call: call.ID, Tool: call.Name, Outcome: AuditRefused}
+	done := AuditRecord{Event: AuditDone, Call: call.ID, Tool: call.Name, By: calledBy(ctx), Outcome: AuditRefused}
 	var text string
 	switch cur, why, say := g.state(); {
 	case why != "":
@@ -261,6 +261,13 @@ const (
 	RefusedByItself = "[fleet: this machine refused, without asking its master: "
 	RefusedByMaster = "[fleet: the master refused, without asking the operator: "
 )
+
+func calledBy(ctx context.Context) string {
+	if a, _ := ctx.Value(askKey{}).(*asker); a != nil {
+		return a.by
+	}
+	return ""
+}
 
 func setAudit(ctx context.Context, hash string) {
 	if a, _ := ctx.Value(askKey{}).(*asker); a != nil {
