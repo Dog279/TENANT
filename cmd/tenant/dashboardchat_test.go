@@ -114,7 +114,7 @@ func TestDashChat_WiresEachCommand(t *testing.T) {
 	if compact == nil {
 		t.Fatal("Compact is not offered with a compactor")
 	}
-	if before, after, busy, err := compact(ctx); before != 0 || after != 0 || busy || err != nil {
+	if before, after, changed, busy, err := compact(ctx); before != 0 || after != 0 || changed || busy || err != nil {
 		t.Errorf("Compact on a fresh agent: %d, %d, %v, %v", before, after, busy, err)
 	}
 	if chat.Commands.Image == nil || chat.Next == nil || chat.Held == nil || chat.Drop == nil {

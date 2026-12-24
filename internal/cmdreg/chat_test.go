@@ -37,8 +37,8 @@ func TestChatCommands_AreARegistry(t *testing.T) {
 	}
 }
 
-func compactHost(before, after int, busy bool, err error) *ChatHost {
-	return &ChatHost{Compact: func(context.Context) (int, int, bool, error) { return before, after, busy, err }}
+func compactHost(before, after int, changed, busy bool, err error) *ChatHost {
+	return &ChatHost{Compact: func(context.Context) (int, int, bool, bool, error) { return before, after, changed, busy, err }}
 }
 
 func expandHost(text string, err error) *ChatHost {
@@ -61,11 +61,12 @@ func TestChatHandlers(t *testing.T) {
 		{"clear", "/new", "", &ChatHost{Clear: func() (string, bool) { return "cleared", true }}, "cleared", true},
 		{"clear refused", "/clear", "", &ChatHost{Clear: func() (string, bool) { return "running", false }}, "running", false},
 		{"no compact", "/compact", "", &ChatHost{}, "compacting is not available here", false},
-		{"compact busy", "/compact", "", compactHost(0, 0, true, nil), "not compacted: a task is still running. Try again when it's done.", false},
-		{"compact fails", "/compact", "", compactHost(9, 9, false, boom), "not compacted: boom", true},
-		{"compact too late", "/compact", "", compactHost(9, 9, false, late), "not compacted: context deadline exceeded", true},
-		{"compact short", "/compact", "", compactHost(3, 3, false, nil), "nothing to compact yet (the conversation is still short)", true},
-		{"compact", "/compress", "", compactHost(40, 7, false, nil), "compacted the conversation: 40 → 7 messages", true},
+		{"compact busy", "/compact", "", compactHost(0, 0, false, true, nil), "not compacted: a task is still running. Try again when it's done.", false},
+		{"compact fails", "/compact", "", compactHost(9, 9, false, false, boom), "not compacted: boom", true},
+		{"compact too late", "/compact", "", compactHost(9, 9, false, false, late), "not compacted: context deadline exceeded", true},
+		{"compact short", "/compact", "", compactHost(3, 3, false, false, nil), "nothing to compact yet (the conversation is still short)", true},
+		{"compact shortens", "/compact", "", compactHost(9, 9, true, false, nil), "shortened old tool results (nothing to summarize yet)", true},
+		{"compact", "/compress", "", compactHost(40, 7, true, false, nil), "compacted the conversation: 40 → 7 messages", true},
 		{"no expand", "/expand", "", &ChatHost{}, "showing what a summary replaced is not available here", false},
 		{"expand fails", "/expand", "", expandHost("", boom), "could not read it: boom", true},
 		{"expand too late", "/expand", "", expandHost("", late), "could not read it: context deadline exceeded", true},
@@ -96,10 +97,10 @@ func TestChatHandlers(t *testing.T) {
 
 func TestChatHandlers_CheckCompact(t *testing.T) {
 	check := ChatRegistry().Lookup("/compact").Run.Check
-	idle := compactHost(1, 1, false, nil)
-	free := compactHost(1, 1, false, nil)
+	idle := compactHost(1, 1, false, false, nil)
+	free := compactHost(1, 1, false, false, nil)
 	free.Busy = func() bool { return false }
-	busy := compactHost(1, 1, false, nil)
+	busy := compactHost(1, 1, false, false, nil)
 	busy.Busy = func() bool { return true }
 	for _, c := range []struct {
 		what string
@@ -134,7 +135,7 @@ func TestChatHandlers_SlowOnesEndWithTheirContext(t *testing.T) {
 			}
 		}
 		h := &ChatHost{
-			Compact: func(cctx context.Context) (int, int, bool, error) { return 5, 5, false, wait(cctx) },
+			Compact: func(cctx context.Context) (int, int, bool, bool, error) { return 5, 5, false, false, wait(cctx) },
 			Expand:  func(cctx context.Context) (string, error) { return "", wait(cctx) },
 		}
 		said, ran := ChatRegistry().Lookup(name).Run.Do(ctx, h, "")

@@ -37,7 +37,7 @@ func TestCompress_SaysTheAgentIsBusy(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		_, _, _, _ = ag.CompactNow(context.Background())
+		_, _, _, _, _ = ag.CompactNow(context.Background())
 	}()
 	<-c.started
 	m.Update(m.handleSlash("/compress")())

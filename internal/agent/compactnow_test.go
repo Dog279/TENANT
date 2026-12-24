@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/cmdreg"
+	"tenant/internal/memory/compress"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 )
@@ -32,7 +35,7 @@ func TestCompacts(t *testing.T) {
 	if without.Compacts() {
 		t.Error("an agent with no compactor says it compacts")
 	}
-	if _, _, busy, err := without.CompactNow(context.Background()); busy || err == nil {
+	if _, _, _, busy, err := without.CompactNow(context.Background()); busy || err == nil {
 		t.Errorf("no compactor: busy %v, err %v", busy, err)
 	}
 	with, _, _, _ := buildAgentFull(t, model.Profile{}, nil, dispatchOK("unused"), nil, nil, withCompactor(compactorFunc(toSummary)))
@@ -56,7 +59,7 @@ func TestCompactNow_RefusedWhileATaskRuns(t *testing.T) {
 	}()
 	<-started
 	was := w.Messages()
-	if before, after, busy, err := a.CompactNow(context.Background()); !busy || err != nil || before != 0 || after != 0 {
+	if before, after, changed, busy, err := a.CompactNow(context.Background()); !busy || changed || err != nil || before != 0 || after != 0 {
 		t.Errorf("during a task: %d, %d, busy %v, err %v", before, after, busy, err)
 	}
 	if got := w.Messages(); !reflect.DeepEqual(got, was) {
@@ -66,7 +69,7 @@ func TestCompactNow_RefusedWhileATaskRuns(t *testing.T) {
 	if err := <-ended; err != nil {
 		t.Fatal(err)
 	}
-	if before, after, busy, err := a.CompactNow(context.Background()); before != 2 || after != 1 || busy || err != nil {
+	if before, after, changed, busy, err := a.CompactNow(context.Background()); before != 2 || after != 1 || !changed || busy || err != nil {
 		t.Errorf("after the task: %d, %d, busy %v, err %v", before, after, busy, err)
 	}
 	if got := w.Messages(); len(got) != 1 || got[0].Content != "the summary" {
@@ -94,7 +97,7 @@ func TestATaskWaitsForACompaction(t *testing.T) {
 	}
 	compacted := make(chan error, 1)
 	go func() {
-		_, _, _, err := a.CompactNow(context.Background())
+		_, _, _, _, err := a.CompactNow(context.Background())
 		compacted <- err
 	}()
 	<-compacting
@@ -143,7 +146,7 @@ func TestCompactNow_EndsWhenItsContextIsCancelled(t *testing.T) {
 	}
 	ended := make(chan result, 1)
 	go func() {
-		_, _, busy, err := a.CompactNow(ctx)
+		_, _, _, busy, err := a.CompactNow(ctx)
 		ended <- result{busy, err}
 	}()
 	<-compacting
@@ -161,5 +164,63 @@ func TestCompactNow_EndsWhenItsContextIsCancelled(t *testing.T) {
 	}
 	if n, cleared := a.ClearContext(); !cleared || n != 2 {
 		t.Errorf("clear after a cancelled compaction: %d, %v", n, cleared)
+	}
+}
+
+func TestAWaitingTaskCanBeStopped(t *testing.T) {
+	compacting, release := make(chan struct{}), make(chan struct{})
+	c := compactorFunc(func(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
+		close(compacting)
+		<-release
+		return toSummary(ctx, msgs)
+	})
+	a, _, w, _ := buildAgentFull(t, model.Profile{}, nil, dispatchOK("unused"), nil, nil, withCompactor(c))
+	w.Append(working.Message{Role: "user", Content: "an old message"})
+	compacted := make(chan error, 1)
+	go func() {
+		_, _, _, _, err := a.CompactNow(context.Background())
+		compacted <- err
+	}()
+	<-compacting
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() {
+		_, err := a.Turn(ctx, agent.TurnRequest{UserQuery: "a new question"})
+		ended <- err
+	}()
+	cancel()
+	select {
+	case err := <-ended:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("a stopped task that was waiting: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("a stopped task still waits for the compaction")
+	}
+	close(release)
+	if err := <-compacted; err != nil {
+		t.Fatal(err)
+	}
+	if got := w.Messages(); len(got) != 1 || got[0].Content != "the summary" {
+		t.Errorf("after the compaction: %+v", got)
+	}
+}
+
+func TestCompactNow_SaysWhenItOnlyShortened(t *testing.T) {
+	a, _, w, _ := buildAgentFull(t, model.Profile{}, nil, dispatchOK("unused"), nil, nil, withCompactor(&compress.Compressor{}))
+	w.Append(working.Message{Role: "user", Content: "look these up"})
+	for i := range 4 {
+		w.Append(working.Message{Role: "tool", ToolCallID: strconv.Itoa(i), Content: strings.Repeat(strconv.Itoa(i), 5000)})
+	}
+	said, ran := cmdreg.ChatRegistry().Lookup("/compact").Run.Do(context.Background(), &cmdreg.ChatHost{Compact: a.CompactNow}, "")
+	if !ran || said != "shortened old tool results (nothing to summarize yet)" {
+		t.Errorf("%q, %v", said, ran)
+	}
+	if got := w.Messages(); len(got) != 5 || got[1].Kind != compress.KindToolElided {
+		t.Errorf("the old result was not shortened: %+v", got)
+	}
+	said, _ = cmdreg.ChatRegistry().Lookup("/compact").Run.Do(context.Background(), &cmdreg.ChatHost{Compact: a.CompactNow}, "")
+	if said != "nothing to compact yet (the conversation is still short)" {
+		t.Errorf("a second time: %q", said)
 	}
 }

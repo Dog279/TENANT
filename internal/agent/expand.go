@@ -122,7 +122,11 @@ func (e *CompactionExpansion) Render() string {
 		fmt.Fprintf(&b, "\n[%s] %s", ev.Role, content)
 	}
 	if len(shown) < len(e.Events) {
-		fmt.Fprintf(&b, "\n\n(showing the last %d of %d; the dashboard's Memory page has all of them)", len(shown), len(e.Events))
+		which := "%d"
+		if len(e.Events) >= expandMaxEvents {
+			which = "the first %d"
+		}
+		fmt.Fprintf(&b, "\n\n(showing the last %d of "+which+"; the dashboard's Memory page shows the same %d, up to 500 characters of each)", len(shown), len(e.Events), len(e.Events))
 	}
 	return b.String()
 }

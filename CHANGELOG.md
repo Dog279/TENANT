@@ -129,7 +129,9 @@ Releases page.
   a slow command's result reaches `/ws` clients as an event of kind `command`.
   Changed in the terminal app too: `/compress` is refused while a task runs, a task that
   starts during one waits for it (it could lose the task's newest messages before), and Esc
-  ends a running `/compress` or `/expand`, as **Stop** does in Chat (TEN-737).
+  ends a running `/compress` or `/expand`, as **Stop** does in Chat. **Stop** and Esc also
+  end a task that waits for a compaction started elsewhere. When only old tool results could
+  be shortened, `/compress` says so instead of "nothing to compact yet" (TEN-737).
 - **A running task keeps the start of its prompt fixed, so a model server's prompt cache
   survives it.** The soul, the user profile and the project notes are read once when a task
   starts. They were read at every model step, so a profile refresh, a saved fact or a soul
