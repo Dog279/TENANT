@@ -77,16 +77,39 @@ func TestCompareSkillRuns(t *testing.T) {
 		eval.TaskResult{TaskID: "d", Passed: true, Score: 100},
 		eval.TaskResult{TaskID: "e", Ungraded: true},
 	)
-	e := compareSkillRuns(without, with)
-	if e.Compared != 3 || fmt.Sprint(e.Better) != "[a]" || fmt.Sprint(e.Worse) != "[b]" {
-		t.Fatalf("compared %d, better %v, worse %v", e.Compared, e.Better, e.Worse)
+	e := compareSkillRuns([]*eval.Report{without}, []*eval.Report{with})
+	if e.Compared != 3 || e.Runs != 1 || fmt.Sprint(e.Better) != "[a]" || fmt.Sprint(e.Worse) != "[b]" {
+		t.Fatalf("compared %d, runs %d, better %v, worse %v", e.Compared, e.Runs, e.Better, e.Worse)
 	}
 	if got := fmt.Sprintf("%.2f %.2f %+.2f", e.Without, e.With, e.Delta); got != "76.67 63.33 -13.33" {
 		t.Fatalf("without, with, delta = %s", got)
 	}
 	e.Skill = "candidate"
-	if line := e.Line(); line != "candidate: -13.3 points over 3 checks (with it 63.3, without it 76.7); better: a; worse: b" {
+	if line := e.Line(); line != "candidate: -13.3 points over 3 checks, each side run once (with it 63.3, without it 76.7); better: a; worse: b" {
 		t.Fatalf("line = %q", line)
+	}
+}
+
+func TestCompareSkillRuns_ACheckCountsOnlyWhenItChangesInMostRuns(t *testing.T) {
+	pass := func(id string) eval.TaskResult { return eval.TaskResult{TaskID: id, Passed: true, Score: 100} }
+	fail := func(id string) eval.TaskResult { return eval.TaskResult{TaskID: id} }
+	without := []*eval.Report{
+		effectReport(pass("steady"), pass("wobbly"), pass("broken"), fail("fixed")),
+		effectReport(pass("steady"), pass("wobbly"), pass("broken"), fail("fixed")),
+		effectReport(pass("steady"), fail("wobbly"), pass("broken"), pass("fixed")),
+	}
+	with := []*eval.Report{
+		effectReport(pass("steady"), fail("wobbly"), fail("broken"), pass("fixed")),
+		effectReport(pass("steady"), pass("wobbly"), fail("broken"), pass("fixed")),
+		effectReport(pass("steady"), pass("wobbly"), fail("broken"), pass("fixed")),
+	}
+	e := compareSkillRuns(without, with)
+	if e.Runs != 3 || e.Compared != 4 || fmt.Sprint(e.Better) != "[fixed]" || fmt.Sprint(e.Worse) != "[broken]" {
+		t.Fatalf("runs %d, compared %d, better %v, worse %v: a check that fails one run in three on both sides is not a change", e.Runs, e.Compared, e.Better, e.Worse)
+	}
+	e.Skill = "candidate"
+	if !strings.Contains(e.Line(), "each side run 3 times") {
+		t.Fatalf("line = %q", e.Line())
 	}
 }
 
@@ -133,7 +156,7 @@ func TestMeasureSkillEffect_RunsTheSameChecksWithAndWithoutTheSkill(t *testing.T
 	}
 	pick := func(*skills.Skill) []string { return []string{"t1", "t2"} }
 
-	e, err := measureSkillEffect(ctx, st, "main", "candidate", pick, run)
+	e, err := measureSkillEffect(ctx, st, "main", "candidate", 1, pick, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,17 +171,26 @@ func TestMeasureSkillEffect_RunsTheSameChecksWithAndWithoutTheSkill(t *testing.T
 		t.Fatalf("time %q: %v", e.TS, err)
 	}
 
+	runs = nil
+	e, err = measureSkillEffect(ctx, st, "main", "candidate", 3, pick, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(runs) != "[false/true/2 true/true/2 false/true/2 true/true/2 false/true/2 true/true/2]" || e.Runs != 3 || e.Delta != 25 || fmt.Sprint(e.Better) != "[t1]" {
+		t.Fatalf("three runs a side: runs = %v, effect = %+v", runs, e)
+	}
+
 	down := errors.New("endpoint down")
-	if _, err := measureSkillEffect(ctx, st, "main", "candidate", pick, func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) { return nil, down }); !errors.Is(err, down) {
+	if _, err := measureSkillEffect(ctx, st, "main", "candidate", 1, pick, func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) { return nil, down }); !errors.Is(err, down) {
 		t.Fatalf("a failed run: %v", err)
 	}
-	if _, err := measureSkillEffect(ctx, st, "main", "candidate", func(*skills.Skill) []string { return nil }, run); err == nil {
+	if _, err := measureSkillEffect(ctx, st, "main", "candidate", 1, func(*skills.Skill) []string { return nil }, run); err == nil {
 		t.Fatal("measuring with no checks should be refused")
 	}
 	ungraded := func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) {
 		return effectReport(eval.TaskResult{TaskID: "t1", Ungraded: true}), nil
 	}
-	if _, err := measureSkillEffect(ctx, st, "main", "candidate", pick, ungraded); err == nil {
+	if _, err := measureSkillEffect(ctx, st, "main", "candidate", 1, pick, ungraded); err == nil {
 		t.Fatal("two runs with nothing graded cannot be compared")
 	}
 }

@@ -55,7 +55,7 @@
       <div class="dim">{{visibleText .Description}}</div>
       <div>
         {{if .Effect.Running}}<span class="loading">Measuring</span>
-        {{else if .Effect.Measured}}<span class="{{if eq .Effect.Direction "up"}}trend-up{{else if eq .Effect.Direction "down"}}trend-down{{else}}dim{{end}}">{{.Effect.Points}} points</span><span class="dim"> · {{.Effect.Compared}} checks · {{len .Effect.Better}} better · {{len .Effect.Worse}} worse · {{.Effect.When}}</span>
+        {{else if .Effect.Measured}}<span class="{{if eq .Effect.Direction "up"}}trend-up{{else if eq .Effect.Direction "down"}}trend-down{{else}}dim{{end}}">{{.Effect.Points}} points</span><span class="dim"> · {{.Effect.Compared}} checks{{if gt .Effect.Runs 1}} × {{.Effect.Runs}} runs{{end}} · {{len .Effect.Better}} better · {{len .Effect.Worse}} worse · {{.Effect.When}}</span>
         {{else}}<span class="dim">Not measured</span>{{end}}
         {{if .Effect.Failed}}<span class="risk"> · {{visibleText .Effect.Failed}}</span>{{end}}
       </div>

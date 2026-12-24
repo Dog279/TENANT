@@ -19,7 +19,7 @@ import (
 
 func cmdImprove(ctx context.Context, args []string) error {
 	if len(args) == 0 || !slices.Contains([]string{"evidence", "grade", "effect"}, args[0]) {
-		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N]")
+		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N]")
 	}
 	rest, skill := args[1:], ""
 	if args[0] == "effect" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -30,6 +30,7 @@ func cmdImprove(ctx context.Context, args []string) error {
 	pf := bindPluginFlags(fs)
 	cases := fs.Int("cases", 12, "evidence: how many cases to show")
 	limit := fs.Int("max", 0, "grade: how many turns at most; effect: how many checks (0: the usual number)")
+	runs := fs.Int("runs", skillEffectRuns, "effect: how many times the checks run with the skill and without it")
 	if err := fs.Parse(rest); err != nil {
 		return err
 	}
@@ -37,7 +38,7 @@ func cmdImprove(ctx context.Context, args []string) error {
 		return err
 	}
 	if args[0] == "effect" {
-		return improveEffect(ctx, c, pf, cmp.Or(skill, fs.Arg(0)), cmp.Or(*limit, skillEffectChecks))
+		return improveEffect(ctx, c, pf, cmp.Or(skill, fs.Arg(0)), cmp.Or(*limit, skillEffectChecks), *runs)
 	}
 	st, closeStores, err := openStores(c)
 	if err != nil {
@@ -50,16 +51,16 @@ func cmdImprove(ctx context.Context, args []string) error {
 	return improveEvidence(ctx, c, st, *cases)
 }
 
-func improveEffect(ctx context.Context, c *commonFlags, pf *pluginFlags, name string, limit int) error {
+func improveEffect(ctx context.Context, c *commonFlags, pf *pluginFlags, name string, limit, runs int) error {
 	if name == "" {
-		return fmt.Errorf("usage: tenant improve effect <skill> [--max N]")
+		return fmt.Errorf("usage: tenant improve effect <skill> [--max N] [--runs N]")
 	}
 	st, err := skills.Open(filepath.Join(c.dataDir, "skills.db"))
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	e, err := measureSkillEffect(ctx, st, c.agent, name, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil))
+	e, err := measureSkillEffect(ctx, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil))
 	if err != nil {
 		return err
 	}

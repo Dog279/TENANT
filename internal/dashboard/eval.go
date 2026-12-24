@@ -86,6 +86,7 @@ type SkillEffectView struct {
 	Failed   string
 	Delta    float64
 	Compared int
+	Runs     int
 	Better   []string
 	Worse    []string
 	When     string
@@ -95,9 +96,9 @@ func (v SkillEffectView) Points() string { return fmt.Sprintf("%+.1f", v.Delta) 
 
 func (v SkillEffectView) Direction() string {
 	switch {
-	case v.Delta >= 0.05:
+	case len(v.Better) > len(v.Worse):
 		return "up"
-	case v.Delta <= -0.05:
+	case len(v.Worse) > len(v.Better):
 		return "down"
 	}
 	return "steady"

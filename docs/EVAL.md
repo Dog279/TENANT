@@ -165,23 +165,29 @@ Same shape works for `SkillInductionJob` (factory swaps Skills), `distill.Supers
 
 ### What a skill is worth
 
-`tenant improve effect <skill> [--max N]`, and the Measure button in the Quality page's Skills
-card, run the same fitness checks twice: once with the agent's trusted, switched-on skills, once
-with those plus the skill (for a skill already in use: once without it, once with it). The skill
-is the only difference between the two runs. A check run carries its skills in an in-memory
+`tenant improve effect <skill> [--max N] [--runs N]`, and the Measure button in the Quality
+page's Skills card, run the same fitness checks on two sides: with the agent's trusted,
+switched-on skills, and with those plus the skill (for a skill already in use: without it and
+with it). The skill is the only difference between the sides. Each side is run three times
+(`--runs`), turn and turn about. A check run carries its skills in an in-memory
 store (`qualityOpts.skills`), so the real store is never changed, and a skill that waits for
 approval is measured as if it were accepted.
 
 - **Which checks:** 12 by default (`--max`). With an embedder, the ones whose prompt is nearest
   the skill; without one, the first by id.
 - **The result:** the average score with and without it, their difference in points, and the
-  checks that turned from failing to passing (better) or the other way (worse). A check that was
-  skipped or could not be graded in either run is left out.
+  checks that got better or worse. A check counts as changed only when it passes in more than half
+  of the runs on one side than on the other, so one that fails now and then on both sides is not
+  a change. A check that was skipped or could not be graded on a side is left out.
 - **Where it is kept:** one line per measurement in `<data>/eval-artifacts/skill-effects.jsonl`.
   The dashboard shows the newest one for the skill as it is now; a measurement of an earlier
   version of the skill is not shown.
-- **What it is not:** one pair of runs. A model that answers differently from run to run moves a
-  check or two by itself, so read a small difference as no difference.
+- **How to read it:** a model that answers differently from run to run moves the average by a few
+  points by itself, so read a small difference as no difference. The dashboard colours a result by
+  the checks that changed, not by the points. Measured once a side on a local model, a harmless
+  skill read -3.8 points with no check changed and, measured again, -2.5 with one unrelated check
+  changed; a skill that told the agent not to open web pages read -10.6 with the web check
+  failing. That disagreement is why each side is run three times.
 
 ## Interpreting baseline.json
 

@@ -27,6 +27,7 @@ import (
 const (
 	evalSkillAgent     = "eval"
 	skillEffectChecks  = 12
+	skillEffectRuns    = 3
 	skillEffectsFile   = "skill-effects.jsonl"
 	skillEffectTimeout = 3 * time.Hour
 )
@@ -68,6 +69,7 @@ type skillEffect struct {
 	With     float64  `json:"with"`
 	Delta    float64  `json:"delta"`
 	Compared int      `json:"compared"`
+	Runs     int      `json:"runs,omitempty"`
 	Better   []string `json:"better,omitempty"`
 	Worse    []string `json:"worse,omitempty"`
 }
@@ -79,8 +81,36 @@ func (e skillEffect) Line() string {
 		}
 		return strings.Join(ids, ", ")
 	}
-	return fmt.Sprintf("%s: %+.1f points over %d checks (with it %.1f, without it %.1f); better: %s; worse: %s",
-		e.Skill, e.Delta, e.Compared, e.With, e.Without, list(e.Better), list(e.Worse))
+	times := "once"
+	if e.Runs > 1 {
+		times = fmt.Sprintf("%d times", e.Runs)
+	}
+	return fmt.Sprintf("%s: %+.1f points over %d checks, each side run %s (with it %.1f, without it %.1f); better: %s; worse: %s",
+		e.Skill, e.Delta, e.Compared, times, e.With, e.Without, list(e.Better), list(e.Worse))
+}
+
+type checkTally struct {
+	runs, passed int
+	score        float64
+}
+
+func tallyChecks(reports []*eval.Report) map[string]checkTally {
+	out := map[string]checkTally{}
+	for _, rep := range reports {
+		for _, r := range rep.Results {
+			if r.Skipped || r.Ungraded {
+				continue
+			}
+			t := out[r.TaskID]
+			t.runs++
+			t.score += r.Score
+			if r.Passed {
+				t.passed++
+			}
+			out[r.TaskID] = t
+		}
+	}
+	return out
 }
 
 func skillDigest(sk *skills.Skill) string {
@@ -88,27 +118,25 @@ func skillDigest(sk *skills.Skill) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-func compareSkillRuns(without, with *eval.Report) skillEffect {
-	base := map[string]eval.TaskResult{}
-	for _, r := range without.Results {
-		if !r.Skipped && !r.Ungraded {
-			base[r.TaskID] = r
+func compareSkillRuns(without, with []*eval.Report) skillEffect {
+	a, b := tallyChecks(without), tallyChecks(with)
+	ids := make([]string, 0, len(b))
+	for id := range b {
+		if _, ok := a[id]; ok {
+			ids = append(ids, id)
 		}
 	}
-	var e skillEffect
-	for _, r := range with.Results {
-		b, ok := base[r.TaskID]
-		if !ok || r.Skipped || r.Ungraded {
-			continue
-		}
-		e.Compared++
-		e.Without += b.Score
-		e.With += r.Score
-		switch {
-		case r.Passed && !b.Passed:
-			e.Better = append(e.Better, r.TaskID)
-		case !r.Passed && b.Passed:
-			e.Worse = append(e.Worse, r.TaskID)
+	slices.Sort(ids)
+	e := skillEffect{Compared: len(ids), Runs: len(with)}
+	for _, id := range ids {
+		ta, tb := a[id], b[id]
+		e.Without += ta.score / float64(ta.runs)
+		e.With += tb.score / float64(tb.runs)
+		switch moved := float64(tb.passed)/float64(tb.runs) - float64(ta.passed)/float64(ta.runs); {
+		case moved > 0.5:
+			e.Better = append(e.Better, id)
+		case moved < -0.5:
+			e.Worse = append(e.Worse, id)
 		}
 	}
 	if e.Compared > 0 {
@@ -116,8 +144,6 @@ func compareSkillRuns(without, with *eval.Report) skillEffect {
 		e.With /= float64(e.Compared)
 		e.Delta = e.With - e.Without
 	}
-	slices.Sort(e.Better)
-	slices.Sort(e.Worse)
 	return e
 }
 
@@ -208,7 +234,7 @@ func skillEffectTasks(ctx context.Context, emb model.Embedder, skill []float32, 
 
 type skillEffectRun func(ctx context.Context, set *skills.Store, only map[string]bool) (*eval.Report, error)
 
-func measureSkillEffect(ctx context.Context, st *skills.Store, agentID, name string, pick func(*skills.Skill) []string, run skillEffectRun) (skillEffect, error) {
+func measureSkillEffect(ctx context.Context, st *skills.Store, agentID, name string, runs int, pick func(*skills.Skill) []string, run skillEffectRun) (skillEffect, error) {
 	without, with, target, err := skillSets(ctx, st, agentID, name)
 	if err != nil {
 		return skillEffect{}, err
@@ -222,13 +248,17 @@ func measureSkillEffect(ctx context.Context, st *skills.Store, agentID, name str
 	if len(only) == 0 {
 		return skillEffect{}, fmt.Errorf("there are no checks to run")
 	}
-	a, err := run(ctx, without, only)
-	if err != nil {
-		return skillEffect{}, fmt.Errorf("the checks without the skill: %w", err)
-	}
-	b, err := run(ctx, with, only)
-	if err != nil {
-		return skillEffect{}, fmt.Errorf("the checks with the skill: %w", err)
+	var a, b []*eval.Report
+	for range max(runs, 1) {
+		rep, err := run(ctx, without, only)
+		if err != nil {
+			return skillEffect{}, fmt.Errorf("the checks without the skill: %w", err)
+		}
+		a = append(a, rep)
+		if rep, err = run(ctx, with, only); err != nil {
+			return skillEffect{}, fmt.Errorf("the checks with the skill: %w", err)
+		}
+		b = append(b, rep)
 	}
 	e := compareSkillRuns(a, b)
 	e.Skill, e.Digest, e.TS = target.Name, skillDigest(target), time.Now().UTC().Format(time.RFC3339)
@@ -318,7 +348,7 @@ func (m *skillEffects) views() map[string]dashboard.SkillEffectView {
 		if current[name] != e.Digest {
 			continue
 		}
-		v := dashboard.SkillEffectView{Measured: true, Delta: e.Delta, Compared: e.Compared, Better: e.Better, Worse: e.Worse, When: e.TS}
+		v := dashboard.SkillEffectView{Measured: true, Delta: e.Delta, Compared: e.Compared, Runs: max(e.Runs, 1), Better: e.Better, Worse: e.Worse, When: e.TS}
 		if ts, err := time.Parse(time.RFC3339, e.TS); err == nil {
 			v.When = ts.Local().Format("2006-01-02 15:04")
 		}
@@ -360,7 +390,7 @@ func (m *skillEffects) measure(name string) (string, error) {
 func (m *skillEffects) run(name string) {
 	ctx, cancel := context.WithTimeout(m.base, skillEffectTimeout)
 	defer cancel()
-	e, err := measureSkillEffect(ctx, m.st, m.c.agent, name, skillEffectPicker(ctx, m.c, skillEffectChecks), skillEffectRunner(m.c, m.pf, m.prog))
+	e, err := measureSkillEffect(ctx, m.st, m.c.agent, name, skillEffectRuns, skillEffectPicker(ctx, m.c, skillEffectChecks), skillEffectRunner(m.c, m.pf, m.prog))
 	if err == nil {
 		err = appendSkillEffect(filepath.Join(m.c.dataDir, "eval-artifacts"), e)
 	}

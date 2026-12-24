@@ -72,6 +72,29 @@ func TestEval_SkillsCard_ShowsWaitingSkillsAndWhatEachIsWorth(t *testing.T) {
 	}
 }
 
+func TestEval_SkillsCard_ColoursByChecksThatChangedNotByTheNumber(t *testing.T) {
+	ev := &fakeEffectEvalCtl{fakeEvalCtl: fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}, effects: map[string]SkillEffectView{
+		"summarize-pr": {Measured: true, Delta: -3.75, Compared: 8, Runs: 3, When: "2026-12-23 16:23"},
+	}}
+	body := get(t, qualityWithSkills(ev, someSkills()), "/eval").Body.String()
+	if !strings.Contains(body, `<span class="dim">-3.8 points</span>`) || !strings.Contains(body, "8 checks × 3 runs · 0 better · 0 worse") {
+		t.Errorf("a difference with no check changed should be shown plainly, not as a drop:\n%s", body)
+	}
+	for _, v := range []struct {
+		view SkillEffectView
+		want string
+	}{
+		{SkillEffectView{Delta: -3.75}, "steady"},
+		{SkillEffectView{Delta: 4, Worse: []string{"a"}}, "down"},
+		{SkillEffectView{Delta: -4, Better: []string{"a"}}, "up"},
+		{SkillEffectView{Delta: 9, Better: []string{"a"}, Worse: []string{"b"}}, "steady"},
+	} {
+		if got := v.view.Direction(); got != v.want {
+			t.Errorf("direction of %+v = %q, want %q", v.view, got, v.want)
+		}
+	}
+}
+
 func TestEval_SkillsCard_GreysMeasureOutWhenItCannotRun(t *testing.T) {
 	plain := &fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}
 	if body := get(t, qualityWithSkills(plain, someSkills()), "/eval").Body.String(); !strings.Contains(body, "disabled>Measure</button>") {
