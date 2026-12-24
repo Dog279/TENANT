@@ -45,8 +45,10 @@ Releases page.
   **`ssh`, `scp` or `sftp` from this computer to a fleet machine now asks first, every
   time** (`os_exec_around_fleet`, `fleet/2204`), because such a command is in no machine's
   audit log and its pause and ceiling do not apply. `exec` on Allow does not answer it; with
-  `exec` on Ask there are two requests; a tool rule with that exact name allows it for good.
-  A scheduled job is refused: give the job the machine and let it use the fleet tools. It is
+  `exec` on Ask there are two requests; a tool rule with that exact name allows it for good, and
+  a rule that denies `os_exec` or the command refuses it without asking.
+  A scheduled job's agent is refused, and so is a shell job the agent makes: give the job the
+  machine and let it use the fleet tools. A shell job of your own is not read for this. It is
   a rail and not a boundary: an alias from an ssh config, for one, is not seen (TEN-747).
 - **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
   `tenant child install` ends by having macOS ask for both, one list after the other, with

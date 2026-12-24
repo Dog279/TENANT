@@ -293,6 +293,48 @@ func TestSSHAroundTheFleetIsAskedWhateverExecAllows(t *testing.T) {
 	run("the action's own rule on allow", 2, 3)
 }
 
+func TestADeniedCommandIsNotAskedAboutAsAroundTheFleet(t *testing.T) {
+	r := newFleetToolRig(t)
+	r.child("web1", &kidTools{})
+	for _, c := range []struct {
+		name, rule, mode string
+		own              bool
+		asked, ran       int
+	}{
+		{"a command rule denies it", "os_exec(ssh *)", "deny", false, 0, 0},
+		{"a command rule denies it, the action's own rule allows", "os_exec(ssh *)", "deny", true, 0, 0},
+		{"a command rule denies the other half", "os_exec(date)", "deny", false, 0, 0},
+		{"a tool rule denies os_exec", "os_exec", "deny", false, 0, 0},
+		{"a tool rule denies os_exec, the action's own rule allows", "os_exec", "deny", true, 0, 0},
+		{"a command rule denies another command", "os_exec(scp *)", "deny", false, 1, 1},
+		{"a command rule allows it", "os_exec(ssh *)", "allow", false, 1, 1},
+		{"a tool rule allows os_exec", "os_exec", "allow", false, 1, 1},
+		{"a tool rule asks for os_exec", "os_exec", "ask", false, 2, 1},
+	} {
+		b := newApprovalBroker(slog.New(slog.DiscardHandler))
+		b.SetRules(newToolRules())
+		b.Allow(catExec)
+		if err := b.SetRule(c.rule, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		if c.own {
+			if err := b.SetRule(actionAroundFleet, "allow"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		asked := 0
+		b.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision {
+			asked++
+			return control.ApproveOnce
+		})
+		exec, ran := aroundExec(t, b.Confirm)
+		out, isErr := exec(context.Background(), "ssh web1 uptime; date")
+		if asked != c.asked || len(*ran) != c.ran || isErr != (c.ran == 0) {
+			t.Errorf("%s: asked %d times and ran %d, want %d and %d: %q", c.name, asked, len(*ran), c.asked, c.ran, out)
+		}
+	}
+}
+
 func TestAScheduledJobCannotGoAroundTheFleet(t *testing.T) {
 	r := newFleetToolRig(t)
 	r.child("web1", &kidTools{})

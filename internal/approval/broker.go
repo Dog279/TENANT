@@ -57,6 +57,11 @@ func execCommand(action, detail string) (string, bool) {
 			return detail[:i], true
 		}
 		return detail, true
+	case "os_exec_around_fleet":
+		if i := strings.LastIndex(detail, "  [AROUND THE FLEET: "); i >= 0 {
+			return detail[:i], true
+		}
+		return detail, true
 	}
 	return "", false
 }

@@ -506,9 +506,10 @@ apply. So a command of the agent's that opens one of the three to a machine's fl
 without a domain: `web1`, `web1.example.com`), or to the address its link comes from, asks first,
 every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
 session answer, an **always** answer or a rule for the ssh command does not answer it; `exec` on
-deny refuses it, and a tool rule with that exact name allows it for good. After a yes the command
-goes through the usual approval of a command, so with `exec` on ask there are two cards. A
-scheduled job is refused.
+deny, or a rule that denies `os_exec` or the command (`os_exec(ssh *)`), refuses it without a card,
+and a tool rule with that exact name allows it for good. After a yes the command goes through the
+usual approval of a command, so with `exec` on ask there are two cards. The agent of a scheduled
+job is refused, and so is a shell job the agent would make for this computer.
 
 The card shows the command, and after it one of these:
 

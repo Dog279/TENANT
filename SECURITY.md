@@ -317,7 +317,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   or `sftp` to a machine the fleet can name skips that machine's audit log,
   pause, ceiling and approval settings. It asks every time, as
   `os_exec_around_fleet`, whatever the `exec` category allows; only a tool rule
-  with that exact name allows it for good, and a scheduled job is refused.
+  with that exact name allows it for good. A rule that denies `os_exec` or the
+  command refuses it without asking, and the agent of a scheduled job is
+  refused.
   A command that opens several asks once and names them all. Each machine is
   recorded (`fleet/2204`) with the answer to that request, which is not a
   record that the command ran. **It is a rail for an agent looking for
