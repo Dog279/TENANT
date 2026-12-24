@@ -565,3 +565,72 @@ func TestChatMenu(t *testing.T) {
 	says(t, "no runner", none, `placeholder="Message tenant… (Enter to send)"`)
 	saysNot(t, "no runner", none, "cmd-opt", "chat-cmds", "for commands")
 }
+
+type imageRunner struct {
+	reqs    chan agent.TurnRequest
+	release chan struct{}
+}
+
+func (r *imageRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
+	r.reqs <- req
+	select {
+	case <-r.release:
+		return &agent.TurnResult{}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestChatImagesRideTheNextMessage(t *testing.T) {
+	run := &imageRunner{reqs: make(chan agent.TurnRequest, 4), release: make(chan struct{})}
+	s, _ := listServer(t, run, cmdreg.ChatHost{})
+	var mu sync.Mutex
+	held := []model.Image{{Name: "a.png"}}
+	waiting := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(held)
+	}
+	s.SetChat(ChatControl{Next: func(req agent.TurnRequest) agent.TurnRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		req.Images, held = append(req.Images, held...), nil
+		return req
+	}})
+	carries := func(query string, images int) {
+		t.Helper()
+		select {
+		case req := <-run.reqs:
+			if req.UserQuery != query || len(req.Images) != images {
+				t.Errorf("the agent was given %q with %d images, want %q with %d", req.UserQuery, len(req.Images), query, images)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("no task started for %q", query)
+		}
+	}
+	finish := func() {
+		t.Helper()
+		run.release <- struct{}{}
+		idleSoon(t, s)
+	}
+
+	typed(t, s, "from a script", withKey)
+	carries("from a script", 0)
+	finish()
+	if waiting() != 1 {
+		t.Fatal("a script's task took the operator's image")
+	}
+
+	typed(t, s, "look", here)
+	carries("look", 1)
+	mu.Lock()
+	held = []model.Image{{Name: "b.png"}}
+	mu.Unlock()
+	typed(t, s, "one more thing", here)
+	if waiting() != 1 {
+		t.Error("a message added to the running task took the image")
+	}
+	if got := s.coord.waiting(); !slices.Equal(got, []string{"one more thing"}) {
+		t.Errorf("waiting for the task: %q", got)
+	}
+}

@@ -53,6 +53,7 @@ type wsCoordinator struct {
 	runner AgentRunner
 	broker *agent.Broker
 	live   func() bool
+	next   func(agent.TurnRequest) agent.TurnRequest
 
 	waitDrawn atomic.Int64
 
@@ -100,6 +101,9 @@ func (co *wsCoordinator) launch(parent context.Context, owner *wsConn, query str
 	co.inbox, co.carried = &agent.Inbox{}, false
 	req := agent.TurnRequest{
 		UserQuery: query, RouteSurface: agent.RouteSurfaceDashboard, Meta: meta, Inbox: co.inbox,
+	}
+	if byOp && co.next != nil {
+		req = co.next(req)
 	}
 	go func() {
 		defer func() { co.finish(id, cancel, ctx.Err() != nil) }()

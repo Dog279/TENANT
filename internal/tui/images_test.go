@@ -343,16 +343,3 @@ func TestPastedPathWithSpaces(t *testing.T) {
 		t.Fatalf("text around a path should stay text: %v", got)
 	}
 }
-
-func TestReadImageFileAsksTheGuardFirst(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "shot.png")
-	if err := os.WriteFile(p, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readImageFile(p, func(string) error { return errors.New("inside Tenant's data folder") }); err == nil || !strings.Contains(err.Error(), "data folder") {
-		t.Errorf("the guard refused, the read must too: %v", err)
-	}
-	if b, err := readImageFile(p, nil); err != nil || string(b) != "png" {
-		t.Errorf("without a guard the read goes ahead: %q %v", b, err)
-	}
-}

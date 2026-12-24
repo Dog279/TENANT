@@ -12,6 +12,7 @@ import (
 type ChatControl struct {
 	Context  func() agent.ContextReport
 	Commands cmdreg.ChatHost
+	Next     func(agent.TurnRequest) agent.TurnRequest
 }
 
 type ContextView struct {
@@ -27,7 +28,7 @@ type ContextPart struct {
 	N                    int
 }
 
-func (s *Server) SetChat(c ChatControl) { s.chat = c }
+func (s *Server) SetChat(c ChatControl) { s.chat, s.coord.next = c, c.Next }
 
 func (s *Server) turnRunning() bool {
 	if busy, _ := s.coord.busy(); busy || s.job.running() {
