@@ -209,9 +209,9 @@ func cronJobDefs(lc *launchConfig) []croneng.JobDef {
 	if lc == nil {
 		return nil
 	}
-	defs := make([]croneng.JobDef, len(lc.Cron.Jobs))
-	for i, j := range lc.Cron.Jobs {
-		defs[i] = croneng.JobDef(j)
+	defs := make([]croneng.JobDef, 0, len(lc.Cron.Jobs)+len(lc.Cron.MachineJobs))
+	for _, j := range slices.Concat(lc.Cron.Jobs, lc.Cron.MachineJobs) {
+		defs = append(defs, croneng.JobDef(j))
 	}
 	return defs
 }
@@ -221,11 +221,17 @@ func cronSaveJobs(cfgDir string, lc *launchConfig) func([]croneng.JobDef) error 
 		if lc == nil {
 			return nil
 		}
-		jobs := make([]cronJobConfig, len(defs))
-		for i, d := range defs {
-			jobs[i] = cronJobConfig(d)
+		var here, onMachines []cronJobConfig
+		for _, d := range defs {
+			if d.Machine != "" {
+				onMachines = append(onMachines, cronJobConfig(d))
+			} else {
+				here = append(here, cronJobConfig(d))
+			}
 		}
-		return persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) { lc.Cron.Jobs = jobs })
+		return persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) {
+			lc.Cron.Jobs, lc.Cron.MachineJobs = here, onMachines
+		})
 	}
 }
 

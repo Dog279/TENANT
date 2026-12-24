@@ -318,6 +318,18 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
+func TestUpdateLeavesTheMachineAsItWas(t *testing.T) {
+	var store savedJobs
+	e, _ := newTestEngine(nil, store.save)
+	j := mustAdd(t, e, AddSpec{Name: "far", Kind: KindShell, Enabled: true, Machine: " m1 "})
+	for _, machine := range []string{"m2", ""} {
+		got, err := e.Update(j.ID, func(d *JobDef) error { d.Name, d.Spec, d.Machine = "farther", "@every 2h", machine; return nil })
+		if err != nil || got.Name != "farther" || got.Machine != "m1" || !got.NextRun.IsZero() || store.job(t, j.ID).Machine != "m1" {
+			t.Errorf("an edit that names machine %q gives %+v, err %v; want it still on m1, not due here", machine, got, err)
+		}
+	}
+}
+
 func TestSettingsAtTheirLimitsAreTaken(t *testing.T) {
 	e, _ := newTestEngine(nil, nil)
 	spec := AddSpec{Permissions: map[string]string{strings.Repeat("k", 32): ModeDeny}, Fleet: []string{strings.Repeat("m", 80)}}

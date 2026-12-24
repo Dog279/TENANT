@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -220,7 +221,11 @@ func TestCronJobsRoundTripThroughConfig(t *testing.T) {
 		},
 		{ID: "c3", Name: "sweep", Spec: "@hourly", Prompt: "echo hi", Enabled: true, Kind: croneng.KindShell},
 	}
-	if err := (&launchConfig{Cron: config.Cron{Jobs: jobs}}).Save(dir); err != nil {
+	onMachine := []cronJobConfig{{
+		ID: "d4", Name: "backup", Spec: "@daily", Prompt: "echo backup", Enabled: true,
+		Kind: croneng.KindShell, TZ: "UTC", Machine: "m0123456789abcdef",
+	}}
+	if err := (&launchConfig{Cron: config.Cron{Jobs: jobs, MachineJobs: onMachine}}).Save(dir); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(launchConfigPath(dir))
@@ -255,6 +260,71 @@ func TestCronJobsRoundTripThroughConfig(t *testing.T) {
 	}
 	if got, want := fmt.Sprintf("%+v", lc.Cron.Jobs), fmt.Sprintf("%+v", jobs); got != want {
 		t.Errorf("the config in memory holds %s, want %s", got, want)
+	}
+	if got, want := fmt.Sprintf("%+v", lc.Cron.MachineJobs), fmt.Sprintf("%+v", onMachine); got != want {
+		t.Errorf("the config in memory holds %s for machines, want %s", got, want)
+	}
+}
+
+func TestCronJobsOnAMachineHaveAListOfTheirOwn(t *testing.T) {
+	const here, far = `{"id":"a1","spec":"@daily","prompt":"echo a","enabled":true,"kind":"shell"}`,
+		`{"id":"b2","spec":"@daily","prompt":"echo b","enabled":true,"kind":"shell","machine":"m0123456789abcdef"}`
+	for _, c := range []struct {
+		what, cron     string
+		jobs, machines []string
+	}{
+		{"in its own list", `{"jobs":[` + here + `],"machine_jobs":[` + far + `]}`, []string{"a1"}, []string{"b2"}},
+		{"found among the jobs of this computer", `{"jobs":[` + far + `,` + here + `]}`, []string{"a1"}, []string{"b2"}},
+		{"not there", `{"jobs":[` + here + `]}`, []string{"a1"}, nil},
+		{"the only job", `{"jobs":[` + far + `]}`, nil, []string{"b2"}},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(launchConfigPath(dir), []byte(`{"cron":`+c.cron+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		lc, err := loadLaunchConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine := croneng.NewEngine(cronJobDefs(lc), nil, cronSaveJobs(dir, lc))
+		for _, j := range engine.List() {
+			if (j.Machine != "") != j.NextRun.IsZero() {
+				t.Errorf("%s: job %s on machine %q is due here at %v", c.what, j.ID, j.Machine, j.NextRun)
+			}
+			if _, err := engine.Update(j.ID, func(d *croneng.JobDef) error { d.Name = "seen"; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		raw, err := os.ReadFile(launchConfigPath(dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var saved struct {
+			Cron map[string]json.RawMessage `json:"cron"`
+		}
+		if err := json.Unmarshal(raw, &saved); err != nil {
+			t.Fatal(err)
+		}
+		for key, want := range map[string][]string{"jobs": c.jobs, "machine_jobs": c.machines} {
+			var list []cronJobConfig
+			if text, ok := saved.Cron[key]; ok != (want != nil) {
+				t.Errorf("%s: %s is in the file: %v, want %v", c.what, key, ok, want != nil)
+			} else if ok {
+				if err := json.Unmarshal(text, &list); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var ids []string
+			for _, j := range list {
+				ids = append(ids, j.ID)
+				if (j.Machine != "") != (key == "machine_jobs") || j.Name != "seen" {
+					t.Errorf("%s: %s holds %+v", c.what, key, j)
+				}
+			}
+			if !slices.Equal(ids, want) {
+				t.Errorf("%s: %s holds %v, want %v", c.what, key, ids, want)
+			}
+		}
 	}
 }
 

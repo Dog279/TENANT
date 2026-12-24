@@ -55,9 +55,9 @@ var FleetGroupGone = Cron.Event(2006, event.Warning, "Job run", "Job {job} may r
 		"The group was deleted or renamed after the job or the default was set.",
 		"Give the job or the default machines or a group that exists: /cron job <id> fleet, /cron defaults fleet, or the Scheduled jobs page.")
 
-var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled").
+var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled", "machine").
 	Doc("A cron job was created.",
-		"The agent (cron_add), /cron add or the dashboard added it.",
+		"The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.",
 		"None.")
 
 var JobSwitched = Cron.Event(5002, event.Info, "Job", "Job {job} {state}", "job", "id", "state").

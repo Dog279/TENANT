@@ -328,6 +328,7 @@ func ValidAutoAccept(m string) bool {
 
 type Cron struct {
 	Jobs          []CronJob         `json:"jobs,omitempty"`
+	MachineJobs   []CronJob         `json:"machine_jobs,omitempty"`
 	Timezone      string            `json:"timezone,omitempty"`
 	AllowExec     bool              `json:"allow_exec,omitempty"`
 	Catchup       bool              `json:"catchup,omitempty"`
@@ -354,6 +355,7 @@ type CronJob struct {
 	Fleet       []string          `json:"fleet,omitempty"`
 	UseDefault  []string          `json:"use_default,omitempty"`
 	Permissions map[string]string `json:"permissions,omitempty"`
+	Machine     string            `json:"machine,omitempty"`
 }
 
 type Skill struct {

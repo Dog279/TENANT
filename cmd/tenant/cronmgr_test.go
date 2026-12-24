@@ -303,6 +303,43 @@ func TestCronHistoryAppendsSurviveCompaction(t *testing.T) {
 	}
 }
 
+func TestCronHistoryCompactionKeepsEachJobsLastRun(t *testing.T) {
+	dir := t.TempDir()
+	add := func(job, summary string) {
+		t.Helper()
+		if err := appendCronHistory(dir, croneng.RunRecord{JobID: job, Summary: summary, OK: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compacted := func() []croneng.RunRecord {
+		t.Helper()
+		if err := compactCronHistory(cronHistoryPath(dir)); err != nil {
+			t.Fatal(err)
+		}
+		return loadCronHistory(dir)
+	}
+	add("rare", "first")
+	add("weekly", "only")
+	add("rare", "last")
+	add("often", "old")
+	for range cronHistoryKeep {
+		add("often", "new")
+	}
+	for range 2 {
+		h := compacted()
+		if len(h) != cronHistoryKeep+2 || h[0].JobID != "weekly" || h[1].JobID != "rare" || h[1].Summary != "last" || h[2].Summary != "new" {
+			t.Fatalf("%d records are kept, from %+v; want the last run of weekly and of rare, then the newest %d", len(h), h[:min(3, len(h))], cronHistoryKeep)
+		}
+	}
+	for i := range 3 * cronHistoryKeep {
+		add(fmt.Sprintf("job-%d", i), "")
+	}
+	h := compacted()
+	if first := fmt.Sprintf("job-%d", cronHistoryKeep); len(h) != 2*cronHistoryKeep || h[0].JobID != first {
+		t.Errorf("%d records are kept from %s, want %d from %s", len(h), h[0].JobID, 2*cronHistoryKeep, first)
+	}
+}
+
 func TestUnattendedEgress(t *testing.T) {
 	detail := func(tool, sensitivity, provenance string) string {
 		return tool + " arguments contain " + sensitivity + " data from " + provenance + ". This check is separate from " + tool + "'s own permission: it asks whether that data may leave, not whether the tool may run."

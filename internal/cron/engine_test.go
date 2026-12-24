@@ -535,3 +535,111 @@ func TestNewEngineGivesADuplicateIDItsOwn(t *testing.T) {
 		t.Fatalf("jobs = %+v", jobs)
 	}
 }
+
+func TestEngineNeverRunsAJobOnAMachine(t *testing.T) {
+	calls := 0
+	e, clk := newTestEngine(func(context.Context, Job) (string, string, error) { calls++; return "", "", nil }, nil)
+	for _, kind := range []string{"", KindPrompt} {
+		if _, err := e.Add(AddSpec{Spec: "@every 5m", Prompt: "p", Kind: kind, Machine: "m1"}); err == nil ||
+			err.Error() != "cron: a job on a fleet machine runs a command there: its kind is shell" {
+			t.Errorf("kind %q on a machine: %v", kind, err)
+		}
+	}
+	j, err := e.Add(AddSpec{Spec: "@every 5m", Prompt: "echo hi", Kind: KindShell, Enabled: true, Machine: " m1 "})
+	if err != nil || j.Machine != "m1" || !j.NextRun.IsZero() {
+		t.Fatalf("Add = %+v, %v; want a job on m1 with no next run here", j, err)
+	}
+	if _, err := e.Add(AddSpec{Spec: "@every 5m", Prompt: "echo here", Kind: KindShell, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, on := range []bool{false, true} {
+		if got, _, err := e.SetEnabled(j.ID, on); err != nil || got.Enabled != on || !got.NextRun.IsZero() {
+			t.Errorf("switched to %v: %+v, %v", on, got, err)
+		}
+	}
+	due := clk.now().Add(time.Hour)
+	clk.set(due)
+	if recs := e.runDue(context.Background(), due); len(recs) != 1 || recs[0].JobID == j.ID || calls != 1 {
+		t.Errorf("runDue ran %+v in %d calls, want only the job of this computer", recs, calls)
+	}
+	for _, ctx := range []context.Context{context.Background(), WithPayload(context.Background(), "x")} {
+		if _, err := e.RunNow(ctx, j.ID); !errors.Is(err, ErrOnMachine) || calls != 1 {
+			t.Errorf("RunNow = %v after %d calls, want ErrOnMachine and no run", err, calls)
+		}
+	}
+}
+
+func TestEngineRecordTakesAResult(t *testing.T) {
+	e, clk := newTestEngine(nil, nil)
+	var saved []RunRecord
+	told := 0
+	e.Prime(PrimeOptions{HistoryPersist: func(r RunRecord) error { saved = append(saved, r); return nil }})
+	e.SetNotify(func(string, RunRecord) { told++ })
+	j, err := e.Add(AddSpec{Name: "far", Spec: "@every 5m", Prompt: "echo hi", Kind: KindShell, Enabled: true, Machine: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	three := 3
+	at := clk.now().Add(-time.Hour)
+	for i, c := range []struct {
+		rec    RunRecord
+		status string
+		runs   int
+	}{
+		{RunRecord{JobID: j.ID, StartedAt: at, Summary: "fine", OK: true}, "ok", 1},
+		{RunRecord{JobID: j.ID, StartedAt: at.Add(time.Minute), Err: "exit 3", Exit: &three}, "error", 2},
+		{RunRecord{JobID: j.ID, StartedAt: at.Add(2 * time.Minute), Err: "the machine was asleep", Missed: 4}, "missed", 2},
+		{RunRecord{JobID: j.ID, StartedAt: at.Add(3 * time.Minute), Summary: "fine again", OK: true}, "ok", 3},
+	} {
+		e.Record(c.rec)
+		got := e.List()[0]
+		if got.LastStatus != c.status || got.LastError != c.rec.Err || got.LastSummary != c.rec.Summary || !got.LastRun.Equal(c.rec.StartedAt) || got.Runs != c.runs {
+			t.Errorf("after record %d the job is %+v, want %s and %d runs", i, got, c.status, c.runs)
+		}
+		if len(saved) != i+1 || saved[i].JobID != j.ID || len(e.History()) != i+1 {
+			t.Errorf("after record %d: %d saved, %d in the ring", i, len(saved), len(e.History()))
+		}
+	}
+	before := e.List()[0]
+	e.Record(RunRecord{JobID: "gone", OK: true})
+	if got := e.List(); len(got) != 1 || got[0].Runs != before.Runs || !got[0].LastRun.Equal(before.LastRun) {
+		t.Errorf("a record of an unknown job changed the jobs: %+v", got)
+	}
+	if h := e.History(); len(h) != 5 || h[4].JobID != "gone" || len(saved) != 5 {
+		t.Errorf("a record of an unknown job: ring %+v, %d saved", h, len(saved))
+	}
+	if told != 0 {
+		t.Errorf("Record told the operator %d times; that is its caller's work", told)
+	}
+}
+
+func TestEnginePrimeKeepsEachJobsLastRun(t *testing.T) {
+	at := time.Date(2026, 6, 7, 9, 0, 0, 0, time.UTC)
+	h := []RunRecord{{JobID: "rare", StartedAt: at, Summary: "done", OK: true}}
+	for i := range 99 {
+		h = append(h, RunRecord{JobID: "often", StartedAt: at.Add(time.Duration(i+1) * time.Minute), Err: "asleep", Missed: i % 2})
+	}
+	e := NewEngine([]JobDef{{ID: "rare", Spec: "@daily", Prompt: "p"}, {ID: "often", Spec: "@daily", Prompt: "p"}}, nil, nil)
+	e.Prime(PrimeOptions{History: h})
+	if got := e.History(); len(got) != defaultHistory || !got[0].StartedAt.Equal(h[36].StartedAt) {
+		t.Errorf("the ring holds %d records from %v, want the newest %d", len(got), got[0].StartedAt, defaultHistory)
+	}
+	for _, j := range e.List() {
+		switch j.ID {
+		case "rare":
+			if j.Runs != 1 || j.LastStatus != "ok" || j.LastSummary != "done" || !j.LastRun.Equal(at) {
+				t.Errorf("the job that ran once, long ago, shows %+v", j)
+			}
+		case "often":
+			if j.Runs != 50 || j.LastStatus != "error" || j.LastError != "asleep" {
+				t.Errorf("the other job shows %+v, want 50 runs and an error", j)
+			}
+		}
+	}
+	e.Prime(PrimeOptions{History: append(h, RunRecord{JobID: "rare", StartedAt: at, Err: "down", Missed: 2})})
+	for _, j := range e.List() {
+		if j.ID == "rare" && (j.LastStatus != "missed" || j.LastError != "down" || j.Runs != 1) {
+			t.Errorf("a missed run is read back as %+v", j)
+		}
+	}
+}

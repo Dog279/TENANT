@@ -553,17 +553,34 @@ func compactCronHistory(path string) error {
 	if err != nil {
 		return err
 	}
-	if len(h) > cronHistoryKeep {
-		h = h[len(h)-cronHistoryKeep:]
-	}
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
-	for _, r := range h {
+	for _, r := range keptCronHistory(h) {
 		if err := enc.Encode(r); err != nil {
 			return err
 		}
 	}
 	return atomicWrite(path, b.Bytes())
+}
+
+func keptCronHistory(h []croneng.RunRecord) []croneng.RunRecord {
+	cut := max(0, len(h)-cronHistoryKeep)
+	seen := map[string]bool{}
+	for _, r := range h[cut:] {
+		seen[r.JobID] = true
+	}
+	var last []croneng.RunRecord
+	for _, r := range slices.Backward(h[:cut]) {
+		if len(last) == cronHistoryKeep {
+			break
+		}
+		if !seen[r.JobID] {
+			seen[r.JobID] = true
+			last = append(last, r)
+		}
+	}
+	slices.Reverse(last)
+	return append(last, h[cut:]...)
 }
 
 type execGate struct{ on atomic.Bool }

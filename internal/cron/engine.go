@@ -39,7 +39,10 @@ type JobDef struct {
 	Fleet       []string          `json:"fleet,omitempty"`
 	UseDefault  []string          `json:"use_default,omitempty"`
 	Permissions map[string]string `json:"permissions,omitempty"`
+	Machine     string            `json:"machine,omitempty"`
 }
+
+var ErrOnMachine = errors.New("cron: this job runs on a fleet machine, not on this computer")
 
 func (d JobDef) KindOf() string {
 	if d.Kind == "" {
@@ -75,6 +78,7 @@ type AddSpec struct {
 	Fleet       []string
 	UseDefault  []string
 	Permissions map[string]string
+	Machine     string
 }
 
 type Runner func(ctx context.Context, job Job) (summary, trace string, err error)
@@ -89,6 +93,20 @@ type RunRecord struct {
 	Err       string    `json:"err,omitempty"`
 	OK        bool      `json:"ok"`
 	Webhook   bool      `json:"webhook,omitempty"`
+	Machine   string    `json:"machine,omitempty"`
+	Run       string    `json:"run,omitempty"`
+	Exit      *int      `json:"exit,omitempty"`
+	Missed    int       `json:"missed,omitempty"`
+}
+
+func (r RunRecord) Status() string {
+	switch {
+	case r.Missed > 0:
+		return "missed"
+	case r.OK:
+		return "ok"
+	}
+	return "error"
 }
 
 type PrimeOptions struct {
@@ -155,6 +173,11 @@ func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engi
 				}
 			}
 		}
+		if d.Machine != "" && d.KindOf() != KindShell {
+			j.LastStatus = "error"
+			j.LastError = "a job on a fleet machine is a shell job"
+			j.Enabled = false
+		}
 		if j.LastError != "" {
 			JobUnschedulable.Log(context.Background(), "job", d.Label(), "id", d.ID, "err", j.LastError)
 		}
@@ -176,26 +199,22 @@ func (e *Engine) Prime(o PrimeOptions) {
 		e.perRun = o.PerRun
 	}
 	if len(o.History) > 0 {
-		h := o.History
-		if len(h) > e.histCap {
-			h = h[len(h)-e.histCap:]
-		}
-		e.history = append([]RunRecord(nil), h...)
+		e.history = append([]RunRecord(nil), o.History[max(0, len(o.History)-e.histCap):]...)
 		runs := map[string]int{}
 		latest := map[string]RunRecord{}
-		for _, r := range e.history {
+		for _, r := range o.History {
 			latest[r.JobID] = r
-			runs[r.JobID]++
+			if r.Missed == 0 {
+				runs[r.JobID]++
+			}
 		}
 		for _, j := range e.jobs {
 			if r, ok := latest[j.ID]; ok {
 				j.LastRun = r.StartedAt
 				j.LastSummary = r.Summary
 				j.Runs = runs[j.ID]
-				if r.OK {
-					j.LastStatus = "ok"
-				} else {
-					j.LastStatus = "error"
+				j.LastStatus = r.Status()
+				if !r.OK {
 					j.LastError = r.Err
 				}
 			}
@@ -241,7 +260,7 @@ func (e *Engine) nextFor(j *Job, after time.Time) time.Time {
 }
 
 func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
-	if !j.Enabled || j.schedule == nil {
+	if !j.Enabled || j.schedule == nil || j.Machine != "" {
 		j.NextRun = time.Time{}
 		return
 	}
@@ -303,9 +322,13 @@ func (e *Engine) Add(spec AddSpec) (Job, error) {
 		ID: newID(), Name: spec.Name, Spec: spec.Spec, Prompt: spec.Prompt,
 		Enabled: spec.Enabled, Kind: cmp.Or(spec.Kind, KindPrompt), Exec: spec.Exec, TZ: spec.TZ,
 		Fleet: spec.Fleet, UseDefault: spec.UseDefault, Permissions: spec.Permissions,
+		Machine: strings.TrimSpace(spec.Machine),
 	}
 	if def.Kind != KindPrompt && def.Kind != KindShell {
 		return Job{}, fmt.Errorf("cron: unknown kind %q (want prompt or shell)", def.Kind)
+	}
+	if def.Machine != "" && def.Kind != KindShell {
+		return Job{}, errors.New("cron: a job on a fleet machine runs a command there: its kind is shell")
 	}
 	sched, loc, err := prepare(&def)
 	if err != nil {
@@ -323,7 +346,7 @@ func (e *Engine) Add(spec AddSpec) (Job, error) {
 		e.jobs = e.jobs[:len(e.jobs)-1]
 		return Job{}, err
 	}
-	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled)
+	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled, "machine", j.Machine)
 	return e.viewLocked(j), nil
 }
 
@@ -407,7 +430,7 @@ func (e *Engine) Update(id string, edit func(*JobDef) error) (Job, error) {
 	if err := edit(&def); err != nil {
 		return Job{}, err
 	}
-	def.ID, def.Kind, def.Enabled = prev.ID, prev.Kind, prev.Enabled
+	def.ID, def.Kind, def.Enabled, def.Machine = prev.ID, prev.Kind, prev.Enabled, prev.Machine
 	sched, loc, err := prepare(&def)
 	if err != nil {
 		return Job{}, err
@@ -440,6 +463,9 @@ func (e *Engine) RunNow(ctx context.Context, id string) (RunRecord, error) {
 	}
 	job := e.viewLocked(e.jobs[idx])
 	e.mu.Unlock()
+	if job.Machine != "" {
+		return RunRecord{}, ErrOnMachine
+	}
 	return e.execute(ctx, job), nil
 }
 
@@ -542,37 +568,39 @@ func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
 		}
 	}
 
+	if notify := e.keep(ctx, job.Label(), rec); notify != nil {
+		notify(formatRunLine(rec), rec)
+	}
+	return rec
+}
+
+func (e *Engine) Record(rec RunRecord) {
+	_ = e.keep(context.Background(), cmp.Or(rec.Name, rec.JobID), rec)
+}
+
+func (e *Engine) keep(ctx context.Context, label string, rec RunRecord) func(string, RunRecord) {
 	e.mu.Lock()
-	if idx := e.indexLocked(job.ID); idx >= 0 {
+	if idx := e.indexLocked(rec.JobID); idx >= 0 {
 		j := e.jobs[idx]
-		j.LastRun = start
-		j.Runs++
-		j.LastSummary = summary
-		if err != nil {
-			j.LastStatus = "error"
-			j.LastError = rec.Err
-		} else {
-			j.LastStatus = "ok"
-			j.LastError = ""
+		j.LastRun, j.LastSummary = rec.StartedAt, rec.Summary
+		j.LastStatus, j.LastError = rec.Status(), rec.Err
+		if rec.Missed == 0 {
+			j.Runs++
 		}
 	}
 	e.history = append(e.history, rec)
 	if len(e.history) > e.histCap {
 		e.history = append([]RunRecord(nil), e.history[len(e.history)-e.histCap:]...)
 	}
-	notify := e.notify
-	persist := e.historyPersist
+	notify, persist := e.notify, e.historyPersist
 	e.mu.Unlock()
 
 	if persist != nil {
-		if perr := persist(rec); perr != nil {
-			HistoryNotSaved.Log(ctx, "job", job.Label(), "id", job.ID, "err", perr)
+		if err := persist(rec); err != nil {
+			HistoryNotSaved.Log(ctx, "job", label, "id", rec.JobID, "err", err)
 		}
 	}
-	if notify != nil {
-		notify(formatRunLine(rec), rec)
-	}
-	return rec
+	return notify
 }
 
 func (e *Engine) Start(ctx context.Context) error {

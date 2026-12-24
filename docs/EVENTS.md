@@ -382,12 +382,12 @@ Writes the `cron` log.
 `Job {job} added: {spec}`
 
 - **Level:** info · **Channel:** operational · **Task:** Job · **Log:** cron
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`, `machine`
 - **Find it:** `provider:cron id:5001`
 
 **What it means.** A cron job was created.
 
-**Why it happens.** The agent (cron_add), /cron add or the dashboard added it.
+**Why it happens.** The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.
 
 **What to do.** None.
 
