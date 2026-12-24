@@ -1176,18 +1176,22 @@ func latestSummaryContent(msgs []working.Message) string {
 	return ""
 }
 
-func (a *Agent) CompactNow(ctx context.Context) (before, after int, err error) {
+func (a *Agent) Compacts() bool { return a.cfg.Compactor != nil }
+
+func (a *Agent) CompactNow(ctx context.Context) (before, after int, busy bool, err error) {
 	if a.cfg.Compactor == nil {
-		return 0, 0, errors.New("agent: context compaction is not configured")
+		return 0, 0, false, errors.New("agent: context compaction is not configured")
 	}
-	a.turnMu.RLock()
-	defer a.turnMu.RUnlock()
+	if !a.turnMu.TryLock() {
+		return 0, 0, true, nil
+	}
+	defer a.turnMu.Unlock()
 	msgs := a.cfg.Working.Messages()
 	before = len(msgs)
 	msgs, microChanged := a.microcompact(ctx, msgs)
 	out, changed, cerr := a.runCompact(ctx, msgs)
 	if cerr != nil {
-		return before, before, cerr
+		return before, before, false, cerr
 	}
 	if changed {
 		msgs = out
@@ -1197,7 +1201,7 @@ func (a *Agent) CompactNow(ctx context.Context) (before, after int, err error) {
 		a.stickyTools = nil
 		a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", before, len(msgs))})
 	}
-	return before, len(msgs), nil
+	return before, len(msgs), false, nil
 }
 
 func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages() }

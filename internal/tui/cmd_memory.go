@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"tenant/internal/cmdreg"
@@ -22,7 +23,10 @@ func slashCompress(m *model, line string) tea.Cmd {
 	m.sysChat("compacting context…")
 	ag, ctx := m.cfg.Agent, m.ctx
 	return func() tea.Msg {
-		before, after, err := ag.CompactNow(ctx)
+		before, after, busy, err := ag.CompactNow(ctx)
+		if busy {
+			err = errors.New("a task is still running")
+		}
 		return compactDoneMsg{before: before, after: after, err: err}
 	}
 }
