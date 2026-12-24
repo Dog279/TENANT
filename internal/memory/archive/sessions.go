@@ -50,14 +50,15 @@ type SessionInfo struct {
 }
 
 type SessionIndex struct {
-	dir   string
-	agent string
-	mu    sync.Mutex
-	files map[string]*sessionFile
+	dir    string
+	agent  string
+	writer *Writer
+	mu     sync.Mutex
+	files  map[string]*sessionFile
 }
 
-func NewSessionIndex(baseDir, agentID string) *SessionIndex {
-	return &SessionIndex{dir: baseDir, agent: agentID, files: map[string]*sessionFile{}}
+func NewSessionIndex(w *Writer, agentID string) *SessionIndex {
+	return &SessionIndex{dir: w.baseDir, agent: agentID, writer: w, files: map[string]*sessionFile{}}
 }
 
 type lineHead struct {
@@ -437,6 +438,8 @@ func (ix *SessionIndex) Rename(id, title string) error {
 	}
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	ix.writer.mu.Lock()
+	defer ix.writer.mu.Unlock()
 	months, err := sessionMonths(ix.dir)
 	if err != nil {
 		return err
@@ -445,7 +448,7 @@ func (ix *SessionIndex) Rename(id, title string) error {
 	if err != nil {
 		return err
 	}
-	return appendTitle(c, id, title)
+	return ix.writer.appendTitle(c, id, title)
 }
 
 func (ix *SessionIndex) locate(months []string, id string) (sessionCand, error) {
@@ -491,7 +494,7 @@ func cleanTitle(s string) (string, error) {
 	return s, nil
 }
 
-func appendTitle(c sessionCand, id, title string) error {
+func (w *Writer) appendTitle(c sessionCand, id, title string) error {
 	record, err := json.Marshal(Event{
 		Timestamp: c.tail.ts,
 		AgentID:   c.tail.agentID,
@@ -529,6 +532,8 @@ func appendTitle(c sessionCand, id, title string) error {
 	var syncErr error
 	if writeErr == nil {
 		syncErr = f.Sync()
+	} else {
+		w.checkedTail[c.path] = false
 	}
 	if err := errors.Join(writeErr, syncErr, f.Close()); err != nil {
 		return fmt.Errorf("archive: write session title %s: %w", c.path, err)

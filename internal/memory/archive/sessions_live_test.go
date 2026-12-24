@@ -38,7 +38,7 @@ func readPlainly(dir, agent, id string) (SessionInfo, error) {
 
 func checkAgainstPlainReader(t *testing.T, dir, agent string) int {
 	t.Helper()
-	ix := NewSessionIndex(dir, agent)
+	ix := NewSessionIndex(NewWriter(dir), agent)
 	start := time.Now()
 	listed(t, ix, 30)
 	first := time.Since(start)

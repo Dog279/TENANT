@@ -47,7 +47,7 @@ func newDashChatSessions(t *testing.T, current string) (dashChatSessions, *agent
 	if err != nil {
 		t.Fatal(err)
 	}
-	return dashChatSessions{ix: archive.NewSessionIndex(c.dataDir, c.agent), ag: ag}, ag
+	return dashChatSessions{ix: archive.NewSessionIndex(st.archive, c.agent), ag: ag}, ag
 }
 
 func TestDashChatSessions_MapsTheList(t *testing.T) {

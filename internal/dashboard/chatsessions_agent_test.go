@@ -114,7 +114,7 @@ func TestChatSessionOpen_WithTheRealAgent(t *testing.T) {
 	ag := newArchivedAgent(t, fake, dir, w)
 	s := withSession(New(Config{}, ag, &fakeTools{}, nil, nil, nil))
 	s.SetTranscript(w.Messages)
-	s.SetChatSessions(archivedChats{archive.NewSessionIndex(dir, "a"), ag})
+	s.SetChatSessions(archivedChats{archive.NewSessionIndex(archive.NewWriter(dir), "a"), ag})
 	ask := func(query string) string {
 		t.Helper()
 		if _, err := ag.Turn(context.Background(), agent.TurnRequest{UserQuery: query, RouteSurface: agent.RouteSurfaceDashboard}); err != nil {

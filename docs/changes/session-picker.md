@@ -161,7 +161,9 @@ nothing to drop.
   first 30.
 - **No confirm step.** The conversation that is left stays in the list, so nothing is lost.
 - **Every page shows the switch** the way it shows a clear. `internal/dashboard/DESIGN.md` has the details.
-- **A rename works while a task runs**, because it does not touch the agent.
+- **A rename works while a task runs**, because it does not touch the agent. It takes the lock of the
+  agent's archive writer, so an answer saved at the same moment is not lost, and a name that was cut short
+  is removed before the next line is written.
 - **Images that wait** for the next message are let go, as at a clear. So is one whose `/image` was still
   being read when the conversation changed, and the command says so.
 - **`/ack` and `/undo` on Chat** mark the last answer of the open conversation. In the terminal app, and as

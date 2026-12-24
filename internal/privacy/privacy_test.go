@@ -256,7 +256,7 @@ func TestForgetOneEpisodeTakesLinesAddedWhileItRan(t *testing.T) {
 	if text := fx.archiveText(t); strings.Contains(text, "gone:") || !strings.Contains(text, "stays: thanks") {
 		t.Fatalf("after the forget the archive holds:\n%s", text)
 	}
-	rows, err := archive.NewSessionIndex(fx.d.DataDir, "main").List(30)
+	rows, err := archive.NewSessionIndex(archive.NewWriter(fx.d.DataDir), "main").List(30)
 	if err != nil {
 		t.Fatal(err)
 	}

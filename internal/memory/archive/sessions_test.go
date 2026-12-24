@@ -85,7 +85,7 @@ func listed(t *testing.T, ix *SessionIndex, limit int) []SessionInfo {
 
 func only(t *testing.T, dir string) SessionInfo {
 	t.Helper()
-	got := listed(t, NewSessionIndex(dir, "main"), 30)
+	got := listed(t, NewSessionIndex(NewWriter(dir), "main"), 30)
 	if len(got) != 1 {
 		t.Fatalf("listed %+v, want one session", got)
 	}
@@ -114,10 +114,10 @@ func TestSessions_NewestFirstAcrossMonths(t *testing.T) {
 		said("june_z", "user", "e", sessionT0.Add(29*day)),
 		said("june_z", "assistant", "f", sessionT0.Add(31*day)),
 	)
-	ix := NewSessionIndex(dir, "main")
+	ix := NewSessionIndex(NewWriter(dir), "main")
 	wantIDs(t, listed(t, ix, 30), "june_z", "june_a", "may_b", "may_a", "april")
 
-	ix = NewSessionIndex(dir, "main")
+	ix = NewSessionIndex(NewWriter(dir), "main")
 	wantIDs(t, listed(t, ix, 2), "june_z", "june_a")
 	for p := range ix.files {
 		if filepath.Base(filepath.Dir(p)) != "2026-06" {
@@ -143,7 +143,7 @@ func TestSessions_OnlyThisAgentsOwn(t *testing.T) {
 		mk("old", "main", "", 6),
 		mk("old", "main", "", 7),
 	)
-	got := listed(t, NewSessionIndex(dir, "main"), 30)
+	got := listed(t, NewSessionIndex(NewWriter(dir), "main"), 30)
 	wantIDs(t, got, "old", "mine")
 	if got[0].Messages != 3 || got[0].Title != "old" {
 		t.Errorf("a session from before the origin = %+v", got[0])
@@ -169,7 +169,7 @@ func TestSessions_LastUsedIsTheLastLineNotTheFileTime(t *testing.T) {
 	if err := os.Chtimes(PathFor(dir, sessionT0, "old"), now, now); err != nil {
 		t.Fatal(err)
 	}
-	got := listed(t, NewSessionIndex(dir, "main"), 30)
+	got := listed(t, NewSessionIndex(NewWriter(dir), "main"), 30)
 	wantIDs(t, got, "new", "old")
 	if !got[1].LastUsed.Equal(sessionT0) {
 		t.Errorf("last used = %v, want %v", got[1].LastUsed, sessionT0)
@@ -330,14 +330,14 @@ func TestSessions_NothingToShowIsNotListed(t *testing.T) {
 			dir := t.TempDir()
 			put(t, dir, said("real", "user", "hi", sessionT0))
 			put(t, dir, events...)
-			wantIDs(t, listed(t, NewSessionIndex(dir, "main"), 1), "real")
+			wantIDs(t, listed(t, NewSessionIndex(NewWriter(dir), "main"), 1), "real")
 		})
 	}
 }
 
 func TestSessions_SkipsWhatIsNotASessionFile(t *testing.T) {
 	dir := t.TempDir()
-	wantIDs(t, listed(t, NewSessionIndex(dir, "main"), 30))
+	wantIDs(t, listed(t, NewSessionIndex(NewWriter(dir), "main"), 30))
 
 	put(t, dir, said("real", "user", "hi", sessionT0))
 	real := PathFor(dir, sessionT0, "real")
@@ -360,7 +360,7 @@ func TestSessions_SkipsWhatIsNotASessionFile(t *testing.T) {
 	if err := os.Symlink(real, filepath.Join(month, "link.jsonl")); err != nil {
 		t.Logf("no link on this system: %v", err)
 	}
-	got := listed(t, NewSessionIndex(dir, "main"), 30)
+	got := listed(t, NewSessionIndex(NewWriter(dir), "main"), 30)
 	wantIDs(t, got, "real")
 	if !ValidSessionID(got[0].ID) {
 		t.Errorf("listed id %q is not a session id", got[0].ID)
@@ -371,7 +371,7 @@ func TestSessions_ReadsAFileOncePerVersion(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, said("s", "user", "hi", sessionT0), said("gone", "user", "bye", sessionT0))
 	path, gone := PathFor(dir, sessionT0, "s"), PathFor(dir, sessionT0, "gone")
-	ix := NewSessionIndex(dir, "main")
+	ix := NewSessionIndex(NewWriter(dir), "main")
 	listed(t, ix, 30)
 	first := ix.files[path].scan
 	if first == nil || ix.files[gone] == nil {
@@ -460,7 +460,7 @@ func TestPeekLine(t *testing.T) {
 
 func named(t *testing.T, dir, id, title string) {
 	t.Helper()
-	if err := NewSessionIndex(dir, "main").Rename(id, title); err != nil {
+	if err := NewSessionIndex(NewWriter(dir), "main").Rename(id, title); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -504,7 +504,7 @@ func stored(t *testing.T, dir, id string) []Event {
 func TestSessions_ListAndRenameTogether(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, said("a", "user", "hi", sessionT0), said("b", "user", "hi", sessionT0))
-	ix := NewSessionIndex(dir, "main")
+	ix := NewSessionIndex(NewWriter(dir), "main")
 	var wg sync.WaitGroup
 	for i := range 8 {
 		wg.Go(func() {
@@ -530,7 +530,7 @@ func TestSessions_ListAndRenameTogether(t *testing.T) {
 func TestSessionRename_ShowsAndSurvivesANewIndex(t *testing.T) {
 	dir := t.TempDir()
 	put(t, dir, said("s", "user", "the first message", sessionT0))
-	ix := NewSessionIndex(dir, "main")
+	ix := NewSessionIndex(NewWriter(dir), "main")
 	listed(t, ix, 30)
 	if err := ix.Rename("s", "Tax return"); err != nil {
 		t.Fatal(err)
@@ -548,11 +548,11 @@ func TestSessionRename_KeepsTheOrderAndTheMonth(t *testing.T) {
 	first := said("old", "user", "a", sessionT0.AddDate(0, -1, 0))
 	last := said("old", "assistant", "b", sessionT0.Add(123456*time.Microsecond))
 	put(t, dir, first, last, said("new", "user", "c", sessionT0.AddDate(0, 1, 0)))
-	before := listed(t, NewSessionIndex(dir, "main"), 30)
+	before := listed(t, NewSessionIndex(NewWriter(dir), "main"), 30)
 	files := archiveSizes(t, dir)
 	named(t, dir, "old", "Tax return")
 
-	after := listed(t, NewSessionIndex(dir, "main"), 30)
+	after := listed(t, NewSessionIndex(NewWriter(dir), "main"), 30)
 	wantIDs(t, after, "new", "old")
 	if !after[1].LastUsed.Equal(before[1].LastUsed) {
 		t.Errorf("last used = %v, want %v", after[1].LastUsed, before[1].LastUsed)
@@ -613,7 +613,7 @@ func TestSessionRename_CleansAndRefuses(t *testing.T) {
 	}
 	before := archiveSizes(t, dir)
 	for _, in := range []string{strings.Repeat("é", 81), strings.Repeat(" ", 5<<10)} {
-		if err := NewSessionIndex(dir, "main").Rename("s", in); !errors.Is(err, ErrTitleTooLong) {
+		if err := NewSessionIndex(NewWriter(dir), "main").Rename("s", in); !errors.Is(err, ErrTitleTooLong) {
 			t.Errorf("a title of %d bytes: %v, want ErrTitleTooLong", len(in), err)
 		}
 	}
@@ -623,7 +623,7 @@ func TestSessionRename_CleansAndRefuses(t *testing.T) {
 }
 
 func TestSessionRename_OnlyAnExistingOwnSession(t *testing.T) {
-	if err := NewSessionIndex(t.TempDir(), "main").Rename("s", "x"); !errors.Is(err, ErrNoSession) {
+	if err := NewSessionIndex(NewWriter(t.TempDir()), "main").Rename("s", "x"); !errors.Is(err, ErrNoSession) {
 		t.Errorf("no archive folder: %v", err)
 	}
 	dir := t.TempDir()
@@ -634,7 +634,7 @@ func TestSessionRename_OnlyAnExistingOwnSession(t *testing.T) {
 	put(t, dir, said("s", "user", "hi", sessionT0), relayed, theirs)
 	before := archiveSizes(t, dir)
 	for _, id := range []string{"", "../x", "a/b", strings.Repeat("n", 129), "unknown", "relayed", "theirs"} {
-		if err := NewSessionIndex(dir, "main").Rename(id, "x"); !errors.Is(err, ErrNoSession) {
+		if err := NewSessionIndex(NewWriter(dir), "main").Rename(id, "x"); !errors.Is(err, ErrNoSession) {
 			t.Errorf("Rename(%q) = %v, want ErrNoSession", id, err)
 		}
 	}
@@ -646,7 +646,7 @@ func TestSessionRename_OnlyAnExistingOwnSession(t *testing.T) {
 		}
 		return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
 	})
-	if err := NewSessionIndex(dir, "main").Rename("s", "x"); !errors.Is(err, ErrNoSession) || opened != 1 {
+	if err := NewSessionIndex(NewWriter(dir), "main").Rename("s", "x"); !errors.Is(err, ErrNoSession) || opened != 1 {
 		t.Errorf("a file that went away: %v after %d opens, want ErrNoSession after 1", err, opened)
 	}
 	if after := archiveSizes(t, dir); !maps.Equal(before, after) {
@@ -669,13 +669,84 @@ func TestSessionRename_ReturnsAWriteError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			installTestFileFactory(t, func(string, int) (archiveFile, error) { return c.file, nil })
-			if err := NewSessionIndex(dir, "main").Rename("s", "x"); !errors.Is(err, c.want) {
+			if err := NewSessionIndex(NewWriter(dir), "main").Rename("s", "x"); !errors.Is(err, c.want) {
 				t.Errorf("got %v, want %v", err, c.want)
 			}
 			if c.file.closeCalls != 1 {
 				t.Errorf("closed %d times", c.file.closeCalls)
 			}
 		})
+	}
+}
+
+func TestSessionRename_CutShortDoesNotSwallowTheNextEvent(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWriter(dir)
+	if err := w.Append(said("s", "user", "hi", sessionT0)); err != nil {
+		t.Fatal(err)
+	}
+	installTestFileFactory(t, func(path string, _ int) (archiveFile, error) {
+		appendRaw(t, path, `{"ts":"2026-05-20T00:00:00Z","agent_id":"ma`)
+		return &fakeArchiveFile{shortWrite: true}, nil
+	})
+	if err := NewSessionIndex(w, "main").Rename("s", "Home"); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("Rename = %v, want a short write", err)
+	}
+	testFileFactory = nil
+	if err := w.Append(said("s", "assistant", "kept", sessionT0)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(t, dir, "s"); len(got) != 2 || got[1].Content != "kept" {
+		t.Errorf("stored %+v, want both messages", got)
+	}
+}
+
+func TestSessionRename_HoldsTheWriter(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWriter(dir)
+	if err := w.Append(said("s", "user", "hi", sessionT0)); err != nil {
+		t.Fatal(err)
+	}
+	installTestFileFactory(t, func(string, int) (archiveFile, error) {
+		if w.mu.TryLock() {
+			w.mu.Unlock()
+			t.Error("a rename writes while the writer is free to append")
+		}
+		return &fakeArchiveFile{}, nil
+	})
+	if err := NewSessionIndex(w, "main").Rename("s", "Home"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSessionRename_BesideAppendsLosesNoEvent(t *testing.T) {
+	const rounds = 40
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0))
+	path := PathFor(dir, sessionT0, "s")
+	old := time.Now().Add(-time.Hour)
+	for i := range rounds {
+		appendRaw(t, path, `{"ts":"2026-05-20T00:00:00Z","agent_id":"ma`)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+		w := NewWriter(dir)
+		ix := NewSessionIndex(w, "main")
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			if err := ix.Rename("s", fmt.Sprintf("name %d", i)); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if err := w.Append(said("s", "assistant", "kept", sessionT0)); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+	}
+	if got := len(stored(t, dir, "s")); got != 1+2*rounds {
+		t.Errorf("%d lines, want %d", got, 1+2*rounds)
 	}
 }
 
@@ -727,7 +798,7 @@ func TestSessions_AnUnreadableNewestFileIsNotReplacedByAnOlderOne(t *testing.T) 
 		t.Fatal(err)
 	}
 	before := archiveSizes(t, dir)
-	ix := NewSessionIndex(dir, "main")
+	ix := NewSessionIndex(NewWriter(dir), "main")
 	wantIDs(t, listed(t, ix, 30), "other")
 	if err := ix.Rename("s", "Home"); !errors.Is(err, fs.ErrPermission) {
 		t.Errorf("Rename = %v, want the read error", err)
@@ -747,7 +818,7 @@ func TestSessions_AnUnreadableNewestFileIsNotReplacedByAnOlderOne(t *testing.T) 
 
 func TestTailOf_AReadErrorIsNotCached(t *testing.T) {
 	f := &sessionFile{size: 10}
-	if _, err := NewSessionIndex("", "main").tailOf(t.TempDir(), f); err == nil || f.tail != nil {
+	if _, err := NewSessionIndex(NewWriter(""), "main").tailOf(t.TempDir(), f); err == nil || f.tail != nil {
 		t.Errorf("reading a folder: err = %v, cached %+v", err, f.tail)
 	}
 }

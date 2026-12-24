@@ -479,11 +479,12 @@ the provenance inspector uses to rebuild a fact's source turns (TEN-297).
 `Event{Timestamp, AgentID, SessionID, Origin, TraceID, Role, Content, ToolCalls,
 ToolResult, Metadata}`; `Origin` says who the session was with (`operator`,
 `relay`, `sub-agent`, `cron`; absent means unknown).
-`archive.NewSessionIndex(baseDir, agentID) *SessionIndex`: `List(limit)` gives the
+`archive.NewSessionIndex(writer, agentID) *SessionIndex`: `List(limit)` gives the
 agent's most recent operator sessions (title, last used, messages, rough size),
 from each session's last line and a cached scan of the files it lists;
-`Rename(id, title)` names one. `ValidSessionID(id)` checks an id that came from
-outside. See `docs/changes/session-picker.md` (TEN-738).
+`Rename(id, title)` names one, under the lock of the agent's own `Writer`, so a
+rename and an append never repair or write the file at once. `ValidSessionID(id)`
+checks an id that came from outside. See `docs/changes/session-picker.md` (TEN-738).
 **Storage:** JSONL at `archive/YYYY-MM/{session}.jsonl`, one Event/line,
 owner-only (`fsperm`). A clear starts a new session, so a new file.
 **Invariants:** append-only (deletion = tombstone in higher tiers, never
@@ -496,7 +497,7 @@ no production caller batches. A torn final line (no trailing newline, from a
 crash mid-write) is skipped on read and truncated before the next append. A
 complete malformed line surfaces as a stream error (`ErrParse`) and doesn't halt
 iteration.
-**54 tests.**
+**58 tests.**
 
 ### 5.8 `internal/memory/assemble` — Prompt assembler
 

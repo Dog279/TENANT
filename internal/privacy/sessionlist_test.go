@@ -14,7 +14,7 @@ const homeSession, homeMessage = "sess_a", "my address is 221B Baker Street"
 
 func (fx *fixture) sessions(t *testing.T) map[string]archive.SessionInfo {
 	t.Helper()
-	list, err := archive.NewSessionIndex(fx.d.DataDir, "main").List(30)
+	list, err := archive.NewSessionIndex(archive.NewWriter(fx.d.DataDir), "main").List(30)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func (fx *fixture) sessions(t *testing.T) map[string]archive.SessionInfo {
 
 func (fx *fixture) name(t *testing.T, id, title string) {
 	t.Helper()
-	if err := archive.NewSessionIndex(fx.d.DataDir, "main").Rename(id, title); err != nil {
+	if err := archive.NewSessionIndex(archive.NewWriter(fx.d.DataDir), "main").Rename(id, title); err != nil {
 		t.Fatal(err)
 	}
 	if got := fx.sessions(t)[id].Title; got != title {
@@ -38,7 +38,7 @@ func (fx *fixture) name(t *testing.T, id, title string) {
 func TestForgottenSessionLeavesTheSessionList(t *testing.T) {
 	fx := newFixture(t)
 	ids := func() []string {
-		list, err := archive.NewSessionIndex(fx.d.DataDir, "main").List(30)
+		list, err := archive.NewSessionIndex(archive.NewWriter(fx.d.DataDir), "main").List(30)
 		if err != nil {
 			t.Fatal(err)
 		}
