@@ -906,7 +906,8 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   re-anchor record.
 - **The log book**: `4901` cleared, `4902` reconfigured, `4903` exported,
   `4904` a sensitive field revealed, `4905`/`4906` a verify passed or failed,
-  `4907` the search index rebuilt by `tenant doctor --fix`, with the copy's name.
+  `4907` the search index repair of `tenant doctor --fix`, finished or stopped, with
+  the copy's name (it carries neither `audit.success` nor `audit.failure`).
   Verifying the Security log and its audit export bundle write theirs;
   `catalog.AuditLogAdmin` is the call for the rest.
 

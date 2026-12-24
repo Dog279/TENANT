@@ -604,7 +604,7 @@ func (m *model) renderModelList() (string, string) {
 func (m *model) handleReasoning(arg string) tea.Cmd {
 	ctl := m.cfg.Models
 	if !ctl.ReasoningSupported() {
-		m.sysChat("the active provider doesn't support reasoning effort — Sakana Fugu, a vLLM server and claudecode do.\nswitch with /model pick, then /reasoning.")
+		m.sysChat("the active provider doesn't support reasoning effort — Sakana Fugu, a provider of kind vllm, and claudecode do.\nswitch with /model pick, then /reasoning.")
 		return nil
 	}
 	if arg != "" {

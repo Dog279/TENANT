@@ -10,7 +10,10 @@ Now `Store.Check` says when only the index is damaged (`ErrIndex`, beside `ErrCo
 
 ## The probable cause
 
-This is inferred from the code and its history. **It is not proven.**
+There are two candidates. Both are inferred from the code and its history. **Neither is
+proven.**
+
+### A lost lock
 
 The damaged log book was written by a build from before the lock fix of TEN-701 (`f27c636`).
 On macOS and Linux a file lock belongs to the process, and closing any descriptor of the file
@@ -29,6 +32,17 @@ rewrites parts of it.
 database by path without opening it, measures the log book by path on macOS and Linux, and
 its file tools refuse Tenant's own database files. A log book damaged earlier stays damaged
 until its index is rebuilt.
+
+### A false alarm
+
+The index may never have been damaged. Before this change the check could report damage in a
+sound store, in about 1 check in 50 under steady writes (see "What was measured"). The daily
+check runs in a long-lived process, which is where that happens, so a `logbook/3004` line from
+an earlier build is not proof of damage.
+
+To tell the two apart, run `tenant doctor` from a build with this change. If `log book
+integrity` is OK and nobody has rebuilt the index, the earlier line may have been the false
+alarm, and there is nothing to repair. If it still names the search index, the damage is real.
 
 ## What was measured
 
@@ -55,6 +69,8 @@ first, in the same read transaction.
 1. Copy `logbook.db` with `VACUUM INTO`, on the store's own connection. If that fails, nothing
    has been changed.
 2. In one transaction: empty the index, write the marker, and note the highest `seq`.
+   If that fails, the copy just made is removed again (a reused one is kept), and nothing has
+   been changed.
 3. Fill the index from `events` in steps of 5,000 rows, each its own transaction.
 4. Clear the marker.
 
@@ -91,7 +107,8 @@ newest, or the one named) into the live log book. This copy's events are already
 recover does not take it even by name.
 
 The copy holds every event, the Security log included. The repair files `security/4907` with
-its name, and `tenant privacy forget` warns while such files exist, because it does not change
+its name, whether the rebuild finished or stopped. A `tenant privacy forget` that removes
+sessions or runs from the log book warns while such files exist, because it does not change
 them.
 
 ## Known limits
@@ -106,4 +123,5 @@ them.
 | `Check` cannot tell a running rebuild from a dead one | It says "is running or did not finish" | A heartbeat in the marker |
 | Steps are counted in rows | Very long messages hold the write lock longer | A limit in bytes |
 | Index-only damage is recognised by the table's name in the check's lines | A line worded another way counts as damage to the whole file, which is the safe side | Nothing needed |
+| `tenant privacy forget` does not search the copies | A session that is only in a copy is reported as not found, and a forget that selects only facts prints no warning about the copies | Searching the set-aside files too |
 | The cause is inferred | It is not proven | A look at the copy a repair keeps |

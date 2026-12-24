@@ -351,8 +351,8 @@ func TestSetReasoningEffort(t *testing.T) {
 	if err := lc.Save(dir); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mc.SetReasoningEffort("high"); err == nil {
-		t.Error("expected error setting reasoning on a non-reasoning provider")
+	if _, err := mc.SetReasoningEffort("high"); err == nil || !strings.Contains(err.Error(), "a provider of kind vllm") {
+		t.Errorf("SetReasoningEffort on a non-reasoning provider = %v, want an error that names kind vllm", err)
 	}
 	if mc.ReasoningSupported() {
 		t.Error("ReasoningSupported should be false when openai is the active provider")
@@ -407,12 +407,39 @@ func TestSetReasoningEffortVLLM(t *testing.T) {
 	}
 }
 
+func TestReasoningEffortShowsWhatIsInForce(t *testing.T) {
+	for _, tc := range []struct{ kind, configured, want string }{
+		{"vllm", "ludicrous", ""},
+		{"vllm", " High ", "high"},
+		{"vllm", "none", "none"},
+		{"vllm", "", ""},
+		{"sakana", " XHigh ", "xhigh"},
+		{"sakana", "ludicrous", "ludicrous"},
+		{"claudecode", "High", "high"},
+	} {
+		t.Run(tc.kind+"/"+tc.configured, func(t *testing.T) {
+			dir := t.TempDir()
+			lc := &launchConfig{Provider: "lab", Providers: map[string]*providerConfig{
+				"lab": {Kind: tc.kind, Model: "m", Reasoning: tc.configured},
+			}}
+			if err := lc.Save(dir); err != nil {
+				t.Fatal(err)
+			}
+			mc := &modelControl{cfgDir: dir}
+			if got := mc.ReasoningEffort(); got != tc.want {
+				t.Errorf("ReasoningEffort() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestConfiguredEffort(t *testing.T) {
 	for _, tc := range []struct {
 		kind, effort, want, logged string
 	}{
 		{"vllm", "low", "low", ""},
-		{"vllm", " High ", " High ", ""},
+		{"vllm", " High ", "high", ""},
+		{"claudecode", " High ", "high", ""},
 		{"vllm", "", "", ""},
 		{"vllm", "off", "", "off"},
 		{"vllm", "ludicrous", "", "ludicrous"},

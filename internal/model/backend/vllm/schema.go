@@ -37,7 +37,10 @@ func (b *Backend) postChat(ctx context.Context, body *chatRequest, schema json.R
 	}
 	body.ResponseFormat = nil
 	if bareErr := b.postJSON(ctx, b.chatPath(), body, out); bareErr != nil {
-		return err
+		if errors.Is(bareErr, model.ErrInvalidRequest) || errors.Is(bareErr, model.ErrContextOverflow) {
+			return err
+		}
+		return bareErr
 	}
 	if b.schemaRefused.CompareAndSwap(false, true) {
 		model.SchemaNotSent.Log(ctx, "profile", b.profile.ID, "model", b.profile.Model, "endpoint", b.profile.Endpoint, "err", err)
