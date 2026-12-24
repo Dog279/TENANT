@@ -748,6 +748,14 @@ func cronView(j croneng.Job) cronp.JobView {
 	return v
 }
 
+func (m *cronManager) agentView(j croneng.Job) cronp.JobView {
+	v := cronView(j)
+	if j.Machine != "" {
+		v.Machine.Name, v.State, v.Note, v.NextRun = m.jobs.where(j)
+	}
+	return v
+}
+
 func machineIDs(ms []cronp.Machine) []string {
 	ids := make([]string, len(ms))
 	for i, m := range ms {
@@ -760,7 +768,7 @@ func (m *cronManager) ListJobs() []cronp.JobView {
 	jobs := m.engine.List()
 	out := make([]cronp.JobView, 0, len(jobs))
 	for _, j := range jobs {
-		out = append(out, cronView(j))
+		out = append(out, m.agentView(j))
 	}
 	return out
 }
@@ -773,7 +781,7 @@ func (m *cronManager) AddJob(ctx context.Context, s cronp.AddSpec) (cronp.JobVie
 	if err != nil {
 		return cronp.JobView{}, err
 	}
-	return cronView(j), nil
+	return m.agentView(j), nil
 }
 
 func (m *cronManager) Machines(refs []string) ([]cronp.Machine, error) {
@@ -880,7 +888,7 @@ func (m *cronManager) SetJobEnabled(ctx context.Context, seen cronp.JobView, on 
 	if err != nil {
 		return cronp.JobView{}, false, err
 	}
-	return cronView(j), changed, nil
+	return m.agentView(j), changed, nil
 }
 
 func (m *cronManager) RunJobNow(ctx context.Context, seen cronp.JobView) (string, error) {
@@ -907,25 +915,38 @@ func (a tuiCron) Jobs() []tui.CronJobView {
 	jobs := a.m.engine.List()
 	out := make([]tui.CronJobView, 0, len(jobs))
 	for _, j := range jobs {
-		out = append(out, tui.CronJobView{
+		v := tui.CronJobView{
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus,
 			Fleet: cronFleetNames(j.Fleet),
-		})
+		}
+		if j.Machine != "" {
+			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)
+		}
+		out = append(out, v)
 	}
 	return out
 }
 
+func tuiChangedView(j croneng.Job) tui.CronJobView {
+	v := tui.CronJobView{ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled, Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ, NextRun: cronFmtTime(j.NextRun)}
+	if j.Machine != "" {
+		v.Machine = machineName(j.Machine)
+		v.NextRun = "by " + v.Machine + "'s clock"
+	}
+	return v
+}
+
 func (a tuiCron) Add(s tui.CronAddSpec) (tui.CronJobView, error) {
 	j, err := a.m.addJob(context.Background(), croneng.AddSpec{
-		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ,
+		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ, Machine: s.Machine,
 		UseDefault: cronAddDefaults(s.Kind, s.Exec),
 	}, actorOperator, surfaceTUI)
 	if err != nil {
 		return tui.CronJobView{}, err
 	}
-	return tui.CronJobView{ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled, Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ, NextRun: cronFmtTime(j.NextRun)}, nil
+	return tuiChangedView(j), nil
 }
 
 func cronAddDefaults(kind string, exec bool) []string {
@@ -947,7 +968,7 @@ func (a tuiCron) SetEnabled(id string, on bool) (tui.CronJobView, bool, error) {
 	if err != nil {
 		return tui.CronJobView{}, false, err
 	}
-	return tui.CronJobView{ID: j.ID, Name: j.Name, Spec: j.Spec, Enabled: j.Enabled, Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ, NextRun: cronFmtTime(j.NextRun)}, changed, nil
+	return tuiChangedView(j), changed, nil
 }
 
 func (a tuiCron) RunNow(id string) error { return a.m.runAsync(id) }

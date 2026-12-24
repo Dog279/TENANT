@@ -375,6 +375,22 @@ func TestDispatchListEmptyAndPopulated(t *testing.T) {
 	}
 }
 
+func TestDispatchListShowsTheMachine(t *testing.T) {
+	web1 := Machine{ID: "m1", Name: "web1"}
+	d := NewDispatcher(&fakeManager{jobs: []JobView{
+		{ID: "x1", Name: "disk", Spec: "@daily", Prompt: "df -h", Enabled: true, Kind: "shell", Machine: web1, LastStatus: "ok", LastRun: "today", State: "unknown", Note: "web1 is paused"},
+		{ID: "x2", Name: "up", Spec: "@daily", Prompt: "uptime", Enabled: true, Kind: "shell", Machine: web1, State: "waiting"},
+		{ID: "x3", Name: "here", Spec: "@daily", Prompt: "say hi", Enabled: true, NextRun: "soon"},
+	}}, approve)
+	out, isErr, _ := d.Dispatch(context.Background(), call("cron_list", `{}`))
+	want := "x1  disk  [enabled shell on:web1]  spec=\"@daily\"  next=-  last=ok@today  state=unknown (web1 is paused)\n  prompt: df -h\n" +
+		"x2  up  [enabled shell on:web1]  spec=\"@daily\"  next=-  state=waiting\n  prompt: uptime\n" +
+		"x3  here  [enabled prompt]  spec=\"@daily\"  next=soon\n  prompt: say hi"
+	if isErr || out != want {
+		t.Errorf("the model reads\n%s\nwant\n%s", out, want)
+	}
+}
+
 func TestDispatchRemoveAndEnableAndRun(t *testing.T) {
 	f := &fakeManager{runResult: "all green", jobs: []JobView{{ID: "abc123", Kind: "prompt"}, {ID: "x", Kind: "prompt"}}}
 	d := NewDispatcher(f, approve)

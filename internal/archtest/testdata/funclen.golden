@@ -212,7 +212,6 @@ internal/tui/cmd_agents.go:model.handleAgents 159
 internal/tui/cmd_agents.go:model.startAgentModelPicker 70
 internal/tui/cmd_approvals.go:slashIMessage 102
 internal/tui/cmd_approvals.go:slashRelay 77
-internal/tui/cmd_cron.go:model.renderCronList 71
 internal/tui/cmd_cron.go:slashCron 125
 internal/tui/cmd_fleet.go:slashFleet 116
 internal/tui/cmd_logs.go:model.logsKey 64

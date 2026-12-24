@@ -16,6 +16,8 @@ import (
 	croneng "tenant/internal/cron"
 	"tenant/internal/fleet"
 	"tenant/internal/logs/event"
+	cronp "tenant/internal/plugins/cron"
+	"tenant/internal/tui"
 )
 
 const (
@@ -498,6 +500,43 @@ func TestWhereAMachineJobStands(t *testing.T) {
 	l.m.jobs = tracked
 	l.must("revoke", "web1", "--keep-scheme")
 	stands("web1", "unknown", "web1 is revoked", "")
+}
+
+func TestMachineJobInTheTerminalAndTheAgentsList(t *testing.T) {
+	l := newMachineJobsLab(t)
+	ctl := tuiCron{l.m}
+	added, err := ctl.Add(tui.CronAddSpec{Spec: "@daily", Prompt: "uptime", Kind: croneng.KindShell, Machine: "WEB1"})
+	if err != nil || added.Machine != "web1" || added.NextRun != "by web1's clock" {
+		t.Fatalf("the terminal placed %+v: %v", added, err)
+	}
+	if j := l.m.engine.List()[0]; j.Machine != l.ch.id {
+		t.Errorf("the job is kept as %+v", j)
+	}
+	shows := func(state, note, next string) {
+		t.Helper()
+		if v := ctl.Jobs()[0]; v.Machine != "web1" || v.State != state || v.Note != note || v.NextRun != next {
+			t.Errorf("the terminal shows %+v", v)
+		}
+		if v := l.m.ListJobs()[0]; v.Machine != (cronp.Machine{ID: l.ch.id, Name: "web1"}) || v.State != state || v.Note != note || v.NextRun != next {
+			t.Errorf("the agent reads %+v", v)
+		}
+	}
+	shows("unknown", "web1 has not connected since this Tenant started", "")
+	l.up()
+	soon := time.Now().Add(48 * time.Hour)
+	l.m.jobs.setLive(l.ch.id, func(live *fleetJobsLive) {
+		live.states = map[string]fleet.JobState{added.ID: {ID: added.ID, Next: soon, Running: true}}
+	})
+	shows("running", "", cronFmtTime(soon))
+	if v, changed, err := ctl.SetEnabled(added.ID, false); err != nil || !changed || v.Machine != "web1" {
+		t.Errorf("turned off: %+v, %t, %v", v, changed, err)
+	}
+	if v, _, err := ctl.SetEnabled(added.ID, true); err != nil || v.NextRun != "by web1's clock" {
+		t.Errorf("turned on: %+v, %v", v, err)
+	}
+	if _, err := ctl.Add(tui.CronAddSpec{Spec: "@daily", Prompt: "uptime", Kind: croneng.KindShell, Machine: "nobody"}); err == nil || len(l.m.engine.List()) != 1 {
+		t.Errorf("a job for a machine the fleet does not have: %v", err)
+	}
 }
 
 func TestWhereAJobStandsWithoutItsMachine(t *testing.T) {

@@ -469,7 +469,8 @@ func TestFleetGroupWithMachinesEnrollIntoAndRemove(t *testing.T) {
 	if _, err := g.run("remove", "beta"); err == nil || !strings.Contains(err.Error(), "not removed") {
 		t.Errorf("remove answered no = %v", err)
 	}
-	if len(g.asked) == 0 || !strings.Contains(g.asked[len(g.asked)-1], "Only the Tenant binary stays") {
+	if asked := strings.Join(g.asked, "\n"); !strings.Contains(asked, "Only the Tenant binary stays") ||
+		!strings.Contains(asked, "its audit log, its scheduled jobs, its working files") || !strings.Contains(asked, "and its scheduled jobs are removed. Its memory") {
 		t.Errorf("remove did not say what it does before asking: %q", g.asked)
 	}
 	if m, _ := fleet.Open(g.cfg).Machine(g.beta.id); m.State != fleet.StateConfirmed {

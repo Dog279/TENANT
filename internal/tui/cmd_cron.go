@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"strings"
 	"tenant/internal/cmdreg"
@@ -28,10 +30,11 @@ func slashCron(m *model, line string) tea.Cmd {
 		addSpec, perr := parseCronAdd(specPart)
 		prompt = strings.TrimSpace(prompt)
 		if perr != nil || !ok || addSpec.Spec == "" || prompt == "" {
-			m.sysChat("usage: /cron add [shell|exec] [tz=<zone>] <schedule> | <payload>\n" +
+			m.sysChat("usage: /cron add [shell|exec] [on=<machine>] [tz=<zone>] <schedule> | <payload>\n" +
 				"  e.g. /cron add 0 9 * * 1-5 | run the test suite and summarize failures\n" +
 				"  e.g. /cron add @every 30m | check the build status\n" +
 				"  e.g. /cron add shell @daily | go test ./...        (DANGEROUS, needs cron-exec)\n" +
+				"  e.g. /cron add on=web1 @daily | df -h /                (a command on a fleet machine, needs cron-exec)\n" +
 				"  e.g. /cron add exec tz=America/New_York 0 8 * * * | clean up temp files")
 			return nil
 		}
@@ -40,11 +43,7 @@ func slashCron(m *model, line string) tea.Cmd {
 		if err != nil {
 			m.sysChat("cron: " + err.Error())
 		} else {
-			mode := j.Kind
-			if j.Exec {
-				mode += "+exec"
-			}
-			m.sysChat(fmt.Sprintf("cron: scheduled %s [%s] (%s) — next run %s", j.ID, mode, j.Spec, cronDash(j.NextRun)))
+			m.sysChat(fmt.Sprintf("cron: scheduled %s [%s] (%s) — next run %s", j.ID, cronMode(j), j.Spec, cronDash(j.NextRun)))
 		}
 	case "rm", "remove", "del", "delete":
 		if rest == "" {
@@ -191,19 +190,7 @@ func (m *model) renderCronList() (string, string) {
 		if j.Enabled {
 			mark, markStyled = "●", cOnMark.Render("●")
 		}
-		mode := j.Kind
-		if mode == "" {
-			mode = "prompt"
-		}
-		if j.Exec {
-			mode += "+exec"
-		}
-		if j.TZ != "" {
-			mode += " " + j.TZ
-		}
-		if len(j.Fleet) > 0 {
-			mode += " fleet:" + strings.Join(j.Fleet, ",")
-		}
+		mode := cronMode(j)
 		head := fmt.Sprintf("%s %s  %s  [%s]  id:%s  next:%s", mark, name, j.Spec, mode, j.ID, cronDash(j.NextRun))
 		p.WriteString("  " + head + "\n")
 		modeStyle := cDim
@@ -217,6 +204,7 @@ func (m *model) renderCronList() (string, string) {
 		prompt := "    " + cronClip(j.Prompt, 88)
 		p.WriteString(prompt + "\n")
 		s.WriteString("    " + cDim.Render(cronClip(j.Prompt, 88)) + "\n")
+		cronStateLine(&p, &s, j)
 
 		if j.LastStatus != "" {
 			st := "    last: " + j.LastStatus + " @ " + cronDash(j.LastRun)
@@ -237,6 +225,35 @@ func (m *model) renderCronList() (string, string) {
 	return p.String(), s.String()
 }
 
+func cronMode(j CronJobView) string {
+	mode := cmp.Or(j.Kind, "prompt")
+	if j.Exec {
+		mode += "+exec"
+	}
+	if j.TZ != "" {
+		mode += " " + j.TZ
+	}
+	if len(j.Fleet) > 0 {
+		mode += " fleet:" + strings.Join(j.Fleet, ",")
+	}
+	if j.Machine != "" {
+		mode += " on:" + j.Machine
+	}
+	return mode
+}
+
+func cronStateLine(plain, styled *strings.Builder, j CronJobView) {
+	if j.State == "" {
+		return
+	}
+	line := j.State
+	if j.Note != "" {
+		line += ": " + j.Note
+	}
+	plain.WriteString("    " + line + "\n")
+	styled.WriteString("    " + cDim.Render(line) + "\n")
+}
+
 func parseCronAdd(specPart string) (CronAddSpec, error) {
 	var s CronAddSpec
 	toks := strings.Fields(specPart)
@@ -250,6 +267,11 @@ func parseCronAdd(specPart string) (CronAddSpec, error) {
 			s.Exec = true
 		case strings.HasPrefix(strings.ToLower(t), "tz="):
 			s.TZ = t[len("tz="):]
+		case strings.HasPrefix(strings.ToLower(t), "on="):
+			s.Machine, s.Kind = t[len("on="):], "shell"
+			if s.Machine == "" {
+				return s, errors.New("on= names no machine")
+			}
 		default:
 			s.Spec = strings.TrimSpace(strings.Join(toks[i:], " "))
 			return s, nil
@@ -311,6 +333,7 @@ func cronCommands() []*slashCommand {
 			Rows: []cmdreg.Row{
 				{Syntax: "/cron [list]", Desc: "view scheduled recurring jobs"},
 				{Syntax: "/cron add <sched> | <prompt>", Desc: "schedule a job, e.g. 0 9 * * 1-5 | run the tests"},
+				{Syntax: "/cron add on=<machine> <sched> | <command>", Desc: "schedule a command on a fleet machine; each run is reported back here"},
 				{Syntax: "/cron enable <id> | disable <id>", Desc: "pause or resume a job"},
 				{Syntax: "/cron run <id>", Desc: "run a job once now (result appears in the feed)"},
 				{Syntax: "/cron rm <id>", Desc: "delete a job"},

@@ -24,6 +24,8 @@ type JobView struct {
 	TZ         string
 	Fleet      []Machine
 	Machine    Machine
+	State      string
+	Note       string
 	NextRun    string
 	LastRun    string
 	LastStatus string
@@ -286,6 +288,12 @@ func (d *Dispatcher) list() (string, bool, error) {
 		fmt.Fprintf(&b, "%s  %s  [%s %s]  spec=%q  next=%s", j.ID, cmp.Or(j.Name, "(unnamed)"), state, mode(j), j.Spec, orDash(j.NextRun))
 		if j.LastStatus != "" {
 			fmt.Fprintf(&b, "  last=%s@%s", j.LastStatus, orDash(j.LastRun))
+		}
+		if j.State != "" {
+			fmt.Fprintf(&b, "  state=%s", j.State)
+			if j.Note != "" {
+				fmt.Fprintf(&b, " (%s)", j.Note)
+			}
 		}
 		fmt.Fprintf(&b, "\n  prompt: %s\n", j.Prompt)
 	}

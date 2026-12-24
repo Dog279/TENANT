@@ -406,12 +406,13 @@ type PeerInfo struct {
 }
 
 type CronAddSpec struct {
-	Name   string
-	Spec   string
-	Prompt string
-	Kind   string
-	Exec   bool
-	TZ     string
+	Name    string
+	Spec    string
+	Prompt  string
+	Kind    string
+	Exec    bool
+	TZ      string
+	Machine string
 }
 
 type CronJobView struct {
@@ -427,6 +428,9 @@ type CronJobView struct {
 	LastRun    string
 	LastStatus string
 	Fleet      []string
+	Machine    string
+	State      string
+	Note       string
 }
 
 type SecretsControl interface {

@@ -307,8 +307,8 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 }
 
 const removeWords = "The machine deletes everything of its child's: its fleet key and child.json, the copies of its memory, its audit log, " +
-	"its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
-	"Here its record and approval settings are deleted, it leaves its groups, and its memory is moved to an archive folder. " +
+	"its scheduled jobs, its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
+	"Here its record and approval settings are deleted, it leaves its groups, and its scheduled jobs are removed. Its memory is moved to an archive folder. " +
 	"To use the machine again it has to be enrolled again."
 
 func (o fleetOps) remove(ref string) (m fleet.Machine, said string, err error) {
