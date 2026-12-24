@@ -21,10 +21,18 @@ import (
 	"tenant/internal/model"
 )
 
+const (
+	OriginOperator = "operator"
+	OriginCron     = "cron"
+	OriginRelay    = "relay"
+	OriginSubAgent = "sub-agent"
+)
+
 type Event struct {
 	Timestamp  time.Time      `json:"ts"`
 	AgentID    string         `json:"agent_id"`
 	SessionID  string         `json:"session_id"`
+	Origin     string         `json:"origin,omitempty"`
 	TraceID    string         `json:"trace_id,omitempty"`
 	Role       string         `json:"role"`
 	Content    string         `json:"content,omitempty"`

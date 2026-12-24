@@ -14,6 +14,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/logs/event"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
@@ -556,6 +557,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 		Soul:                   sl,
 		Working:                working.New(),
 		Archive:                r.cfg.Stores.archive,
+		Origin:                 archive.OriginSubAgent,
 		Episodic:               r.cfg.Stores.episodic,
 		Semantic:               r.cfg.Stores.semantic,
 		Runs:                   r.cfg.Stores.runs,

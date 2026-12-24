@@ -79,6 +79,7 @@ func RepeatGuard() int { return int(repeatGuard.Load()) }
 type Config struct {
 	AgentID                string
 	SessionID              string
+	Origin                 string
 	Router                 *model.Router
 	Soul                   *soul.Soul
 	SoulLive               *soul.Live
@@ -1844,6 +1845,7 @@ func (a *Agent) archiveEvent(ctx context.Context, e archive.Event) {
 	if a.cfg.Archive == nil {
 		return
 	}
+	e.Origin = a.cfg.Origin
 	e.TraceID = runtrace.IDFromContext(ctx)
 	if err := a.cfg.Archive.Append(e); err != nil {
 		RecordNotSaved.Log(a.ev(ctx), "agent", a.cfg.AgentID, "record", "archive event", "err", err)

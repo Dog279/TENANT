@@ -375,3 +375,38 @@ func TestArchive_ToolCallAndResultRoundtrip(t *testing.T) {
 }
 
 var _ = errors.Is
+
+func TestArchive_OriginIsWrittenAndOmittedWhenEmpty(t *testing.T) {
+	dir := t.TempDir()
+	w := archive.NewWriter(dir)
+	ts := time.Date(2026, 5, 21, 12, 0, 0, 0, time.UTC)
+	for _, origin := range []string{archive.OriginOperator, ""} {
+		if err := w.Append(archive.Event{Timestamp: ts, AgentID: "main", SessionID: "s", Origin: origin, TraceID: "t", Role: "user", Content: "hi"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b, err := os.ReadFile(archive.PathFor(dir, ts, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("%d lines, want 2:\n%s", len(lines), b)
+	}
+	if !strings.Contains(lines[0], `"session_id":"s","origin":"operator","trace_id":"t","role":"user"`) {
+		t.Errorf("the origin must sit between the session and the trace: %s", lines[0])
+	}
+	if strings.Contains(lines[1], "origin") {
+		t.Errorf("an event without an origin must have no key for it: %s", lines[1])
+	}
+	var got []string
+	for ev, err := range archive.NewReader(dir).Stream(archive.Filter{SessionID: "s"}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, ev.Origin)
+	}
+	if len(got) != 2 || got[0] != archive.OriginOperator || got[1] != "" {
+		t.Errorf("origins read back = %q, want operator, then none", got)
+	}
+}

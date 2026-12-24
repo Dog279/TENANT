@@ -21,6 +21,7 @@ import (
 	"tenant/internal/improve"
 	"tenant/internal/lifecycle"
 	"tenant/internal/logs"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/distill"
 	"tenant/internal/memory/skills"
@@ -449,6 +450,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		SoulLive: soulLive,
 		Working:  mainWorking,
 		Archive:  st.archive,
+		Origin:   archive.OriginOperator,
 		Episodic: st.episodic,
 		Semantic: st.semantic,
 		Runs:     st.runs,

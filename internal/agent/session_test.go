@@ -203,3 +203,46 @@ func TestSessionIDs_NeverRepeat(t *testing.T) {
 		t.Errorf("clearing with nothing said wrote %v", files)
 	}
 }
+
+func TestArchive_EveryEventCarriesTheAgentsOrigin(t *testing.T) {
+	for _, origin := range []string{archive.OriginRelay, ""} {
+		t.Run("origin "+origin, func(t *testing.T) {
+			dir := t.TempDir()
+			tools := []model.ToolSpec{{Name: "note", Parameters: json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`)}}
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, tools, dispatchOK("noted"), nil, nil, func(c *agent.Config) {
+				c.Archive, c.Origin = archive.NewWriter(dir), origin
+			})
+			calls := 0
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+				calls++
+				switch calls {
+				case 1:
+					return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "good", Name: "note", Arguments: json.RawMessage(`{"text":"x"}`)}}, FinishReason: "tool_calls"}, nil
+				case 2:
+					return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "bad", Name: "note", Arguments: json.RawMessage(`{}`)}}, FinishReason: "tool_calls"}, nil
+				case 3:
+					a.Interject("also say hello")
+				}
+				return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+			}
+			ask(t, a, "take a note")
+
+			events := archivedEvents(t, dir, a.SessionID())
+			saw := map[string]bool{}
+			for _, ev := range events {
+				if ev.Origin != origin {
+					t.Errorf("a %s event carries origin %q, want %q", ev.Role, ev.Origin, origin)
+				}
+				saw[ev.Role+":"+ev.Content] = true
+				if ev.ToolResult != nil {
+					saw[fmt.Sprintf("%s error=%v", ev.ToolResult.CallID, ev.ToolResult.IsError)] = true
+				}
+			}
+			for _, want := range []string{"user:take a note", "user:also say hello", "good error=false", "bad error=true", "assistant:done"} {
+				if !saw[want] {
+					t.Errorf("no %q event among %d; the test does not cover it", want, len(events))
+				}
+			}
+		})
+	}
+}
