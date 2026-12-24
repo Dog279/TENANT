@@ -133,7 +133,7 @@ func TestChatSend_SecondSendWhileAnsweringIsRefused(t *testing.T) {
 	}
 	turnOrNone(t, r)
 	body := postSend(s, `{"component":"c1","choice":1}`, "").Body.String()
-	if !strings.Contains(body, "still answering") || strings.Contains(body, "via choices") {
+	if !strings.Contains(body, sysRow("Not sent: your agent is still answering. Send it again when it's done, or press Stop.")) || strings.Contains(body, "via choices") {
 		t.Fatalf("a second tap during a turn is refused:\n%s", body)
 	}
 }

@@ -234,6 +234,7 @@ type Agent struct {
 
 	turnTrace      atomic.Pointer[string]
 	conversationID atomic.Pointer[string]
+	ctxSnap        atomic.Pointer[contextSnap]
 
 	warnedGates map[string]bool
 
@@ -322,7 +323,13 @@ func (a *Agent) InterjectWithImages(msg string, images []model.Image) {
 	}
 }
 
-func (a *Agent) setIterCancel(c context.CancelFunc) {
+func (a *Agent) setIterCancel(box *Inbox, c context.CancelFunc) {
+	if box != nil {
+		if box.setWake(c) && c != nil {
+			c()
+		}
+		return
+	}
 	a.injectMu.Lock()
 	a.iterCancel = c
 	a.injectMu.Unlock()
@@ -336,7 +343,10 @@ func (a *Agent) takeInjections() []injection {
 	return out
 }
 
-func (a *Agent) hasInjections() bool {
+func (a *Agent) hasInjections(box *Inbox) bool {
+	if box != nil {
+		return len(box.Waiting()) > 0
+	}
 	a.injectMu.Lock()
 	defer a.injectMu.Unlock()
 	return len(a.injections) > 0
@@ -399,6 +409,7 @@ type TurnRequest struct {
 	NoJudge       bool
 	ParentTraceID string
 	TraceID       string
+	Inbox         *Inbox
 }
 
 type TurnQueueEntry struct {
@@ -753,24 +764,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			return result, nil
 		}
 
-		for _, inj := range a.takeInjections() {
-			ts := time.Now().UTC()
-			a.cfg.Working.Append(working.Message{
-				Role: "user",
-				Content: "[The user interjected mid-task. Address this now, then resume your " +
-					"original task — unless it overrides the task.]\n" + inj.text,
-				Images:    inj.images,
-				Timestamp: ts,
-			})
-			a.archiveEvent(ctx, archive.Event{
-				Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
-				Role: "user", Content: inj.text, Metadata: imagesMeta(inj.images),
-			})
-			a.emit(Event{Kind: EventInterject, Iter: iter, Text: inj.text})
-			if jt != nil {
-				jt.request.WriteString("\n" + inj.text)
-			}
-		}
+		a.foldInjections(ctx, req.Inbox, iter, jt)
 
 		result.Iterations = a.startStep(iter)
 
@@ -802,24 +796,24 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		br := assembled.BudgetReport
 		contextUpper := estimateAssembledContextUpper(assembled.Messages, iterTools)
 		a.noteRouteContext(max(br.Total, contextUpper), estimateRouteContextBytes(a.cfg.Working.Messages()))
-		a.emit(Event{Kind: EventMemory, Iter: iter, Budget: &br})
+		a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
 
 		iterCtx, iterCancel := context.WithCancel(ctx)
-		a.setIterCancel(iterCancel)
+		a.setIterCancel(req.Inbox, iterCancel)
 		thinkStart := a.thinking(iter)
 		resp, err := a.plan(iterCtx, planner, profile.ToolFormat, iter, model.GenerateRequest{
 			Messages: assembled.Messages,
 			Tools:    iterTools,
 		})
 		a.thought(ctx, iter, thinkStart, err)
-		a.setIterCancel(nil)
+		a.setIterCancel(req.Inbox, nil)
 		iterCancel()
 
 		if ctx.Err() != nil {
 			result.Error = ctx.Err()
 			return result, nil
 		}
-		if a.hasInjections() {
+		if a.hasInjections(req.Inbox) {
 			iter--
 			continue
 		}
@@ -834,11 +828,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventError, Iter: iter, Text: err.Error()})
 			return nil, fmt.Errorf("agent: planner generate iter=%d: %w", iter, err)
 		}
-		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-			span.AddUsage(resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
-			a.emit(Event{Kind: EventUsage, Iter: iter,
-				PromptTokens: resp.Usage.PromptTokens, CompletionTokens: resp.Usage.CompletionTokens})
-		}
+		a.noteUsage(ctx, span, iter, resp.Usage)
 		if resp.Text != "" {
 			a.emit(Event{Kind: EventAssistant, Iter: iter, Text: resp.Text})
 		}
@@ -1026,6 +1016,7 @@ func (a *Agent) compactWorking(ctx context.Context) {
 		CompactFailed.Log(a.ev(ctx), "agent", a.cfg.AgentID, "stage", "summary", "err", err)
 		if microChanged {
 			a.cfg.Working.Replace(msgs)
+			a.rebaseContext(true)
 		}
 		return
 	}
@@ -1036,6 +1027,7 @@ func (a *Agent) compactWorking(ctx context.Context) {
 		return
 	}
 	a.cfg.Working.Replace(msgs)
+	a.rebaseContext(true)
 	a.stickyTools = nil
 	a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", origLen, len(msgs))})
 }
@@ -1188,28 +1180,33 @@ func latestSummaryContent(msgs []working.Message) string {
 	return ""
 }
 
-func (a *Agent) CompactNow(ctx context.Context) (before, after int, err error) {
+func (a *Agent) Compacts() bool { return a.cfg.Compactor != nil }
+
+func (a *Agent) CompactNow(ctx context.Context) (before, after int, busy bool, err error) {
 	if a.cfg.Compactor == nil {
-		return 0, 0, errors.New("agent: context compaction is not configured")
+		return 0, 0, false, errors.New("agent: context compaction is not configured")
 	}
-	a.turnMu.RLock()
-	defer a.turnMu.RUnlock()
+	if !a.turnMu.TryLock() {
+		return 0, 0, true, nil
+	}
+	defer a.turnMu.Unlock()
 	msgs := a.cfg.Working.Messages()
 	before = len(msgs)
 	msgs, microChanged := a.microcompact(ctx, msgs)
 	out, changed, cerr := a.runCompact(ctx, msgs)
 	if cerr != nil {
-		return before, before, cerr
+		return before, before, false, cerr
 	}
 	if changed {
 		msgs = out
 	}
 	if changed || microChanged {
 		a.cfg.Working.Replace(msgs)
+		a.rebaseContext(true)
 		a.stickyTools = nil
 		a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", before, len(msgs))})
 	}
-	return before, len(msgs), nil
+	return before, len(msgs), false, nil
 }
 
 func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages() }
@@ -1228,6 +1225,7 @@ func (a *Agent) ClearContext() (messages int, cleared bool) {
 	a.takeInjections()
 	a.cfg.Working.Reset()
 	a.stickyTools = nil
+	a.forgetRoute()
 	if a.compaction != nil {
 		a.compaction.armed = false
 	}
@@ -1516,7 +1514,8 @@ func (a *Agent) thinking(iter int) time.Time {
 func (a *Agent) thought(ctx context.Context, iter int, start time.Time, err error) {
 	d := time.Since(start)
 	runtrace.SpanFromContext(ctx).AddThink(d)
-	a.emit(Event{Kind: EventThought, Iter: iter, Duration: d.Round(time.Millisecond), IsErr: err != nil})
+	a.emit(Event{Kind: EventThought, Iter: iter, Duration: d.Round(time.Millisecond),
+		IsErr: err != nil && !errors.Is(err, model.ErrCancelled) && !errors.Is(err, context.Canceled)})
 }
 
 const planMaxAttempts = 3
@@ -1981,6 +1980,13 @@ func (a *Agent) noteRouteContext(tokens, workingBytes int) {
 	a.routeContextTokens = tokens
 	a.routeContextBytes = workingBytes
 	a.routeContextKnown = true
+	a.routeMu.Unlock()
+}
+
+func (a *Agent) forgetRoute() {
+	a.routeMu.Lock()
+	a.previousRoute, a.stickyRoute = "", ""
+	a.routeContextTokens, a.routeContextBytes, a.routeContextKnown = 0, 0, false
 	a.routeMu.Unlock()
 }
 

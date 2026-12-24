@@ -70,6 +70,18 @@ func TestBuildResponsePlainText(t *testing.T) {
 	}
 }
 
+func TestBuildResponse_SeveralInnerStepsAreASum(t *testing.T) {
+	for turns, summed := range map[int]bool{0: false, 1: false, 2: true} {
+		out, err := buildResponse(&cliResult{Result: "ok", NumTurns: turns}, toolfmt.AdapterFor("qwen"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Usage.Summed != summed {
+			t.Errorf("%d inner steps: Summed = %v, want %v", turns, out.Usage.Summed, summed)
+		}
+	}
+}
+
 func TestBuildResponseExtractsQwenToolCalls(t *testing.T) {
 	res := &cliResult{
 		Result: "I'll check the ledger.\n<tool_call>\n{\"name\": \"memory_recall\", \"arguments\": {\"q\": \"burn rate\"}}\n</tool_call>",

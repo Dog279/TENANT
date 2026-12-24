@@ -497,7 +497,7 @@ func HTML(c Component, id string, text func(string) string) string {
 	}
 	esc := func(s string) string { return html.EscapeString(text(s)) }
 	sid := SignalID(id)
-	const post = `@post('/chat/send',{requestCancellation:'disabled'})`
+	const post = `@post('/chat/send',{requestCancellation:'disabled',retryMaxCount:0})`
 	var b strings.Builder
 	switch c.Kind {
 	case "choices":

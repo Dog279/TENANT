@@ -68,7 +68,7 @@ func TestChatTurnStoppedIsNotReported(t *testing.T) {
 	co := newWSCoordinator(failRunner{}, broker)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	co.runTurn(ctx, "hello", nil)
+	co.runTurn(ctx, agent.TurnRequest{UserQuery: "hello"})
 	select {
 	case ev := <-ch:
 		t.Fatalf("a stopped turn was reported: %+v", ev)
@@ -320,9 +320,16 @@ func TestOnlyTheOperatorInterjectsIntoTheOperatorsTurn(t *testing.T) {
 		t.Fatal("the operator's turn did not start")
 	}
 	writeClientMsg(t, script, wsClientMsg{Type: "interject", Text: "from the script's socket"})
+	if ev := readClientEvent(t, script); ev.Kind != "notice" || ev.Text != "not added: only a signed-in browser can add a message to the task that is running" {
+		t.Errorf("the script's socket was told %+v", ev)
+	}
 	post := httptest.NewRequest("POST", "/chat/interject", strings.NewReader(`{"text":"from a script's POST"}`))
 	post.Header.Set("Content-Type", "application/json")
-	s.handleChatInterject(httptest.NewRecorder(), post)
+	rec := httptest.NewRecorder()
+	s.handleChatInterject(rec, post)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("the script's POST: HTTP %d %q, want 409", rec.Code, rec.Body)
+	}
 	writeClientMsg(t, operator, wsClientMsg{Type: "interject", Text: "from the operator"})
 	waitInterjections(t, run, "from the operator")
 

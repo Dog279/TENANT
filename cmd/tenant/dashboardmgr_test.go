@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -274,5 +276,38 @@ func TestListenWaitGivesUp(t *testing.T) {
 	}
 	if took := time.Since(start); took > 30*time.Second {
 		t.Errorf("took %v: something waited that should not have", took)
+	}
+}
+
+func TestDashboardManager_WiresChat(t *testing.T) {
+	mgr := &dashboardManager{
+		base:   context.Background(),
+		cfg:    dashboard.Config{Addr: "127.0.0.1:0", Auth: "test-token"},
+		tools:  fakeDashTools{},
+		chat:   dashboard.ChatControl{Context: func() agent.ContextReport { return agent.ContextReport{} }},
+		broker: agent.NewBroker(0),
+		notify: func(string) {},
+	}
+	t.Cleanup(func() { _ = mgr.Shutdown() })
+	addr, err := mgr.Enable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/chat", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer test-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	page, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(page), `id="ctx-meter"`) {
+		t.Errorf("/chat (%d) has no context meter", resp.StatusCode)
 	}
 }

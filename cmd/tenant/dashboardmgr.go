@@ -27,6 +27,7 @@ type dashboardManager struct {
 	cfg          dashboard.Config
 	runner       dashboard.AgentRunner
 	transcript   func() []working.Message
+	chat         dashboard.ChatControl
 	tools        dashboard.ToolControl
 	mem          dashboard.MemoryControl
 	cron         dashboard.CronControl
@@ -149,9 +150,8 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 		return m.cfg.Addr, err
 	}
 	srv := dashboard.New(m.cfg, m.runner, m.tools, m.mem, m.broker, m.log)
-	if m.transcript != nil {
-		srv.SetTranscript(m.transcript)
-	}
+	srv.SetTranscript(m.transcript)
+	srv.SetChat(m.chat)
 	if m.cron != nil {
 		srv.SetCron(m.cron)
 	}

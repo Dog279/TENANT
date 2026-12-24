@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"tenant/internal/memory/archive"
@@ -31,7 +33,7 @@ type ExpandedEvent struct {
 	Content string
 }
 
-func (a *Agent) ExpandLatestCompaction(_ context.Context) (*CompactionExpansion, error) {
+func (a *Agent) ExpandLatestCompaction(ctx context.Context) (*CompactionExpansion, error) {
 	if a.cfg.Working == nil {
 		return nil, nil
 	}
@@ -70,7 +72,7 @@ func (a *Agent) ExpandLatestCompaction(_ context.Context) (*CompactionExpansion,
 		filter.Before = src.Before.Add(time.Second)
 	}
 	for ev, err := range a.cfg.Archive.Reader().Stream(filter) {
-		if err != nil {
+		if err != nil || ctx.Err() != nil {
 			break
 		}
 		if !src.After.IsZero() && ev.Timestamp.Before(src.After) {
@@ -81,7 +83,48 @@ func (a *Agent) ExpandLatestCompaction(_ context.Context) (*CompactionExpansion,
 			break
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return exp, nil
+}
+
+func (a *Agent) ExpandText(ctx context.Context) (string, error) {
+	exp, err := a.ExpandLatestCompaction(ctx)
+	if err != nil || exp == nil {
+		return "", err
+	}
+	return exp.Render(), nil
+}
+
+func (e *CompactionExpansion) Render() string {
+	const maxShow, clip = 30, 300
+	span := "the whole session"
+	if !e.Source.After.IsZero() || !e.Source.Before.IsZero() {
+		span = e.Source.After.Format("2006-01-02 15:04") + " – " + e.Source.Before.Format("2006-01-02 15:04")
+	}
+	origin := e.Source.Origin
+	if origin == "" {
+		origin = "working"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "what the last summary replaced: %d messages, %s (source: %s)", e.Source.MsgCount, span, origin)
+	if len(e.Events) == 0 {
+		b.WriteString("\n(no archived messages were found for this span)")
+		return b.String()
+	}
+	shown := e.Events[max(0, len(e.Events)-maxShow):]
+	for _, ev := range shown {
+		content := strings.TrimSpace(ev.Content)
+		if r := []rune(content); len(r) > clip {
+			content = string(r[:clip]) + "…"
+		}
+		fmt.Fprintf(&b, "\n[%s] %s", ev.Role, content)
+	}
+	if len(shown) < len(e.Events) {
+		fmt.Fprintf(&b, "\n\n(showing the last %d of %d; the dashboard's Memory page has all of them)", len(shown), len(e.Events))
+	}
+	return b.String()
 }
 
 func metaString(m map[string]any, key string) string {

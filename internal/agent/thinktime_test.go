@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -95,6 +96,35 @@ func TestTurnTimesThinkingAndTools(t *testing.T) {
 	}
 	if !failed {
 		t.Fatalf("no failed thought: %+v", seen)
+	}
+}
+
+func TestThoughtOfACancelledCallIsNotAFailure(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		err    error
+		failed bool
+	}{
+		{"the backend's cancelled", fmt.Errorf("vllm: %w", model.ErrCancelled), false},
+		{"the context's cancelled", fmt.Errorf("read: %w", context.Canceled), false},
+		{"out of time", context.DeadlineExceeded, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var thoughts []agent.Event
+			noTools := agent.DispatcherFunc(func(context.Context, model.ToolCall) (string, bool, error) { return "", false, nil })
+			a, fake, _, _ := buildAgentFull(t, model.Profile{}, nil, noTools, nil, nil, func(cfg *agent.Config) {
+				cfg.Observer = func(e agent.Event) {
+					if e.Kind == agent.EventThought {
+						thoughts = append(thoughts, e)
+					}
+				}
+			})
+			fake.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) { return nil, c.err }
+			_, _ = a.Turn(context.Background(), agent.TurnRequest{UserQuery: "q"})
+			if len(thoughts) != 1 || thoughts[0].IsErr != c.failed {
+				t.Fatalf("thoughts = %+v, want one with IsErr %v", thoughts, c.failed)
+			}
+		})
 	}
 }
 

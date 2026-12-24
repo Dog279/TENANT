@@ -3,10 +3,30 @@
      it while any turn runs. */}}
 {{define "chat-new"}}<div id="chat-new" class="chat-new">{{if .}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{end}}</div>{{end}}
 
+{{define "chat-meter"}}<button type="button" id="ctx-meter" class="btn ctx-meter" popovertarget="ctx-pop" title="Context" aria-label="Context{{with .PctText}}: {{.}} used{{end}}" style="--p:{{.Pct}}%">{{if .PctText}}{{.PctText}}{{else}}Context{{end}}</button>{{end}}
+
+{{define "chat-ctx"}}<div id="ctx-body">
+<div class="card-head">Context</div>
+{{if not .Known}}{{template "ui-empty" "Nothing has been sent to your main model yet."}}{{else}}
+<div class="ctx-total">{{if not .Exact}}About {{end}}{{.Used}}{{with .Limit}} of {{.}}{{end}} tokens{{with .PctText}} · {{.}}{{end}}</div>
+<div class="ctx-bar" role="img" aria-label="{{.BarLabel}}">{{range .Parts}}{{if .N}}<span class="{{.Class}}" style="flex-grow:{{.N}}"></span>{{end}}{{end}}</div>
+<dl class="ctx-rows">{{range .Parts}}<div class="{{.Class}}"><dt><i></i>{{.Label}}</dt><dd>{{.Tokens}}</dd></div>{{end}}</dl>
+{{if .CompactAt}}<div class="ctx-line">Compacts itself at {{.CompactAt}} · {{.CompactLeft}} to go</div>{{end}}
+<div class="ctx-line dim">{{if .Compacted}}Last compacted {{.Compacted}}{{else}}Not compacted yet{{end}}</div>
+{{end}}</div>{{end}}
+
+{{define "chat-ctx-actions"}}<div class="actions ctx-actions" data-on:datastar-fetch="evt.detail.type === 'finished' && el.contains(evt.detail.el) && el.querySelectorAll('details[open]').forEach(d => { d.open = false })">
+<form method="POST" action="/chat/compact" class="inline" data-on:submit__prevent__throttle.1s="@post('/chat/compact', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm"{{if or .Busy (not .CanCompact)}} disabled{{end}}{{if .CanCompact}} data-attr:disabled="$_busy"{{end}}>Compact</button></form>
+{{if .CanClear}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "Clear" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}</span>{{end}}
+<span class="ctx-held"{{if .CanClear}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>Clear</button><button type="button" class="btn sm" disabled>New conversation</button></span>
+<span class="sp"></span>
+<button type="button" class="btn sm" popovertarget="ctx-pop" popovertargetaction="hide">Close</button>
+</div>{{end}}
+
 {{define "content"}}
 {{template "chat-new" .CanClear}}
 {{template "ui-flash" .}}
-<div class="chat-row">
+<div class="chat-row" data-signals:_busy="{{.Busy}}">
 <div class="chat" id="chat-log" data-init="@get('/events', {retryMaxCount:1000000, retryMaxWait:5000})"><span id="conv-{{.Conversation}}" hidden></span>{{range .Transcript}}{{.}}{{end}}</div>
 {{/* The activity rail (TEN-520): the same live lines the terminal app's
      feed shows, beside the chat, behind a native toggle. */}}
@@ -15,12 +35,19 @@
 {{/* The approval queue (TEN-207): /events fills it, so a message that
      pauses for your OK shows its buttons here, without leaving the page. */}}
 <div class="chat-q"><div id="approval-queue"></div><div id="approval-note"></div></div>
+{{if .Commands}}<div class="cmd-wrap" data-signals__ifmissing="{text:''}"><div id="chat-cmds" class="cmd-menu" style="display:none" data-show="$text.startsWith('/') && !$text.includes(' ')">{{range .Commands}}<button type="button" class="cmd-opt" value="{{.Name}}" data-show="el.value.startsWith($text.toLowerCase())" data-on:click="$text = el.value + ' '; document.getElementById('chat-input').focus()"><span class="nm">{{.Name}}</span> <span class="dim">{{.Summary}}</span></button>{{end}}</div></div>{{end}}
+{{.Wait}}
 {{/* requestCancellation off: a second tap must not throw away the answer
-     (bubble, cleared box) of a message that already started. */}}
-<form class="composer" data-on:submit__prevent="@post('/chat/send', {requestCancellation:'disabled'})">
+     (bubble, cleared box) of a message that already started. component is
+     emptied: after a tap on something the agent drew, what is typed next is
+     what is sent. No retry: after a dropped connection the same message must
+     not arrive twice. */}}
+<form class="composer" data-on:submit__prevent="$component='';@post('/chat/send', {requestCancellation:'disabled', retryMaxCount:0})">
   <input id="chat-input" class="box" name="text" type="text" autocomplete="off"
-         data-bind:text placeholder="Message tenant… (Enter to send)">
+         data-bind:text placeholder="Message tenant… (Enter to send{{if .Commands}}, / for commands{{end}})">
+  {{with .Ctx}}{{template "chat-meter" .}}{{end}}
   <button type="submit" class="btn on">Send</button>
   <button type="button" class="btn" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button>
 </form>
+{{with .Ctx}}<div id="ctx-pop" class="ctx-pop" popover>{{template "chat-ctx" .}}{{template "chat-ctx-actions" .}}</div>{{end}}
 {{end}}

@@ -678,7 +678,16 @@ scheduled jobs' exec switches unlock. They are proven of the values they are
 given. Not part of the proof: that the terminal app and the dashboard stamp
 what they start and nothing else does, that a helper takes its parent's
 stamps (`inheritExecSurface`), and which actions the relay's lock counts as
-guarded (`relayExecLocks`). Tests hold those.
+guarded (`relayExecLocks`). Tests hold those. The dashboard gives one stamp
+with no request behind it: when a task ends before it has read a message
+sent to it, the dashboard starts the next task from that message, with the
+stamp of the task the message was sent into. A task with the operator's
+stamp starts that way only while a dashboard sign-in is live
+(`TestChatSend_AMessageTheTaskMissedStartsTheNext`,
+`TestChatSend_NothingStartsForTheOperatorOnceSignedOut`). And a dashboard
+task reads only its own inbox, never the queue the terminal app's mid-task
+messages wait in, so neither takes a message meant for the other
+(`TestInbox_IsReadOnlyByItsOwnTurn`).
 
 The six after those (TEN-635) check the two logs kept as hash chains: a
 fleet machine's audit log, and the Security log. Both are proven with the
