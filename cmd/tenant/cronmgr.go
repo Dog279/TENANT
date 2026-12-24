@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/config"
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/datalock"
@@ -139,7 +140,6 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		return nil, err
 	}
 
-	approver := cronApprover(cronAllows(d.cfgDir, d.dataDir, d.writeRoots, cronFirstModes))
 	setAlertInvestigator(d)
 
 	execOn := func() bool { return d.allowExec != nil && d.allowExec.enabled() }
@@ -157,41 +157,55 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		defer act.End(&err)
 		if job.KindOf() == croneng.KindShell {
 			if !switchAllows(true, execOn()) {
-				return "", "", fmt.Errorf("cron-exec is disabled — enable it (/cron exec on) to run shell jobs")
+				return "", "", errCronSwitchOff
 			}
-			summary, err = runCronShell(ctx, job.Prompt, d.cfgDir, d.dataDir)
-			if summary != "" {
-				croneng.JobOutput.Log(ctx, "job", job.Label(), "bytes", len(summary), "output", summary)
-			}
+			summary, err = d.shellJob(ctx, job)
 			return summary, "", err
 		}
 		ag, offered, err := ags.forRun(ctx, job)
 		if err != nil {
 			return "", "", err
 		}
-		runCtx := ctx
-		notOffered := notOfferedLine(ctx, job, d.fullReg, offered)
-		if job.Exec {
-			if !switchAllows(true, execOn()) {
-				return "", "", fmt.Errorf("cron-exec is disabled — enable it (/cron exec on) to run exec jobs")
-			}
-			runCtx = withOffsiteConfirm(ctx, approver)
+		warn := notOfferedLine(ctx, job, d.fullReg, offered)
+		if job.Exec && !switchAllows(true, execOn()) {
+			return "", "", errCronSwitchOff
 		}
-		runCtx = withExecSurface(runCtx, surfaceCronExec)
-		runCtx = withFleetMachines(runCtx, job.Fleet)
 		prompt, override := cronPrompt(ctx, job)
-		res, err := ag.Turn(runCtx, agent.TurnRequest{
+		res, err := ag.Turn(d.runCtx(ctx, job), agent.TurnRequest{
 			UserQuery: prompt, RouteSurface: agent.RouteSurfaceCron, RouteOverride: override,
 			TraceID: trace, ParentTraceID: parent,
 		})
 		if err != nil {
-			return strings.TrimSpace(notOffered), trace, err
+			return strings.TrimSpace(warn), trace, err
 		}
 		if res == nil {
-			return strings.TrimSpace(notOffered), trace, nil
+			return strings.TrimSpace(warn), trace, nil
 		}
-		return notOffered + d.withBanners(job, res.Response), trace, res.Error
+		return warn + d.withBanners(job, res.Response), trace, res.Error
 	}, nil
+}
+
+var (
+	errCronSwitchOff   = errors.New("not run: scheduled jobs may not make changes")
+	errCronShellDenied = errors.New("not run: Run commands is Deny for this job")
+)
+
+func (d cronAgentDeps) runCtx(ctx context.Context, job croneng.Job) context.Context {
+	if job.Exec {
+		ctx = withCronExec(ctx, d.cfgDir, d.dataDir, d.writeRoots, job.Modes)
+	}
+	return withFleetMachines(withExecSurface(ctx, surfaceCronExec), job.Fleet)
+}
+
+func (d cronAgentDeps) shellJob(ctx context.Context, job croneng.Job) (string, error) {
+	if job.Modes[catExec] != croneng.ModeAllow {
+		return "", errCronShellDenied
+	}
+	out, err := runCronShell(ctx, job.Prompt, d.cfgDir, d.dataDir)
+	if out != "" {
+		croneng.JobOutput.Log(ctx, "job", job.Label(), "bytes", len(out), "output", out)
+	}
+	return out, err
 }
 
 var toolWord = regexp.MustCompile(`[A-Za-z0-9_-]+`)
@@ -277,7 +291,7 @@ func (d cronAgentDeps) withBanners(job croneng.Job, response string) string {
 
 func cronPrompt(ctx context.Context, job croneng.Job) (prompt string, override agent.RouteOverride) {
 	prompt, override = agent.ParseRoutePrefix(job.Prompt)
-	prompt += fleetRosterOf(job.Fleet)
+	prompt += fleetRosterOf(job.Fleet) + cronModesNote(job)
 	if p := croneng.PayloadOf(ctx); p != "" {
 		prompt += webhookFrame(p)
 	}
@@ -561,6 +575,11 @@ type cronManager struct {
 	execGate    *execGate
 	persistExec func(bool) error
 	hooked      sync.Map
+
+	permsMu   sync.Mutex
+	defaults  config.CronDefaults
+	agentMay  map[string]string
+	savePerms func(edit func(*config.Cron)) error
 }
 
 func newCronManager(base context.Context, engine *croneng.Engine, gate *execGate, persistExec func(bool) error) *cronManager {

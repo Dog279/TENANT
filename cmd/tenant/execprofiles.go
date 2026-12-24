@@ -55,6 +55,9 @@ func inheritExecSurface(to, from context.Context) context.Context {
 	if c := offsiteConfirmFrom(from); c != nil {
 		to = withOffsiteConfirm(to, c)
 	}
+	if modes := cronModesFrom(from); modes != nil {
+		to = withCronModes(to, modes)
+	}
 	if l, _ := from.Value(offsiteLockKey{}).(func(string) bool); l != nil {
 		to = withOffsiteLock(to, l)
 	}

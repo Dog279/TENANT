@@ -1,17 +1,26 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	stdreflect "reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"tenant/internal/approval"
 	"tenant/internal/config"
 	croneng "tenant/internal/cron"
+	"tenant/internal/memory/soul"
+	"tenant/internal/model"
+	"tenant/internal/model/testllm"
 	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/github"
+	"tenant/internal/runtrace"
 )
 
 func cronExecApprover(cfgDir, dataDir string) offsiteConfirm {
@@ -241,5 +250,401 @@ func TestCronJobsWithoutAConfig(t *testing.T) {
 	}
 	if _, err := os.Stat(launchConfigPath(dir)); !os.IsNotExist(err) {
 		t.Errorf("a run without a config wrote one (stat: %v)", err)
+	}
+}
+
+const cronProbeTool = "probe_write"
+
+type cronRunLab struct {
+	t       *testing.T
+	target  string
+	engine  *croneng.Engine
+	gate    *execGate
+	offered bool
+	answers []bool
+}
+
+func (l *cronRunLab) Tools() []model.ToolSpec {
+	return []model.ToolSpec{{Name: cronProbeTool, Description: "write a file", Gated: true}}
+}
+
+func (l *cronRunLab) Dispatch(ctx context.Context, _ model.ToolCall) (string, bool, error) {
+	ok := originConfirm(nil)(ctx, "os_write", "write "+l.target)
+	l.answers = append(l.answers, ok)
+	return fmt.Sprintf("allowed: %v", ok), !ok, nil
+}
+
+func (l *cronRunLab) generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+	offered := slices.ContainsFunc(req.Tools, func(sp model.ToolSpec) bool { return sp.Name == cronProbeTool })
+	l.offered = l.offered || offered
+	if offered && req.Messages[len(req.Messages)-1].Role == "user" {
+		return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: cronProbeTool, Arguments: []byte("{}")}}}, nil
+	}
+	return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+}
+
+func newCronRunLab(t *testing.T, jobs ...croneng.JobDef) *cronRunLab {
+	t.Helper()
+	l := &cronRunLab{t: t, target: filepath.Join(t.TempDir(), "report.md"), gate: &execGate{}}
+	l.gate.set(true)
+	planner := testllm.New()
+	planner.GenerateFn = l.generate
+	live := &soul.Live{}
+	live.Store(soul.NewDefault("main"))
+	runs, err := runtrace.Open(":memory:", runtrace.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = runs.Close() })
+	mux := newToolMux()
+	mux.Add("probe", l)
+	runner, err := buildCronRunner(cronAgentDeps{router: fleetTestRouter(t, planner), soulLive: live, runs: runs,
+		fullReg: mux, fullDisp: mux, log: quietLog, cfgDir: t.TempDir(), dataDir: t.TempDir(), allowExec: l.gate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range jobs {
+		jobs[i].Spec, jobs[i].Enabled = "@daily", true
+		if jobs[i].Prompt == "" {
+			jobs[i].Prompt = "write the report"
+		}
+	}
+	l.engine = croneng.NewEngine(jobs, runner, nil)
+	l.engine.SetDefaults(cronDefaultsFrom(nil))
+	return l
+}
+
+func (l *cronRunLab) defaults(d config.CronDefaults) {
+	l.engine.SetDefaults(cronDefaultsFrom(&launchConfig{Cron: config.Cron{Defaults: d}}))
+}
+
+func (l *cronRunLab) run(id string) string {
+	l.t.Helper()
+	l.offered, l.answers = false, nil
+	rec, err := l.engine.RunNow(context.Background(), id)
+	switch {
+	case err != nil:
+		l.t.Fatal(err)
+	case !rec.OK:
+		return rec.Err
+	case !l.offered:
+		return "not offered"
+	case len(l.answers) != 1:
+		l.t.Fatalf("job %s asked %d times, want once", id, len(l.answers))
+	case l.answers[0]:
+		return "allowed"
+	}
+	return "refused"
+}
+
+func (l *cronRunLab) want(when string, want map[string]string) {
+	l.t.Helper()
+	for _, id := range slices.Sorted(maps.Keys(want)) {
+		if got := l.run(id); got != want[id] {
+			l.t.Errorf("%s: job %s: %q, want %q", when, id, got, want[id])
+		}
+	}
+}
+
+func TestCronRunUsesTheJobsSettings(t *testing.T) {
+	l := newCronRunLab(t,
+		croneng.JobDef{ID: "follows", UseDefault: []string{croneng.SettingExec, croneng.SettingFleet}},
+		croneng.JobDef{ID: "own", Exec: true, Permissions: map[string]string{catWrite: croneng.ModeAllow}},
+		croneng.JobDef{ID: "denied", Exec: true, Permissions: map[string]string{catWrite: croneng.ModeDeny}},
+		croneng.JobDef{ID: "shell", Kind: croneng.KindShell, Prompt: "echo hello-cron", Permissions: map[string]string{catExec: croneng.ModeDeny}},
+	)
+	shellDenied := "not run: Run commands is Deny for this job"
+	l.defaults(config.CronDefaults{Exec: true})
+	l.want("execute on by default", map[string]string{"follows": "allowed", "own": "allowed", "denied": "refused", "shell": shellDenied})
+	l.defaults(config.CronDefaults{Exec: true, Permissions: map[string]string{catWrite: "deny"}})
+	l.want("write denied by default", map[string]string{"follows": "refused", "own": "allowed", "denied": "refused"})
+	l.defaults(config.CronDefaults{})
+	l.want("execute off by default", map[string]string{"follows": "not offered", "own": "allowed", "denied": "refused"})
+}
+
+func TestCronShellJobFollowsTheRunCommandsDefault(t *testing.T) {
+	l := newCronRunLab(t, croneng.JobDef{ID: "shell", Kind: croneng.KindShell, Prompt: "echo hello-cron"})
+	run := func() croneng.RunRecord {
+		t.Helper()
+		rec, err := l.engine.RunNow(context.Background(), "shell")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	if rec := run(); !rec.OK || !strings.Contains(rec.Summary, "hello-cron") {
+		t.Errorf("a shell job on the first defaults: %+v", rec)
+	}
+	l.defaults(config.CronDefaults{Permissions: map[string]string{catExec: "deny"}})
+	if rec := run(); rec.OK || rec.Err != "not run: Run commands is Deny for this job" || rec.Summary != "" {
+		t.Errorf("a shell job with commands denied by default: %+v", rec)
+	}
+}
+
+func TestMasterSwitchOffStopsEveryJob(t *testing.T) {
+	l := newCronRunLab(t,
+		croneng.JobDef{ID: "follows", UseDefault: []string{croneng.SettingExec}},
+		croneng.JobDef{ID: "own", Exec: true},
+		croneng.JobDef{ID: "shell", Kind: croneng.KindShell, Prompt: "echo hello-cron"},
+		croneng.JobDef{ID: "safe"},
+	)
+	l.defaults(config.CronDefaults{Exec: true})
+	l.gate.set(false)
+	off := "not run: scheduled jobs may not make changes"
+	l.want("switch off", map[string]string{"follows": off, "own": off, "shell": off, "safe": "not offered"})
+	l.gate.set(true)
+	l.want("switch on", map[string]string{"follows": "allowed", "own": "allowed", "safe": "not offered"})
+}
+
+func TestCronDefaultsFromTheFile(t *testing.T) {
+	first := croneng.Defaults{Modes: cronFirstModes}
+	many := make([]string, 65)
+	for i := range many {
+		many[i] = fmt.Sprintf("m%016x", i)
+	}
+	for _, c := range []struct {
+		name     string
+		lc       *launchConfig
+		want     croneng.Defaults
+		keeps    config.CronDefaults
+		agentMay map[string]string
+	}{
+		{name: "no config", want: first},
+		{name: "an untouched config", lc: &launchConfig{}, want: first},
+		{
+			name: "a hand-edited config",
+			lc: &launchConfig{Cron: config.Cron{
+				Defaults: config.CronDefaults{
+					Exec: true, Fleet: []string{"m0123456789abcdef", "group:lab", "group:lab"},
+					Permissions: map[string]string{
+						catSandbox: "allow", catMCP: "allow", catComputer: "allow", "made_up": "allow",
+						catWrite: "ask", catSend: "alow", catDestructive: " Allow ", catWeb: "block",
+					},
+				},
+				AgentMay: map[string]string{"host": "Allow", "host_exec": "ask", "fleet": "sometimes", "moon": "allow"},
+			}},
+			want: croneng.Defaults{Exec: true, Fleet: []string{"group:lab", "m0123456789abcdef"}, Modes: map[string]string{
+				catExec: "allow", catWrite: "deny", catDestructive: "allow", catWeb: "deny", catSend: "deny", catEgress: "allow",
+			}},
+			keeps: config.CronDefaults{Exec: true, Fleet: []string{"group:lab", "m0123456789abcdef"}, Permissions: map[string]string{
+				catWrite: "deny", catDestructive: "allow", catWeb: "deny", catSend: "deny",
+			}},
+			agentMay: map[string]string{"host": "allow", "host_exec": "ask", "fleet": "deny"},
+		},
+		{name: "an empty machine name", lc: &launchConfig{Cron: config.Cron{Defaults: config.CronDefaults{Fleet: []string{"group:lab", ""}}}}, want: first},
+		{name: "too many machines", lc: &launchConfig{Cron: config.Cron{Defaults: config.CronDefaults{Fleet: many}}}, want: first},
+	} {
+		if got := cronDefaultsFrom(c.lc); !stdreflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: the engine gets %+v, want %+v", c.name, got, c.want)
+		}
+		m := &cronManager{}
+		m.usePerms(t.TempDir(), c.lc)
+		if !stdreflect.DeepEqual(m.defaults, c.keeps) || !maps.Equal(m.agentMay, c.agentMay) {
+			t.Errorf("%s: the manager keeps %+v and %v, want %+v and %v", c.name, m.defaults, m.agentMay, c.keeps, c.agentMay)
+		}
+	}
+}
+
+func TestCronSettingsWithoutAConfigSaveNothing(t *testing.T) {
+	dir := t.TempDir()
+	m := &cronManager{}
+	m.usePerms(dir, nil)
+	if err := m.savePerms(func(c *config.Cron) { c.Defaults.Exec = true }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(launchConfigPath(dir)); !os.IsNotExist(err) {
+		t.Errorf("a run without a config wrote one (stat: %v)", err)
+	}
+}
+
+const legacyCronConfig = `{
+  "schema_version": 1,
+  "cron": {
+    "allow_exec": true,
+    "jobs": [
+      {"id": "safe", "spec": "@daily", "prompt": "write the brief", "enabled": true},
+      {"id": "exec", "spec": "@daily", "prompt": "tidy the reports", "enabled": true, "exec": true},
+      {"id": "reach", "spec": "@daily", "prompt": "check the disks", "enabled": true, "exec": true, "fleet": ["m0123456789abcdef"]},
+      {"id": "shell", "spec": "@hourly", "prompt": "echo hi", "enabled": true, "kind": "shell"}
+    ]
+  }
+}
+`
+
+func TestUpgradeLeavesJobsAlone(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(launchConfigPath(dir), []byte(legacyCronConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lc, err := loadLaunchConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := lc.Cron
+	engine := croneng.NewEngine(cronJobDefs(lc), nil, cronSaveJobs(dir, lc))
+	engine.SetDefaults(cronDefaultsFrom(lc))
+	engine.Prime(croneng.PrimeOptions{Catchup: true})
+	m := &cronManager{engine: engine}
+	m.usePerms(dir, lc)
+
+	jobs := engine.List()
+	if len(jobs) != 4 {
+		t.Fatalf("%d jobs after the update, want 4", len(jobs))
+	}
+	reach := map[string][]string{"reach": {"m0123456789abcdef"}}
+	for _, j := range jobs {
+		if want := j.ID == "exec" || j.ID == "reach"; j.Exec != want {
+			t.Errorf("job %s executes: %v, want %v", j.ID, j.Exec, want)
+		}
+		if !slices.Equal(j.Fleet, reach[j.ID]) {
+			t.Errorf("job %s reaches %v, want %v", j.ID, j.Fleet, reach[j.ID])
+		}
+		if !maps.Equal(j.Modes, cronFirstModes) {
+			t.Errorf("job %s runs under %v, want today's rule %v", j.ID, j.Modes, cronFirstModes)
+		}
+	}
+	after, err := os.ReadFile(launchConfigPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != legacyCronConfig {
+		t.Errorf("the start rewrote config.json:\n%s", after)
+	}
+
+	if err := m.savePerms(func(c *config.Cron) { c.Defaults.Exec = true }); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := loadLaunchConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := before
+	want.Defaults.Exec = true
+	if !stdreflect.DeepEqual(saved.Cron, want) {
+		t.Errorf("one change to a default saved %+v, want %+v", saved.Cron, want)
+	}
+}
+
+func TestCronFleetCallsFollowTheJobsModes(t *testing.T) {
+	cfg, data := t.TempDir(), t.TempDir()
+	prev := theFleet.Swap(&fleetHub{cfgDir: cfg, dataDir: data})
+	t.Cleanup(func() { theFleet.Store(prev) })
+	machines := []string{"m0123456789abcdef"}
+	base := withFleetMachines(withExecSurface(context.Background(), surfaceCronExec), machines)
+	says := func(ctx context.Context, action, detail string) approval.Mode {
+		t.Helper()
+		o := fleetOrigin(ctx)
+		if o.Name != "cron" || o.Asker != nil || !slices.Equal(o.Machines, machines) {
+			t.Fatalf("not a scheduled job's origin: %+v", o)
+		}
+		return o.Verdict(action, detail)
+	}
+	modes := cronModesWith(map[string]string{catExec: croneng.ModeDeny, catDestructive: croneng.ModeAllow})
+	job := withCronExec(base, cfg, data, nil, modes)
+	helper := withFleetMachines(inheritExecSurface(context.Background(), job), machines)
+	for name, ctx := range map[string]context.Context{"the job": job, "its helper": helper} {
+		if got := says(ctx, "os_exec", "ls -la"); got != approval.ModeDeny {
+			t.Errorf("%s: a command with exec denied is %v", name, got)
+		}
+		if got := says(ctx, "sql_ddl", "DROP TABLE x"); got != approval.ModeAllow {
+			t.Errorf("%s: an irreversible action with destructive allowed is %v", name, got)
+		}
+	}
+	first := withCronExec(base, cfg, data, nil, cronFirstModes)
+	if says(first, "os_exec", "ls -la") != approval.ModeAllow || says(first, "sql_ddl", "DROP TABLE x") != approval.ModeDeny {
+		t.Error("the first defaults do not answer a fleet call as before")
+	}
+	for name, ctx := range map[string]context.Context{
+		"no approver":               base,
+		"an approver without modes": withOffsiteConfirm(base, cronExecApprover(cfg, data)),
+		"a job without modes":       withCronExec(base, cfg, data, nil, nil),
+	} {
+		if got := says(ctx, "os_exec", "ls -la"); got != approval.ModeDeny {
+			t.Errorf("%s: a command on a machine is %v, want deny", name, got)
+		}
+	}
+	if cronModesFrom(inheritExecSurface(context.Background(), base)) != nil {
+		t.Error("a job without execute handed modes to its helper")
+	}
+}
+
+func TestCronPromptNotesAJobsLimits(t *testing.T) {
+	limits := func(exec bool, modes map[string]string) string {
+		prompt, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p", Exec: exec}, Modes: modes})
+		return strings.TrimPrefix(prompt, "p")
+	}
+	note := func(allowed, blocked string) string {
+		return "\n\nThis job's own limits, set by the operator, replace the general ones above. Allowed: " + allowed + ". Blocked: " + blocked +
+			". A blocked action is refused: say so in your summary instead of trying another way."
+	}
+	onlyFiles := cronModesWith(map[string]string{catWeb: croneng.ModeDeny, catSend: croneng.ModeDeny, catEgress: croneng.ModeDeny})
+	all := cronModesWith(map[string]string{catDestructive: croneng.ModeAllow})
+	for _, c := range []struct {
+		name  string
+		exec  bool
+		modes map[string]string
+		want  string
+	}{
+		{"the first defaults", true, cronFirstModes, ""},
+		{"no execute", false, onlyFiles, ""},
+		{"three denied", true, onlyFiles, note("run commands, change files", "irreversible actions, act on websites, send messages, share private data")},
+		{"all allowed", true, all, note("run commands, change files, irreversible actions, act on websites, send messages, share private data", "nothing")},
+		{"no modes", true, nil, note("nothing", "run commands, change files, irreversible actions, act on websites, send messages, share private data")},
+	} {
+		if got := limits(c.exec, c.modes); got != c.want {
+			t.Errorf("%s: the job is told %q, want %q", c.name, got, c.want)
+		}
+	}
+	ctx := croneng.WithPayload(context.Background(), "a caller's words")
+	prompt, _ := cronPrompt(ctx, croneng.Job{JobDef: croneng.JobDef{Prompt: "p", Exec: true}, Modes: onlyFiles})
+	if limit, frame := strings.Index(prompt, "This job's own limits"), strings.Index(prompt, "[webhook payload"); limit < 0 || frame < limit {
+		t.Errorf("the limits stand before what a caller sent: %q", prompt)
+	}
+}
+
+func TestWebhookRefusesAJobThatExecutesByDefault(t *testing.T) {
+	l := newCronRunLab(t, croneng.JobDef{ID: "follows", UseDefault: []string{croneng.SettingExec}})
+	m := &cronManager{base: context.Background(), engine: l.engine}
+	hook := func() croneng.RunRecord {
+		t.Helper()
+		rec, err := l.engine.RunNow(croneng.WithPayload(context.Background(), "payload"), "follows")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	if rec := hook(); !rec.OK {
+		t.Fatalf("with execute off by default the payload is taken: %+v", rec)
+	}
+	l.defaults(config.CronDefaults{Exec: true})
+	if err := m.runAsyncWith("follows", "payload"); !errors.Is(err, errPayloadNeedsSafeJob) {
+		t.Errorf("queueing the payload: %v, want errPayloadNeedsSafeJob", err)
+	}
+	if rec := hook(); rec.OK || rec.Err != errPayloadNeedsSafeJob.Error() {
+		t.Errorf("running the payload: %+v, want errPayloadNeedsSafeJob", rec)
+	}
+}
+
+func TestCronWiringIsWhole(t *testing.T) {
+	for _, file := range []string{"serve.go", "commands.go"} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := 0
+		for _, line := range []string{
+			"cron.NewEngine(cronJobDefs(c.lc), cronRunner, cronSaveJobs(c.cfgDir, c.lc))",
+			"cronEngine.SetDefaults(cronDefaultsFrom(c.lc))",
+			"cronEngine.Prime(",
+			"newCronManager(",
+			"cronMgr.usePerms(c.cfgDir, c.lc)",
+		} {
+			i := strings.Index(string(src[at:]), line)
+			if i < 0 {
+				t.Errorf("%s: %q is missing, or stands before the line it must follow", file, line)
+				break
+			}
+			at += i + len(line)
+		}
 	}
 }

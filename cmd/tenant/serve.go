@@ -539,6 +539,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		pushSys("cron: disabled (" + cerr.Error() + ")")
 	} else {
 		cronEngine = cron.NewEngine(cronJobDefs(c.lc), cronRunner, cronSaveJobs(c.cfgDir, c.lc))
+		cronEngine.SetDefaults(cronDefaultsFrom(c.lc))
 		cronEngine.SetPaused(degraded.Degraded)
 		cronEngine.Prime(cron.PrimeOptions{
 			Location: cronLoc,
@@ -556,6 +557,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			}
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
+		cronMgr.usePerms(c.cfgDir, c.lc)
 		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {

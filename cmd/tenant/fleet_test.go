@@ -721,7 +721,7 @@ func TestFleetCallsOriginsAndRevoke(t *testing.T) {
 	}
 	l.must("permissions", "web1", "set", "exec", "allow")
 	l.sync()
-	if res, err := call(withOffsiteConfirm(cronCtx(ch.id), cronExecApprover(l.cfg, l.data))); err != nil || res.IsError {
+	if res, err := call(withCronExec(cronCtx(ch.id), l.cfg, l.data, nil, cronFirstModes)); err != nil || res.IsError {
 		t.Fatalf("an exec job on a machine that allows exec: %+v %v", res, err)
 	}
 	if res, err := call(cronCtx(ch.id)); err != nil || !res.IsError {

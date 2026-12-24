@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"maps"
 	"strings"
 
 	"tenant/internal/approval"
+	"tenant/internal/config"
 	croneng "tenant/internal/cron"
 )
 
@@ -55,6 +57,127 @@ func cronWriteAllowed(action, detail, cfgDir, dataDir string, writeRoots func() 
 		return true
 	}
 	return !touchesProtected(detail, exeDir())
+}
+
+type cronModesKey struct{}
+
+func withCronExec(ctx context.Context, cfgDir, dataDir string, writeRoots func() []string, modes map[string]string) context.Context {
+	ctx = withOffsiteConfirm(ctx, cronApprover(cronAllows(cfgDir, dataDir, writeRoots, modes)))
+	return withCronModes(ctx, modes)
+}
+
+func withCronModes(ctx context.Context, modes map[string]string) context.Context {
+	return context.WithValue(ctx, cronModesKey{}, modes)
+}
+
+func cronModesFrom(ctx context.Context) map[string]string {
+	modes, _ := ctx.Value(cronModesKey{}).(map[string]string)
+	return modes
+}
+
+func cronModesNote(job croneng.Job) string {
+	if !job.Exec {
+		return ""
+	}
+	var allowed, blocked []string
+	differs := false
+	for _, cat := range approval.Categories {
+		first, settable := cronFirstModes[cat]
+		if !settable {
+			continue
+		}
+		title := strings.ToLower(approval.CategoryPlain[cat].Title)
+		allow := job.Modes[cat] == croneng.ModeAllow
+		if allow {
+			allowed = append(allowed, title)
+		} else {
+			blocked = append(blocked, title)
+		}
+		differs = differs || allow != (first == croneng.ModeAllow)
+	}
+	if !differs {
+		return ""
+	}
+	return "\n\nThis job's own limits, set by the operator, replace the general ones above. Allowed: " + listOrNothing(allowed) +
+		". Blocked: " + listOrNothing(blocked) +
+		". A blocked action is refused: say so in your summary instead of trying another way."
+}
+
+func listOrNothing(items []string) string {
+	if len(items) == 0 {
+		return "nothing"
+	}
+	return strings.Join(items, ", ")
+}
+
+var cronMayCells = []string{"host", "host_exec", "fleet", "fleet_exec"}
+
+func cronCleanDefaults(d config.CronDefaults) config.CronDefaults {
+	out := config.CronDefaults{Exec: d.Exec}
+	if entries, err := croneng.FleetEntries(d.Fleet); err == nil {
+		out.Fleet = entries
+	}
+	for cat := range cronFirstModes {
+		saved, ok := d.Permissions[cat]
+		if !ok {
+			continue
+		}
+		mode := croneng.ModeDeny
+		if m, known := approval.ParseMode(saved); known && m == approval.ModeAllow {
+			mode = croneng.ModeAllow
+		}
+		if out.Permissions == nil {
+			out.Permissions = map[string]string{}
+		}
+		out.Permissions[cat] = mode
+	}
+	return out
+}
+
+func cronCleanMay(saved map[string]string) map[string]string {
+	var out map[string]string
+	for _, cell := range cronMayCells {
+		v, ok := saved[cell]
+		if !ok {
+			continue
+		}
+		m, known := approval.ParseMode(v)
+		if !known {
+			m = approval.ModeDeny
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[cell] = m.String()
+	}
+	return out
+}
+
+func cronEngineDefaults(d config.CronDefaults) croneng.Defaults {
+	modes := maps.Clone(cronFirstModes)
+	maps.Copy(modes, d.Permissions)
+	return croneng.Defaults{Exec: d.Exec, Fleet: d.Fleet, Modes: modes}
+}
+
+func cronDefaultsFrom(lc *launchConfig) croneng.Defaults {
+	if lc == nil {
+		return cronEngineDefaults(config.CronDefaults{})
+	}
+	return cronEngineDefaults(cronCleanDefaults(lc.Cron.Defaults))
+}
+
+func (m *cronManager) usePerms(cfgDir string, lc *launchConfig) {
+	m.permsMu.Lock()
+	defer m.permsMu.Unlock()
+	if lc == nil {
+		m.defaults, m.agentMay = config.CronDefaults{}, nil
+		m.savePerms = func(func(*config.Cron)) error { return nil }
+		return
+	}
+	m.defaults, m.agentMay = cronCleanDefaults(lc.Cron.Defaults), cronCleanMay(lc.Cron.AgentMay)
+	m.savePerms = func(edit func(*config.Cron)) error {
+		return persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) { edit(&lc.Cron) })
+	}
 }
 
 func cronJobDefs(lc *launchConfig) []croneng.JobDef {
