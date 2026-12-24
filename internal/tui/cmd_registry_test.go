@@ -9,7 +9,7 @@ import (
 var legacySlashNames = strings.Fields(`/? /ack /agent /agents /approve /approve! /cancel /cancel-clarify
 /ceiling /clear /cls /compact /compress /config /configure /cron /cronjob /dashboard /deep /deep!
 /deny /disable /effort /enable /eval /exit /expand /gh /github /goal /help /imessage /imsg /judge
-/loop-ceiling /loops /mcp /mem /memory /model /models /mouse /peer /permissions /perms /quit
+/loop-ceiling /loops /mcp /mem /memory /model /models /mouse /new /peer /permissions /perms /quit
 /reasoning /reject /relay /research /research! /review /route /setup /skill /skills /tailscale
 /tools /ts /undo /who /whoami`)
 
