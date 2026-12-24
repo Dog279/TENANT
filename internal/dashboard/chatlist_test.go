@@ -211,8 +211,8 @@ func TestChatCommands_ContextChangersAreRefusedDuringATask(t *testing.T) {
 	typed(t, s, "work", here)
 	<-run.started
 	for line, want := range map[string]string{
-		"/clear":    "Not cleared: your agent is still answering. Try again when it&#39;s done, or press Stop.",
-		"/new":      "Not cleared: your agent is still answering. Try again when it&#39;s done, or press Stop.",
+		"/clear":    "Not started: your agent is still answering. Try again when it&#39;s done, or press Stop.",
+		"/new":      "Not started: your agent is still answering. Try again when it&#39;s done, or press Stop.",
 		"/compact":  compactRefused,
 		"/compress": compactRefused,
 	} {

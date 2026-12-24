@@ -1,7 +1,7 @@
 {{/* New conversation: what /clear does in the terminal app. Shown where
      the agent can be cleared (tenant serve and the terminal app), which refuses
      it while any turn runs. */}}
-{{define "chat-new"}}<div id="chat-new" class="chat-new">{{if .}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{end}}</div>{{end}}
+{{define "chat-new"}}<div id="chat-new" class="chat-new">{{if .}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent starts a new conversation. It may still recall this one from memory."))}}{{end}}</div>{{end}}
 
 {{define "chat-meter"}}<button type="button" id="ctx-meter" class="btn ctx-meter" popovertarget="ctx-pop" title="Context" aria-label="Context{{with .PctText}}: {{.}} used{{end}}" style="--p:{{.Pct}}%">{{if .PctText}}{{.PctText}}{{else}}Context{{end}}</button>{{end}}
 
@@ -17,8 +17,8 @@
 
 {{define "chat-ctx-actions"}}<div class="actions ctx-actions" data-on:datastar-fetch="evt.detail.type === 'finished' && el.contains(evt.detail.el) && el.querySelectorAll('details[open]').forEach(d => { d.open = false })">
 <form method="POST" action="/chat/compact" class="inline" data-on:submit__prevent__throttle.1s="@post('/chat/compact', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm"{{if or .Busy (not .CanCompact)}} disabled{{end}}{{if .CanCompact}} data-attr:disabled="$_busy"{{end}}>Compact</button></form>
-{{if .CanClear}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "Clear" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent forgets this conversation. Its memory and the logs are kept."))}}</span>{{end}}
-<span class="ctx-held"{{if .CanClear}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>Clear</button><button type="button" class="btn sm" disabled>New conversation</button></span>
+{{if .CanClear}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" "This page is emptied and your agent starts a new conversation. It may still recall this one from memory."))}}</span>{{end}}
+<span class="ctx-held"{{if .CanClear}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>New conversation</button></span>
 <span class="sp"></span>
 <button type="button" class="btn sm" popovertarget="ctx-pop" popovertargetaction="hide">Close</button>
 </div>{{end}}

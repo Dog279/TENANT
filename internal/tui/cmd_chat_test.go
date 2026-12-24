@@ -93,6 +93,8 @@ func TestSharedCommandsRunInTheTerminal(t *testing.T) {
 		t.Errorf("/compress during a task started something: %d messages", w.Len())
 	}
 	wantSaid(t, m, "/compress during a task", "not compacted: a task is still running. Try again when it's done.")
+	m.handleSlash("/clear")
+	wantSaid(t, m, "/clear during a task", "can't start a new conversation mid-turn — let it finish or /cancel first")
 	m.busy = false
 
 	runSlow(t, m, "/expand", "reading what the last summary replaced…", "nothing has been compacted yet")
@@ -119,7 +121,7 @@ func TestSharedCommandsRunInTheTerminal(t *testing.T) {
 		w.Replace([]working.Message{{Role: "user", Content: "hi"}})
 		m.msgs = append(m.msgs, chatMsg{role: "user", content: "hi"})
 		m.handleSlash(name)
-		wantSaid(t, m, name, "context cleared (1 message(s)) — fresh start. Facts, episodes, and the archive are preserved; recall still works.")
+		wantSaid(t, m, name, "started a new conversation; 1 message(s) left the context. Facts, episodes and the archive are kept, and your agent may still recall the earlier one.")
 		if w.Len() != 0 || len(m.msgs) != 1 {
 			t.Errorf("%s left %d messages and %d lines", name, w.Len(), len(m.msgs))
 		}

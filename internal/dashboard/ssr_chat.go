@@ -60,7 +60,7 @@ func (s *Server) conversation() string {
 
 func clearedChat(id string) []byte {
 	return patchElements("#chat-log:not(:has(#conv-"+id+"))", "inner",
-		`<div class="msg sys" id="conv-`+id+`"><div class="dim">New conversation. Your agent no longer sees the earlier messages; its memory is kept.</div></div>`)
+		`<div class="msg sys" id="conv-`+id+`"><div class="dim">New conversation. Your agent may still recall the earlier one from memory.</div></div>`)
 }
 
 func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn }
@@ -1023,11 +1023,11 @@ func (s *Server) clearChat() string {
 	busy, _ := s.coord.busy()
 	switch {
 	case !ok:
-		return "This Tenant's conversation can't be cleared from here. In the terminal app, use /clear."
+		return "A new conversation can't be started from here. In the terminal app, use /new."
 	case busy:
-		return "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
+		return "Not started: your agent is still answering. Try again when it's done, or press Stop."
 	case !c.ClearIdle():
-		return "Not cleared: your agent is still answering. Try again when it's done."
+		return "Not started: your agent is still answering. Try again when it's done."
 	}
 	if s.chat.Drop != nil {
 		s.chat.Drop()

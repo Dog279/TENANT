@@ -92,7 +92,7 @@ func TestChatContext_DropsRightAfterClearCompactAndNew(t *testing.T) {
 		slow  bool
 		press func(*testing.T, *Server)
 	}{
-		{"the Clear button", false, clearForm},
+		{"the New conversation button", false, clearForm},
 		{"typed /new", false, func(t *testing.T, s *Server) { typed(t, s, "/new", here) }},
 		{"the Compact button", true, func(_ *testing.T, s *Server) { pressCompact(s) }},
 		{"typed /compact", true, func(t *testing.T, s *Server) { typed(t, s, "/compact", here) }},

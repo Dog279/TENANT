@@ -102,13 +102,16 @@ Releases page.
   jobs are in `cron.machine_jobs` in `config.json`, which an older Tenant drops when it
   saves; new files are `child-jobs.json` on a machine and `fleet-jobs.json` in the master's
   data folder (TEN-743).
-- **Chat: `/clear` typed in the message box clears the conversation.** It was sent to the model
-  as a message, and the old conversation stayed. `/new` does the same, in the terminal app
-  too. Any other line that starts with `/` is no longer sent to the agent, also behind
-  `!big` or `!local`: the page says so and keeps it in the box. To send one as a message, put
-  a word first. A clear now also drops the prompt router's memory of the old conversation, a
-  pinned role included. Fixed: after a tap on a button or a form the agent drew, what you
-  typed next was sent as that tap's message again until the page was reloaded (TEN-730).
+- **Chat: `/clear` typed in the message box starts a new conversation.** It was sent to the
+  model as a message, and the old conversation stayed. `/new` and the **New conversation**
+  button are the same thing, and `/new` works in the terminal app too. The model no longer gets
+  the old messages, but nothing is deleted: your agent may still recall that conversation from
+  memory, and the page and the terminal app say so. Any other line that starts with `/` is no
+  longer sent to the agent, also behind `!big` or `!local`: the page says so and keeps it in
+  the box. To send one as a message, put a word first. A clear now also drops the prompt
+  router's memory of the old conversation, a pinned role included. Fixed: after a tap on a
+  button or a form the agent drew, what you typed next was sent as that tap's message again
+  until the page was reloaded (TEN-730).
 - **Chat: a message sent while the agent works joins the running task.** It was refused. It
   waits above the box, marked "waiting", until the agent finishes the step it is on, and then
   shows in the conversation marked "added mid-task"; up to eight can wait. A tool or a request
@@ -121,7 +124,7 @@ Releases page.
   (TEN-736).
 - **Chat: a context meter and the terminal app's chat commands.** The percent beside the
   message box shows how full the model's context is; click it for what fills it, and for
-  **Compact**, **Clear** and **New conversation**. The box takes `/clear`, `/compress` (or
+  **Compact** and **New conversation**. The box takes `/clear` (or `/new`), `/compress` (or
   `/compact`), `/expand`, `/whoami`, `/ack`, `/undo`, `/image <path>` and `/help`, from one
   list shared with the terminal app, and typing `/` shows them. They take a signed-in
   browser. `/image` reads any image file on the computer running Tenant by its full path,

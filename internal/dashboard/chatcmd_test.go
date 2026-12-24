@@ -77,14 +77,14 @@ func TestChatTypedClear(t *testing.T) {
 	s := commandServer(c)
 	for i, line := range []string{"/clear", "  /CLEAR  ", "/clear now", "!big /clear"} {
 		body := typed(t, s, line, here)
-		if c.cleared != i+1 || !strings.Contains(body, chatEmptied) || !strings.Contains(body, clearChatBox) || strings.Contains(body, `class="msg user"`) {
+		if c.cleared != i+1 || !strings.Contains(body, chatEmptied) || !strings.Contains(body, clearChatBox) || !strings.Contains(body, "may still recall the earlier one from memory") || strings.Contains(body, `class="msg user"`) {
 			t.Errorf("%q: cleared %d:\n%s", line, c.cleared, body)
 		}
 		noTurn(t, c, line)
 	}
 	c.idle = false
 	body := typed(t, s, "/clear", here)
-	if c.cleared != 4 || strings.Contains(body, chatEmptied) || strings.Contains(body, chatBoxKept) || !strings.Contains(body, "Not cleared: your agent is still answering. Try again when it&#39;s done.") {
+	if c.cleared != 4 || strings.Contains(body, chatEmptied) || strings.Contains(body, chatBoxKept) || !strings.Contains(body, "Not started: your agent is still answering. Try again when it&#39;s done.") {
 		t.Errorf("a turn elsewhere: cleared %d:\n%s", c.cleared, body)
 	}
 	noTurn(t, c, "a refused clear")
@@ -94,7 +94,7 @@ func TestChatTypedClear_RunnerThatCannotClear(t *testing.T) {
 	run := &chatRunner{turns: make(chan string, 4)}
 	s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret"}, run, &fakeTools{}, nil, nil, nil))
 	body := typed(t, s, "/clear", here)
-	if !strings.Contains(body, "This Tenant&#39;s conversation can&#39;t be cleared from here. In the terminal app, use /clear.") || strings.Contains(body, chatEmptied) || strings.Contains(body, chatBoxKept) {
+	if !strings.Contains(body, "A new conversation can&#39;t be started from here. In the terminal app, use /new.") || strings.Contains(body, chatEmptied) || strings.Contains(body, chatBoxKept) {
 		t.Errorf("a runner that can't clear:\n%s", body)
 	}
 	if busy, _ := s.coord.busy(); busy || len(run.turns) != 0 {
@@ -115,7 +115,7 @@ func TestChatTypedClear_RefusedDuringThisPagesTurn(t *testing.T) {
 	typed(t, s, "work", here)
 	<-run.started
 	body := typed(t, s, "/clear", here)
-	if run.cleared != 0 || !strings.Contains(body, "Not cleared: your agent is still answering. Try again when it&#39;s done, or press Stop.") || strings.Contains(body, chatBoxKept) {
+	if run.cleared != 0 || !strings.Contains(body, "Not started: your agent is still answering. Try again when it&#39;s done, or press Stop.") || strings.Contains(body, chatBoxKept) {
 		t.Errorf("during this page's turn: cleared %d:\n%s", run.cleared, body)
 	}
 	if got := run.interjections(); len(got) != 0 {
@@ -203,7 +203,7 @@ func TestChatComponentAnswerIsNeverACommand(t *testing.T) {
 	}
 }
 
-func TestChatTypedClear_NextPromptHoldsNoneOfTheOld(t *testing.T) {
+func TestChatTypedClear_OldMessagesOnlyInRecall(t *testing.T) {
 	var mu sync.Mutex
 	var calls []model.GenerateRequest
 	fake := testllm.New()
@@ -262,7 +262,7 @@ func TestChatTypedClear_NextPromptHoldsNoneOfTheOld(t *testing.T) {
 			text = strings.TrimSpace(text[:start] + text[end+len("</memory-context>"):])
 		}
 		if strings.Contains(text, "kumquat") {
-			t.Errorf("the next prompt still holds the old conversation: %s: %q", m.Role, m.Content)
+			t.Errorf("the next message list still holds the old conversation: %s: %q", m.Role, m.Content)
 		}
 		if m.Role != "system" && text != "" {
 			said = append(said, m.Role+": "+text)

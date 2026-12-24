@@ -57,7 +57,7 @@ func TestChatHandlers(t *testing.T) {
 		said            string
 		ran             bool
 	}{
-		{"no clear", "/clear", "", &ChatHost{}, "starting a new chat is not available here", false},
+		{"no clear", "/clear", "", &ChatHost{}, "starting a new conversation is not available here", false},
 		{"clear", "/new", "", &ChatHost{Clear: func() (string, bool) { return "cleared", true }}, "cleared", true},
 		{"clear refused", "/clear", "", &ChatHost{Clear: func() (string, bool) { return "running", false }}, "running", false},
 		{"no compact", "/compact", "", &ChatHost{}, "compacting is not available here", false},

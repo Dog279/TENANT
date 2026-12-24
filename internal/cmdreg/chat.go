@@ -40,9 +40,9 @@ type ChatCommand = Command[Chat]
 func ChatCommands() []*ChatCommand {
 	return []*ChatCommand{
 		{Names: []string{"/clear", "/new"}, Section: "session", Run: Chat{Do: chatClear},
-			Summary: "start a new chat: the conversation is cleared, what your agent remembers is kept",
-			Task:    "start a fresh conversation (memory is kept)",
-			Rows:    []Row{{Syntax: "/clear, /new", Desc: "start a new chat and clear the screen; facts, episodes and the archive are kept"}}},
+			Summary: "start a new conversation; your agent may still recall this one from memory",
+			Task:    "start a new conversation (memory is kept)",
+			Rows:    []Row{{Syntax: "/clear, /new", Desc: "start a new conversation on an empty screen; facts, episodes and the archive are kept, and your agent may still recall this one"}}},
 		{Names: []string{"/compress", "/compact"}, Section: "memory",
 			Run:     Chat{Do: chatCompact, Check: chatCheckCompact, Slow: true, Start: "compacting the conversation…"},
 			Summary: "compact the conversation now: older messages become a summary",
@@ -84,7 +84,7 @@ func ChatHelp() string {
 
 func chatClear(_ context.Context, h *ChatHost, _ string) (string, bool) {
 	if h.Clear == nil {
-		return "starting a new chat is not available here", false
+		return "starting a new conversation is not available here", false
 	}
 	return h.Clear()
 }
