@@ -790,6 +790,7 @@ func TestCronWiringIsWhole(t *testing.T) {
 			"cronEngine.Prime(",
 			"newCronManager(",
 			"cronMgr.usePerms(c.cfgDir, c.lc)",
+			"cronMgr.named = cronSecretNames(c, pf)",
 			"cronMgr.trackFleet(",
 			"cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr))",
 		} {

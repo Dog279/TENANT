@@ -559,6 +559,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		cronMgr.usePerms(c.cfgDir, c.lc)
+		cronMgr.named = cronSecretNames(c, pf)
 		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
 			tell: deliver.cronRun, history: cronHist, mgr: fleetManager, store: fleetStore})
 		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr)))

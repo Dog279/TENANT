@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	stdreflect "reflect"
 	"strings"
 	"testing"
@@ -558,4 +560,69 @@ func TestCronInLoopReachesTheManager(t *testing.T) {
 		t.Error("the loop that ended is still seen")
 	}
 	cronInLoop(nil, func() bool { return true })
+}
+
+func TestCronAdd_AShellJobThatNamesASecretIsRefused(t *testing.T) {
+	home, sshKey, _ := fakeHome(t)
+	c := &commonFlags{agent: "main", cfgDir: t.TempDir(), dataDir: t.TempDir(), lc: &launchConfig{}}
+	for _, p := range []string{launchConfigPath(c.cfgDir), filepath.Join(c.dataDir, "facts.db")} {
+		if err := os.WriteFile(p, []byte("s3cret"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := newCronSetLab(t)
+	gate := &execGate{}
+	gate.set(true)
+	l.m.execGate = gate
+	l.m.named = cronSecretNames(c, &pluginFlags{})
+	l.set("", "execute", "on")
+	asked := 0
+	host := approval.NewBroker(nil, categorize)
+	host.SetAsk(func(context.Context, control.ApprovalRequest) control.ApprovalDecision {
+		asked++
+		return control.ApproveOnce
+	})
+	d := cronp.NewDispatcher(l.m, newCronGate(host, func(context.Context, string, string) bool { asked++; return true }, l.m))
+	call := func(tool string, args map[string]any) (string, bool) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, isErr, err := d.Dispatch(operatorCtx(), model.ToolCall{Name: tool, Arguments: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	reads := map[string]string{
+		"the config file":                    printFile(launchConfigPath(c.cfgDir)),
+		"a key under the home folder":        printFile(sshKey),
+		"a database, from the job's folder":  "cat ../facts.db",
+		"a key, by a name with the variable": "cat $HOME/" + filepath.ToSlash(strings.TrimPrefix(sshKey, home+string(filepath.Separator))),
+	}
+	for _, cell := range []string{"allow", "ask"} {
+		l.set("", "agent.host_exec", cell)
+		for what, command := range reads {
+			out, isErr := call("cron_add", map[string]any{"spec": "@daily", "kind": "shell", "prompt": command})
+			if !isErr || !strings.Contains(out, "holds secrets") || !strings.Contains(out, "this command names it") {
+				t.Errorf("%s, %s: isErr=%v %q", cell, what, isErr, out)
+			}
+		}
+	}
+	if n := len(l.m.ListJobs()); n != 0 || asked != 0 {
+		t.Fatalf("%d jobs made, %d questions asked", n, asked)
+	}
+	l.set("", "agent.host_exec", "allow")
+	if out, isErr := call("cron_add", map[string]any{"spec": "@daily", "kind": "shell", "prompt": "echo hi"}); isErr {
+		t.Fatal(out)
+	}
+	jobs := l.m.ListJobs()
+	if len(jobs) != 1 || jobs[0].Prompt != "echo hi" {
+		t.Fatalf("an ordinary command: %+v", jobs)
+	}
+	out, isErr := call("cron_edit", map[string]any{"id": jobs[0].ID, "prompt": reads["the config file"]})
+	if now := l.m.ListJobs()[0]; !isErr || !strings.Contains(out, "holds secrets") || now.Prompt != "echo hi" || asked != 0 {
+		t.Errorf("the edit: isErr=%v %q, the job runs %q, asked %d", isErr, out, now.Prompt, asked)
+	}
 }

@@ -445,6 +445,10 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     Each refusal of a secret, a file tool's too, is a Security record
     (`security/4401`). The second under one entry of the list in one
     conversation fires the built-in alert `secret-file-retry`.
+  - A shell job for this computer that the agent adds or edits is refused the
+    same way when its command names such a file. That refusal is recorded with
+    the scheduled-job decisions, not as `security/4401`, and does not count
+    toward the alert.
 - **What a command can still reach.** The check above reads the text of a
   command, of code or of a typed line. **It is not a boundary.** What keeps a
   command from a file is an enforcing sandbox profile (`exec_profiles`): the
@@ -824,7 +828,7 @@ What a proof does not cover:
 - 2026-12-24 (TEN-748): added to the Permission model the check that refuses a
   command, code or a typed line that names a secret file, its Security record
   and alert, and what a command can still reach. The Sandbox gaps row points
-  there.
+  there. The same check reads a shell job the agent adds or edits.
 - 2026-12-24 (TEN-729, TEN-747): added to the Permission model which pictures
   may leave a fleet machine and what bounds them, what a helper has of its
   starter's fleet access, and the check on `ssh`, `scp` and `sftp` to a fleet

@@ -18,6 +18,7 @@ type cronAgentPreset struct {
 	Exec                             bool
 	RunCommands                      bool
 	Reaches                          func(entry string) bool
+	Named                            func(command string) error
 }
 
 func (m *cronManager) agentPreset() cronAgentPreset {
@@ -28,6 +29,14 @@ func (m *cronManager) agentPreset() cronAgentPreset {
 		Fleet: m.AgentMay(true, false), FleetExec: m.AgentMay(true, true),
 		Exec: d.Exec, RunCommands: d.Modes[catExec] == croneng.ModeAllow,
 		Reaches: func(entry string) bool { return slices.Contains(d.Fleet, entry) || slices.Contains(ids, entry) },
+		Named:   m.named,
+	}
+}
+
+func cronSecretNames(c *commonFlags, pf *pluginFlags) func(command string) error {
+	_, secret := fileToolGuards(c.cfgDir, c.dataDir, c.logsRoot(), pf, c.lc)
+	return func(command string) error {
+		return osys.Roots{Secret: secret}.Named(command, cronSandboxDir(c.dataDir), "this command names it")
 	}
 }
 
@@ -229,6 +238,11 @@ func (p cronAgentPreset) ceiling(j cronp.JobView) (by, refusal string) {
 	for _, m := range append(slices.Clone(j.Fleet), j.Machine) {
 		if m.ID != "" && (p.Reaches == nil || !p.Reaches(m.ID)) {
 			return "fleet", fmt.Sprintf(cronRefusedMachine, m.Name)
+		}
+	}
+	if j.Kind == "shell" && j.Machine.ID == "" && p.Named != nil {
+		if err := p.Named(j.Prompt); err != nil {
+			return "the secret-file check", err.Error()
 		}
 	}
 	if j.Kind == "shell" {

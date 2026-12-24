@@ -105,7 +105,8 @@ names a machine and every edit, and the rest goes to the ordinary approval.
 2. For a job with execute, the switch must be on. For a shell job on this computer, no rule may
    deny its command to `os_exec`, and "Run commands" must not be on Block on the Permissions page.
 3. For an add or an edit, the defaults are a ceiling: execute, `exec` for a shell job, and each
-   machine must be allowed there. A shell command that looks destructive is refused here too.
+   machine must be allowed there. A shell command that looks destructive is refused here too, and
+   so is one for this computer that names a file on the secret list.
 4. For a job on a machine, that machine's own permissions for the command: deny refuses, ask turns
    an allow into ask.
 5. Allow becomes ask for a job with execute when the task has read outside content, or while a
@@ -136,6 +137,15 @@ settings refuse.
 - **A deny rule for a command stops the agent's change, not the run.** The gate reads it when the
   agent adds, edits, turns on or runs a shell job. The run does not, because an install that
   denies `os_exec` to its agent and keeps shell jobs of its own would lose them all at the update.
+- **A command that names a secret file is refused when the agent adds or edits the job**
+  (`cronSecretNames`), as `os_exec` refuses it, whatever the cell says and before any question.
+  Else a cell on allow would let the agent schedule `cat <config>/config.json` and read the job's
+  output. Relative names are read from the folder the job runs in (`<data>/cron-work`). The check
+  is on the whole job, so the agent cannot change even the schedule of an operator's job that names
+  one. The refusal is the gate's record in the Security log (`[refused by the secret-file check]`),
+  not `security/4401`, so it does not count toward the `secret-file-retry` alert. The run is not
+  checked: the operator's own jobs may read what they like, and the agent can still turn on or run
+  one of them. What the check misses is in `SECURITY.md`, "What a command can still reach".
 - **"Run commands" on Block wins over what the agent may schedule**, for a shell job on this
   computer: `cron_run_now` would else hand the agent the output of a command that `os_exec`
   refuses. Like the deny rule, it stops the agent's change and not the run. An allow rule for the

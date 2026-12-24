@@ -595,6 +595,7 @@ type cronManager struct {
 	persistExec func(bool) error
 	hooked      sync.Map
 	jobs        *fleetJobs
+	named       func(command string) error
 
 	permsMu   sync.Mutex
 	defaults  config.CronDefaults
