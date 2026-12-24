@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"tenant/internal/agent"
-	"tenant/internal/approval"
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/datalock"
@@ -140,7 +139,7 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		return nil, err
 	}
 
-	approver := cronExecApproverWith(d.cfgDir, d.dataDir, d.writeRoots)
+	approver := cronApprover(cronAllows(d.cfgDir, d.dataDir, d.writeRoots, cronFirstModes))
 	setAlertInvestigator(d)
 
 	execOn := func() bool { return d.allowExec != nil && d.allowExec.enabled() }
@@ -325,48 +324,6 @@ func withAuthBanner(summary string, probs []string) string {
 	}
 	return "⚠️ NEEDS RE-AUTHORIZATION (its data is missing from this run until you reconnect at the host): " +
 		strings.Join(probs, "; ") + "\n\n" + summary
-}
-
-func cronExecApprover(cfgDir, dataDir string) offsiteConfirm {
-	return cronExecApproverWith(cfgDir, dataDir, nil)
-}
-
-func cronExecApproverWith(cfgDir, dataDir string, writeRoots func() []string) offsiteConfirm {
-	allows := cronExecAllows(cfgDir, dataDir, writeRoots)
-	return func(ctx context.Context, action, detail string) bool {
-		return approval.Verdict(ctx, categorize(action), action, detail, "cron", "cron", allows(action, detail))
-	}
-}
-
-func cronExecAllows(cfgDir, dataDir string, writeRoots func() []string) func(action, detail string) bool {
-	return func(action, detail string) bool {
-		if defaultToolRules.Denies(action, detail) || strings.HasPrefix(action, "cron_") {
-			return false
-		}
-		switch categorize(action) {
-		case catSandbox:
-			return false
-		case catDestructive:
-			return cronExecDestructiveOverride(action)
-		case catWrite:
-			if mentionsDir(detail, cfgDir) || mentionsDir(detail, dataDir) ||
-				touchesProtected(detail, cfgDir, dataDir) {
-				return false
-			}
-			if action == "wiki_save" {
-				break
-			}
-			if writeRoots != nil && insideRoots(detail, writeRoots()) {
-				break
-			}
-			if touchesProtected(detail, exeDir()) {
-				return false
-			}
-		case catEgress:
-			return unattendedEgress(detail)
-		}
-		return true
-	}
 }
 
 var egressDetail = regexp.MustCompile(`^(\S+) .*?\bfrom ([A-Za-z_]+)`)
