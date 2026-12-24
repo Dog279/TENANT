@@ -6246,6 +6246,7 @@ Writes the `security` log.
 | [4703](#security-4703) | info | Scheduled job | `Scheduled job {id} removed by the {actor} from {surface}` |
 | [4704](#security-4704) | info | Scheduled job | `cron-exec turned {state} from {surface}` |
 | [4705](#security-4705) | info | Scheduled job | `Scheduled job {job} queued by a webhook from {remote}` |
+| [4706](#security-4706) | info | Scheduled job | `Scheduled job default {setting} set to {value} from {surface}` |
 | [4801](#security-4801) | info | Data lifecycle | `Privacy deletion ({reason}) by the {actor}: {removed}` |
 | [4802](#security-4802) | info | Data lifecycle | `Personal data exported to {dir}: {files} files` |
 | [4803](#security-4803) | info | Data lifecycle | `Backup written to {path}` |
@@ -6736,6 +6737,21 @@ Writes the `security` log.
 **Why it happens.** A program holding the dashboard's key called the job's webhook.
 
 **What to do.** None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).
+
+### security 4706
+
+`Scheduled job default {setting} set to {value} from {surface}`
+
+- **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
+- **Fields:** `setting`, `value`, `was`, `actor`, `surface`
+- **Keywords:** `audit.success`, `config`
+- **Find it:** `provider:security id:4706`
+
+**What it means.** A default that scheduled jobs follow changed: execute, the fleet machines and groups a job may reach, allow or deny for one kind of action, or what the agent may schedule (agent.host, agent.host_exec, agent.fleet, agent.fleet_exec). Every job with no value of its own for that setting follows the new one from its next run; was is the value before.
+
+**Why it happens.** The operator changed it: /cron defaults, or the dashboard's Scheduled jobs page.
+
+**What to do.** None when expected. Otherwise set it back (/cron defaults) and check who can reach the terminal app and the dashboard.
 
 ### security 4801
 

@@ -189,6 +189,20 @@ func TestFixedCronCategoriesStayBlocked(t *testing.T) {
 			t.Errorf("%s was allowed in a job: %s is fixed at deny", action, cat)
 		}
 	}
+
+	l := newCronSetLab(t, croneng.JobDef{ID: "own"})
+	for _, cat := range []string{catSandbox, catMCP, catComputer} {
+		for _, id := range []string{"", "own"} {
+			for _, mode := range []string{"allow", "deny", "default"} {
+				l.refused(id, cronPermCategory+cat, cat+" stays blocked for every scheduled job and cannot be allowed here", mode)
+			}
+			row := l.row(id, cronPermCategory+cat)
+			if row.Value != "deny" || !row.Fixed || row.Own {
+				t.Errorf("%s of %q shows as %+v, want a fixed deny", cat, id, row)
+			}
+		}
+	}
+	l.records()
 }
 
 func TestCronJobsRoundTripThroughConfig(t *testing.T) {
@@ -516,7 +530,32 @@ func TestUpgradeLeavesJobsAlone(t *testing.T) {
 		t.Errorf("the start rewrote config.json:\n%s", after)
 	}
 
-	if err := m.savePerms(func(c *config.Cron) { c.Defaults.Exec = true }); err != nil {
+	view, err := m.perms("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range slices.Concat(view.Rows, view.May) {
+		got[r.Setting] = r.Value
+	}
+	if first := map[string]string{
+		"execute": "off", "fleet": "none", "category.exec": "allow", "category.write": "allow", "category.destructive": "deny",
+		"category.web": "allow", "category.send": "allow", "category.egress": "allow",
+		"category.mcp": "deny", "category.sandbox": "deny", "category.computer": "deny",
+		"agent.host": "ask", "agent.host_exec": "deny", "agent.fleet": "deny", "agent.fleet_exec": "deny",
+	}; !maps.Equal(got, first) {
+		t.Errorf("the defaults show as %v, want %v", got, first)
+	}
+	for _, c := range []struct {
+		onFleet, exec bool
+		want          approval.Mode
+	}{{false, false, approval.ModeAsk}, {false, true, approval.ModeDeny}, {true, false, approval.ModeDeny}, {true, true, approval.ModeDeny}} {
+		if got := m.AgentMay(c.onFleet, c.exec); got != c.want {
+			t.Errorf("AgentMay(%v, %v) = %v, want %v", c.onFleet, c.exec, got, c.want)
+		}
+	}
+
+	if err := m.setPerm("", cronPermExecute, []string{"on"}, surfaceTUI); err != nil {
 		t.Fatal(err)
 	}
 	saved, err := loadLaunchConfig(dir)

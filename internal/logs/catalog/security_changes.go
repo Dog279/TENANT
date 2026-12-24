@@ -60,6 +60,12 @@ var ScheduledJobTriggered = Security.Event(4705, event.Info, "Scheduled job", "S
 		"A program holding the dashboard's key called the job's webhook.",
 		"None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).")
 
+var ScheduledJobDefaultChanged = Security.Event(4706, event.Info, "Scheduled job", "Scheduled job default {setting} set to {value} from {surface}", "setting", "value", "was", "actor", "surface").
+	Keywords("audit.success", "config").
+	Doc("A default that scheduled jobs follow changed: execute, the fleet machines and groups a job may reach, allow or deny for one kind of action, or what the agent may schedule (agent.host, agent.host_exec, agent.fleet, agent.fleet_exec). Every job with no value of its own for that setting follows the new one from its next run; was is the value before.",
+		"The operator changed it: /cron defaults, or the dashboard's Scheduled jobs page.",
+		"None when expected. Otherwise set it back (/cron defaults) and check who can reach the terminal app and the dashboard.")
+
 var DataDeleted = Security.Event(4801, event.Info, "Data lifecycle", "Privacy deletion ({reason}) by the {actor}: {removed}", "reason", "removed", "actor", "surface", "err").
 	Keywords("audit.success").
 	Doc("Personal data was deleted for good. removed counts what went, kind by kind; err is set when the deletion stopped part way, after what removed lists.",

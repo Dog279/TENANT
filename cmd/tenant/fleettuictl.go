@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -13,7 +12,6 @@ import (
 
 	"tenant/internal/approval"
 	"tenant/internal/fleet"
-	"tenant/internal/logs/catalog"
 	"tenant/internal/tui"
 )
 
@@ -320,27 +318,16 @@ func fleetNames(ids []string) []string {
 }
 
 func (a tuiCron) SetFleet(id string, machines []string) (tui.CronJobView, error) {
-	st := fleetStore()
-	if st == nil && len(machines) > 0 {
-		return tui.CronJobView{}, errors.New("this Tenant has no fleet: tenant fleet init")
+	if len(machines) == 0 {
+		machines = []string{cronPermNone}
 	}
-	ids := make([]string, 0, len(machines))
-	for _, ref := range machines {
-		m, err := (fleetOps{store: st}).machine(ref)
-		if err != nil {
-			return tui.CronJobView{}, err
-		}
-		if m.State == fleet.StateRevoked {
-			return tui.CronJobView{}, fmt.Errorf("%s is revoked", fleetName(m.Name))
-		}
-		ids = append(ids, m.ID)
+	if err := a.m.setPerm(id, cronPermFleet, machines, surfaceTUI); err != nil {
+		return tui.CronJobView{}, err
 	}
-	j, err := a.m.engine.SetFleet(id, ids)
+	j, err := a.m.job(id)
 	if err != nil {
 		return tui.CronJobView{}, err
 	}
-	_ = catalog.ScheduledJobChanged.Audit(context.Background(), "job", j.Label(), "id", j.ID,
-		"state", "fleet machines: "+strings.Join(slices.Clone(j.Fleet), ", "), "actor", actorOperator, "surface", surfaceTUI)
 	return tui.CronJobView{ID: j.ID, Name: j.Name, Spec: j.Spec, Enabled: j.Enabled, Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
-		NextRun: cronFmtTime(j.NextRun), Fleet: fleetNames(j.Fleet)}, nil
+		NextRun: cronFmtTime(j.NextRun), Fleet: cronFleetNames(j.Fleet)}, nil
 }

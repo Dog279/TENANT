@@ -127,11 +127,16 @@ type fleetOps struct {
 	local   func() (approval.Scheme, error)
 }
 
-func (o fleetOps) machine(ref string) (fleet.Machine, error) {
+func (o fleetOps) find(ref string) (fleet.Machine, error) {
 	m, err := o.store.ByName(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
-		m, err = o.store.Machine(ref)
+		return o.store.Machine(ref)
 	}
+	return m, err
+}
+
+func (o fleetOps) machine(ref string) (fleet.Machine, error) {
+	m, err := o.find(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
 		return fleet.Machine{}, fmt.Errorf("no machine %s in this fleet (tenant fleet list)", fleetQuote(ref))
 	}

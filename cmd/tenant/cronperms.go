@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -10,6 +12,19 @@ import (
 	"tenant/internal/approval"
 	"tenant/internal/config"
 	croneng "tenant/internal/cron"
+	"tenant/internal/fleet"
+)
+
+const (
+	cronPermExecute  = "execute"
+	cronPermFleet    = "fleet"
+	cronPermCategory = "category."
+	cronPermMay      = "agent."
+	cronPermDefault  = "default"
+	cronPermNone     = "none"
+
+	maxCronPermValues = 64
+	maxCronPermValue  = 128
 )
 
 var cronFirstModes = map[string]string{
@@ -114,6 +129,8 @@ func listOrNothing(items []string) string {
 
 var cronMayCells = []string{"host", "host_exec", "fleet", "fleet_exec"}
 
+var cronFirstMay = map[string]string{"host": "ask", "host_exec": "deny", "fleet": "deny", "fleet_exec": "deny"}
+
 func cronCleanDefaults(d config.CronDefaults) config.CronDefaults {
 	out := config.CronDefaults{Exec: d.Exec}
 	if entries, err := croneng.FleetEntries(d.Fleet); err == nil {
@@ -178,7 +195,12 @@ func (m *cronManager) usePerms(cfgDir string, lc *launchConfig) {
 	}
 	m.defaults, m.agentMay = cronCleanDefaults(lc.Cron.Defaults), cronCleanMay(lc.Cron.AgentMay)
 	m.savePerms = func(edit func(*config.Cron)) error {
-		return persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) { edit(&lc.Cron) })
+		defaults, agentMay := lc.Cron.Defaults, lc.Cron.AgentMay
+		err := persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) { edit(&lc.Cron) })
+		if err != nil {
+			lc.Cron.Defaults, lc.Cron.AgentMay = defaults, agentMay
+		}
+		return err
 	}
 }
 
@@ -251,4 +273,181 @@ func cronFleetNames(entries []string) []string {
 		}
 	}
 	return out
+}
+
+func cronMachine(ref string, confirmed bool) (fleet.Machine, error) {
+	st := fleetStore()
+	if st == nil {
+		return fleet.Machine{}, errNoFleetHere
+	}
+	m, err := (fleetOps{store: st}).machine(ref)
+	switch {
+	case err != nil:
+		return fleet.Machine{}, err
+	case m.State == fleet.StateRevoked:
+		return fleet.Machine{}, fmt.Errorf("%s is revoked", fleetName(m.Name))
+	case confirmed && m.State != fleet.StateConfirmed && m.State != fleet.StatePaused:
+		return fleet.Machine{}, fmt.Errorf("%s waits for the operator to confirm it on the master", fleetName(m.Name))
+	}
+	return m, nil
+}
+
+var errNoFleetHere = errors.New("this Tenant has no fleet: tenant fleet init")
+
+func cronFleetEntries(refs []string) ([]string, error) {
+	if len(refs) == 1 && strings.EqualFold(refs[0], cronPermNone) {
+		return nil, nil
+	}
+	entries := make([]string, 0, len(refs))
+	for _, ref := range refs {
+		entry, err := cronFleetEntry(ref)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return croneng.FleetEntries(entries)
+}
+
+func cronFleetEntry(ref string) (string, error) {
+	st := fleetStore()
+	if st == nil {
+		return "", errNoFleetHere
+	}
+	name, isGroup := strings.CutPrefix(ref, cronGroupRef)
+	if !isGroup {
+		if _, err := (fleetOps{store: st}).find(ref); !errors.Is(err, fleet.ErrUnknown) {
+			m, err := cronMachine(ref, false)
+			return m.ID, err
+		}
+	}
+	if _, err := defaultFleet.Groups(); err != nil {
+		return "", err
+	}
+	g, err := defaultFleet.Group(name)
+	if err != nil {
+		return "", fmt.Errorf("no machine or group %s in this fleet (tenant fleet list, tenant fleet group)", fleetQuote(ref))
+	}
+	return cronGroupRef + g.Name, nil
+}
+
+type cronFleetTarget struct {
+	Entry, Name string
+	Group, Gone bool
+}
+
+func cronFleetTargets(entries []string) []cronFleetTarget {
+	st := fleetStore()
+	out := make([]cronFleetTarget, len(entries))
+	for i, entry := range entries {
+		t := cronFleetTarget{Entry: entry, Name: entry, Gone: true}
+		if name, isGroup := strings.CutPrefix(entry, cronGroupRef); isGroup {
+			t.Name, t.Group = name, true
+			if g, err := defaultFleet.Group(name); err == nil {
+				t.Name, t.Gone = g.Name, false
+			}
+		} else if st != nil {
+			if m, err := st.Machine(entry); err == nil {
+				t.Name, t.Gone = fleetName(m.Name), m.State == fleet.StateRevoked
+			}
+		}
+		out[i] = t
+	}
+	return out
+}
+
+type cronPermRow struct {
+	Setting string
+	Value   string
+	Targets []cronFleetTarget
+	Own     bool
+	Fixed   bool
+}
+
+type cronPermsView struct {
+	ID, Label string
+	Shell     bool
+	Rows      []cronPermRow
+	May       []cronPermRow
+}
+
+func (m *cronManager) job(id string) (croneng.Job, error) {
+	jobs := m.engine.List()
+	i := slices.IndexFunc(jobs, func(j croneng.Job) bool { return j.ID == id })
+	if i < 0 {
+		return croneng.Job{}, fmt.Errorf("no job with id %q", id)
+	}
+	return jobs[i], nil
+}
+
+func (m *cronManager) perms(id string) (cronPermsView, error) {
+	if id == "" {
+		d := m.engine.Defaults()
+		v := cronPermsView{Rows: cronPermRows(d.Exec, d.Fleet, d.Modes)}
+		m.permsMu.Lock()
+		defer m.permsMu.Unlock()
+		for _, cell := range cronMayCells {
+			name := cronPermMay + cell
+			v.May = append(v.May, cronPermRow{Setting: name, Value: cronDefaultValue(m.cronConfig(), name)})
+		}
+		return v, nil
+	}
+	j, err := m.job(id)
+	if err != nil {
+		return cronPermsView{}, err
+	}
+	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
+	for i := range v.Rows {
+		r := &v.Rows[i]
+		switch r.Setting {
+		case cronPermExecute:
+			r.Own = !j.UsesDefault(croneng.SettingExec)
+		case cronPermFleet:
+			r.Own = !j.UsesDefault(croneng.SettingFleet)
+		default:
+			_, own := j.Permissions[strings.TrimPrefix(r.Setting, cronPermCategory)]
+			r.Own = own && !r.Fixed
+		}
+	}
+	if v.Shell {
+		v.Rows = slices.DeleteFunc(v.Rows, func(r cronPermRow) bool { return r.Setting != cronPermCategory+catExec })
+	}
+	return v, nil
+}
+
+func cronPermRows(exec bool, entries []string, modes map[string]string) []cronPermRow {
+	rows := []cronPermRow{
+		{Setting: cronPermExecute, Value: onOff(exec)},
+		{Setting: cronPermFleet, Value: cmp.Or(strings.Join(cronFleetNames(entries), ", "), cronPermNone), Targets: cronFleetTargets(entries)},
+	}
+	for _, cat := range approval.Categories {
+		_, settable := cronFirstModes[cat]
+		mode := croneng.ModeDeny
+		if settable && modes[cat] == croneng.ModeAllow {
+			mode = croneng.ModeAllow
+		}
+		rows = append(rows, cronPermRow{Setting: cronPermCategory + cat, Value: mode, Fixed: !settable})
+	}
+	return rows
+}
+
+func (m *cronManager) AgentMay(onFleet, exec bool) approval.Mode {
+	cell := "host"
+	if onFleet {
+		cell = "fleet"
+	}
+	if exec {
+		cell += "_exec"
+	}
+	m.permsMu.Lock()
+	defer m.permsMu.Unlock()
+	mode, ok := approval.ParseMode(cronDefaultValue(m.cronConfig(), cronPermMay+cell))
+	if !ok {
+		return approval.ModeDeny
+	}
+	return mode
+}
+
+func (m *cronManager) cronConfig() config.Cron {
+	return config.Cron{Defaults: m.defaults, AgentMay: m.agentMay}
 }
