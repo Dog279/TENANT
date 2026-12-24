@@ -169,7 +169,7 @@ func renderCronJob(v cronPermsView) string {
 	var b strings.Builder
 	kind, change := "a prompt job", "execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · reset"
 	if v.Shell {
-		kind, change = "a shell job: it runs one command on this computer and has no execute or fleet setting", "set exec allow|deny|default · reset"
+		kind, change = "a shell job: it runs one command and has no execute or fleet setting", "set exec allow|deny|default · reset"
 	}
 	fmt.Fprintf(&b, "Job %s (id %s), %s\n", clipLine(v.Label, maxCronPermLabel), v.ID, kind)
 	for _, r := range v.Rows {

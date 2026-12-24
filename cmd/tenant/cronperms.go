@@ -37,13 +37,18 @@ var cronFirstModes = map[string]string{
 	catWeb: croneng.ModeAllow, catSend: croneng.ModeAllow, catEgress: croneng.ModeAllow,
 }
 
-func cronApprover(allows func(action, detail string) bool) offsiteConfirm {
+func cronApprover(cfgDir, dataDir string, writeRoots func() []string, modes map[string]string) offsiteConfirm {
 	return func(ctx context.Context, action, detail string) bool {
-		return approval.Verdict(ctx, categorize(action), action, detail, "cron", "cron", allows(action, detail))
+		start, err := "", error(nil)
+		if action == "os_exec_dangerous" {
+			start, err = commandStart(ctx, cfgDir, dataDir)
+		}
+		allowed := err == nil && cronAllows(start, cfgDir, dataDir, writeRoots, modes)(action, detail)
+		return approval.Verdict(ctx, categorize(action), action, detail, "cron", "cron", allowed)
 	}
 }
 
-func cronAllows(cfgDir, dataDir string, writeRoots func() []string, modes map[string]string) func(action, detail string) bool {
+func cronAllows(start, cfgDir, dataDir string, writeRoots func() []string, modes map[string]string) func(action, detail string) bool {
 	return func(action, detail string) bool {
 		if defaultToolRules.Denies(action, detail) || strings.HasPrefix(action, "cron_") || action == actionAroundFleet {
 			return false
@@ -58,7 +63,7 @@ func cronAllows(cfgDir, dataDir string, writeRoots func() []string, modes map[st
 		switch cat {
 		case catDestructive:
 			return cronExecDestructiveOverride(action) ||
-				(!approval.IsExplicit(action) && cronDestructiveAllowed(action, detail, cfgDir, dataDir, writeRoots))
+				(!approval.IsExplicit(action) && cronDestructiveAllowed(action, detail, start, cfgDir, dataDir, writeRoots))
 		case catWrite:
 			return cronWriteAllowed(action, detail, cfgDir, dataDir, writeRoots)
 		case catEgress:
@@ -68,15 +73,14 @@ func cronAllows(cfgDir, dataDir string, writeRoots func() []string, modes map[st
 	}
 }
 
-func cronDestructiveAllowed(action, detail, cfgDir, dataDir string, writeRoots func() []string) bool {
+func cronDestructiveAllowed(action, detail, start, cfgDir, dataDir string, writeRoots func() []string) bool {
 	switch action {
 	case "os_exec_dangerous":
 		if i := strings.LastIndex(detail, "  [DANGER: "); i >= 0 {
 			detail = detail[:i]
 		}
-		if osys.ControlsTenant(detail) || commandHits(detail, cfgDir, dataDir) {
-			return false
-		}
+		return !osys.ControlsTenant(detail) && !mentionsDir(detail, cfgDir) && !mentionsDir(detail, dataDir) &&
+			!commandHits(detail, start, cfgDir, dataDir, writeRoots)
 	case "os_write_outside":
 		detail, _, _ = strings.Cut(detail, " (outside the writable roots: ")
 	}
@@ -89,29 +93,66 @@ var (
 	windowsVar   = regexp.MustCompile(`(?i)\$\{?env:(\w+)\}?|%(\w+)%`)
 )
 
-func commandHits(command, cfgDir, dataDir string) bool {
+func commandHits(command, start, cfgDir, dataDir string, writeRoots func() []string) bool {
 	home, _ := os.UserHomeDir()
-	inside := osys.Roots{Deny: dedupeNonEmpty(cfgDir, dataDir)}
+	inside, program := osys.Roots{Deny: dedupeNonEmpty(cfgDir, dataDir)}, osys.Roots{Deny: dedupeNonEmpty(exeDir())}
+	var open osys.Roots
+	if writeRoots != nil {
+		open.Write = dedupeNonEmpty(writeRoots()...)
+	}
 	kept := dedupeNonEmpty(cfgDir, dataDir, exeDir(), home)
-	for _, word := range append(commandWord.FindAllString(command, -1), strings.Fields(command)...) {
-		target := commandTarget(commandPlain.Replace(word), home)
+	hit := func(target string) bool {
+		if inside.Check(target, false) != nil || slices.ContainsFunc(kept, func(dir string) bool { return holdsDir(target, dir) }) {
+			return true
+		}
+		return program.Check(target, false) != nil && (len(open.Write) == 0 || open.Check(target, true) != nil)
+	}
+	words := append(commandWord.FindAllString(command, -1), strings.Fields(command)...)
+	for _, field := range strings.Fields(command) {
+		words = append(words, strings.Trim(field, "\"'`()[]{},;"))
+	}
+	for _, word := range words {
+		target := commandTarget(commandPlain.Replace(word), home, start)
 		if target == "" || (target == `\` && filepath.Separator == '/') {
 			continue
 		}
-		if strings.Trim(target, `./\*?`) == "" || inside.Check(target, false) != nil {
-			return true
-		}
-		if slices.ContainsFunc(kept, func(dir string) bool { return holdsDir(target, dir) }) {
+		if strings.Trim(target, `./\*?`) == "" || slices.ContainsFunc(commandPaths(target, start), hit) {
 			return true
 		}
 	}
 	return false
 }
 
-func commandTarget(word, home string) string {
+func commandPaths(target, start string) []string {
+	volume := filepath.VolumeName(target)
+	rest := target[len(volume):]
+	switch {
+	case start == "" || filepath.IsAbs(target) || rest == "":
+		return []string{target}
+	case volume != "" && !strings.EqualFold(volume, filepath.VolumeName(start)):
+		return []string{target}
+	case os.IsPathSeparator(rest[0]):
+		return []string{filepath.VolumeName(start) + rest}
+	}
+	out := []string{filepath.Join(start, rest)}
+	if strings.ContainsAny(rest, "*?[") && !strings.ContainsAny(rest, `/\`) {
+		entries, _ := os.ReadDir(start)
+		for _, e := range entries {
+			if ok, _ := filepath.Match(strings.ToLower(rest), strings.ToLower(e.Name())); ok {
+				out = append(out, filepath.Join(start, e.Name()))
+			}
+		}
+	}
+	return out
+}
+
+func commandTarget(word, home, start string) string {
 	target := os.Expand(windowsVar.ReplaceAllString(word, "$${$1$2}"), func(name string) string {
-		if name == "HOME" {
+		switch {
+		case name == "HOME":
 			return home
+		case name == "PWD" && start != "":
+			return start
 		}
 		return os.Getenv(name)
 	})
@@ -156,7 +197,7 @@ func cronWriteAllowed(action, detail, cfgDir, dataDir string, writeRoots func() 
 type cronModesKey struct{}
 
 func withCronExec(ctx context.Context, cfgDir, dataDir string, writeRoots func() []string, modes map[string]string) context.Context {
-	ctx = withOffsiteConfirm(ctx, cronApprover(cronAllows(cfgDir, dataDir, writeRoots, modes)))
+	ctx = withOffsiteConfirm(ctx, cronApprover(cfgDir, dataDir, writeRoots, modes))
 	return withCronModes(ctx, modes)
 }
 

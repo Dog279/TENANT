@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -188,7 +189,7 @@ func TestContextReport_DropsAfterACompaction(t *testing.T) {
 			if r := a.ContextReport(); !r.Exact || r.Conversation < fill || !r.Compacted.IsZero() {
 				t.Fatalf("before the compaction: %+v", r)
 			}
-			if _, _, busy, err := a.CompactNow(context.Background()); busy || err != nil {
+			if _, _, _, busy, err := a.CompactNow(context.Background()); busy || err != nil {
 				t.Fatalf("busy %v, err %v", busy, err)
 			}
 		}
@@ -276,5 +277,49 @@ func TestContextReport_DropsWhenOnlyOldResultsWereShortened(t *testing.T) {
 	reportTurn(t, a)
 	if r, want := a.ContextReport(), len("user"+"shortened")/4; r.Exact || r.Conversation != want || !r.Compacted.IsZero() {
 		t.Errorf("%+v, want a conversation of %d", r, want)
+	}
+}
+
+func TestContextReport_ALateCountIsNotPutOnAnotherRequest(t *testing.T) {
+	a, fake, _, _ := buildAgentFull(t, model.Profile{}, nil, dispatchOK("unused"), nil, nil)
+	firstAsked, secondAsked := make(chan struct{}), make(chan struct{})
+	releaseFirst, releaseSecond := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	fake.GenerateFn = func(ctx context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+		if calls.Add(1) == 1 {
+			close(firstAsked)
+			<-releaseFirst
+			return answerWithUsage(model.Usage{PromptTokens: 54321})(ctx, req)
+		}
+		close(secondAsked)
+		<-releaseSecond
+		return answerWithUsage(model.Usage{PromptTokens: 4321})(ctx, req)
+	}
+	run := func() <-chan error {
+		ended := make(chan error, 1)
+		go func() {
+			_, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "how full is the window?"})
+			ended <- err
+		}()
+		return ended
+	}
+	first := run()
+	<-firstAsked
+	second := run()
+	<-secondAsked
+	was := a.ContextReport()
+	close(releaseFirst)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	if r := a.ContextReport(); r.Exact || r != was {
+		t.Errorf("the first task's count was put on the second one's request: %+v, was %+v", r, was)
+	}
+	close(releaseSecond)
+	if err := <-second; err != nil {
+		t.Fatal(err)
+	}
+	if r := a.ContextReport(); !r.Exact || r.Used != 4321 {
+		t.Errorf("after the second answer: %+v", r)
 	}
 }

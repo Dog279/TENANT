@@ -164,7 +164,7 @@ func TestExpandText(t *testing.T) {
 	lines := strings.Split(got, "\n")
 	first := "what the last summary replaced: 32 messages, " + after.Format("2006-01-02 15:04") + " – " + before.Format("2006-01-02 15:04") + " (source: archive)"
 	if len(lines) != 33 || lines[0] != first || lines[1] != "[user] message 2" || lines[30] != "[user] "+strings.Repeat("é", 300)+"…" ||
-		lines[32] != "(showing the last 30 of 32; the dashboard's Memory page has all of them)" {
+		lines[32] != "(showing the last 30 of 32; the dashboard's Memory page shows the same 32, up to 500 characters of each)" {
 		t.Errorf("%d lines:\n%s", len(lines), got)
 	}
 
@@ -172,6 +172,10 @@ func TestExpandText(t *testing.T) {
 	cancel()
 	if got, err := a.ExpandText(ctx); got != "" || !errors.Is(err, context.Canceled) {
 		t.Errorf("cancelled: %q, %v", got, err)
+	}
+	full := &CompactionExpansion{Events: make([]ExpandedEvent, expandMaxEvents)}
+	if got := full.Render(); !strings.HasSuffix(got, "(showing the last 30 of the first 500; the dashboard's Memory page shows the same 500, up to 500 characters of each)") {
+		t.Errorf("a span with more messages than are read: %q", got[max(0, len(got)-200):])
 	}
 	if got := (&CompactionExpansion{}).Render(); got != "what the last summary replaced: 0 messages, the whole session (source: working)\n(no archived messages were found for this span)" {
 		t.Errorf("nothing archived: %q", got)

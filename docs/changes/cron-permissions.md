@@ -84,7 +84,9 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   install folder. A command marked destructive is refused too when it is one of Tenant's own
   (`tenant fleet`, `service`, `update`, `child`), or when a path in it, once `~`, wildcards and
   environment variables are read, holds the home folder or one of those three (`~`, `$HOME`,
-  `~/.config`, `/`, `.`). For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
+  `~/.config`, `/`, `.`) or is inside one of the three (the install folder's `work` folder is
+  open). A relative path is read from the folder the command starts in: the call's `workdir`, or
+  the home folder; in a sandbox without a folder of its own, the folder Tenant runs in. For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
   the modes say, a deny rule, every `cron_*` action, `ssh` past the fleet tools to a fleet machine
   (`os_exec_around_fleet`) and the rule for vault data hold.
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the
@@ -95,15 +97,20 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
 Every change goes through one gate (`cronGate.decide`), which sees the job as it would be.
 
 **Whose turn.** Only an operator's own turn (`operatorTurn`: the terminal app, or Chat in a
-signed-in browser) meets the settings. From a chat relay, a scheduled job or a script the rule is
-TEN-670's: making, turning on or running a job that runs commands is refused, so are an add that
-names a machine and every edit, and the rest goes to the ordinary approval.
+signed-in browser) meets the settings. From a chat relay, a scheduled job or a script with the
+API key the rule is TEN-670's: making, turning on or running a job that runs commands is refused,
+so are an add that names a machine and every edit, and the rest goes to the ordinary approval.
+A `tool_script` the agent runs is part of the turn it runs in: on an operator's turn its `cron_*`
+calls meet the settings like any other call.
 
 **The order**, on an operator's turn:
 
 1. The cell for this job: it reaches a fleet machine or not, execute on or off. Deny refuses.
 2. For a job with execute, the switch must be on. For a shell job on this computer, no rule may
-   deny its command to `os_exec`, and "Run commands" must not be on Block on the Permissions page.
+   deny its command to `os_exec`, "Run commands" must not be on Block on the Permissions page, and
+   the command must not open `ssh`, `scp` or `sftp` to a fleet machine. `os_exec` asks about that
+   every time (`os_exec_around_fleet`), and a job has nobody to ask, so no cell and no rule allows it:
+   else `host-exec` on allow would get past `fleet-exec` on deny.
 3. For an add or an edit, the defaults are a ceiling: execute, `exec` for a shell job, and each
    machine must be allowed there. A shell command that looks destructive is refused here too, and
    so is one for this computer that names a file on the secret list.
@@ -228,7 +235,12 @@ write back what the other had changed.
 
 The page takes these settings from a signed-in browser only. The API key alone gets 403 and
 `security/4303`, and a job it adds has its own execute (off
-unless `exec` is sent) and no machines, so it does not gain them when a default changes.
+unless `exec` is sent), its own Deny for irreversible actions and no machines, so it does not
+gain them when a default changes. Its other kinds of action follow the defaults.
+
+The add form hides Permissions for a job that runs a command, but a browser still sends hidden
+boxes. What was picked there before is dropped, so such a job starts on the defaults; its own
+**Run commands** is set in its popup.
 
 ## An older Tenant on the same config
 
@@ -244,9 +256,12 @@ links again and takes the jobs off. Results from that time are logged as `fleet/
 
 - **The guard for Tenant's folders reads the text of a command marked destructive, and no more.**
   An indirect command is not caught: a script that deletes, a variable the command sets itself,
-  `~name`, a relative path after `cd`, a path from another command, a write to a raw disk. A command
+  `~name`, a relative path after `cd`, a path from another command, a write to a raw disk, a command
+  that empties the folder it starts in without naming it. A command
   that is not marked destructive is not read for paths at all. For a fleet machine the paths are
   compared with this Tenant's folders, not the machine's own. The sandbox is the wall there.
+- **A command marked destructive that starts inside one of Tenant's folders is always refused.** On a
+  Mac, a job's command starts where Tenant runs, which for the service is the data folder.
 - **A due job turned off while it waits behind another still runs that once.**
 - **Two processes that save `config.json` at the same moment can still lose one change.** Within one
   process saves take turns.

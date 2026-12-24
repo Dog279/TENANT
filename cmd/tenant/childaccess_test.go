@@ -111,7 +111,7 @@ func newAccessRig(t *testing.T, f *fakeScreen) *accessRig {
 	t.Cleanup(func() { _ = r.audit.Close() })
 	mux := newToolMux()
 	t.Cleanup(mux.Close)
-	if r.w = newAccessWatch(r.dir, r.audit, mux); r.w == nil {
+	if r.w = newAccessWatch(r.dir, r.audit, mux, false); r.w == nil {
 		t.Fatal("a driver that can ask has no watch")
 	}
 	return r
@@ -401,7 +401,7 @@ func TestAStartedWatchClearsAStaleAsking(t *testing.T) {
 	}
 	mux := newToolMux()
 	t.Cleanup(mux.Close)
-	newAccessWatch(dir, nil, mux)
+	newAccessWatch(dir, nil, mux, false)
 	got, err := fleet.ReadAccess(dir)
 	if err != nil || got.Asking || !got.Screen || got.Input || !got.Asked.Equal(asked) {
 		t.Errorf("after a start the file says %+v, %v", got, err)
@@ -616,6 +616,43 @@ func TestAChildAsksMacOSWhenToldOnTheMachine(t *testing.T) {
 	if asked := f.requests(); len(asked) != 2 {
 		t.Errorf("with both on macOS was asked again: %v", asked)
 	}
+}
+
+func TestATrialRunLeavesTheAccessRequest(t *testing.T) {
+	f := (&fakeScreen{grants: true}).install(t)
+	m := newFleetMaster(t)
+	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
+	mach := m.confirm("box", digits)
+	if err := fleet.AskAccess(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, end := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := childServe(ctx, dir, quietLog, func() *fleet.UpdateReport { return nil }, nil)
+		done <- err
+	}()
+	t.Cleanup(end)
+	m.awaitOnline(mach.ID, true)
+	end()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(childWait):
+		t.Fatal("the trial did not stop")
+	}
+	if !exists(fleet.AccessAskPath(dir)) || len(f.requests()) != 0 {
+		t.Errorf("the trial took the request; macOS was asked for %v", f.requests())
+	}
+	m.awaitOnline(mach.ID, false)
+
+	startChild(t, dir)
+	awaitAccess(t, "the request taken after the trial", func() bool {
+		return !exists(fleet.AccessAskPath(dir)) && slices.Equal(f.requests(), []string{"screen", "input"})
+	})
 }
 
 func TestNobodyLoggedInIsSaidAndNothingIsAsked(t *testing.T) {

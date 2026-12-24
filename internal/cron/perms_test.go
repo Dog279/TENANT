@@ -472,3 +472,32 @@ func TestSwitchingAJobReturnsTheValuesInForce(t *testing.T) {
 		wantInForce(t, fmt.Sprintf("switched %v", on), got, true, def.Fleet, def.Modes)
 	}
 }
+
+func TestANewScheduleIsNotMeasuredFromTheOldLastRun(t *testing.T) {
+	for _, catchup := range []bool{true, false} {
+		for what, edit := range map[string]func(*JobDef) error{
+			"schedule": func(d *JobDef) error { d.Spec = "0 * * * *"; return nil },
+			"zone":     func(d *JobDef) error { d.TZ = "America/New_York"; return nil },
+		} {
+			e, clk := newTestEngine(func(context.Context, Job) (string, string, error) { return "ok", "", nil }, nil)
+			e.Prime(PrimeOptions{Catchup: catchup})
+			clk.set(time.Date(2026, 6, 7, 9, 0, 0, 0, time.UTC))
+			j, err := e.Add(AddSpec{Name: "daily", Spec: "0 9 * * *", Prompt: "p", Enabled: true, TZ: "UTC"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.RunNow(context.Background(), j.ID); err != nil {
+				t.Fatal(err)
+			}
+			clk.set(clk.now().Add(5 * time.Hour))
+			c := eventtest.Capture(t)
+			got, err := e.Update(j.ID, edit)
+			if err != nil || got.LastRun.IsZero() || !got.NextRun.After(clk.now()) {
+				t.Errorf("new %s, catch-up %v: last run %v, next run %v, %v", what, catchup, got.LastRun, got.NextRun, err)
+			}
+			if evs := c.Events(); len(evs) != 0 {
+				t.Errorf("new %s, catch-up %v logged %+v", what, catchup, evs)
+			}
+		}
+	}
+}

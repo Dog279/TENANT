@@ -202,9 +202,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   every change the agent makes to the schedule passes one gate, which allows,
   asks or refuses by what the operator set for scheduled jobs, and refuses to
   add or edit a job so that it has more than the defaults for jobs. From a chat
-  relay, a scheduled job or a script it refuses, or leaves the change to the
-  ordinary approval. See the approval matrix in `docs/DATAFLOW.md` and
-  `docs/changes/cron-permissions.md`.
+  relay, a scheduled job or a script with the API key it refuses, or leaves the
+  change to the ordinary approval. See the approval matrix in
+  `docs/DATAFLOW.md` and `docs/changes/cron-permissions.md`.
 - Interactive destructive paths ask unless the operator has already selected an
   applicable allow mode; scheduled exec runs only after separate job/global
   opt-ins and applies additional destructive-command checks.
@@ -317,7 +317,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   or `sftp` to a machine the fleet can name skips that machine's audit log,
   pause, ceiling and approval settings. It asks every time, as
   `os_exec_around_fleet`, whatever the `exec` category allows; only a tool rule
-  with that exact name allows it for good, and a scheduled job is refused.
+  with that exact name allows it for good. A rule that denies `os_exec` or the
+  command refuses it without asking, and the agent of a scheduled job is
+  refused.
   A command that opens several asks once and names them all. Each machine is
   recorded (`fleet/2204`) with the answer to that request, which is not a
   record that the command ran. **It is a rail for an agent looking for
@@ -329,7 +331,10 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - It does not see an alias from an ssh config, another DNS name, the address
     of a machine that is not connected, rsync, mosh, PuTTY or PowerShell
     remoting, or ssh opened from `os_python`, a script, a skill, a running
-    process or a scheduled shell job, or from one fleet machine to another.
+    process or a scheduled shell job of the operator's own, or from one fleet
+    machine to another. A shell job for this computer whose command does this is
+    refused when the agent adds it, edits it, turns it on or runs it now. That
+    refusal is with the scheduled-job decisions, not `fleet/2204`.
     Nor does it see `Start-Process` arguments written as `@( )`, or a host after
     a quoted path with a space when the line also has an escaped quote.
     An SSH login that the agent should not use has to be taken off the
@@ -342,7 +347,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     browser (the dashboard's API key alone gets 403), or the agent on the
     operator's own turn, within what the operator set (`cron.agent_may`, the
     defaults for jobs, the machine's own permissions). A relay, a scheduled job
-    or a script cannot. A webhook can start a job that is there, with no payload.
+    or a script with the API key cannot. A webhook can start a job that is
+    there, with no payload.
   - The machine takes jobs only from its master, over the pinned link, and
     checks each before it keeps it. At every run its pause, its ceiling, its
     tool list, its audit log and its sandbox apply as they do to a call from the

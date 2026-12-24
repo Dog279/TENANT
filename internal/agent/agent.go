@@ -494,6 +494,8 @@ func (a *Agent) turnContext(ctx context.Context, span *runtrace.Span) context.Co
 	return WithConversation(ctx, a.cfg.SessionID)
 }
 
+const compactionPoll = 20 * time.Millisecond
+
 type operatorKey struct{}
 
 func ByOperator(ctx context.Context) context.Context {
@@ -506,9 +508,22 @@ func FromOperator(ctx context.Context) bool {
 }
 
 func (a *Agent) Turn(ctx context.Context, req TurnRequest) (*TurnResult, error) {
-	a.turnMu.RLock()
+	if err := a.awaitCompaction(ctx); err != nil {
+		return nil, err
+	}
 	defer a.turnMu.RUnlock()
 	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
+}
+
+func (a *Agent) awaitCompaction(ctx context.Context) error {
+	for !a.turnMu.TryRLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(compactionPoll):
+		}
+	}
+	return nil
 }
 
 func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, err error) {
@@ -796,7 +811,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		br := assembled.BudgetReport
 		contextUpper := estimateAssembledContextUpper(assembled.Messages, iterTools)
 		a.noteRouteContext(max(br.Total, contextUpper), estimateRouteContextBytes(a.cfg.Working.Messages()))
-		a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
+		sent := a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
 
 		iterCtx, iterCancel := context.WithCancel(ctx)
 		a.setIterCancel(req.Inbox, iterCancel)
@@ -828,7 +843,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventError, Iter: iter, Text: err.Error()})
 			return nil, fmt.Errorf("agent: planner generate iter=%d: %w", iter, err)
 		}
-		a.noteUsage(ctx, span, iter, resp.Usage)
+		a.noteUsage(sent, span, iter, resp.Usage)
 		if resp.Text != "" {
 			a.emit(Event{Kind: EventAssistant, Iter: iter, Text: resp.Text})
 		}
@@ -1182,31 +1197,32 @@ func latestSummaryContent(msgs []working.Message) string {
 
 func (a *Agent) Compacts() bool { return a.cfg.Compactor != nil }
 
-func (a *Agent) CompactNow(ctx context.Context) (before, after int, busy bool, err error) {
+func (a *Agent) CompactNow(ctx context.Context) (before, after int, changed, busy bool, err error) {
 	if a.cfg.Compactor == nil {
-		return 0, 0, false, errors.New("agent: context compaction is not configured")
+		return 0, 0, false, false, errors.New("agent: context compaction is not configured")
 	}
 	if !a.turnMu.TryLock() {
-		return 0, 0, true, nil
+		return 0, 0, false, true, nil
 	}
 	defer a.turnMu.Unlock()
 	msgs := a.cfg.Working.Messages()
 	before = len(msgs)
 	msgs, microChanged := a.microcompact(ctx, msgs)
-	out, changed, cerr := a.runCompact(ctx, msgs)
+	out, summarized, cerr := a.runCompact(ctx, msgs)
 	if cerr != nil {
-		return before, before, false, cerr
+		return before, before, false, false, cerr
 	}
-	if changed {
+	if summarized {
 		msgs = out
 	}
-	if changed || microChanged {
+	changed = summarized || microChanged
+	if changed {
 		a.cfg.Working.Replace(msgs)
 		a.rebaseContext(true)
 		a.stickyTools = nil
 		a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", before, len(msgs))})
 	}
-	return before, len(msgs), false, nil
+	return before, len(msgs), changed, false, nil
 }
 
 func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages() }

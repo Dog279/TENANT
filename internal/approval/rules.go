@@ -204,11 +204,12 @@ func matchRank(pattern, action string) (int, bool) {
 
 func (r *Rules) Lookup(action string) (mode, pattern string, ok bool) {
 	mode, pattern, ok = r.lookup(action)
-	if action != "os_python" && action != "skill_script" {
+	if action != "os_python" && action != "skill_script" && action != "os_exec_around_fleet" {
 		return mode, pattern, ok
 	}
 	emode, epattern, eok := r.lookup("os_exec")
-	if !ok || (action == "skill_script" && eok && emode == "deny") {
+	denied := eok && emode == "deny"
+	if (denied && action != "os_python") || (!ok && action != "os_exec_around_fleet") {
 		return emode, epattern, eok
 	}
 	return mode, pattern, ok

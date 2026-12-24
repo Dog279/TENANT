@@ -727,11 +727,11 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	}
 	gate := childGate(dir, audit)
 	mux, stopTools := buildChildMux(ctx, dir, gate.Confirm, gate.Current, log)
-	screen := &desktopWatch{access: newAccessWatch(dir, audit, mux)}
+	screen := &desktopWatch{access: newAccessWatch(dir, audit, mux, upd == nil)}
 	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
 	seeSwitch()
 	defer mux.Close()
-	jobs := startChildJobs(ctx, dir, gate, audit, mux, log)
+	jobs := startChildJobs(ctx, dir, gate, audit, mux, upd == nil, log)
 	memory, err := shadow.OpenChildStore(childMemoryDir(dir))
 	if err != nil {
 		log.Warn("fleet child: no copy of this machine's memory can be kept", "err", err)
@@ -770,22 +770,21 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		}
 		told = ""
 		linkCtx, drop := context.WithCancel(ctx)
-		go func() {
-			for sleepCtx(linkCtx, childPoll) {
+		go func(poll time.Duration) {
+			for sleepCtx(linkCtx, poll) {
 				seeSwitch()
 				if fleet.Paused(dir) {
 					drop()
 				}
 			}
-		}()
+		}(childPoll)
 		var staged *childStaged
 		got := make(chan childStaged, 1)
 		go func() {
 			select {
 			case s := <-ready:
 				got <- s
-				sleepCtx(linkCtx, time.Second)
-				childDrain(linkCtx, func() int { return client.Running() + jobs.Running() }, log)
+				childFinishWork(linkCtx, client, jobs, log)
 				drop()
 			case <-linkCtx.Done():
 			}

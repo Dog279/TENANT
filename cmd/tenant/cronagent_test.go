@@ -219,6 +219,23 @@ func TestCronGateOtherTurnsGainNothing(t *testing.T) {
 	}
 }
 
+func TestCronGateTakesAToolScriptAsPartOfItsTurn(t *testing.T) {
+	open := cronAgentPreset{Host: modeAllow, HostExec: modeAllow, Exec: true, RunCommands: true}
+	l := newGateLab(t)
+	l.preset = open
+	if ok, refusal := l.g.decide(agent.MarkFromScript(operatorCtx()), add(execJob)); !ok || refusal != "" || len(l.asked)+len(l.confirmed) != 0 {
+		t.Errorf("a tool_script on the operator's turn: ok %v, refusal %q, asked %q, confirmed %q", ok, refusal, l.asked, l.confirmed)
+	}
+	for name, ctx := range map[string]context.Context{
+		"a relay":               withExecSurface(operatorCtx(), surfaceDiscord),
+		"a script with the key": dashboard.ScriptTurn(operatorCtx()),
+	} {
+		if ok, refusal := l.g.decide(agent.MarkFromScript(ctx), add(execJob)); ok || !strings.Contains(refusal, "a script with the API key") {
+			t.Errorf("a tool_script on the turn of %s: ok %v, refusal %q", name, ok, refusal)
+		}
+	}
+}
+
 func TestCronGateKeepsTheGuardsThatWereThere(t *testing.T) {
 	open := cronAgentPreset{Host: modeAsk, HostExec: modeAsk, Fleet: modeAsk, FleetExec: modeAsk, Exec: true, RunCommands: true, Reaches: func(string) bool { return true }}
 	rule := func(pattern, mode string) {
@@ -290,6 +307,32 @@ func TestCronGateRefusesACommandARuleDenies(t *testing.T) {
 			}
 		}
 		defaultToolRules.Remove(pattern)
+	}
+}
+
+func TestCronGateRefusesAShellJobThatGoesAroundTheFleet(t *testing.T) {
+	r := newFleetToolRig(t)
+	r.child("web1", &kidTools{})
+	around := cronp.JobView{ID: "j7", Spec: "@daily", Prompt: "ssh op@web1 uptime", Kind: "shell"}
+	placed, elsewhere := around, around
+	placed.Machine, elsewhere.Prompt = web1, "ssh nas uptime"
+	for _, cell := range []permMode{modeAllow, modeAsk} {
+		for _, action := range []string{"cron_add", "cron_edit", "cron_set_enabled", "cron_run_now"} {
+			l := newGateLab(t)
+			l.preset = cronAgentPreset{HostExec: cell, FleetExec: modeAllow, Exec: true, RunCommands: true, Reaches: func(string) bool { return true }}
+			ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: action, Job: around})
+			if ok || refusal != fmt.Sprintf(cronRefusedAround, "ssh to web1") || len(l.asked)+len(l.confirmed) != 0 {
+				t.Errorf("%s with the cell on %v: ok %v, %q, asked %q %q", action, cell, ok, refusal, l.asked, l.confirmed)
+			}
+			for name, j := range map[string]cronp.JobView{"placed on a machine": placed, "to a host that is not the fleet's": elsewhere} {
+				if ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: action, Job: j}); !ok {
+					t.Errorf("%s, %s: %q", action, name, refusal)
+				}
+			}
+			if ok, refusal := l.g.decide(operatorCtx(), cronp.Change{Action: "cron_remove", Job: around, Lessens: true}); !ok {
+				t.Errorf("removing it: %q", refusal)
+			}
+		}
 	}
 }
 

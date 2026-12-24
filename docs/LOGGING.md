@@ -902,8 +902,8 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   the agent's `cron_*` tools. Those follow the scheduled-job permissions on the
   operator's own turns, and the record names the approval: `via` is
   `cron_preset` when a setting decided unasked. From a relay, a job or a script
-  they ask first, never make, turn on or run a job that runs commands, name no
-  fleet machine and edit nothing. `4705` is a run a
+  with the API key they ask first, never make, turn on or run a job that runs
+  commands, name no fleet machine and edit nothing. `4705` is a run a
   webhook queued (`POST /api/cron/{id}/run`), with the remote address and the
   size of the payload it sent.
 - **Data lifecycle**: `4801` a privacy deletion (forget, prune, and the
