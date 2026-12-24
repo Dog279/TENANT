@@ -18,6 +18,7 @@ import (
 	"tenant/internal/agent"
 	"tenant/internal/logs/event/eventtest"
 	"tenant/internal/memory/archive"
+	"tenant/internal/memory/assemble"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/working"
@@ -734,9 +735,13 @@ func TestLoadSession_NewConversationID(t *testing.T) {
 	dir := t.TempDir()
 	save(t, dir, "sess-a", said("user", "one"), said("assistant", "two"))
 	var b sessionRig
-	during, held := "unset", 0
-	b = rig(t, dir, "sess-b", nil, dispatchOK("unused"), func(c *agent.Config) {
+	during, held, summarizing := "unset", 0, "unset"
+	b = rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, 10), func(c *agent.Config) {
 		c.OnSessionLoad = func() { during, held = b.ConversationID(), b.w.Len() }
+		c.Compactor = compactorFunc(func(_ context.Context, msgs []working.Message) ([]working.Message, bool, error) {
+			summarizing = b.ConversationID()
+			return msgs, false, nil
+		})
 	})
 	if !b.ClearIdle() {
 		t.Fatal("not cleared")
@@ -745,6 +750,9 @@ func TestLoadSession_NewConversationID(t *testing.T) {
 	b.load(t, "sess-a")
 	if during != was || held != 2 {
 		t.Errorf("while the messages were put in place the conversation id was %q (before: %q) over %d messages", during, was, held)
+	}
+	if summarizing != was {
+		t.Errorf("while the session was summarized the conversation id was %q, want %q still", summarizing, was)
 	}
 	if now := b.ConversationID(); now == was || now == "" {
 		t.Errorf("conversation id %q, was %q", now, was)
@@ -772,6 +780,185 @@ func TestLoadSession_CompactedSessionComesBackInFull(t *testing.T) {
 	for _, m := range b.w.Messages() {
 		if m.Kind != "" {
 			t.Errorf("a restored message has kind %q", m.Kind)
+		}
+	}
+}
+
+type compactorFunc func(context.Context, []working.Message) ([]working.Message, bool, error)
+
+func (f compactorFunc) Compact(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
+	return f(ctx, msgs)
+}
+
+func plannerWith(t *testing.T, r *model.Router, tokens int) model.Profile {
+	t.Helper()
+	p, err := r.ForRole(model.RolePlanner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ReserveSoul, p.ReserveSystemPrompt, p.ReserveToolDefs, p.ReserveResponse = 0, 0, 0, 0
+	p.OperationalContextBudget = tokens
+	return p
+}
+
+func budget(t *testing.T, tokens int) func(*agent.Config) {
+	return func(c *agent.Config) {
+		t.Helper()
+		if err := c.Router.SetProfiles([]model.Profile{plannerWith(t, c.Router, tokens)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func exchanges(n, size int) []archive.Event {
+	var out []archive.Event
+	for i := range n {
+		out = append(out, said("user", fmt.Sprintf("pear question %d %s", i, strings.Repeat("x", size))), asked("c1"), result("c1", "noted"), said("assistant", "answered"))
+	}
+	return out
+}
+
+func TestLoadSession_CompactsWhenOverThePoint(t *testing.T) {
+	dir := t.TempDir()
+	save(t, dir, "sess-a", exchanges(5, 1000)...)
+	calls, wait := 0, time.Duration(0)
+	summarize := compactorFunc(func(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
+		calls++
+		if until, ok := ctx.Deadline(); ok {
+			wait = time.Until(until)
+		}
+		summary := working.Message{Role: "user", Content: "the short version", Kind: compress.KindCompactionSummary}
+		return append([]working.Message{summary}, msgs[len(msgs)-4:]...), true, nil
+	})
+	size := 0
+	plain := rig(t, dir, "sess-c", nil, dispatchOK("unused"))
+	plain.load(t, "sess-a")
+	for _, m := range plain.w.Messages() {
+		size += len(m.Role) + len(m.Content)
+		for _, tc := range m.ToolCalls {
+			size += len(tc.Name) + len(tc.Arguments)
+		}
+	}
+	tokens := (size + 3) / 4
+	var over, under int
+	for b := range 3 * tokens {
+		switch assemble.CompactionPoint(plannerWith(t, plain.Router(), b)) {
+		case tokens:
+			over = b
+		case tokens + 1:
+			under = b
+		}
+	}
+	if over == 0 || under == 0 {
+		t.Fatalf("no budget puts the point at %d and at %d", tokens, tokens+1)
+	}
+
+	b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, under), func(c *agent.Config) { c.Compactor = summarize })
+	if got := b.load(t, "sess-a"); calls != 0 || got.Compacted || got.Messages != 20 {
+		t.Errorf("one token under the point: %d compactions, %+v", calls, got)
+	}
+	b = rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, over), func(c *agent.Config) { c.Compactor = summarize })
+	rec := eventtest.Capture(t)
+	if got := b.load(t, "sess-a"); calls != 1 || !got.Compacted || got.Messages != 5 {
+		t.Errorf("at the point: %d compactions, %+v", calls, got)
+	}
+	if wait <= time.Minute || wait > 2*time.Minute {
+		t.Errorf("the summary may take %s, want at most two minutes", wait)
+	}
+	if _, f := eventFields(t, rec, 1302); f["compacted"] != "true" || f["messages"] != "5" {
+		t.Errorf("logged %v", f)
+	}
+	if sent := requestText(b.follow(t, "and now?")); !strings.Contains(sent, "the short version") || strings.Contains(sent, "pear question 0") {
+		t.Errorf("the next request is not the compacted session: %.600s", sent)
+	}
+}
+
+func TestLoadSession_CompactionReadsTheLoadedSession(t *testing.T) {
+	dir := t.TempDir()
+	save(t, dir, "sess-a", exchanges(5, 1000)...)
+	b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, 3000), func(c *agent.Config) {
+		c.Compactor = &compress.Compressor{Router: c.Router, Role: model.RolePlanner, TailTokens: 1}
+	})
+	ask(t, b.Agent, "plum question")
+	b.fake.Reset()
+	if got := b.load(t, "sess-a"); !got.Compacted {
+		t.Fatalf("not compacted: %+v", got)
+	}
+	if len(b.fake.Generated) != 1 {
+		t.Fatalf("the model was asked %d times, want once", len(b.fake.Generated))
+	}
+	if read := requestText(b.fake.Generated[0].Messages); !strings.Contains(read, "pear question 0") || strings.Contains(read, "plum") {
+		t.Errorf("the summary was made from %.600s", read)
+	}
+	if m := b.w.Messages()[0]; m.Kind != compress.KindCompactionSummary || m.Meta["source_session"] != "sess-a" || m.Meta["source_origin"] != "archive" {
+		t.Errorf("the first message is %q with %v", m.Kind, m.Meta)
+	}
+	b.follow(t, "and now?")
+}
+
+func TestLoadSession_CompactionFailureStillLoads(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop bool
+		err  error
+		logs int
+	}{
+		{"the summarizer fails", false, errors.New("no summarizer"), 1},
+		{"stopped during the summary", true, nil, 1},
+		{"nothing to summarize", false, nil, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			save(t, dir, "sess-a", exchanges(5, 1000)...)
+			ctx, cancel := context.WithCancel(operator)
+			defer cancel()
+			calls := 0
+			b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, 3000), func(c *agent.Config) {
+				c.Compactor = compactorFunc(func(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
+					calls++
+					if tc.stop {
+						cancel()
+						<-ctx.Done()
+						return msgs, false, ctx.Err()
+					}
+					return msgs, false, tc.err
+				})
+			})
+			rec := eventtest.Capture(t)
+			got, err := b.LoadSession(ctx, "sess-a")
+			if err != nil || calls != 1 || got.Compacted || got.Messages != 20 || b.w.Len() != 20 || b.SessionID() != "sess-a" {
+				t.Errorf("loaded %+v, %v after %d compactions; the agent is in %s with %d messages", got, err, calls, b.SessionID(), b.w.Len())
+			}
+			failed := 0
+			for _, e := range rec.Events() {
+				if e.Provider == "turns" && e.ID == 2106 {
+					failed++
+				}
+			}
+			if failed != tc.logs {
+				t.Errorf("%d turns/2106 events, want %d", failed, tc.logs)
+			}
+		})
+	}
+}
+
+func TestLoadSession_ClippedIsAlwaysCompacted(t *testing.T) {
+	for _, tc := range []struct{ messages, clipped, calls int }{{2, 0, 0}, {3, 1, 1}} {
+		dir := t.TempDir()
+		var events []archive.Event
+		for range tc.messages {
+			events = append(events, said("user", strings.Repeat("x", 3<<20)))
+		}
+		save(t, dir, "sess-a", events...)
+		calls := 0
+		b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, 100_000_000), func(c *agent.Config) {
+			c.Compactor = compactorFunc(func(_ context.Context, msgs []working.Message) ([]working.Message, bool, error) {
+				calls++
+				return []working.Message{{Role: "user", Content: "short", Kind: compress.KindCompactionSummary}}, true, nil
+			})
+		})
+		if got := b.load(t, "sess-a"); got.Clipped != tc.clipped || calls != tc.calls || got.Compacted != (tc.calls > 0) {
+			t.Errorf("%d messages of 3 MiB: %+v after %d compactions, want %d clipped and %d compactions", tc.messages, got, calls, tc.clipped, tc.calls)
 		}
 	}
 }

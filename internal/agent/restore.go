@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"tenant/internal/memory/archive"
+	"tenant/internal/memory/assemble"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 )
@@ -52,6 +54,7 @@ const (
 	restoreMaxImages   = 16
 	restoreMaxPath     = 4096
 	restoreMaxName     = 255
+	loadCompactWait    = 2 * time.Minute
 	interruptedResult  = "interrupted: this tool call has no result on record. The task was cut off before it finished, so it may or may not have taken effect. Check before you repeat it."
 )
 
@@ -86,10 +89,11 @@ func (a *Agent) LoadSession(ctx context.Context, id string) (LoadedSession, erro
 		return LoadedSession{}, ErrSessionNotFound
 	}
 	a.enterSession(id, msgs, r.seeds)
+	compacted := a.compactLoaded(ctx, msgs, r.clipped > 0, profile)
 	conversation := strings.ToLower(rand.Text()[:8])
 	a.conversationID.Store(&conversation)
 	now := a.cfg.Working.Messages()
-	out := LoadedSession{SessionID: id, Messages: len(now), Skipped: r.skipped, Repaired: repaired, Dropped: dropped, Clipped: r.clipped}
+	out := LoadedSession{SessionID: id, Messages: len(now), Skipped: r.skipped, Repaired: repaired, Dropped: dropped, Clipped: r.clipped, Compacted: compacted}
 	SessionReopened.Log(a.ev(ctx), "agent", a.cfg.AgentID, "session", id, "was", was, "messages", out.Messages,
 		"tokens", estimateRouteContext(now, ""), "skipped", out.Skipped, "repaired", out.Repaired,
 		"dropped", out.Dropped, "clipped", out.Clipped, "compacted", out.Compacted)
@@ -104,6 +108,17 @@ func (a *Agent) enterSession(id string, msgs []working.Message, seeds []flowSeed
 	if a.cfg.OnSessionLoad != nil {
 		a.cfg.OnSessionLoad()
 	}
+}
+
+func (a *Agent) compactLoaded(ctx context.Context, msgs []working.Message, clipped bool, p model.Profile) bool {
+	point := assemble.CompactionPoint(p)
+	if !clipped && (point <= 0 || estimateRouteContext(msgs, "") < point) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, loadCompactWait)
+	defer cancel()
+	a.compactWorking(ctx)
+	return latestSummaryContent(a.cfg.Working.Messages()) != ""
 }
 
 func (a *Agent) readSession(ctx context.Context, id string, view resultView, lim restoreLimits) (restored, error) {
