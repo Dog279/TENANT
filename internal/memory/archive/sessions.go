@@ -1,0 +1,392 @@
+package archive
+
+import (
+	"bufio"
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	sessionPeek      = 512
+	sessionBuf       = 64 << 10
+	sessionLineMax   = 4 << 20
+	sessionScanMax   = 1 << 30
+	sessionFilesMax  = 50000
+	sessionHeadKeys  = 8
+	sessionResultCap = 32 << 10
+)
+
+type SessionInfo struct {
+	ID       string
+	Title    string
+	LastUsed time.Time
+	Messages int
+	Tokens   int
+}
+
+type SessionIndex struct {
+	dir   string
+	agent string
+	mu    sync.Mutex
+	files map[string]*sessionFile
+}
+
+func NewSessionIndex(baseDir, agentID string) *SessionIndex {
+	return &SessionIndex{dir: baseDir, agent: agentID, files: map[string]*sessionFile{}}
+}
+
+type lineHead struct {
+	ts      time.Time
+	agentID string
+	origin  string
+	role    string
+}
+
+type sessionTail struct {
+	lineHead
+	ok    bool
+	clean bool
+}
+
+type sessionScan struct {
+	first    string
+	asked    bool
+	messages int
+	bytes    int64
+}
+
+type sessionFile struct {
+	size  int64
+	mtime time.Time
+	tail  *sessionTail
+	scan  *sessionScan
+}
+
+type sessionCand struct {
+	id   string
+	path string
+	file *sessionFile
+	tail sessionTail
+}
+
+type sessionLine struct {
+	TS      time.Time `json:"ts"`
+	AgentID string    `json:"agent_id"`
+	Origin  string    `json:"origin"`
+	Role    string    `json:"role"`
+	Content string    `json:"content"`
+	Meta    struct {
+		Kind string `json:"kind"`
+	} `json:"meta"`
+}
+
+func (ix *SessionIndex) List(limit int) ([]SessionInfo, error) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	months, err := sessionMonths(ix.dir)
+	if err != nil || limit <= 0 {
+		return nil, err
+	}
+	seen, live := map[string]bool{}, map[string]bool{}
+	var out []SessionInfo
+	room := sessionFilesMax
+	for i := 0; i < len(months) && len(out) < limit && room > 0; i++ {
+		for _, c := range ix.month(months[i], seen, live, &room) {
+			if len(out) == limit {
+				break
+			}
+			if info, ok := ix.session(c, months[i+1:], live); ok {
+				out = append(out, info)
+			}
+		}
+	}
+	for p := range ix.files {
+		if !live[p] {
+			delete(ix.files, p)
+		}
+	}
+	return out, nil
+}
+
+func sessionMonths(baseDir string) ([]string, error) {
+	root := ArchiveDir(baseDir)
+	entries, err := os.ReadDir(root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("archive: read root %s: %w", root, err)
+	}
+	var months []string
+	for _, e := range entries {
+		if _, err := time.Parse("2006-01", e.Name()); err == nil && e.IsDir() {
+			months = append(months, e.Name())
+		}
+	}
+	slices.Reverse(months)
+	return months, nil
+}
+
+func (ix *SessionIndex) month(name string, seen, live map[string]bool, room *int) []sessionCand {
+	dir := filepath.Join(ArchiveDir(ix.dir), name)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []sessionCand
+	for _, e := range entries {
+		id, jsonl := strings.CutSuffix(e.Name(), ".jsonl")
+		if !jsonl || !e.Type().IsRegular() {
+			continue
+		}
+		if *room <= 0 {
+			break
+		}
+		*room--
+		if !ValidSessionID(id) || seen[id] {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		f := ix.fileOf(path, info)
+		live[path] = true
+		t := ix.tailOf(path, f)
+		if !t.ok {
+			continue
+		}
+		seen[id] = true
+		if ix.own(t.lineHead) {
+			out = append(out, sessionCand{id: id, path: path, file: f, tail: t})
+		}
+	}
+	slices.SortFunc(out, func(a, b sessionCand) int {
+		return cmp.Or(b.tail.ts.Compare(a.tail.ts), strings.Compare(a.id, b.id))
+	})
+	return out
+}
+
+func (ix *SessionIndex) fileOf(path string, info fs.FileInfo) *sessionFile {
+	f := ix.files[path]
+	if f == nil || f.size != info.Size() || !f.mtime.Equal(info.ModTime()) {
+		f = &sessionFile{size: info.Size(), mtime: info.ModTime()}
+		ix.files[path] = f
+	}
+	return f
+}
+
+func (ix *SessionIndex) tailOf(path string, f *sessionFile) sessionTail {
+	if f.tail != nil {
+		return *f.tail
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return sessionTail{}
+	}
+	defer file.Close()
+	line, clean := lastLine(file, f.size)
+	head, ok := headOf(line)
+	f.tail = &sessionTail{lineHead: head, ok: ok, clean: clean}
+	return *f.tail
+}
+
+func (ix *SessionIndex) own(h lineHead) bool {
+	return h.agentID == ix.agent && (h.origin == "" || h.origin == OriginOperator)
+}
+
+func (ix *SessionIndex) session(c sessionCand, older []string, live map[string]bool) (SessionInfo, bool) {
+	newest, err := ix.scanOf(c.path, c.file)
+	if err != nil {
+		return SessionInfo{}, false
+	}
+	scans := []*sessionScan{newest}
+	for _, m := range older {
+		path := filepath.Join(ArchiveDir(ix.dir), m, c.id+".jsonl")
+		info, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
+			continue
+		}
+		if err != nil {
+			return SessionInfo{}, false
+		}
+		live[path] = true
+		s, err := ix.scanOf(path, ix.fileOf(path, info))
+		if err != nil {
+			return SessionInfo{}, false
+		}
+		scans = append(scans, s)
+	}
+	out := SessionInfo{ID: c.id, LastUsed: c.tail.ts}
+	asked := false
+	var size int64
+	for _, s := range slices.Backward(scans) {
+		asked = asked || s.asked
+		out.Messages += s.messages
+		size += s.bytes
+		out.Title = cmp.Or(out.Title, s.first)
+	}
+	out.Tokens = int(size / 4)
+	return out, asked
+}
+
+func (ix *SessionIndex) scanOf(path string, f *sessionFile) (*sessionScan, error) {
+	if f.scan != nil {
+		return f.scan, nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	s := &sessionScan{}
+	if err := scanSession(io.LimitReader(file, sessionScanMax), ix.agent, s); err != nil {
+		return nil, err
+	}
+	f.scan = s
+	return s, nil
+}
+
+func lastLine(f *os.File, size int64) (line []byte, clean bool) {
+	for _, window := range [...]int64{4 << 10, sessionBuf, sessionLineMax} {
+		start := max(size-window, 0)
+		buf := make([]byte, size-start)
+		if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+			return nil, false
+		}
+		if end := bytes.LastIndexByte(buf, '\n'); end >= 0 {
+			if begin := bytes.LastIndexByte(buf[:end], '\n'); begin >= 0 || start == 0 {
+				return buf[begin+1 : end], end == len(buf)-1
+			}
+		}
+		if start == 0 {
+			break
+		}
+	}
+	return nil, false
+}
+
+func peekLine(head []byte) (lineHead, bool) {
+	var h lineHead
+	dec := json.NewDecoder(bytes.NewReader(head))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return h, false
+	}
+	for i := 0; i < sessionHeadKeys; i++ {
+		k, err := dec.Token()
+		if err != nil {
+			return h, false
+		}
+		v, err := dec.Token()
+		if err != nil {
+			return h, false
+		}
+		if _, nested := v.(json.Delim); nested {
+			return h, false
+		}
+		s, _ := v.(string)
+		switch k {
+		case "ts":
+			h.ts, _ = time.Parse(time.RFC3339Nano, s)
+		case "agent_id":
+			h.agentID = s
+		case "origin":
+			h.origin = s
+		case "role":
+			h.role = s
+			return h, !h.ts.IsZero()
+		}
+	}
+	return h, false
+}
+
+func scanSession(r io.Reader, agent string, s *sessionScan) error {
+	br := bufio.NewReaderSize(r, sessionBuf)
+	var line []byte
+	var n int64
+	fresh, skip, own, tool := true, false, false, false
+	for {
+		part, err := br.ReadSlice('\n')
+		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if fresh {
+			h, ok := peekLine(part[:min(len(part), sessionPeek)])
+			own, tool = ok && h.agentID == agent, ok && h.role == "tool"
+			skip = ok && (tool || !own)
+			fresh = false
+		}
+		n += int64(len(part))
+		if !skip && len(line)+len(part) > sessionLineMax {
+			skip, line = true, line[:0]
+		}
+		if !skip {
+			line = append(line, part...)
+		}
+		if err == nil {
+			if !skip {
+				own, tool = s.add(line, agent)
+			}
+			switch {
+			case own && tool:
+				s.bytes += min(n, sessionResultCap)
+			case own:
+				s.bytes += n
+			}
+			line, n, fresh, skip = line[:0], 0, true, false
+		}
+	}
+}
+
+func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
+	var l sessionLine
+	if json.Unmarshal(line, &l) != nil || l.AgentID != agent {
+		return false, false
+	}
+	switch {
+	case l.Role == "user" && l.Meta.Kind != "judge_nudge":
+		s.messages++
+		s.asked = true
+		if s.first == "" {
+			s.first = clipTitle(l.Content)
+		}
+	case l.Role == "assistant" && strings.TrimSpace(l.Content) != "":
+		s.messages++
+	}
+	return true, l.Role == "tool"
+}
+
+func headOf(line []byte) (lineHead, bool) {
+	if h, ok := peekLine(line[:min(len(line), sessionPeek)]); ok {
+		return h, true
+	}
+	var l sessionLine
+	if json.Unmarshal(line, &l) != nil {
+		return lineHead{}, false
+	}
+	return lineHead{ts: l.TS, agentID: l.AgentID, origin: l.Origin, role: l.Role}, !l.TS.IsZero()
+}
+
+func clipTitle(s string) string {
+	s = strings.ToValidUTF8(s[:min(len(s), 1<<10)], "")
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 80 {
+		return string(r[:79]) + "…"
+	}
+	return s
+}

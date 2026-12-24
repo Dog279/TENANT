@@ -356,6 +356,10 @@ func (f Filter) matches(e Event) bool {
 
 func SessionFileName(sessionID string) string { return sanitizeSession(sessionID) + ".jsonl" }
 
+func ValidSessionID(id string) bool {
+	return id != "" && len(id) <= 128 && id != "_unknown" && sanitizeSession(id) == id
+}
+
 func sanitizeSession(id string) string {
 	if id == "" {
 		return "_unknown"

@@ -410,3 +410,16 @@ func TestArchive_OriginIsWrittenAndOmittedWhenEmpty(t *testing.T) {
 		t.Errorf("origins read back = %q, want operator, then none", got)
 	}
 }
+
+func TestValidSessionID(t *testing.T) {
+	for _, id := range []string{"sess_0123456789abcdef", "sess_k3v7m2xq5hd4w6ya", "test-sess", strings.Repeat("a", 128)} {
+		if !archive.ValidSessionID(id) {
+			t.Errorf("%q refused", id)
+		}
+	}
+	for _, id := range []string{"", "_unknown", "a/b", "../x", "a b", "a.b", "sessé", strings.Repeat("a", 129)} {
+		if archive.ValidSessionID(id) {
+			t.Errorf("%q accepted", id)
+		}
+	}
+}
