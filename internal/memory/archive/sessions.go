@@ -15,6 +15,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	SessionTitleKind = "session_title"
+	SessionTitleMax  = 80
+	sessionTitleIn   = 4 << 10
+)
+
+var (
+	ErrNoSession    = errors.New("archive: no such session")
+	ErrTitleTooLong = errors.New("archive: session title too long")
 )
 
 const (
@@ -61,6 +74,8 @@ type sessionTail struct {
 
 type sessionScan struct {
 	first    string
+	title    string
+	titled   bool
 	asked    bool
 	messages int
 	bytes    int64
@@ -87,7 +102,8 @@ type sessionLine struct {
 	Role    string    `json:"role"`
 	Content string    `json:"content"`
 	Meta    struct {
-		Kind string `json:"kind"`
+		Kind  string `json:"kind"`
+		Title string `json:"title"`
 	} `json:"meta"`
 }
 
@@ -230,14 +246,18 @@ func (ix *SessionIndex) session(c sessionCand, older []string, live map[string]b
 		scans = append(scans, s)
 	}
 	out := SessionInfo{ID: c.id, LastUsed: c.tail.ts}
-	asked := false
+	asked, title := false, ""
 	var size int64
 	for _, s := range slices.Backward(scans) {
 		asked = asked || s.asked
 		out.Messages += s.messages
 		size += s.bytes
 		out.Title = cmp.Or(out.Title, s.first)
+		if s.titled {
+			title = s.title
+		}
 	}
+	out.Title = cmp.Or(title, out.Title)
 	out.Tokens = int(size / 4)
 	return out, asked
 }
@@ -359,6 +379,8 @@ func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
 		return false, false
 	}
 	switch {
+	case l.Role == "system" && l.Meta.Kind == SessionTitleKind:
+		s.title, s.titled = clipTitle(l.Meta.Title), true
 	case l.Role == "user" && l.Meta.Kind != "judge_nudge":
 		s.messages++
 		s.asked = true
@@ -389,4 +411,98 @@ func clipTitle(s string) string {
 		return string(r[:79]) + "…"
 	}
 	return s
+}
+
+func (ix *SessionIndex) Rename(id, title string) error {
+	title, err := cleanTitle(title)
+	if err != nil {
+		return err
+	}
+	if !ValidSessionID(id) {
+		return ErrNoSession
+	}
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	months, err := sessionMonths(ix.dir)
+	if err != nil {
+		return err
+	}
+	c, ok := ix.locate(months, id)
+	if !ok {
+		return ErrNoSession
+	}
+	return appendTitle(c, id, title)
+}
+
+func (ix *SessionIndex) locate(months []string, id string) (sessionCand, bool) {
+	for _, m := range months {
+		path := filepath.Join(ArchiveDir(ix.dir), m, id+".jsonl")
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		f := ix.fileOf(path, info)
+		if t := ix.tailOf(path, f); t.ok {
+			return sessionCand{id: id, path: path, file: f, tail: t}, ix.own(t.lineHead)
+		}
+	}
+	return sessionCand{}, false
+}
+
+func cleanTitle(s string) (string, error) {
+	if len(s) > sessionTitleIn {
+		return "", ErrTitleTooLong
+	}
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && !unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	s = strings.Join(strings.Fields(s), " ")
+	if utf8.RuneCountInString(s) > SessionTitleMax {
+		return "", ErrTitleTooLong
+	}
+	return s, nil
+}
+
+func appendTitle(c sessionCand, id, title string) error {
+	record, err := json.Marshal(Event{
+		Timestamp: c.tail.ts,
+		AgentID:   c.tail.agentID,
+		SessionID: id,
+		Origin:    c.tail.origin,
+		Role:      "system",
+		Metadata: map[string]any{
+			"at":    time.Now().UTC().Format(time.RFC3339),
+			"kind":  SessionTitleKind,
+			"title": title,
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("archive: marshal session title: %w", err)
+	}
+	record = append(record, '\n')
+	if !c.tail.clean {
+		record = append([]byte{'\n'}, record...)
+	}
+	f, err := openArchiveFile(c.path, os.O_APPEND|os.O_WRONLY)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrNoSession
+	}
+	if err != nil {
+		return fmt.Errorf("archive: open %s: %w", c.path, err)
+	}
+	n, writeErr := f.Write(record)
+	if writeErr == nil && n != len(record) {
+		writeErr = io.ErrShortWrite
+	}
+	var syncErr error
+	if writeErr == nil {
+		syncErr = f.Sync()
+	}
+	if err := errors.Join(writeErr, syncErr, f.Close()); err != nil {
+		return fmt.Errorf("archive: write session title %s: %w", c.path, err)
+	}
+	return nil
 }

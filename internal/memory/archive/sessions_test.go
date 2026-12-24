@@ -3,11 +3,16 @@ package archive
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -295,6 +300,10 @@ func TestSessions_ALineOverTheLimitDoesNotEndTheFile(t *testing.T) {
 	if got := only(t, dir).Messages; got != 3 {
 		t.Errorf("messages = %d, want 3: the over-long one is dropped", got)
 	}
+	named(t, dir, "s", "Home")
+	if got := only(t, dir); got.Title != "Home" || got.Messages != 3 {
+		t.Errorf("got %+v, want the name given after the over-long line", got)
+	}
 }
 
 func TestSessions_OtherAgentsLinesInTheSameFile(t *testing.T) {
@@ -441,5 +450,251 @@ func TestPeekLine(t *testing.T) {
 				t.Errorf("headOf = %+v, want %+v", h, want)
 			}
 		})
+	}
+}
+
+func named(t *testing.T, dir, id, title string) {
+	t.Helper()
+	if err := NewSessionIndex(dir, "main").Rename(id, title); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func archiveSizes(t *testing.T, dir string) map[string]int64 {
+	t.Helper()
+	out := map[string]int64{}
+	err := filepath.WalkDir(dir, func(p string, e fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := e.Info()
+		if err != nil {
+			return err
+		}
+		if e.IsDir() {
+			out[p] = -1
+			return nil
+		}
+		out[p] = info.Size()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func stored(t *testing.T, dir, id string) []Event {
+	t.Helper()
+	var out []Event
+	for e, err := range NewReader(dir).Stream(Filter{SessionID: id}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func TestSessions_ListAndRenameTogether(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("a", "user", "hi", sessionT0), said("b", "user", "hi", sessionT0))
+	ix := NewSessionIndex(dir, "main")
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			if err := ix.Rename("a", fmt.Sprintf("name %d", i)); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if got, err := ix.List(30); err != nil || len(got) != 2 {
+				t.Errorf("List = %+v, %v", got, err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := len(stored(t, dir, "a")); got != 9 {
+		t.Errorf("%d lines, want the message and 8 names", got)
+	}
+	if got := listed(t, ix, 30)[0]; got.ID != "a" || !strings.HasPrefix(got.Title, "name ") {
+		t.Errorf("got %+v, want a name", got)
+	}
+}
+
+func TestSessionRename_ShowsAndSurvivesANewIndex(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "the first message", sessionT0))
+	ix := NewSessionIndex(dir, "main")
+	listed(t, ix, 30)
+	if err := ix.Rename("s", "Tax return"); err != nil {
+		t.Fatal(err)
+	}
+	if got := listed(t, ix, 30)[0].Title; got != "Tax return" {
+		t.Errorf("title = %q", got)
+	}
+	if got := only(t, dir).Title; got != "Tax return" {
+		t.Errorf("title after a restart = %q", got)
+	}
+}
+
+func TestSessionRename_KeepsTheOrderAndTheMonth(t *testing.T) {
+	dir := t.TempDir()
+	first := said("old", "user", "a", sessionT0.AddDate(0, -1, 0))
+	last := said("old", "assistant", "b", sessionT0.Add(123456*time.Microsecond))
+	put(t, dir, first, last, said("new", "user", "c", sessionT0.AddDate(0, 1, 0)))
+	before := listed(t, NewSessionIndex(dir, "main"), 30)
+	files := archiveSizes(t, dir)
+	named(t, dir, "old", "Tax return")
+
+	after := listed(t, NewSessionIndex(dir, "main"), 30)
+	wantIDs(t, after, "new", "old")
+	if !after[1].LastUsed.Equal(before[1].LastUsed) {
+		t.Errorf("last used = %v, want %v", after[1].LastUsed, before[1].LastUsed)
+	}
+	now := archiveSizes(t, dir)
+	path := PathFor(dir, last.Timestamp, "old")
+	if now[path] <= files[path] {
+		t.Error("the name is not in the session's newest file")
+	}
+	delete(files, path)
+	delete(now, path)
+	if !maps.Equal(files, now) {
+		t.Errorf("other files changed: %v, want %v", now, files)
+	}
+
+	lines := stored(t, dir, "old")
+	got := lines[len(lines)-1]
+	if !got.Timestamp.Equal(last.Timestamp) || got.AgentID != "main" || got.SessionID != "old" ||
+		got.Origin != OriginOperator || got.Role != "system" || got.Content != "" {
+		t.Errorf("record = %+v", got)
+	}
+	at, _ := got.Metadata["at"].(string)
+	if when, err := time.Parse(time.RFC3339, at); err != nil || time.Since(when) > time.Hour {
+		t.Errorf("meta.at = %q, want now", at)
+	}
+}
+
+func TestSessionRename_LatestWinsAndEmptyResets(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "in may", sessionT0))
+	named(t, dir, "s", "one")
+	put(t, dir, said("s", "user", "in june", sessionT0.AddDate(0, 1, 0)))
+	if got := only(t, dir).Title; got != "one" {
+		t.Errorf("title = %q, want the name from the older month", got)
+	}
+	for _, c := range [][2]string{{"two", "two"}, {"three", "three"}, {" \n", "in may"}} {
+		named(t, dir, "s", c[0])
+		if got := only(t, dir).Title; got != c[1] {
+			t.Errorf("after the name %q the title is %q, want %q", c[0], got, c[1])
+		}
+	}
+}
+
+func TestSessionRename_CleansAndRefuses(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0))
+	long := strings.Repeat("\U0001F600", 80)
+	for in, want := range map[string]string{
+		"  Tax\n\t return \r\n": "Tax return",
+		"a\x00b\x1b[31mc\x7f":   "ab[31mc",
+		"caf\xffe":              "cafe",
+		long:                    long,
+	} {
+		named(t, dir, "s", in)
+		if got := only(t, dir).Title; got != want {
+			t.Errorf("the name %q shows as %q, want %q", in, got, want)
+		}
+	}
+	before := archiveSizes(t, dir)
+	for _, in := range []string{strings.Repeat("é", 81), strings.Repeat(" ", 5<<10)} {
+		if err := NewSessionIndex(dir, "main").Rename("s", in); !errors.Is(err, ErrTitleTooLong) {
+			t.Errorf("a title of %d bytes: %v, want ErrTitleTooLong", len(in), err)
+		}
+	}
+	if after := archiveSizes(t, dir); !maps.Equal(before, after) {
+		t.Error("a refused name was written")
+	}
+}
+
+func TestSessionRename_OnlyAnExistingOwnSession(t *testing.T) {
+	if err := NewSessionIndex(t.TempDir(), "main").Rename("s", "x"); !errors.Is(err, ErrNoSession) {
+		t.Errorf("no archive folder: %v", err)
+	}
+	dir := t.TempDir()
+	relayed := said("relayed", "user", "hi", sessionT0)
+	relayed.Origin = OriginRelay
+	theirs := said("theirs", "user", "hi", sessionT0)
+	theirs.AgentID = "researcher"
+	put(t, dir, said("s", "user", "hi", sessionT0), relayed, theirs)
+	before := archiveSizes(t, dir)
+	for _, id := range []string{"", "../x", "a/b", strings.Repeat("n", 129), "unknown", "relayed", "theirs"} {
+		if err := NewSessionIndex(dir, "main").Rename(id, "x"); !errors.Is(err, ErrNoSession) {
+			t.Errorf("Rename(%q) = %v, want ErrNoSession", id, err)
+		}
+	}
+	opened := 0
+	installTestFileFactory(t, func(path string, flag int) (archiveFile, error) {
+		opened++
+		if flag&os.O_CREATE != 0 {
+			t.Error("a rename may create a file")
+		}
+		return nil, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	})
+	if err := NewSessionIndex(dir, "main").Rename("s", "x"); !errors.Is(err, ErrNoSession) || opened != 1 {
+		t.Errorf("a file that went away: %v after %d opens, want ErrNoSession after 1", err, opened)
+	}
+	if after := archiveSizes(t, dir); !maps.Equal(before, after) {
+		t.Errorf("the archive changed: %v, want %v", after, before)
+	}
+}
+
+func TestSessionRename_ReturnsAWriteError(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0))
+	boom := errors.New("boom")
+	for name, c := range map[string]struct {
+		file *fakeArchiveFile
+		want error
+	}{
+		"write": {&fakeArchiveFile{writeErr: boom}, boom},
+		"short": {&fakeArchiveFile{shortWrite: true}, io.ErrShortWrite},
+		"sync":  {&fakeArchiveFile{syncErr: boom}, boom},
+		"close": {&fakeArchiveFile{closeErr: boom}, boom},
+	} {
+		t.Run(name, func(t *testing.T) {
+			installTestFileFactory(t, func(string, int) (archiveFile, error) { return c.file, nil })
+			if err := NewSessionIndex(dir, "main").Rename("s", "x"); !errors.Is(err, c.want) {
+				t.Errorf("got %v, want %v", err, c.want)
+			}
+			if c.file.closeCalls != 1 {
+				t.Errorf("closed %d times", c.file.closeCalls)
+			}
+		})
+	}
+}
+
+func TestSessionRename_AfterATornLine(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0))
+	appendRaw(t, PathFor(dir, sessionT0, "s"), `{"ts":"2026-05-20T00:00:00Z","agent_id":"main","session_id":"s","role":"user"`)
+	named(t, dir, "s", "Home")
+	got := only(t, dir)
+	if got.Title != "Home" || got.Messages != 1 || !got.LastUsed.Equal(sessionT0) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestSessionRename_IsNotAMessage(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0), said("s", "assistant", "yes", sessionT0))
+	named(t, dir, "s", "Home")
+	if got := only(t, dir).Messages; got != 2 {
+		t.Errorf("messages = %d, want 2", got)
+	}
+	lines := stored(t, dir, "s")
+	last := lines[len(lines)-1]
+	if len(lines) != 3 || last.Role != "system" || last.Content != "" || last.Metadata["kind"] != SessionTitleKind {
+		t.Errorf("%d lines, the last %+v", len(lines), last)
 	}
 }
