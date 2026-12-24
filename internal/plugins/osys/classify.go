@@ -65,12 +65,18 @@ var (
 	selfEvals       = map[string]bool{"eval": true, "iex": true, "invoke-expression": true}
 	selfAssignment  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	selfDuration    = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[smhd]?$`)
+	lineContinued   = regexp.MustCompile("[\\\\`]\r?\n")
 	selfStartValues = []string{"credential", "workingdirectory", "redirectstandarderror", "redirectstandardinput",
 		"redirectstandardoutput", "verb", "windowstyle"}
 )
 
 func Runs(command string, hit func(program string, args []string) bool) bool {
-	return hit != nil && selfCommand(strings.TrimSpace(command), 0, hit)
+	if hit == nil {
+		return false
+	}
+	c := strings.TrimSpace(command)
+	joined := lineContinued.ReplaceAllString(c, " ")
+	return selfCommand(joined, 0, hit) || (joined != c && selfCommand(c, 0, hit))
 }
 
 func selfCommand(line string, depth int, hit func(program string, args []string) bool) bool {
@@ -194,14 +200,17 @@ func selfRuns(w []string, depth int, hit func(program string, args []string) boo
 
 func selfStart(rest []string, hit func(program string, args []string) bool) bool {
 	var file, args string
-	var bare []string
+	var bare, list []string
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		if !strings.HasPrefix(a, "-") {
-			bare = append(bare, a)
+			if bare = append(bare, a); list == nil {
+				list = rest[i+1:]
+			}
 			continue
 		}
-		p, v, glued := strings.Cut(strings.ToLower(a[1:]), ":")
+		p, v, glued := strings.Cut(a[1:], ":")
+		p = strings.ToLower(p)
 		if !glued && i+1 < len(rest) {
 			v = rest[i+1]
 		}
@@ -211,7 +220,10 @@ func selfStart(rest []string, hit func(program string, args []string) bool) bool
 		case strings.HasPrefix("filepath", p) || p == "path" || p == "pspath":
 			file = v
 		case strings.HasPrefix("argumentlist", p) || p == "args":
-			args = v
+			args, list = v, append([]string{v}, rest[min(i+2, len(rest)):]...)
+			if glued {
+				list = append([]string{v}, rest[i+1:]...)
+			}
 		case !slices.ContainsFunc(selfStartValues, func(s string) bool { return strings.HasPrefix(s, p) }):
 			continue
 		}
@@ -227,7 +239,14 @@ func selfStart(rest []string, hit func(program string, args []string) bool) bool
 	}
 	verb, _, _ := strings.Cut(strings.Trim(strings.ToLower(args), ` '",`), ",")
 	verb, _, _ = strings.Cut(strings.Trim(verb, ` '"`), " ")
-	return len(file) > 0 && selfRuns([]string{file, verb}, 8, hit)
+	if file == "" {
+		return false
+	}
+	if selfRuns([]string{file, verb}, 8, hit) {
+		return true
+	}
+	words := strings.FieldsFunc(strings.Join(list, " "), func(r rune) bool { return strings.ContainsRune(", \t'\"", r) })
+	return hit != nil && selfRuns(append([]string{file}, words...), 8, hit)
 }
 
 var segmentSplit = regexp.MustCompile("&&|\\|\\||[;&|\n`(]|\\$\\(")

@@ -304,7 +304,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   pause, ceiling and approval settings. It asks every time, as
   `os_exec_around_fleet`, whatever the `exec` category allows; only a tool rule
   with that exact name allows it for good, and a scheduled job is refused.
-  Each one is recorded (`fleet/2204`). **It is a rail for an agent looking for
+  A command that opens several asks once and names them all. Each machine is
+  recorded (`fleet/2204`) with the answer to that request, which is not a
+  record that the command ran. **It is a rail for an agent looking for
   another way in, not a boundary against a command written to get past it.**
   - It sees a machine's fleet name, with or without a domain, and the address
     its link comes from, also as a jump host (`-J`, `-o ProxyJump`) or
@@ -314,6 +316,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     of a machine that is not connected, rsync, mosh, PuTTY or PowerShell
     remoting, or ssh opened from `os_python`, a script, a skill, a running
     process or a scheduled shell job, or from one fleet machine to another.
+    Nor does it see `Start-Process` arguments written as `@( )`, or a host after
+    a quoted path with a space when the line also has an escaped quote.
     An SSH login that the agent should not use has to be taken off the
     computer.
 - **Offsite surfaces.** A turn from the Discord relay or the iMessage responder

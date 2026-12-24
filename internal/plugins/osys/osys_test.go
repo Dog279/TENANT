@@ -662,6 +662,11 @@ func TestRunsVisitsEveryCommandALineRuns(t *testing.T) {
 		{"/usr/bin/ssh web1 id", []string{"web1", "id"}},
 		{`& 'C:\Program Files\OpenSSH\SSH.EXE' web1 id`, []string{"web1", "id"}},
 		{"ssh web1 id; ssh db id", []string{"web1", "id"}},
+		{"ssh \\\n  web1 uptime", []string{"web1", "uptime"}},
+		{"ssh -o StrictHostKeyChecking=no \\\n  op@web1 'df -h'", []string{"-o", "StrictHostKeyChecking=no", "op@web1", "df -h"}},
+		{"ssh -t \\\r\n web1", []string{"-t", "web1"}},
+		{"ssh -t `\n web1", []string{"-t", "web1"}},
+		{"echo `ls\nssh web1 id`\n", []string{"web1", "id"}},
 		{strings.Repeat("eval ", 8) + "ssh web1 id", []string{"web1", "id"}},
 	} {
 		var seen [][]string
@@ -676,6 +681,23 @@ func TestRunsVisitsEveryCommandALineRuns(t *testing.T) {
 		var seen [][]string
 		if Runs(command, ssh(&seen)) || len(seen) != 0 {
 			t.Errorf("Runs(%q) found ssh with %q, want none", command, seen)
+		}
+	}
+}
+
+func TestRunsShowsAllThatStartProcessPasses(t *testing.T) {
+	for command, want := range map[string][]string{
+		"Start-Process ssh -ArgumentList '-p','22','web1'":              {"-p", "22", "web1"},
+		"Start-Process ssh -ArgumentList '-p', '22', 'web1'":            {"-p", "22", "web1"},
+		"Start-Process ssh -ArgumentList '-t op@web1'":                  {"-t", "op@web1"},
+		"Start-Process ssh -ArgumentList '-t','op@web1' -Wait":          {"-t", "op@web1", "-Wait"},
+		"Start-Process -FilePath ssh -ArgumentList:'-J','web1','nas'":   {"-J", "web1", "nas"},
+		"Start-Process ssh '-p','22','web1'":                            {"-p", "22", "web1"},
+		"Start-Process -ArgumentList '-p 22 web1' -FilePath ssh -Wait":  {"-p", "22", "web1", "-FilePath", "ssh", "-Wait"},
+		"Start-Process -WindowStyle Hidden ssh -ArgumentList '-t web1'": {"-t", "web1"},
+	} {
+		if !Runs(command, func(program string, args []string) bool { return program == "ssh" && slices.Equal(args, want) }) {
+			t.Errorf("Runs(%q) never showed ssh with %q", command, want)
 		}
 	}
 }

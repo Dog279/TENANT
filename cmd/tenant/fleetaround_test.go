@@ -97,6 +97,8 @@ func TestSSHHost(t *testing.T) {
 		"web1.":                    "web1",
 		"web1:path":                "web1",
 		"op@203.0.113.7:/tmp/a@b/": "203.0.113.7",
+		"op@corp.example@web1":     "web1",
+		"op@corp.example@web1:/x":  "web1",
 		"":                         "",
 	} {
 		if got := sshHost(word); got != want {
@@ -113,47 +115,60 @@ func TestAFleetMachineIsFoundByItsNameAndItsLinksAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	for command, want := range map[string]string{
-		"ssh web1 id":                            "web1",
-		"ssh op@WEB1.local id":                   "web1",
-		"ssh db id":                              "db",
-		"ssh -J web1 nas id":                     "web1",
-		"ssh -o HostName=db alias id":            "db",
-		`ssh -o "HostName db" alias id`:          "db",
-		"scp f op@web1:/tmp/":                    "web1",
-		"sftp op@web1:dir":                       "web1",
-		"sudo ssh web1 id":                       "web1",
-		"env A=1 ssh web1 id":                    "web1",
-		"timeout 5 ssh web1 id":                  "web1",
-		"sshpass -p x ssh web1 id":               "web1",
-		`sh -c "ssh web1 id"`:                    "web1",
-		`powershell -Command "ssh web1 id"`:      "web1",
-		"cd /tmp && ssh web1 id":                 "web1",
-		"ssh nas id; ssh web1 id":                "web1",
-		"tenant fleet list; ssh web1 id":         "web1",
-		"echo ssh web1":                          "web1",
-		`C:\Windows\System32\OpenSSH\ssh.exe db`: "db",
-		"ssh nas id":                             "",
-		"ssh web10 id":                           "",
-		`echo "ssh web1"`:                        "",
-		"ssh-keygen -R web1":                     "",
-		"cat ~/.ssh/config":                      "",
-		"grep web1 notes.txt":                    "",
-		"git push ssh://git@example.com/r.git":   "",
-		"ssh -V":                                 "",
-		"ls -l /usr/bin/ssh":                     "",
-		"tenant fleet list":                      "",
-		"tenant service install":                 "",
+		"ssh web1 id":                                      "web1",
+		"ssh op@WEB1.local id":                             "web1",
+		"ssh db id":                                        "db",
+		"ssh -J web1 nas id":                               "web1",
+		"ssh -o HostName=db alias id":                      "db",
+		`ssh -o "HostName db" alias id`:                    "db",
+		"scp f op@web1:/tmp/":                              "web1",
+		"sftp op@web1:dir":                                 "web1",
+		"sudo ssh web1 id":                                 "web1",
+		"env A=1 ssh web1 id":                              "web1",
+		"timeout 5 ssh web1 id":                            "web1",
+		"sshpass -p x ssh web1 id":                         "web1",
+		`sh -c "ssh web1 id"`:                              "web1",
+		`powershell -Command "ssh web1 id"`:                "web1",
+		"cd /tmp && ssh web1 id":                           "web1",
+		"ssh nas id; ssh web1 id":                          "web1",
+		"tenant fleet list; ssh web1 id":                   "web1",
+		"echo ssh web1":                                    "web1",
+		`C:\Windows\System32\OpenSSH\ssh.exe db`:           "db",
+		"ssh \\\n  web1 uptime":                            "web1",
+		"ssh -t `\r\n  op@db 'df -h'":                      "db",
+		"ssh nas ssh web1 id":                              "web1",
+		`ssh nas "cd /tmp; ssh web1; ls"`:                  "web1",
+		"ssh op@corp.example@web1":                         "web1",
+		"ssh web1 id; ssh web1 df":                         "web1",
+		"ssh web1 id; ssh db id":                           "web1 db",
+		"scp web1:a db:b":                                  "web1 db",
+		"Start-Process ssh -ArgumentList '-p','22','web1'": "web1",
+		"Start-Process ssh -ArgumentList '-t op@web1'":     "web1",
+		"ssh nas id":                                       "",
+		"ssh web10 id":                                     "",
+		`echo "ssh web1"`:                                  "",
+		"ssh-keygen -R web1":                               "",
+		"cat ~/.ssh/config":                                "",
+		"grep web1 notes.txt":                              "",
+		"git push ssh://git@example.com/r.git":             "",
+		"ssh -V":                                           "",
+		"ls -l /usr/bin/ssh":                               "",
+		"tenant fleet list":                                "",
+		"tenant service install":                           "",
 	} {
-		hit, found := fleetReachedAround(command)
-		if found != (want != "") || hit.m.Name != want {
-			t.Errorf("%q: found %v machine %q, want %q", command, found, hit.m.Name, want)
+		var got []string
+		for _, h := range fleetReachedAround(command) {
+			got = append(got, h.m.Name)
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%q: found %q, want %q", command, got, want)
 		}
 	}
-	if hit, found := fleetReachedAround("ssh 127.0.0.1 id"); !found || !hit.known {
-		t.Errorf("by the address of a link: found %v, machine %q", found, hit.m.Name)
+	if hits := fleetReachedAround("ssh 127.0.0.1 id"); len(hits) != 1 || !hits.known() {
+		t.Errorf("by the address of a link: %+v", hits)
 	}
 	fleetDeps = nil
-	if _, found := fleetReachedAround("ssh web1 id"); found {
+	if len(fleetReachedAround("ssh web1 id")) != 0 {
 		t.Error("a process with no fleet found a machine")
 	}
 }
@@ -190,6 +205,35 @@ func TestSSHToAFleetMachineAsksFirst(t *testing.T) {
 	}
 	if err := aroundFleet(nil)(ctx, "ssh web1 uptime"); err == nil || err.Error() != aroundWeb1Blocked {
 		t.Errorf("with nobody to ask: %v", err)
+	}
+}
+
+func TestOneCommandToSeveralMachinesNamesThemAll(t *testing.T) {
+	r := newFleetToolRig(t)
+	web1, db := r.child("web1", &kidTools{}), r.child("db", &kidTools{})
+	ev := captureChannelEvents(t)
+	var asked []string
+	before := aroundFleet(func(_ context.Context, _, detail string) bool {
+		asked = append(asked, detail)
+		return false
+	})
+	err := before(context.Background(), "ssh web1 id; scp f db:")
+	if err == nil || !strings.HasPrefix(err.Error(), "blocked: this command opens ssh to web1 and scp to db, all of them this Tenant's fleet machines,") {
+		t.Errorf("blocked: %v", err)
+	}
+	want := "ssh web1 id; scp f db:  [AROUND THE FLEET: ssh to web1 (" + web1.id + ") and scp to db (" + db.id + "), all of them your fleet machines."
+	if len(asked) != 1 || !strings.HasPrefix(asked[0], want) {
+		t.Errorf("asked %q, want one card that starts %q", asked, want)
+	}
+	if got := aroundEvents(ev); len(got) != 2 || !strings.HasPrefix(got[0], web1.id+"|web1|ssh|") || !strings.HasPrefix(got[1], db.id+"|db|scp|") {
+		t.Errorf("fleet/2204: %q", got)
+	}
+	many := make(aroundHits, aroundMaxNamed+2)
+	for i := range many {
+		many[i] = aroundHit{program: "ssh", host: fmt.Sprint("h", i)}
+	}
+	if got := many.card(); !strings.Contains(got, `"h15" and 2 more. The fleet's machine list`) || strings.Contains(got, "h16") {
+		t.Errorf("a long list: %q", got)
 	}
 }
 

@@ -496,7 +496,9 @@ The card shows the command, and after it one of these:
   approval settings do not apply.]` While the list cannot be read, every `ssh`, `scp` and `sftp`
   with a destination asks.
 
-`fleet/2204` records each one, approved or not.
+A command that opens several machines asks once: the one card names them all (at most 16, then how
+many more). `fleet/2204` records each named machine with the answer to this request. Approved there
+does not mean the command ran: the usual approval of a command comes after it.
 
 It catches an agent looking for another way in. It does not stop a command written to get past
 it. Not seen:
@@ -508,7 +510,10 @@ it. Not seen:
 - rsync, mosh, PuTTY's tools and PowerShell remoting;
 - ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
   process, or a scheduled shell job;
-- a command on one fleet machine that opens ssh to another.
+- a command on one fleet machine that opens ssh to another;
+- PowerShell's `Start-Process` with its arguments written as an array, `@('-t','web1')`;
+- a host that comes after a quoted path with a space, on a line that also has an escaped quote
+  (`ssh -i "/keys/my key" web1 "echo \"hi\""`).
 
 If the agent should have no such way in at all, take the SSH login off the master.
 

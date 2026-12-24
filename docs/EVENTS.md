@@ -1280,7 +1280,7 @@ Writes the `fleet` log.
 | [2201](#fleet-2201) | warning | Call | `This turn's work on machine {host} did not go into its memory: {err}` |
 | [2202](#fleet-2202) | warning | Call | `A call of {tool} to {name} was not made: {reason}` |
 | [2203](#fleet-2203) | warning | Call | `A picture from {name} did not reach the model: {why}` |
-| [2204](#fleet-2204) | warning | Call | `A command went around the fleet to {name} by {program}: {outcome}` |
+| [2204](#fleet-2204) | warning | Call | `A command asked to go around the fleet to {name} by {program}: {outcome}` |
 | [2301](#fleet-2301) | warning | Update | `Update of {name} {stage}: {line}` |
 | [2302](#fleet-2302) | warning | Update | `The rollout started {started} was cut short when this Tenant stopped` |
 | [2401](#fleet-2401) | warning | Memory | `The fleet key is held in memory that is not locked against the swap file: {why}` |
@@ -1915,13 +1915,13 @@ Writes the `fleet` log.
 
 ### fleet 2204
 
-`A command went around the fleet to {name} by {program}: {outcome}`
+`A command asked to go around the fleet to {name} by {program}: {outcome}`
 
 - **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
 - **Fields:** `host`, `name`, `program`, `what`, `origin`, `agent`, `outcome`
 - **Find it:** `provider:fleet id:2204`
 
-**What it means.** The agent ran, or tried to run, a command on this computer that opens ssh, scp or sftp to one of the fleet's machines. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved. what is the command, scrubbed and cut to 300 bytes. With no host, the fleet's machine list could not be read and name is the destination as the command gave it.
+**What it means.** The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, the fleet's machine list could not be read and name is the destination as the command gave it.
 
 **Why it happens.** The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.
 
