@@ -179,7 +179,11 @@ func (l steps) has(fi fs.FileInfo) bool {
 }
 
 func covering(entries []string, line steps) (string, bool) {
-	for _, g := range resolveGuards(entries) {
+	return coveredBy(resolveGuards(entries), line)
+}
+
+func coveredBy(guards []guard, line steps) (string, bool) {
+	for _, g := range guards {
 		if g.covers(line) {
 			return g.entry, true
 		}
@@ -215,14 +219,30 @@ func holding(entries []string, info fs.FileInfo) (path, entry string, ok bool) {
 
 func protectedErr(target, entry string) error {
 	return fmt.Errorf("refused: %s is a protected file (%s) that the file tools may never write. "+
-		"This is a hard boundary — it is not approvable, and any other path to the same file "+
-		"is refused too. If it needs changing, ask the operator to do it", target, entry)
+		"This is a hard boundary — it is not approvable. Do not try to change it another way, a shell command or code included: "+
+		"if it needs changing, ask the operator to do it", target, entry)
+}
+
+type SecretError struct {
+	Target string
+	Entry  string
+	By     string
+}
+
+func (e *SecretError) Error() string {
+	if e.By != "" {
+		return fmt.Sprintf("refused: %s holds secrets or is a database Tenant keeps open (%s), and %s. "+
+			"No command or code may read or write it, whatever the exec permission is. "+
+			"This is a hard boundary — it is not approvable. Do not try to reach it another way. "+
+			"If you need something from it, ask the operator", e.Target, e.Entry, e.By)
+	}
+	return fmt.Sprintf("refused: %s holds secrets or is a database Tenant keeps open (%s), and the file tools may never read or write it. "+
+		"This is a hard boundary — it is not approvable. Do not try to reach it another way, a shell command or code included. "+
+		"If you need something from it, ask the operator", e.Target, e.Entry)
 }
 
 func secretErr(target, entry string) error {
-	return fmt.Errorf("refused: %s holds secrets or is a database Tenant keeps open (%s), and the file tools may never read or write it. "+
-		"This is a hard boundary — it is not approvable, and any other path to the same file "+
-		"is refused too. If you need something from it, ask the operator", target, entry)
+	return &SecretError{Target: target, Entry: entry}
 }
 
 type guard struct {
