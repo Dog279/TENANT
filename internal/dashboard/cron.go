@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -51,9 +52,10 @@ type CronJobView struct {
 	LastRun    string
 	LastStatus string
 	LastError  string
+	Machine    string
+	Settings   []CronSetting
+	Fleet      *CronFleetView
 }
-
-func (j CronJobView) NeedsSwitch() bool { return j.Kind == "shell" || j.Exec }
 
 func (s *Server) SetCron(c CronControl) { s.cron = c }
 
@@ -118,34 +120,35 @@ type cronPageData struct {
 	Days       []string
 	Err        string
 	Msg        string
+	Perms      *CronPermsView
+	PermsErr   string
 }
 
-func (d cronPageData) Stopped(j CronJobView) string {
-	if !d.ExecOn && j.NeedsSwitch() {
-		return "fails while changes are off"
-	}
-	return ""
-}
-
-func (s *Server) cronData() cronPageData {
+func (s *Server) cronData(ctx context.Context) cronPageData {
 	d := cronPageData{layoutData: layoutData{Title: "Scheduled jobs", Page: "cron"}, Days: weekDays}
-	if s.cron != nil {
-		d.Configured = true
-		d.Jobs = s.cron.Jobs()
-		d.ExecOn = s.cron.ExecEnabled()
+	if s.cron == nil {
+		return d
+	}
+	d.Configured, d.Jobs, d.ExecOn = true, s.cron.Jobs(), s.cron.ExecEnabled()
+	if pc, ok := s.cron.(CronPermControl); ok {
+		v := pc.Permissions()
+		d.Perms = &v
+		if v.Err != nil {
+			d.PermsErr = s.flashFor(ctx, "cron settings", v.Err, cronPermsBroken)
+		}
 	}
 	return d
 }
 
 func (s *Server) handleCronPage(w http.ResponseWriter, r *http.Request) {
-	d := s.cronData()
+	d := s.cronData(r.Context())
 	d.Msg, d.Err = issuedFlash(r.URL.Query())
 	s.render(w, s.tmpl.cron, d)
 }
 
 func (s *Server) cronDone(w http.ResponseWriter, r *http.Request, msg, errMsg string, added bool) {
 	s.formDone(w, r, "/cron", msg, errMsg, func() (string, error) {
-		d := s.cronData()
+		d := s.cronData(r.Context())
 		parts := []string{"jobs-flash", "jobs-body"}
 		if added && d.Configured {
 			d.AddKey = "-" + rand.Text()

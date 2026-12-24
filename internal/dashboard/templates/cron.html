@@ -168,6 +168,7 @@
   </div>
 </div>
 
+{{if .Perms}}{{template "jobs-defaults" .}}{{end}}
 {{range .Jobs}}
 <div class="card cronjob" id="cron-{{.ID}}">
   <div class="ghead">
@@ -176,11 +177,13 @@
     <span class="sp"></span>
     <code class="spec">{{.Spec}}</code>
     {{if eq .Kind "shell"}}<span class="risk">runs a command</span>{{end}}
-    {{if .Exec}}<span class="risk">makes changes</span>{{end}}
+    {{if .MakesChanges}}<span class="risk">makes changes</span>{{end}}
+    {{if .HasOwn}}<span class="tag">own settings</span>{{end}}
     {{with $.Stopped .}}<span class="act-errtag">{{.}}</span>{{end}}
     {{if .TZ}}<span class="dim">{{.TZ}}</span>{{end}}
   </div>
   <div class="dim">id {{.ID}} · next {{if .NextRun}}{{.NextRun}}{{else}}—{{end}}{{if .LastStatus}} · last {{.LastStatus}}{{if .LastRun}} at {{.LastRun}}{{end}}{{end}}</div>
+  <div class="dim">runs on {{.Where}}{{if .Fleet}} · reaches {{.Reach}}{{end}}</div>
   {{if .LastError}}<div class="risk">last run failed: {{visibleText .LastError}}</div>{{end}}
   <div class="prompt">{{visibleText .Prompt}}</div>
   <div class="cronactions">
@@ -201,4 +204,27 @@
 {{end}}
 
 {{end}}
+</div>{{end}}
+
+{{/* cron-mode is a setting's value as a pill, in the words of the buttons
+     that set it. */}}
+{{define "cron-mode"}}<span class="{{if eq . "deny"}}act-errtag{{else if eq . "ask"}}risk{{else}}tag{{end}}">{{if eq . "deny"}}Deny{{else if eq . "ask"}}Ask{{else}}Allow{{end}}</span>{{end}}
+
+{{/* jobs-defaults shows what a job starts with and what the agent may
+     schedule (TEN-746): state only. It is inside #jobs-body, so every
+     change redraws it. */}}
+{{define "jobs-defaults"}}<div class="card" id="jobs-defaults">
+  <div class="row">
+    <strong>Defaults for jobs</strong>
+  </div>
+  {{if .PermsErr}}<div class="banner err" role="alert">{{.PermsErr}}</div>{{else}}
+  {{with .ChangesMode}}<div class="cronfact"><span class="dim">Make changes</span> {{template "cron-mode" .}}</div>{{end}}
+  <div class="cronfact"><span class="dim">Allowed</span> <span>{{.Allowed}}</span></div>
+  <div class="cronfact"><span class="dim">Denied</span> <span>{{.Denied}}</span></div>
+  <div class="cronfact"><span class="dim">Fleet machines</span> <span>{{.DefaultReach}}</span></div>
+  {{with .AgentRows}}
+  <div class="card-head mt">What your agent may schedule</div>
+  {{range .}}<div class="cronfact"><span>{{.Title}}</span> {{template "cron-mode" .Mode}}</div>{{end}}
+  {{end}}
+  {{end}}
 </div>{{end}}

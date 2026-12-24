@@ -706,6 +706,10 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .wk input[type=checkbox]:focus-visible{outline:var(--wa-focus-ring)}
 .cronjob .prompt{margin:8px 0;white-space:pre-wrap}
 .cronjob .ghead{margin:-16px -18px 10px;border-radius:var(--wa-border-radius-l) var(--wa-border-radius-l) 0 0;flex-wrap:wrap}
+/* Scheduled jobs (TEN-746): the lines of the defaults card */
+.cronfact{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:3px 0}
+.cronfact>.dim{flex:none;min-width:104px}
+.cronfact>.dim+span,.cronfact>span:first-child:not(.dim){flex:1 1 180px;min-width:0}
 /* == end TEN-547 == */
 /* == Overview (overview.go): what needs the operator, the range's figures,
    a chart of tokens and what happened. The chart is bars sized on the
