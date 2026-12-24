@@ -9,30 +9,43 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	croneng "tenant/internal/cron"
 	"tenant/internal/fleet"
 	"tenant/internal/logs"
+	cronp "tenant/internal/plugins/cron"
+	"tenant/internal/plugins/osys"
 )
 
 const (
 	fleetJobsSavedName = "fleet-jobs.json"
 	fleetJobsSavedMax  = 1 << 20
+	fleetJobRounds     = 8
 	fleetJobsToldEach  = 3
 	fleetJobsShownMax  = 4 << 10
+	fleetJobsWhyMax    = 200
+	fleetJobMaxSeconds = 24 * 60 * 60
 	fleetJobsRecord    = "the record of fleet job results"
 	fleetJobsEffect    = "results a machine sends again after a restart may be recorded twice"
 )
 
+func fleetJobsEvery() time.Duration { return 10 * fleetWatchInterval }
+
 type fleetJobsOptions struct {
 	dataDir string
+	perRun  time.Duration
+	zone    string
 	tell    func(line string, rec croneng.RunRecord)
 	history []croneng.RunRecord
+	mgr     func() *fleet.Manager
 	store   func() *fleet.Store
 }
 
@@ -46,16 +59,40 @@ type fleetJobsSaved struct {
 	Machines map[string]fleetJobsMachine `json:"machines"`
 }
 
-type fleetJobs struct {
-	engine  *croneng.Engine
-	o       fleetJobsOptions
-	seen    map[string]bool
-	saved   fleetJobsSaved
-	unsaved bool
+type fleetJobsLive struct {
+	linked  time.Time
+	sent    []fleet.JobSpec
+	problem string
+	left    map[string]string
+	states  map[string]fleet.JobState
 }
 
-func newFleetJobs(engine *croneng.Engine, o fleetJobsOptions) *fleetJobs {
-	fj := &fleetJobs{engine: engine, o: o, seen: map[string]bool{}}
+type fleetJobs struct {
+	engine *croneng.Engine
+	execOn func() bool
+	o      fleetJobsOptions
+	seen   map[string]bool
+	kicked chan struct{}
+
+	syncMu  sync.Mutex
+	saved   fleetJobsSaved
+	unsaved bool
+
+	mu   sync.Mutex
+	live map[string]fleetJobsLive
+}
+
+type jobPlaceError string
+
+func (e jobPlaceError) Error() string { return string(e) }
+
+func (m *cronManager) trackFleet(ctx context.Context, o fleetJobsOptions) {
+	m.jobs = newFleetJobs(m.engine, m.ExecEnabled, o)
+	go m.jobs.run(ctx, fleetJobsEvery())
+}
+
+func newFleetJobs(engine *croneng.Engine, execOn func() bool, o fleetJobsOptions) *fleetJobs {
+	fj := &fleetJobs{engine: engine, execOn: execOn, o: o, seen: map[string]bool{}, kicked: make(chan struct{}, 1), live: map[string]fleetJobsLive{}}
 	for _, r := range o.history {
 		if r.Run != "" {
 			fj.seen[fleetJobSeen(r.Machine, r.Run)] = true
@@ -67,6 +104,211 @@ func newFleetJobs(engine *croneng.Engine, o fleetJobsOptions) *fleetJobs {
 	}
 	fj.saved = saved
 	return fj
+}
+
+func (fj *fleetJobs) run(ctx context.Context, every time.Duration) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-fj.kicked:
+		}
+		fj.pass(ctx)
+	}
+}
+
+func (fj *fleetJobs) kick() {
+	if fj == nil {
+		return
+	}
+	select {
+	case fj.kicked <- struct{}{}:
+	default:
+	}
+}
+
+func (fj *fleetJobs) pass(ctx context.Context) {
+	mgr := fj.o.mgr()
+	if fj.o.store() == nil || mgr == nil {
+		return
+	}
+	machines, err := mgr.Machines()
+	if err != nil {
+		return
+	}
+	byMachine := map[string][]croneng.Job{}
+	for _, j := range fj.engine.List() {
+		if j.Machine != "" {
+			byMachine[j.Machine] = append(byMachine[j.Machine], j)
+		}
+	}
+	for _, m := range machines {
+		if !m.Online || m.State != fleet.StateConfirmed {
+			continue
+		}
+		jobs, live := byMachine[m.ID], fj.liveOf(m.ID)
+		if len(jobs)+len(live.sent) > 0 || !live.linked.Equal(m.Since) {
+			_ = fj.sync(ctx, mgr, m, jobs, nil)
+		}
+	}
+}
+
+func (fj *fleetJobs) liveOf(machine string) fleetJobsLive {
+	fj.mu.Lock()
+	defer fj.mu.Unlock()
+	return fj.live[machine]
+}
+
+func (fj *fleetJobs) setLive(machine string, edit func(*fleetJobsLive)) (was fleetJobsLive) {
+	fj.mu.Lock()
+	defer fj.mu.Unlock()
+	was = fj.live[machine]
+	now := was
+	edit(&now)
+	fj.live[machine] = now
+	return was
+}
+
+func (fj *fleetJobs) held(j croneng.Job) string {
+	switch {
+	case !switchAllows(true, fj.execOn()):
+		return "scheduled jobs may not make changes"
+	case j.Modes[catExec] != croneng.ModeAllow:
+		return "Run commands is Deny for this job"
+	case fleetMachineSays(cronp.Machine{ID: j.Machine}, j.Prompt) == modeDeny:
+		return "its machine's own permissions block the command"
+	}
+	return ""
+}
+
+func (fj *fleetJobs) wanted(jobs []croneng.Job) (specs []fleet.JobSpec, left map[string]string) {
+	specs, left = []fleet.JobSpec{}, map[string]string{}
+	limit := min(max(int64(fj.o.perRun/time.Second), 1), fleetJobMaxSeconds)
+	for _, j := range jobs {
+		if j.KindOf() != croneng.KindShell {
+			continue
+		}
+		spec := fleet.JobSpec{ID: j.ID, Spec: j.Spec, TZ: cmp.Or(j.TZ, fj.o.zone), Command: j.Prompt,
+			Enabled: j.Enabled && fj.held(j) == "", TimeoutS: limit}
+		if err := spec.Validate(); err != nil {
+			left[j.ID] = fleetShown(fmt.Sprintf("job %s: %v", j.Label(), err), fleetJobsWhyMax)
+			continue
+		}
+		specs = append(specs, spec)
+	}
+	return specs, left
+}
+
+func (fj *fleetJobs) sync(ctx context.Context, mgr *fleet.Manager, m fleet.MachineStatus, jobs []croneng.Job, run []string) error {
+	fj.syncMu.Lock()
+	defer fj.syncMu.Unlock()
+	specs, left := fj.wanted(jobs)
+	was := fj.setLive(m.ID, func(l *fleetJobsLive) { l.left = left })
+	for _, id := range slices.Sorted(maps.Keys(left)) {
+		if was.left[id] != left[id] {
+			fleet.JobsNotPlaced.Log(ctx, "name", m.Name, "machine", m.ID, "why", left[id])
+		}
+	}
+	req := fleet.JobsRequest{Jobs: specs, Run: run}
+	var told []croneng.RunRecord
+	var last fleet.JobsResult
+	for range fleetJobRounds {
+		req.Epoch, req.Ack = fj.cursor(m.ID)
+		res, err := mgr.Jobs(ctx, m.ID, req)
+		if err != nil {
+			fj.announce(m.Machine, told)
+			return fj.failed(ctx, m, len(jobs), err)
+		}
+		req.Run = nil
+		told = append(told, fj.take(ctx, m.Machine, res, jobs)...)
+		last = res
+		if !res.More {
+			break
+		}
+	}
+	fj.placed(ctx, m, specs, last.Jobs)
+	fj.announce(m.Machine, told)
+	return nil
+}
+
+func (fj *fleetJobs) cursor(machine string) (epoch string, acked uint64) {
+	at := fj.saved.Machines[machine]
+	return at.Epoch, at.Acked
+}
+
+func (fj *fleetJobs) placed(ctx context.Context, m fleet.MachineStatus, sent []fleet.JobSpec, states []fleet.JobState) {
+	byID := make(map[string]fleet.JobState, len(states))
+	for _, s := range states {
+		byID[s.ID] = s
+	}
+	was := fj.setLive(m.ID, func(l *fleetJobsLive) {
+		l.linked, l.sent, l.problem, l.states = m.Since, sent, "", byID
+	})
+	if len(sent) == 0 || slices.Equal(was.sent, sent) {
+		return
+	}
+	enabled := 0
+	for _, s := range sent {
+		if s.Enabled {
+			enabled++
+		}
+	}
+	fleet.JobsPlaced.Log(ctx, "name", m.Name, "machine", m.ID, "jobs", len(sent), "enabled", enabled)
+}
+
+var fleetJobsLinkGone = []error{fleet.ErrOffline, fleet.ErrOutcomeUnknown, fleet.ErrPaused, fleet.ErrRevoked, fleet.ErrUnknown}
+
+func (fj *fleetJobs) failed(ctx context.Context, m fleet.MachineStatus, jobs int, err error) error {
+	gone := slices.ContainsFunc(fleetJobsLinkGone, func(e error) bool { return errors.Is(err, e) })
+	if gone || ctx.Err() != nil || jobs == 0 && errors.Is(err, fleet.ErrNoJobs) {
+		return err
+	}
+	why := fleetShown(err.Error(), fleetJobsWhyMax)
+	switch {
+	case errors.Is(err, fleet.ErrNoJobs):
+		why = "its Tenant is from before jobs on machines: update it"
+	case errors.Is(err, fleet.ErrIncompatible):
+		why = "the link versions do not go together: update the older side"
+	}
+	if was := fj.setLive(m.ID, func(l *fleetJobsLive) { l.problem = why }); was.problem != why {
+		fleet.JobsNotPlaced.Log(ctx, "name", m.Name, "machine", m.ID, "why", why)
+	}
+	return err
+}
+
+func machineForJob(s *croneng.AddSpec, have []croneng.Job) (fleet.Machine, error) {
+	m, err := cronMachine(strings.TrimSpace(s.Machine), true)
+	if err != nil {
+		return fleet.Machine{}, err
+	}
+	name, command, on := fleetName(m.Name), strings.TrimSpace(s.Prompt), 0
+	for _, j := range have {
+		if j.Machine == m.ID {
+			on++
+		}
+	}
+	dangerous, reason := osys.Classify(command)
+	refusal := ""
+	switch kind := cmp.Or(s.Kind, croneng.KindShell); {
+	case kind != croneng.KindShell:
+		refusal = "a job on another machine runs a command there, since only this computer has a model to ask: make it a command"
+	case len(command) > fleet.MaxJobCommand:
+		refusal = fmt.Sprintf("the command is %d bytes; a job on another machine takes at most %d. Put the script in a file on that machine and run the file", len(command), fleet.MaxJobCommand)
+	case dangerous:
+		refusal = fmt.Sprintf("the command looks destructive (%s): a scheduled job does not run it", reason)
+	case on >= fleet.MaxMachineJobs:
+		refusal = fmt.Sprintf("%s already has %d scheduled jobs, the most one machine takes", name, fleet.MaxMachineJobs)
+	case fleet.Ceiling(m.Reported.Ceiling) != fleet.CeilingFull:
+		refusal = fmt.Sprintf("%s lets its master run no commands (its ceiling is %s), so a job there would never run. The ceiling is set on the machine itself", name, m.Reported.Ceiling)
+	}
+	if refusal != "" {
+		return fleet.Machine{}, jobPlaceError(refusal)
+	}
+	s.Machine, s.Kind = m.ID, croneng.KindShell
+	return m, nil
 }
 
 func fleetJobSeen(machine, run string) string { return machine + "|" + run }

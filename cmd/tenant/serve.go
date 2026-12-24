@@ -541,11 +541,12 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		cronEngine = cron.NewEngine(cronJobDefs(c.lc), cronRunner, cronSaveJobs(c.cfgDir, c.lc))
 		cronEngine.SetDefaults(cronDefaultsFrom(c.lc))
 		cronEngine.SetPaused(degraded.Degraded)
+		cronHist := loadCronHistory(c.dataDir)
 		cronEngine.Prime(cron.PrimeOptions{
 			Location: cronLoc,
 			Catchup:  cronCatchup,
 			PerRun:   cronPerRun(c.lc),
-			History:  loadCronHistory(c.dataDir),
+			History:  cronHist,
 			HistoryPersist: func(r cron.RunRecord) error {
 				return appendCronHistory(c.dataDir, r)
 			},
@@ -558,6 +559,8 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		cronMgr.usePerms(c.cfgDir, c.lc)
+		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
+			tell: deliver.cronRun, history: cronHist, mgr: fleetManager, store: fleetStore})
 		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr)))
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {

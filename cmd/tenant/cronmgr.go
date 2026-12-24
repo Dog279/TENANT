@@ -594,6 +594,7 @@ type cronManager struct {
 	execGate    *execGate
 	persistExec func(bool) error
 	hooked      sync.Map
+	jobs        *fleetJobs
 
 	permsMu   sync.Mutex
 	defaults  config.CronDefaults
@@ -629,15 +630,28 @@ func (m *cronManager) SetExec(on bool, surface string) error {
 	}
 	croneng.ExecSwitched.Log(m.base, "state", state)
 	_ = catalog.CronExecSwitched.Audit(context.Background(), "state", state, "actor", actorOperator, "surface", surface)
+	m.jobs.kick()
 	return nil
 }
 
 func (m *cronManager) addJob(ctx context.Context, s croneng.AddSpec, actor, surface string) (croneng.Job, error) {
+	owner := ""
+	if strings.TrimSpace(s.Machine) != "" {
+		mach, err := machineForJob(&s, m.engine.List())
+		if err != nil {
+			return croneng.Job{}, err
+		}
+		owner = mach.Reported.User
+	}
 	j, err := m.engine.Add(s)
 	if err == nil {
 		kv := []any{"job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.KindOf(), "exec", j.Exec}
 		if len(j.Fleet) > 0 {
 			kv = append(kv, "fleet", strings.Join(j.Fleet, ","))
+		}
+		if j.Machine != "" {
+			kv = append(kv, "machine", j.Machine, "owner", owner)
+			m.jobs.kick()
 		}
 		if len(j.Permissions) > 0 {
 			own := make([]string, 0, len(j.Permissions))
@@ -655,6 +669,7 @@ func (m *cronManager) removeJob(ctx context.Context, id, actor, surface string) 
 	removed, err := m.engine.Remove(id)
 	if removed {
 		_ = catalog.ScheduledJobRemoved.Audit(ctx, "id", id, "actor", actor, "surface", surface)
+		m.jobs.kick()
 	}
 	return removed, err
 }
@@ -667,6 +682,7 @@ func (m *cronManager) setJobEnabled(ctx context.Context, id string, on bool, act
 			state = "enabled"
 		}
 		_ = catalog.ScheduledJobChanged.Audit(ctx, "job", j.Label(), "id", j.ID, "state", state, "actor", actor, "surface", surface)
+		m.jobs.kick()
 	}
 	return j, changed, err
 }

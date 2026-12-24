@@ -48,7 +48,7 @@ func (l *jobsLab) start() {
 	}, nil, nil)
 	hist := loadCronHistory(l.dir)
 	l.engine.Prime(croneng.PrimeOptions{History: hist, HistoryPersist: func(r croneng.RunRecord) error { return appendCronHistory(l.dir, r) }})
-	l.fj = newFleetJobs(l.engine, fleetJobsOptions{
+	l.fj = newFleetJobs(l.engine, func() bool { return true }, fleetJobsOptions{
 		dataDir: l.dir,
 		history: hist,
 		store:   func() *fleet.Store { return l.store },

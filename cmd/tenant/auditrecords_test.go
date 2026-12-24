@@ -146,6 +146,18 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 	)
 }
 
+func TestMachineJobIsAuditedWithItsMachineAndOwner(t *testing.T) {
+	l := newMachineJobsLab(t)
+	j := l.add("uptime")
+	var added []string
+	for _, line := range l.ev.audited() {
+		if strings.HasPrefix(line, "security/4701 ") {
+			added = append(added, line)
+		}
+	}
+	wantLines(t, added, "security/4701 job=export id="+j.ID+" spec=*/10 * * * * kind=shell exec=false machine="+l.ch.id+" owner=svc actor=operator surface=tui")
+}
+
 func TestDiscoveryQuestion6WhoWhereAndWithWhoseApproval(t *testing.T) {
 	ctx := context.Background()
 	h, err := logs.Open(t.TempDir(), logs.Options{})

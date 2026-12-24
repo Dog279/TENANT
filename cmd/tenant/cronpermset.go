@@ -81,6 +81,7 @@ func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobD
 	}
 	_ = catalog.ScheduledJobChanged.Audit(context.Background(), "job", j.Label(), "id", j.ID, "state", state,
 		"actor", actorOperator, "surface", surface)
+	m.jobs.kick()
 	return nil
 }
 
@@ -101,6 +102,7 @@ func (m *cronManager) setDefault(c cronPermChange, surface string) error {
 	m.engine.SetDefaults(cronEngineDefaults(m.defaults))
 	_ = catalog.ScheduledJobDefaultChanged.Audit(context.Background(), "setting", c.name, "value", value, "was", was,
 		"actor", actorOperator, "surface", surface)
+	m.jobs.kick()
 	return nil
 }
 
