@@ -84,6 +84,21 @@ func TestChatClear(t *testing.T) {
 	}
 }
 
+func TestChatClear_AnotherPageOpensOneBeforeTheAnswer(t *testing.T) {
+	s, l := liveChatServer()
+	l.idle = true
+	press := func() string {
+		return sendForm(s.Handler(), http.MethodPost, "/chat/clear", url.Values{"confirm": {"yes"}}, datastar).Body.String()
+	}
+	if body := press(); !strings.Contains(body, string(clearedChat("conv1"))) {
+		t.Errorf("a clear alone does not empty the page:\n%s", body)
+	}
+	s.SetChat(ChatControl{Drop: func() { l.show("opened", talk("opened question", "opened answer")...) }})
+	if body := press(); !strings.Contains(body, drawnAs("opened", l.transcript())) || strings.Contains(body, "no longer sees the earlier messages") {
+		t.Errorf("not the conversation the agent is in:\n%s", body)
+	}
+}
+
 func TestChatNewConversationInChrome(t *testing.T) {
 	c := &clearRunner{idle: true}
 	s := harnessServer(t, Config{Addr: "127.0.0.1:0", Auth: GenerateToken()}, populated, c)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -430,6 +431,39 @@ func TestChatSessionOpen_HoldsTheChatWhileItOpens(t *testing.T) {
 	p.release <- struct{}{}
 	answers(done, htmlText(chatSessionFailed))
 	takesMessages("a failure")
+}
+
+func TestChatSessionOpen_OutlivesWriteTimeout(t *testing.T) {
+	p := &pastChat{rows: pastRows(4), entered: make(chan struct{}), release: make(chan struct{})}
+	s := pastServer(p)
+	const timeout = 40 * time.Millisecond
+	hs := httptest.NewServer(s.handlerWithWriteTimeout(timeout))
+	defer hs.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, hs.URL+sessionOpen, strings.NewReader(url.Values{"session": {"sess_02"}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	and(here, datastar)(req)
+	go func() {
+		select {
+		case <-p.entered:
+			time.Sleep(3 * timeout)
+			p.release <- struct{}{}
+		case <-ctx.Done():
+		}
+	}()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("a load longer than the write timeout loses its answer: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || !strings.Contains(string(body), chatSessionOpened) || !strings.Contains(string(body), drawnAs("open1", p.transcript())) {
+		t.Errorf("a load longer than the write timeout: %d, %v:\n%s", resp.StatusCode, err, body)
+	}
 }
 
 func TestChatImage_NotIntoAnotherConversation(t *testing.T) {

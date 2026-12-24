@@ -1079,7 +1079,7 @@ func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
 	}
 	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", s.clearNote()) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
-		writeAll(w, [][]byte{clearedChat(s.conversation())})
+		writeAll(w, [][]byte{shownChat(s.conversation(), s.messages())})
 	}
 }
 
