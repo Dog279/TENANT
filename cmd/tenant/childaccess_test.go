@@ -361,8 +361,8 @@ func TestNothingIsAskedWithoutItsAuditRecord(t *testing.T) {
 	r.w.mu.Lock()
 	running := r.w.cancel != nil
 	r.w.mu.Unlock()
-	if running || f.stateCalls() != 0 || len(f.requests()) != 0 {
-		t.Errorf("macOS was reached with no audit record: running %v, asked %v", running, f.requests())
+	if running || len(f.requests()) != 0 {
+		t.Errorf("macOS was asked with no audit record: running %v, asked %v", running, f.requests())
 	}
 }
 
@@ -513,6 +513,144 @@ func TestTheMasterHasAMacShowItsRequest(t *testing.T) {
 	}
 }
 
+func accessMaster(t *testing.T, f *fakeScreen) (m *fleetMaster, dir string, mach fleet.Machine) {
+	t.Helper()
+	m = newFleetMaster(t)
+	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
+	mach = m.confirm("box", digits)
+	f.install(t)
+	startChild(t, dir)
+	m.awaitOnline(mach.ID, true)
+	return m, dir, mach
+}
+
+func timesRecorded(records []string, want string) (n int) {
+	for _, r := range records {
+		if r == want {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTheMasterSwitchingAMacOnAsksForWhatIsMissing(t *testing.T) {
+	if !desktop.Built {
+		t.Skip("no screen tools on this system, so the switch cannot be turned on")
+	}
+	for _, tc := range []struct {
+		name string
+		st   desktop.State
+		want []string
+	}{
+		{"nothing granted", desktop.State{}, []string{"screen", "input"}},
+		{"the screen granted", desktop.State{Screen: true}, []string{"input"}},
+		{"both granted", desktop.State{Screen: true, Input: true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeScreen{grants: true, st: tc.st}
+			m, dir, mach := accessMaster(t, f)
+			on := true
+			st, err := m.mgr.Desktop(context.Background(), mach.ID, &on)
+			if err != nil || !st.On || st.Access == nil || st.Access.Asking != (tc.want != nil) || st.Access.Screen != tc.st.Screen || st.Access.Input != tc.st.Input {
+				t.Fatalf("switching it on was answered %+v (%+v), %v", st, st.Access, err)
+			}
+			awaitAccess(t, "the record of the switch", func() bool {
+				return slices.Contains(desktopRecords(t, dir), desktopByMaster+": off > on")
+			})
+			if tc.want != nil {
+				awaitAccess(t, "every request", func() bool { return len(f.requests()) >= len(tc.want) })
+			}
+			time.Sleep(5 * childPoll)
+			if asked := f.requests(); !slices.Equal(asked, tc.want) {
+				t.Errorf("macOS was asked for %v, want %v", asked, tc.want)
+			}
+			records, want := desktopRecords(t, dir), 0
+			if tc.want != nil {
+				want = 1
+			}
+			if timesRecorded(records, askedByMaster) != want || slices.Contains(records, askedByMachine) {
+				t.Errorf("the audit log holds %q, want %d requests of the master's", records, want)
+			}
+		})
+	}
+}
+
+func TestFlippingTheSwitchDoesNotAskAgain(t *testing.T) {
+	if !desktop.Built {
+		t.Skip("no screen tools on this system, so the switch cannot be turned on")
+	}
+	f := &fakeScreen{}
+	m, dir, mach := accessMaster(t, f)
+	flip := func(on bool, record string, nth int) {
+		t.Helper()
+		if _, err := m.mgr.Desktop(context.Background(), mach.ID, &on); err != nil {
+			t.Fatal(err)
+		}
+		awaitAccess(t, fmt.Sprintf("record %d of %s", nth, record), func() bool {
+			return timesRecorded(desktopRecords(t, dir), desktopByMaster+": "+record) == nth
+		})
+	}
+	flip(true, "off > on", 1)
+	awaitAccess(t, "the first request", func() bool { return len(f.requests()) == 1 })
+	for i := range 3 {
+		flip(false, "on > off", i+1)
+		flip(true, "off > on", i+2)
+	}
+	passes := f.stateCalls()
+	awaitAccess(t, "three more passes", func() bool { return f.stateCalls() >= passes+3 })
+	if asked := f.requests(); !slices.Equal(asked, []string{"screen"}) {
+		t.Errorf("macOS was asked for %v, want the screen once", asked)
+	}
+	if records := desktopRecords(t, dir); timesRecorded(records, askedByMaster) != 1 {
+		t.Errorf("the audit log holds %q, want one request", records)
+	}
+}
+
+func TestAChildThatStartsSwitchedOnAsksNothing(t *testing.T) {
+	f := &fakeScreen{}
+	dir, _ := accessChild(t, f)
+	turnComputerUseOn(t, dir)
+	startChild(t, dir)
+	awaitAccess(t, "the record of the start", func() bool {
+		return slices.Contains(desktopRecords(t, dir), desktopByMachine+":  > on")
+	})
+	time.Sleep(5 * childPoll)
+	if f.stateCalls() != 0 || len(f.requests()) != 0 {
+		t.Errorf("a start with the switch on made %d checks and asked for %v", f.stateCalls(), f.requests())
+	}
+}
+
+func TestAnOldStateIsNotGivenAsTheAnswer(t *testing.T) {
+	var mu sync.Mutex
+	var early []fleet.ChildAccess
+	var marked time.Time
+	f := &fakeScreen{}
+	r := newAccessRig(t, f)
+	f.onState = func() {
+		got, err := fleet.ReadAccess(r.dir)
+		mu.Lock()
+		defer mu.Unlock()
+		if err == nil && !got.Asked.Before(marked) && (got.Screen || got.Input) {
+			early = append(early, got)
+		}
+	}
+	r.w.mu.Lock()
+	r.w.seen, r.w.known = fleet.ChildAccess{DesktopAccess: fleet.DesktopAccess{Screen: true, Input: true}, At: time.Now()}, true
+	r.w.mu.Unlock()
+	marked = time.Now()
+	r.markAndLook()
+	got := r.awaitFile("the answer to the request", func(a fleet.ChildAccess) bool { return a.Asking && !a.Asked.Before(marked) })
+	if got.Screen || got.Input {
+		t.Errorf("the first answer is the state from before: %+v", got)
+	}
+	awaitAccess(t, "two passes", func() bool { return f.stateCalls() >= 2 })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(early) != 0 {
+		t.Errorf("before macOS was read the file answered with the old state: %+v", early)
+	}
+}
+
 func TestAMachineWithNothingToAskSaysNothing(t *testing.T) {
 	m, dir, mach := upChild(t, childInstallOpts{})
 	turnComputerUseOn(t, dir)
@@ -573,7 +711,7 @@ func TestAccessDoesNotTouchTheSwitch(t *testing.T) {
 }
 
 func TestAChildAsksMacOSWhenToldOnTheMachine(t *testing.T) {
-	f := &fakeScreen{grants: true}
+	f := &fakeScreen{grants: true, onRequest: func() { time.Sleep(10 * childPoll) }}
 	dir, child := accessChild(t, f)
 	startWaitingChild(t, dir)
 	exe, err := resolveExe(exePath())
@@ -587,8 +725,9 @@ func TestAChildAsksMacOSWhenToldOnTheMachine(t *testing.T) {
 	}
 	got := out.String()
 	saysAll(t, got,
+		"Checking what macOS allows Tenant on this Mac.\n",
 		"only on the word of a person at this Mac",
-		"The running child is asking for them now",
+		"The running child has macOS ask for what is off",
 		"Command-Shift-G, and enter "+exe+".\n",
 		"Waiting for both.",
 		"\nScreen & System Audio Recording: on.\n",
@@ -608,14 +747,72 @@ func TestAChildAsksMacOSWhenToldOnTheMachine(t *testing.T) {
 		t.Fatalf("asked again: %v\n%s", err, out.String())
 	}
 	saysAll(t, out.String(), "Both are on")
-	for _, not := range []string{ceiling, "still off here"} {
+	for _, not := range []string{ceiling, "still off here", "only on the word of a person"} {
 		if strings.Contains(out.String(), not) {
-			t.Errorf("a no-exec machine with computer use on was told %q:\n%s", not, out.String())
+			t.Errorf("a no-exec machine with computer use and both permissions on was told %q:\n%s", not, out.String())
 		}
 	}
 	if asked := f.requests(); len(asked) != 2 {
 		t.Errorf("with both on macOS was asked again: %v", asked)
 	}
+}
+
+func TestWithBothOnNothingIsAsked(t *testing.T) {
+	f := &fakeScreen{st: desktop.State{Screen: true, Input: true}}
+	dir, child := accessChild(t, f)
+	startWaitingChild(t, dir)
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	saysAll(t, out.String(), "Checking what macOS allows Tenant on this Mac.\n", "Both are on")
+	for _, not := range []string{"only on the word of a person", "Waiting for both"} {
+		if strings.Contains(out.String(), not) {
+			t.Errorf("with both on it said %q:\n%s", not, out.String())
+		}
+	}
+	time.Sleep(5 * childPoll)
+	if asked := f.requests(); len(asked) != 0 {
+		t.Errorf("macOS was asked for %v", asked)
+	}
+	if records := desktopRecords(t, dir); slices.Contains(records, askedByMachine) {
+		t.Errorf("the audit log says macOS was asked: %q", records)
+	}
+}
+
+func TestEnableOnAMacAsksForWhatIsMissing(t *testing.T) {
+	if !desktop.Built {
+		t.Skip("no screen tools on this system, so the switch cannot be turned on")
+	}
+	f := &fakeScreen{grants: true}
+	dir, _ := accessChild(t, f)
+	turn := func(word string, asks bool) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := childDesktop(context.Background(), &out, dir, word); err != nil {
+			t.Fatal(err)
+		}
+		if said := strings.Contains(out.String(), "The running child has macOS ask for what is off"); said != asks {
+			t.Errorf("%s gave the instructions: %v, want %v:\n%s", word, said, asks, out.String())
+		}
+		if left := exists(fleet.AccessAskPath(dir)); left != asks {
+			t.Errorf("%s left a request: %v, want %v", word, left, asks)
+		}
+	}
+	turn("enable", true)
+	if err := os.Remove(fleet.AccessAskPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	turn("enable", false)
+	turn("disable", false)
+
+	startWaitingChild(t, dir)
+	if err := childDesktop(context.Background(), io.Discard, dir, "enable"); err != nil {
+		t.Fatal(err)
+	}
+	awaitAccess(t, "both requests, made on the machine", func() bool {
+		return slices.Equal(f.requests(), []string{"screen", "input"}) && slices.Contains(desktopRecords(t, dir), askedByMachine)
+	})
 }
 
 func TestATrialRunLeavesTheAccessRequest(t *testing.T) {
@@ -778,7 +975,7 @@ func TestInstallAsksMacOSAndDoesNotWaitOffATerminal(t *testing.T) {
 	saysAll(t, said,
 		"updates:  ",
 		"`tenant child status` shows where this machine stands.\n\nmacOS lets a program see the screen",
-		"The running child is asking for them now",
+		"The running child has macOS ask for what is off",
 		"If Tenant is not in the list",
 		"Not waiting for the answer, since this is not a terminal")
 	if !exists(fleet.AccessAskPath(dir)) {

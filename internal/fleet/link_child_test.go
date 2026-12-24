@@ -444,6 +444,45 @@ func TestDesktopAnswersWithAccessOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+func TestSwitchingOnAsksForAccessOnce(t *testing.T) {
+	ask, k, calls := desktopKid(t)
+	for i, step := range []struct {
+		params string
+		asks   bool
+	}{
+		{`{"set":true}`, true},
+		{`{"set":true}`, false},
+		{`{"set":false}`, false},
+		{`{"set":true}`, true},
+	} {
+		*calls = nil
+		res, err := ask(step.params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access, has := res["access"].(map[string]any)
+		var want []accessCall
+		if step.asks {
+			want = []accessCall{{on: true, ask: true}}
+		}
+		if !slices.Equal(*calls, want) || has != step.asks || has && access["asking"] != true {
+			t.Errorf("step %d, %s: called %+v and answered %v, want asked %v", i, step.params, *calls, res, step.asks)
+		}
+	}
+	if _, err := ask(`{"set":false}`); err != nil {
+		t.Fatal(err)
+	}
+	k.c.cfg.DesktopAccess = func(context.Context, bool, bool) *DesktopAccess {
+		if cur, err := LoadChild(ChildPath(k.dir)); err != nil || !cur.Desktop {
+			t.Errorf("asked before the switch was saved: %+v, %v", cur, err)
+		}
+		return nil
+	}
+	if res, err := ask(`{"set":true}`); err != nil || len(res) != 2 {
+		t.Errorf("switching on a machine with nothing to ask for = %v, %v", res, err)
+	}
+}
+
 func TestDesktopAskIsRefusedWhileTheSwitchIsOff(t *testing.T) {
 	ask, k, calls := desktopKid(t)
 	for _, params := range []string{`{"ask":true}`, `{"access":true,"ask":true}`} {

@@ -86,7 +86,7 @@ var DesktopSwitched = Events.Event(5004, event.Info, "Setup", "Computer use on {
 
 var DesktopAsked = Events.Event(5005, event.Info, "Setup", "macOS on {name} was asked to allow computer use, from the master, {by}", "name", "machine", "by").
 	Doc("The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.",
-		"Ask on its screen, under Computer use on the machine's page of the dashboard.",
+		"Ask on its screen, under Computer use on the machine's page of the dashboard, or computer use was switched on from the master while macOS did not allow both.",
 		"None. Reload the machine's page to see when both are on.")
 
 var EnrollRefused = Events.Event(2101, event.Warning, "Setup", "Enrollment from {remote} refused: {reason}", "reason", "remote", "name", "machine").

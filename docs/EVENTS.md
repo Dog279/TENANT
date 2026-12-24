@@ -2410,7 +2410,7 @@ Writes the `fleet` log.
 
 **What it means.** The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.
 
-**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard.
+**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard, or computer use was switched on from the master while macOS did not allow both.
 
 **What to do.** None. Reload the machine's page to see when both are on.
 
@@ -4706,7 +4706,7 @@ Writes the `plugin.desktop` log.
 
 **What it means.** Tenant had macOS put its own request on this Mac's screen, for Screen & System Audio Recording (screen) or for Accessibility (input), and opened System Settings at that list.
 
-**Why it happens.** The operator ran `tenant child desktop access` or `tenant child install` on this Mac, or pressed Ask on its screen on the machine's page of the master's dashboard.
+**Why it happens.** The operator ran `tenant child install`, `tenant child desktop enable` or `tenant child desktop access` on this Mac, or, on its master, switched computer use on or pressed Ask on its screen on the machine's page of the dashboard.
 
 **What to do.** Switch Tenant on in the list System Settings shows. If Tenant is not in it, add it with +. Nothing is allowed until a person at the Mac does so.
 

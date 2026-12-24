@@ -56,13 +56,15 @@ Releases page.
   seen (TEN-747).
 - **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
   `tenant child install` ends by having macOS ask for both, one list after the other, with
-  computer use still off, and at a terminal it waits for the answer.
-  `tenant child desktop access` asks again. A Mac's page on the master shows what macOS
-  allows and has **Ask on its screen** (a signed-in browser, computer use on), and a screen
-  tool refused there tells the model that no command grants it. A profile template for
-  managed Macs is in `scripts/macos/`. macOS gives the two permissions to the Tenant binary,
-  so a command run on that Mac under a `full` ceiling is expected to reach the screen
-  whatever the computer-use switch says; a `no-exec` or `read-only` ceiling closes that.
+  computer use still off, and at a terminal it waits for the answer. Turning computer use on
+  for a Mac, there or from its master, checks both and has macOS ask for what is off; with
+  both on nothing is asked. `tenant child desktop access` asks again. A Mac's page on the
+  master shows what macOS allows and has **Ask on its screen** (a signed-in browser, computer
+  use on), and a screen tool refused there tells the model that no command grants it. A
+  profile template for managed Macs is in `scripts/macos/`. macOS gives the two permissions to
+  the Tenant binary, so a command run on that Mac under a `full` ceiling is expected to reach
+  the screen whatever the computer-use switch says; a `no-exec` or `read-only` ceiling closes
+  that.
   Expect both to be off again after an update, until Tenant is signed with a Developer ID.
   The request has not been tried on a real Mac's service yet (TEN-733).
 - **Scheduled jobs: defaults, and settings of a job's own.** You set whether jobs make changes

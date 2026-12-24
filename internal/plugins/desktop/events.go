@@ -25,7 +25,7 @@ var (
 
 	AccessAsked = Events.Provider.Event(1104, event.Info, "Access", "macOS was asked to show its request for {what}, by {by}", "what", "by").
 			Doc("Tenant had macOS put its own request on this Mac's screen, for Screen & System Audio Recording (screen) or for Accessibility (input), and opened System Settings at that list.",
-			"The operator ran `tenant child desktop access` or `tenant child install` on this Mac, or pressed Ask on its screen on the machine's page of the master's dashboard.",
+			"The operator ran `tenant child install`, `tenant child desktop enable` or `tenant child desktop access` on this Mac, or, on its master, switched computer use on or pressed Ask on its screen on the machine's page of the dashboard.",
 			"Switch Tenant on in the list System Settings shows. If Tenant is not in it, add it with +. Nothing is allowed until a person at the Mac does so.")
 
 	AccessChanged = Events.Provider.Event(1105, event.Info, "Access", "macOS now lets Tenant see the screen: {screen}; click and type: {input}", "screen", "input").

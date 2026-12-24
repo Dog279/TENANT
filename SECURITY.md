@@ -275,7 +275,10 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     `fleet/desktop` also reports what macOS allows Tenant on a fleet Mac, and
     can have that Mac show macOS's own permission request. The request grants
     nothing by itself (a person at the Mac does), is refused while the switch
-    is off, and is pressed only from a signed-in browser.
+    is off, and starts in two ways: Ask on its screen, from a signed-in
+    browser, and turning the switch on, which asks for what is missing. Over
+    the link a master gets one run of requests at a time, for up to five
+    minutes, and turning the switch off and on during it starts no other.
     **What that person grants is macOS's, and goes to the Tenant binary: a
     command the master runs on that Mac under a `full` ceiling is expected to
     reach the screen with the switch off and without the `computer`

@@ -880,7 +880,11 @@ yet been seen on a real Mac's service**: whether macOS shows it for one, names T
 lists Tenant is still to be tried.
 
 - `tenant child install` ends by asking for both, with computer use still off. At a terminal it
-  waits for the answer; without one it asks, says so and returns.
+  waits for the answer; without one it asks, says so and returns. It asks only for what is off;
+  with both on it says so and ends.
+- Turning computer use on, on the Mac or from its master, checks both once and asks for what is
+  off. With both on nothing is asked. A child that starts with the switch already on asks nothing.
+  Turning the switch off does not end a request that is open.
 - `tenant child desktop access`, in an elevated terminal for the machine's own child, asks again
   and waits. Run during a wait, it opens the list again.
 - On the master, **Ask on its screen** on the machine's page (Fleet, the machine, Computer use)
@@ -900,11 +904,13 @@ The command reaches the child through a marker file in the child's directory, `c
 which the child takes away as it reads it; one older than two minutes is dropped. The child may
 take it the moment it is there, so its protection is checked before it is put in place
 (`secrets.HandOver`) and a marker that is gone again is not a failure. The trial run
-of an update leaves the marker for the process that follows, and asks for nothing. The child writes
-what macOS allows to `child-access.json`, which `tenant child status` reads. One wait runs at a
-time, for 5 minutes from the last request made on the machine, with a check every 2 seconds; a
-wait ends early when both are on. Outside a wait the child checks only when its master asks, and
-not at all for its master while computer use is off.
+of an update leaves the marker for the process that follows, and asks for nothing. The child reads
+what macOS allows first: with both on it asks nothing and leaves no `macOS asked for access`
+record. It writes what macOS allows to `child-access.json`, which `tenant child status` reads. One
+wait runs at a time, for 5 minutes from the last request made on the machine, with a check every
+2 seconds; a wait ends early when both are on. Outside a wait the child checks only when a request
+is left on the machine, when its master asks, and when its master turns computer use on; not at all
+for its master while computer use is off.
 
 If a switch is on and Tenant still says off, restart the child and ask again:
 
@@ -938,9 +944,9 @@ sandboxes other than `host`, `container` runs the command away from the Mac's se
 `restricted` has not been tried against this. All of this is expected from how macOS assigns the
 permission and has not been tried on a Mac. The marker `child-access-ask` is as protected as the
 child's directory: the file tools refuse it, but a command under a `full` ceiling with the `host`
-sandbox can create it. The child then asks macOS, and the audit record says `a command on this
-machine`, which is where it ran; the `call` record before it in the same log shows the master's
-command. Asking grants nothing.
+sandbox can create it. The child then asks macOS for what is off, and the audit record says
+`a command on this machine`, which is where it ran; the `call` record before it in the same log
+shows the master's command. Asking grants nothing.
 
 With both switched on, macOS may still put up a dialog of its own, the first time the screen
 is read and again from time to time: the program "is requesting to bypass the system private

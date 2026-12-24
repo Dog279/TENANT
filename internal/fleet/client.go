@@ -580,6 +580,7 @@ func (c *Client) desktop(ctx context.Context, params json.RawMessage) (json.RawM
 	if err != nil {
 		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not read its settings: "+err.Error())
 	}
+	ask := p.Ask
 	if p.Set != nil && *p.Set != cur.Desktop {
 		if *p.Set && !c.cfg.DesktopBuilt {
 			return nil, mcp.NewError(codeUnavailable, "fleet: the screen tools are not built for this machine's operating system, so there is nothing to switch on")
@@ -594,13 +595,14 @@ func (c *Client) desktop(ctx context.Context, params json.RawMessage) (json.RawM
 			return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not save the switch: "+err.Error())
 		}
 		cur.Desktop = *p.Set
+		ask = ask || cur.Desktop
 	}
 	if p.Ask && !cur.Desktop {
 		return nil, mcp.NewError(codeUnavailable, "fleet: computer use is switched off on this machine, so its system is not asked to allow it: switch it on first")
 	}
 	res := desktopResult{Built: c.cfg.DesktopBuilt, On: cur.Desktop}
-	if (p.Access || p.Ask) && c.cfg.DesktopAccess != nil {
-		res.Access = c.cfg.DesktopAccess(ctx, cur.Desktop, p.Ask)
+	if (p.Access || ask) && c.cfg.DesktopAccess != nil {
+		res.Access = c.cfg.DesktopAccess(ctx, cur.Desktop, ask)
 	}
 	return encode(res)
 }
