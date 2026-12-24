@@ -335,14 +335,21 @@ func reasoningLevelsForKind(kind string) []string {
 	return fuguReasoningLevels
 }
 
-func configuredEffort(provider, kind, effort string) string {
+func effortInForce(kind, effort string) string {
 	e := strings.ToLower(strings.TrimSpace(effort))
-	if kind != "vllm" || e == "" || slices.Contains(vllmReasoningLevels, e) {
-		return effort
+	if kind == "vllm" && !slices.Contains(vllmReasoningLevels, e) {
+		return ""
 	}
-	model.EffortUnavailable.Log(context.Background(), "profile", provider, "effort", e[:min(len(e), 32)],
-		"err", "not one of "+strings.Join(vllmReasoningLevels, ", ")+"; nothing is sent")
-	return ""
+	return e
+}
+
+func configuredEffort(provider, kind, effort string) string {
+	used := effortInForce(kind, effort)
+	if e := strings.ToLower(strings.TrimSpace(effort)); e != used {
+		model.EffortUnavailable.Log(context.Background(), "profile", provider, "effort", e[:min(len(e), 32)],
+			"err", "not one of "+strings.Join(vllmReasoningLevels, ", ")+"; nothing is sent")
+	}
+	return used
 }
 
 func (mc *modelControl) ReasoningSupported() bool {
@@ -362,7 +369,8 @@ func (mc *modelControl) ReasoningEffort() string {
 	if err != nil || lc.Providers[lc.Provider] == nil {
 		return ""
 	}
-	return lc.Providers[lc.Provider].Reasoning
+	pc := lc.Providers[lc.Provider]
+	return effortInForce(pc.Kind, pc.Reasoning)
 }
 
 func (mc *modelControl) ReasoningLevels() []string {
@@ -388,7 +396,7 @@ func (mc *modelControl) SetReasoningEffort(effort string) (string, error) {
 		return "", fmt.Errorf("no active provider (see /model)")
 	}
 	if !providerKinds[pc.Kind].SupportsReasoning {
-		return "", fmt.Errorf("provider %q (%s) doesn't support reasoning effort — Sakana Fugu, a vLLM server and claudecode do", lc.Provider, pc.Kind)
+		return "", fmt.Errorf("provider %q (%s) doesn't support reasoning effort — Sakana Fugu, a provider of kind vllm, and claudecode do", lc.Provider, pc.Kind)
 	}
 	levels := reasoningLevelsForKind(pc.Kind)
 	if effort == "off" || effort == "default" || (effort == "none" && !slices.Contains(levels, "none")) {
