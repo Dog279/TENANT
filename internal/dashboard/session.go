@@ -30,6 +30,7 @@ const (
 	sendIdle
 	sendNotOperator
 	sendFull
+	sendStopping
 )
 
 func (r sendResult) reason() string {
@@ -42,6 +43,8 @@ func (r sendResult) reason() string {
 		return "only a signed-in browser can add a message to the task that is running"
 	case sendFull:
 		return strconv.Itoa(agent.InboxCap) + " messages are already waiting for this task"
+	case sendStopping:
+		return "the task that is running is being stopped"
 	}
 	return ""
 }
@@ -56,6 +59,7 @@ type wsCoordinator struct {
 	mu      sync.Mutex
 	active  bool
 	started time.Time
+	running context.Context
 	owner   *wsConn
 	cancel  context.CancelFunc
 	id      uint64
@@ -90,7 +94,7 @@ func (co *wsCoordinator) launch(parent context.Context, owner *wsConn, query str
 	ctx := markTurn(base, !byOp)
 	co.id++
 	id := co.id
-	co.active, co.started = true, time.Now()
+	co.active, co.started, co.running = true, time.Now(), base
 	co.owner, co.cancel, co.byOp = owner, cancel, byOp
 	co.query, co.meta = query, meta
 	co.inbox, co.carried = &agent.Inbox{}, false
@@ -132,7 +136,7 @@ func (co *wsCoordinator) endTurn(turnID uint64, stopped bool) (why string, withh
 		return "", nil
 	}
 	left := co.inbox.Waiting()
-	co.active, co.owner, co.cancel, co.inbox = false, nil, nil, nil
+	co.active, co.running, co.owner, co.cancel, co.inbox = false, nil, nil, nil, nil
 	switch {
 	case len(left) == 0:
 		return "", nil
@@ -155,7 +159,7 @@ func (co *wsCoordinator) send(query string, meta map[string]any, byOp, mayAdd bo
 	case !co.active:
 		co.launch(context.Background(), nil, query, meta, byOp)
 		return sendStarted
-	case query == co.query && byOp == co.byOp && time.Since(co.started) < sameSendWindow:
+	case co.running.Err() == nil && query == co.query && byOp == co.byOp && time.Since(co.started) < sameSendWindow:
 		return sendRepeat
 	case !mayAdd:
 		return sendBusy
@@ -179,6 +183,8 @@ func (co *wsCoordinator) addLocked(msg string, byOp bool) sendResult {
 	switch {
 	case co.byOp && !byOp:
 		return sendNotOperator
+	case co.running.Err() != nil:
+		return sendStopping
 	case !co.inbox.Add(msg):
 		return sendFull
 	}
@@ -191,10 +197,13 @@ func (co *wsCoordinator) waiting() []string {
 	return co.inbox.Waiting()
 }
 
-func (co *wsCoordinator) carriedOver() bool {
+func (co *wsCoordinator) carriedTask() (id uint64, query string) {
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	return co.active && co.carried
+	if !co.active || !co.carried {
+		return 0, ""
+	}
+	return co.id, co.query
 }
 
 func (co *wsCoordinator) stop(conn *wsConn) {
@@ -240,13 +249,16 @@ func (co *wsCoordinator) stopActive() {
 	}
 }
 
-func (co *wsCoordinator) asked(last time.Time) (string, map[string]any) {
+func (co *wsCoordinator) asked(last time.Time) (id uint64, query string, meta map[string]any) {
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	if !co.active || !last.Before(co.started) {
-		return "", nil
+	switch {
+	case !co.active:
+		return 0, "", nil
+	case !last.Before(co.started):
+		return co.id, "", nil
 	}
-	return co.query, co.meta
+	return co.id, co.query, co.meta
 }
 
 func (co *wsCoordinator) busy() (bool, time.Duration) {

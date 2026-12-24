@@ -284,7 +284,9 @@ type chatStream struct {
 	settled map[string]bool
 	redrawn map[string]bool
 	answer  string
-	asked   string
+	folded  []string
+
+	carry, drew uint64
 
 	wait      []string
 	waitDrawn int64
@@ -303,7 +305,8 @@ func newChatStream() *chatStream {
 func (cs *chatStream) reset() {
 	cs.cur.Reset()
 	cs.open, cs.dirty, cs.run, cs.think = false, false, nil, time.Time{}
-	cs.settled, cs.redrawn, cs.answer, cs.asked, cs.unseen = nil, nil, "", "", false
+	cs.settled, cs.redrawn, cs.answer, cs.unseen = nil, nil, "", false
+	cs.folded, cs.carry, cs.drew = nil, 0, 0
 }
 
 func (cs *chatStream) log() string { return "#chat-log:has(#conv-" + cs.conv + ")" }
@@ -346,10 +349,13 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 	if len(msgs) > 0 {
 		last = msgs[len(msgs)-1].Timestamp
 	}
-	if q, meta := s.coord.asked(last); q != "" {
+	id, q, meta := s.coord.asked(last)
+	cs.carry = id
+	if q != "" {
 		b.WriteString(userBubble(q, uicomp.Via(meta)))
-		cs.asked, _ = agent.ParseRoutePrefix(q)
+		cs.drew = id
 	}
+	cs.folded = foldedLast(msgs)
 	out := [][]byte{patchElements("#chat-log", "inner", b.String())}
 	cs.settled = map[string]bool{}
 	for _, m := range msgs {
@@ -371,6 +377,17 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 	return out
 }
 
+func foldedLast(msgs []working.Message) (texts []string) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		text, ok := agent.MidTask(msgs[i])
+		if !ok {
+			break
+		}
+		texts = append(texts, text)
+	}
+	return texts
+}
+
 func (cs *chatStream) sync(conv string, queued int) [][]byte {
 	if conv == cs.conv {
 		return nil
@@ -389,8 +406,19 @@ func (s *Server) waitSync(cs *chatStream) [][]byte {
 	return [][]byte{patchElements("", "", waitRows(now))}
 }
 
+func (s *Server) carrySync(cs *chatStream, ch <-chan agent.Event) [][]byte {
+	id, q := s.coord.carriedTask()
+	if id == 0 || id == cs.carry || len(ch) > 0 {
+		return nil
+	}
+	cs.carry, cs.drew = id, id
+	q, _ = agent.ParseRoutePrefix(q)
+	return [][]byte{append([]byte("id: \n"), patchElements(cs.log(), "append", userBubble(q, ""))...)}
+}
+
 func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
 	out := append(cs.sync(s.conversation(), len(ch)), s.waitSync(cs)...)
+	out = append(out, s.carrySync(cs, ch)...)
 	out = append(out, cs.busyPatch(s.turnRunning())...)
 	out = append(out, s.ctxSync(cs)...)
 	if cs.lost && len(ch) == 0 {
@@ -417,8 +445,18 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 		}
 		return queued || ev.Kind != agent.EventError
 	}
+	if ev.Kind == agent.EventInterject {
+		i := slices.Index(cs.folded, ev.Text)
+		if i >= 0 {
+			cs.folded = slices.Delete(cs.folded, i, i+1)
+		}
+		return queued || i >= 0
+	}
+	if !queued {
+		cs.folded = nil
+	}
 	switch ev.Kind {
-	case agent.EventTurnStart, agent.EventThinking, agent.EventToken, agent.EventFinal, agent.EventTruncated, agent.EventStuck, agent.EventInterject:
+	case agent.EventTurnStart, agent.EventThinking, agent.EventToken, agent.EventFinal, agent.EventTruncated, agent.EventStuck:
 		return queued
 	case agent.EventToolCall:
 		return cs.redrawn[ev.ToolCallID] || queued && cs.settled[ev.ToolCallID]
@@ -436,10 +474,13 @@ func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event
 	whole, carried := false, false
 	switch {
 	case started:
-		q, _ := s.coord.asked(time.Time{})
+		_, q, _ := s.coord.asked(time.Time{})
 		q, _ = agent.ParseRoutePrefix(q)
 		cs.turns[ev.TraceID], cs.unseen = true, cs.unseen || q != ev.Text
-		carried, cs.asked = q == ev.Text && cs.asked != q && s.coord.carriedOver(), ""
+		if id, _ := s.coord.carriedTask(); id != 0 && q == ev.Text {
+			carried = cs.drew != id
+			cs.carry, cs.drew = id, id
+		}
 	case ended:
 		whole = !cs.lost && !cs.unseen && cs.turns[ev.TraceID] && len(cs.turns) == 1
 		delete(cs.turns, ev.TraceID)
@@ -933,6 +974,8 @@ func notSent(res sendResult) string {
 		return "Not sent: only a signed-in browser can add a message to the task that is running. Your message is still in the box — send it again when it's done."
 	case sendFull:
 		return "Not sent: " + strconv.Itoa(agent.InboxCap) + " messages are already waiting for this task. Your message is still in the box — send it again in a moment, or press Stop."
+	case sendStopping:
+		return "Not sent: your agent is still stopping. Your message is still in the box — send it again in a moment."
 	}
 	return "Not sent: your agent is still answering. Send it again when it's done, or press Stop."
 }
@@ -1022,11 +1065,20 @@ func chatBubble(ev agent.Event) string {
 	case "interject":
 		return markedBubble(ev.Text, addedMidTask)
 	case "error":
-		return sysRow("⚠ " + snippetStr(ev.Text, 200))
+		return errorRow(ev.Text)
 	case "notice":
 		return sysRow(snippetStr(ev.Text, 200))
 	}
 	return ""
+}
+
+func errorRow(text string) string {
+	for _, why := range []string{notReadStopped, notReadSignedOut} {
+		if unread, ok := strings.CutPrefix(text, why); ok {
+			return sysRow("⚠ "+strings.TrimSpace(why)) + markedBubble(unread, "not sent")
+		}
+	}
+	return sysRow("⚠ " + snippetStr(text, 200))
 }
 
 func sysRow(text string) string {

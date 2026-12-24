@@ -291,6 +291,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) (err error) {
 	defer ln.Close()
+	defer s.endSessions()
 	ctx, act := event.Start(ctx, Serving, "addr", ln.Addr().String(), "tls", s.cfg.TLSCert != "" && s.cfg.TLSKey != "")
 	defer act.End(&err)
 	if err := s.checkBindPolicy(); err != nil {

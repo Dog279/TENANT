@@ -491,6 +491,41 @@ func TestChatStream_AMessageFoldedBeforeTheLogWasReadIsDrawnOnce(t *testing.T) {
 	}
 }
 
+func TestChatStream_AMessageFoldedWhileTheLogWasReadIsDrawnOnce(t *testing.T) {
+	s, l := liveChatServer()
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	l.add(working.Message{Role: "user", Content: "work"}, working.Message{Role: "user", Content: "also X", Meta: map[string]any{"kind": "mid_task"}})
+	fold := func() string {
+		return string(bytes.Join(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventInterject, Text: "also X"}), nil))
+	}
+	out := string(bytes.Join(s.openChat(cs, ch, ""), nil)) + fold()
+	if n := strings.Count(out, "added mid-task"); n != 1 {
+		t.Errorf("drawn %d times, want once:\n%s", n, out)
+	}
+	if out := fold(); !strings.Contains(out, "added mid-task") {
+		t.Errorf("the same message added again is not drawn: %s", out)
+	}
+	s.openChat(cs, ch, "")
+	s.chatEvent(cs, ch, agent.Event{Kind: agent.EventThinking})
+	if out := fold(); !strings.Contains(out, "added mid-task") {
+		t.Errorf("the same message added after the agent went on is not drawn: %s", out)
+	}
+}
+
+func TestChatStream_AMessageNotReadIsDrawnWhole(t *testing.T) {
+	text := strings.Repeat("a", 3000) + "\n<b>last</b> line"
+	for _, why := range []string{notReadStopped, notReadSignedOut} {
+		got := chatBubble(agent.Event{Kind: agent.EventError, Text: why + text})
+		if want := sysRow("⚠ "+strings.TrimSpace(why)) + markedBubble(text, "not sent"); got != want {
+			t.Errorf("drawn as:\n%s", got)
+		}
+	}
+	if got := chatBubble(agent.Event{Kind: agent.EventError, Text: text}); strings.Contains(got, "last") || strings.Contains(got, "bubble") {
+		t.Errorf("another error is drawn as:\n%s", got)
+	}
+}
+
 func TestTranscript_MarksAMessageAddedMidTask(t *testing.T) {
 	const lead = "[The user interjected mid-task. Address this now, then resume your original task — unless it overrides the task.]\n"
 	want := `<div class="msg user"><div class="bubble">also &lt;X&gt;</div><div class="via dim">added mid-task</div></div>`

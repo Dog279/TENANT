@@ -74,6 +74,12 @@ func (s *Server) anySession() bool {
 	return false
 }
 
+func (s *Server) endSessions() {
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	clear(s.sessions)
+}
+
 func (s *Server) validCookie(r *http.Request) bool {
 	c, err := r.Cookie(dashCookieName)
 	return err == nil && s.validSession(c.Value)

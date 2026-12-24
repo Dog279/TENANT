@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -61,6 +62,11 @@ func (m *midTaskRunner) next(t *testing.T, query, who string) {
 func withKey(r *http.Request) {
 	r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
 	bearer("s3cret")(r)
+}
+
+func carriedOver(s *Server) bool {
+	id, _ := s.coord.carriedTask()
+	return id != 0
 }
 
 func midTaskServer(t *testing.T) (*Server, *midTaskRunner, <-chan agent.Event) {
@@ -145,7 +151,7 @@ func missedStartsTheNext(t *testing.T, add func(*testing.T, *Server, string, fun
 		s, run, _ := midTaskServer(t)
 		typed(t, s, "work", set)
 		run.next(t, "work", who)
-		if s.coord.carriedOver() {
+		if carriedOver(s) {
 			t.Errorf("%s: a typed task counts as carried over", who)
 		}
 		add(t, s, "also do X", set)
@@ -155,8 +161,8 @@ func missedStartsTheNext(t *testing.T, add func(*testing.T, *Server, string, fun
 		}
 		run.release <- struct{}{}
 		run.next(t, "also do X\n\nand Y", who)
-		if !s.coord.carriedOver() || len(s.coord.waiting()) != 0 {
-			t.Errorf("%s: carried %v, waiting %q", who, s.coord.carriedOver(), s.coord.waiting())
+		if !carriedOver(s) || len(s.coord.waiting()) != 0 {
+			t.Errorf("%s: carried %v, waiting %q", who, carriedOver(s), s.coord.waiting())
 		}
 		run.release <- struct{}{}
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
@@ -167,7 +173,7 @@ func missedStartsTheNext(t *testing.T, add func(*testing.T, *Server, string, fun
 				t.Fatalf("%s: the task never ended", who)
 			}
 		}
-		if s.coord.carriedOver() || len(run.started) != 0 {
+		if carriedOver(s) || len(run.started) != 0 {
 			t.Errorf("%s: something was carried over twice", who)
 		}
 	}
@@ -194,6 +200,38 @@ func stopWithholds(t *testing.T, add func(*testing.T, *Server, string, func(*htt
 	onlyEvent(t, s, run, events, "Not sent: the task was stopped before your agent read this message: also do X")
 }
 
+type slowToStop struct{ started, release chan struct{} }
+
+func (r *slowToStop) Turn(ctx context.Context, _ agent.TurnRequest) (*agent.TurnResult, error) {
+	close(r.started)
+	<-r.release
+	return nil, ctx.Err()
+}
+
+func TestChatSend_NothingIsAddedWhileTheTaskIsStopping(t *testing.T) {
+	run := &slowToStop{started: make(chan struct{}), release: make(chan struct{})}
+	s := withSession(New(Config{Addr: "127.0.0.1:9770", Auth: "s3cret"}, run, &fakeTools{}, nil, agent.NewBroker(0), nil))
+	defer func() { close(run.release); awaitIdle(t, s) }()
+	typed(t, s, "work", here)
+	arrived(t, run.started, "the task")
+	s.coord.stopActive()
+	s.coord.mu.Lock()
+	s.coord.started = time.Now()
+	s.coord.mu.Unlock()
+	row := sysRow("Not sent: your agent is still stopping. Your message is still in the box — send it again in a moment.")
+	for _, text := range []string{"do this instead", "work"} {
+		if body := typed(t, s, text, here); !strings.Contains(body, row) || strings.Contains(body, chatBoxKept) || strings.Contains(body, "chat-wait") {
+			t.Errorf("%q sent while the task is stopping:\n%s", text, body)
+		}
+	}
+	if code, said := interjectPost(t, s, "do this instead", here); code != http.StatusConflict || said != "the task that is running is being stopped" {
+		t.Errorf("added while the task is stopping: HTTP %d %q", code, said)
+	}
+	if got := s.coord.waiting(); len(got) != 0 {
+		t.Errorf("waiting %q, want nothing", got)
+	}
+}
+
 func TestChatSend_NothingStartsForTheOperatorOnceSignedOut(t *testing.T) {
 	t.Run("nobody signed in", func(t *testing.T) {
 		s, run, events := midTaskServer(t)
@@ -213,6 +251,26 @@ func TestChatSend_NothingStartsForTheOperatorOnceSignedOut(t *testing.T) {
 		s.sessions["an-old-browser"] = time.Now().Add(-time.Minute)
 		s.sessMu.Unlock()
 		signOut(s, testSession)
+		run.release <- struct{}{}
+		onlyEvent(t, s, run, events, notReadSignedOut+"also do X")
+	})
+	t.Run("the dashboard turned off", func(t *testing.T) {
+		s, run, events := midTaskServer(t)
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		served := make(chan error, 1)
+		go func() { served <- s.Serve(ctx, ln) }()
+		typed(t, s, "work", here)
+		run.next(t, "work", "person")
+		addMidTask(t, s, "also do X", here)
+		cancel()
+		if err := <-served; err != nil {
+			t.Fatal(err)
+		}
 		run.release <- struct{}{}
 		onlyEvent(t, s, run, events, notReadSignedOut+"also do X")
 	})
@@ -460,6 +518,41 @@ func TestChatSend_TheCarriedQuestionIsDrawnOnce(t *testing.T) {
 	}
 }
 
+func TestChatStream_ACarriedQuestionShowsBeforeItsTaskStarts(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	s.SetTranscript(func() []working.Message { return nil })
+	row := userBubble("also do X", "")
+	draws := func(ps [][]byte) int { return strings.Count(string(bytes.Join(ps, nil)), row) }
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	s.openChat(cs, ch, "")
+	sendMidTask(t, s, "also do X", here)
+	s.chatTick(cs, ch)
+	run.release <- struct{}{}
+	run.next(t, "also do X", "person")
+	ch <- agent.Event{Kind: agent.EventFinal, Text: "the first answer"}
+	if n := draws(s.chatTick(cs, ch)); n != 0 {
+		t.Errorf("drawn %d times above an answer not drawn yet", n)
+	}
+	n := draws(s.chatEvent(cs, ch, <-ch))
+	out := s.chatTick(cs, ch)
+	if n += draws(out); n != 1 || eventID(string(bytes.Join(out, nil))) != "" {
+		t.Errorf("drawn %d times before the task starts, want once and the page's position forgotten:\n%s", n, bytes.Join(out, nil))
+	}
+	n = draws(s.chatTick(cs, ch))
+	n += draws(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnStart, TraceID: "job", Text: "a scheduled job"}))
+	n += draws(s.chatEvent(cs, ch, agent.Event{Kind: agent.EventTurnStart, TraceID: "2", Text: "also do X"}))
+	if n += draws(s.chatTick(cs, ch)); n != 0 {
+		t.Errorf("drawn %d times more", n)
+	}
+	late := newChatStream()
+	if n := draws(s.openChat(late, ch, "")) + draws(s.chatTick(late, ch)); n != 1 {
+		t.Errorf("a page opened while it waits draws it %d times", n)
+	}
+}
+
 func TestChatSend_AMessageWaitsWhileAToolRuns(t *testing.T) {
 	running, release := make(chan struct{}), make(chan struct{})
 	r := realTaskServer(t, func(ctx context.Context, _ model.ToolCall) (string, bool, error) {
@@ -567,6 +660,9 @@ func TestChatSend_TheSameSendTwiceIsOne(t *testing.T) {
 	s, run, _ := midTaskServer(t)
 	typed(t, s, "work", here)
 	run.next(t, "work", "person")
+	s.coord.mu.Lock()
+	s.coord.started = time.Now()
+	s.coord.mu.Unlock()
 	if body := typed(t, s, "work", here); !strings.Contains(body, clearChatBox) || strings.Contains(body, `class="msg`) || strings.Contains(body, "chat-wait") {
 		t.Errorf("a double submit:\n%s", body)
 	}
