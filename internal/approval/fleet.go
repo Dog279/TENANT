@@ -311,6 +311,7 @@ type Origin struct {
 	Verdict  func(action, detail string) Mode
 	Asker    *Broker
 	Why      string
+	Once     bool
 }
 
 func LocalOrigin(host *Broker) Origin { return Origin{Name: "local", Open: true, Asker: host} }
@@ -645,7 +646,7 @@ func (d Decider) view(b *Broker, mustAsk bool) *Broker {
 	v := &Broker{
 		mu: b.mu, modes: b.modes, session: b.session, known: b.known, persist: b.persist,
 		rules: b.rules, limit: b.limit, categorize: b.categorize, log: b.log, reg: b.reg,
-		origin: d.o.Name, machine: &m, mustAsk: mustAsk,
+		origin: d.o.Name, machine: &m, mustAsk: mustAsk, once: mustAsk && d.o.Once,
 	}
 	b.mu.Unlock()
 	if a := d.o.Asker; a != nil {
