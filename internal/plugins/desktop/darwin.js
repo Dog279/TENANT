@@ -23,6 +23,15 @@ ObjC.bindFunction("AXUIElementPerformAction", ["int", ["id", "id"]]);
 // The accessibility calls that say which program has the keyboard (front).
 ObjC.bindFunction("AXUIElementCreateSystemWide", ["id", []]);
 ObjC.bindFunction("AXUIElementGetPid", ["int", ["id", "int *"]]);
+// The two calls that have macOS show its own request for a permission (ask).
+ObjC.bindFunction("CGRequestScreenCaptureAccess", ["bool", []]);
+ObjC.bindFunction("AXIsProcessTrustedWithOptions", ["bool", ["id"]]);
+
+// The list in System Settings that holds each permission's switch.
+var PANES = {
+  screen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+  input: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+};
 
 // Event types by button: left, right, middle.
 var DOWN = [1, 3, 25], UP = [2, 4, 26], DRAGGED = [6, 7, 27];
@@ -44,6 +53,21 @@ function info() {
   }
   return {displays: displays, screen: $.CGPreflightScreenCaptureAccess(), input: $.AXIsProcessTrusted(),
     front: front().name};
+}
+
+// ask opens the list in System Settings that holds one permission's switch,
+// then has macOS show its own request for it. The list comes first, so a
+// request that blocks until the driver gives up still leaves the right list
+// on the screen. live false is the driver's own test: it names the list and
+// asks for nothing.
+function ask(what, live) {
+  var pane = PANES[what];
+  if (!pane) throw new Error("unknown-permission:" + what);
+  if (!live) return {pane: pane, opened: false};
+  var opened = $.NSWorkspace.sharedWorkspace.openURL($.NSURL.URLWithString(pane)) ? true : false;
+  if (what === "screen") $.CGRequestScreenCaptureAccess();
+  else $.AXIsProcessTrustedWithOptions($.NSDictionary.dictionaryWithObjectForKey($.NSNumber.numberWithBool(true), $("AXTrustedCheckOptionPrompt")));
+  return {pane: pane, opened: opened};
 }
 
 // program names a process: its name, its bundle id, and whether it is an
@@ -354,6 +378,7 @@ function run() {
   var req = JSON.parse($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding).js);
   switch (req.op) {
   case "info": return JSON.stringify(info());
+  case "ask": return JSON.stringify(ask(req.what, req.post === true));
   case "aim": return JSON.stringify(aim(req.at));
   case "send": send(req, req.post !== false); return "{}";
   case "windows": return JSON.stringify(switchable());

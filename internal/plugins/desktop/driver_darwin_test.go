@@ -471,6 +471,23 @@ func TestNobodyLoggedInIsItsOwnError(t *testing.T) {
 	}
 }
 
+var _ Requester = mac{}
+
+func TestTheAskOpNamesEachListAndAsksNothingUnlessTold(t *testing.T) {
+	for what, want := range map[string]string{
+		AccessScreen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+		AccessInput:  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+	} {
+		pane, opened, err := macAsk(ctx, what, false)
+		if err != nil || pane != want || opened {
+			t.Errorf("%s: list %q, opened %v, %v; want %q, not opened", what, pane, opened, err, want)
+		}
+	}
+	if pane, opened, err := macAsk(ctx, "camera", false); err == nil || !strings.Contains(err.Error(), "unknown-permission") || pane != "" || opened {
+		t.Errorf("a permission Tenant does not use: list %q, opened %v, %v; want it refused", pane, opened, err)
+	}
+}
+
 func TestLiveDesk(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to take real pictures, move the real pointer, switch to Finder and back, and press Escape in Finder")
