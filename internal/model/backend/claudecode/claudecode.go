@@ -364,6 +364,7 @@ func buildResponse(res *cliResult, adapter toolfmt.Adapter, tools []model.ToolSp
 		},
 	}
 	out.Usage.TotalTokens = out.Usage.PromptTokens + out.Usage.CompletionTokens
+	out.Usage.Summed = res.NumTurns > 1
 
 	raw := res.Result
 	calls, err := adapter.ParseToolCalls(raw)

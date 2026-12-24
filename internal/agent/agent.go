@@ -234,6 +234,7 @@ type Agent struct {
 
 	turnTrace      atomic.Pointer[string]
 	conversationID atomic.Pointer[string]
+	ctxSnap        atomic.Pointer[contextSnap]
 
 	warnedGates map[string]bool
 
@@ -790,7 +791,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		br := assembled.BudgetReport
 		contextUpper := estimateAssembledContextUpper(assembled.Messages, iterTools)
 		a.noteRouteContext(max(br.Total, contextUpper), estimateRouteContextBytes(a.cfg.Working.Messages()))
-		a.emit(Event{Kind: EventMemory, Iter: iter, Budget: &br})
+		a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
 
 		iterCtx, iterCancel := context.WithCancel(ctx)
 		a.setIterCancel(req.Inbox, iterCancel)
@@ -822,11 +823,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventError, Iter: iter, Text: err.Error()})
 			return nil, fmt.Errorf("agent: planner generate iter=%d: %w", iter, err)
 		}
-		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-			span.AddUsage(resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
-			a.emit(Event{Kind: EventUsage, Iter: iter,
-				PromptTokens: resp.Usage.PromptTokens, CompletionTokens: resp.Usage.CompletionTokens})
-		}
+		a.noteUsage(ctx, span, iter, resp.Usage)
 		if resp.Text != "" {
 			a.emit(Event{Kind: EventAssistant, Iter: iter, Text: resp.Text})
 		}
@@ -1014,6 +1011,7 @@ func (a *Agent) compactWorking(ctx context.Context) {
 		CompactFailed.Log(a.ev(ctx), "agent", a.cfg.AgentID, "stage", "summary", "err", err)
 		if microChanged {
 			a.cfg.Working.Replace(msgs)
+			a.rebaseContext(true)
 		}
 		return
 	}
@@ -1024,6 +1022,7 @@ func (a *Agent) compactWorking(ctx context.Context) {
 		return
 	}
 	a.cfg.Working.Replace(msgs)
+	a.rebaseContext(true)
 	a.stickyTools = nil
 	a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", origLen, len(msgs))})
 }
@@ -1198,6 +1197,7 @@ func (a *Agent) CompactNow(ctx context.Context) (before, after int, busy bool, e
 	}
 	if changed || microChanged {
 		a.cfg.Working.Replace(msgs)
+		a.rebaseContext(true)
 		a.stickyTools = nil
 		a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", before, len(msgs))})
 	}
