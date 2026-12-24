@@ -10,6 +10,7 @@ import (
 const (
 	chatCommandSignIn  = "Not sent: commands are taken only from a signed-in browser. Your agent did not see it."
 	chatCommandUnknown = " is not a command here. Your agent did not see it. To send it as a message, start with a word."
+	wsNoCommands       = "not sent: commands are taken on the Chat page only"
 )
 
 func chatCommandLine(text string) bool {

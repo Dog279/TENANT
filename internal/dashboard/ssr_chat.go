@@ -877,7 +877,12 @@ func (s *Server) writeStatusPatch(w http.ResponseWriter) {
 }
 
 func (s *Server) handleChatInterject(w http.ResponseWriter, r *http.Request) {
-	if t := chatText(r); t != "" {
+	t := chatText(r)
+	if chatCommandLine(t) {
+		http.Error(w, wsNoCommands, http.StatusConflict)
+		return
+	}
+	if t != "" {
 		s.coord.interject(t, s.validCookie(r))
 	}
 	w.WriteHeader(http.StatusNoContent)

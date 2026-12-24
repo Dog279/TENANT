@@ -3,6 +3,7 @@ package dashboard
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -266,4 +267,65 @@ func TestChatTypedClear_NextPromptHoldsNoneOfTheOld(t *testing.T) {
 	if kept != 1 {
 		t.Errorf("the archive holds the old message %d times, want 1", kept)
 	}
+}
+
+func TestChatInterjectAndSocketTakeNoCommand(t *testing.T) {
+	const refusal = "not sent: commands are taken on the Chat page only"
+	run := newWSFakeRunner()
+	_, ts := wsTestServer(t, run)
+	conn := wsDial(t, ts)
+	refused := func(kind, line string) {
+		t.Helper()
+		writeClientMsg(t, conn, wsClientMsg{Type: kind, Text: line})
+		if ev := readClientEvent(t, conn); ev.Kind != "notice" || ev.Text != refusal {
+			t.Errorf("socket %s %q: got %+v, want the refusal", kind, line, ev)
+		}
+	}
+	post := func(line string) (int, string) {
+		t.Helper()
+		body, err := json.Marshal(map[string]string{"text": line})
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := ts.Client().Post(ts.URL+"/chat/interject", "application/json", strings.NewReader(string(body)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		said, err := io.ReadAll(res.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.StatusCode, strings.TrimSpace(string(said))
+	}
+	lines := []string{"/clear", "  /nope now", "!big /clear", "!local /clear"}
+	for _, line := range lines {
+		refused("turn", line)
+	}
+	writeClientMsg(t, conn, wsClientMsg{Type: "turn", Text: "work"})
+	select {
+	case <-run.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the task did not start")
+	}
+	for _, line := range lines {
+		refused("turn", line)
+		refused("interject", line)
+		if code, said := post(line); code != http.StatusConflict || said != refusal {
+			t.Errorf("POST /chat/interject %q: HTTP %d %q, want 409 and the refusal", line, code, said)
+		}
+	}
+	if code, said := post("  "); code != http.StatusNoContent {
+		t.Errorf("a blank interjection: HTTP %d %q, want 204", code, said)
+	}
+	if code, said := post("also do X"); code != http.StatusNoContent {
+		t.Errorf("a real interjection: HTTP %d %q, want 204", code, said)
+	}
+	waitInterjections(t, run, "also do X")
+	writeClientMsg(t, conn, wsClientMsg{Type: "interject", Text: "and Y"})
+	waitInterjections(t, run, "also do X", "and Y")
+	if got := run.turns(); len(got) != 1 || got[0] != "work" {
+		t.Errorf("the model was sent %q, want one task", got)
+	}
+	close(run.release)
 }

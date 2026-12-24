@@ -131,6 +131,10 @@ func (c *wsConn) readLoop(connCtx context.Context) {
 			c.notice("ignored malformed message")
 			continue
 		}
+		if (msg.Type == "turn" || msg.Type == "interject") && chatCommandLine(msg.Text) {
+			c.notice(wsNoCommands)
+			continue
+		}
 		switch msg.Type {
 		case "turn":
 			c.server.coord.startTurn(c, connCtx, msg.Text)
