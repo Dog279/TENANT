@@ -396,6 +396,10 @@ func (m *cronManager) perms(id string) (cronPermsView, error) {
 	if err != nil {
 		return cronPermsView{}, err
 	}
+	return cronJobPerms(j), nil
+}
+
+func cronJobPerms(j croneng.Job) cronPermsView {
 	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
 	for i := range v.Rows {
 		r := &v.Rows[i]
@@ -412,7 +416,7 @@ func (m *cronManager) perms(id string) (cronPermsView, error) {
 	if v.Shell {
 		v.Rows = slices.DeleteFunc(v.Rows, func(r cronPermRow) bool { return r.Setting != cronPermCategory+catExec })
 	}
-	return v, nil
+	return v
 }
 
 func cronPermRows(exec bool, entries []string, modes map[string]string) []cronPermRow {

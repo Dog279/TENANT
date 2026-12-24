@@ -746,11 +746,22 @@ func (a tuiCron) Jobs() []tui.CronJobView {
 func (a tuiCron) Add(s tui.CronAddSpec) (tui.CronJobView, error) {
 	j, err := a.m.addJob(context.Background(), croneng.AddSpec{
 		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ,
+		UseDefault: cronAddDefaults(s.Kind, s.Exec),
 	}, actorOperator, surfaceTUI)
 	if err != nil {
 		return tui.CronJobView{}, err
 	}
 	return tui.CronJobView{ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled, Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ, NextRun: cronFmtTime(j.NextRun)}, nil
+}
+
+func cronAddDefaults(kind string, exec bool) []string {
+	switch {
+	case kind == croneng.KindShell:
+		return nil
+	case exec:
+		return []string{croneng.SettingFleet}
+	}
+	return []string{croneng.SettingExec, croneng.SettingFleet}
 }
 
 func (a tuiCron) Remove(id string) (bool, error) {

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -209,5 +210,41 @@ func TestSlash_CronUnavailable(t *testing.T) {
 	m.handleSlash("/cron")
 	if !strings.Contains(strings.ToLower(lastMsg(m)), "not available") {
 		t.Errorf("nil Cron control should say unavailable; got:\n%s", lastMsg(m))
+	}
+}
+
+type permsCron struct {
+	fakeCron
+	args []string
+	err  error
+}
+
+func (c *permsCron) CronPerms(args []string) (string, error) {
+	c.args = args
+	return "the settings", c.err
+}
+
+func TestSlashCronPerms(t *testing.T) {
+	c := &permsCron{}
+	m := newCronModel(c)
+	for _, line := range []string{"defaults", "defaults set write deny", "job j1 fleet web1 lab"} {
+		m.handleSlash("/cron " + line)
+		if !slices.Equal(c.args, strings.Fields(line)) || lastMsg(m) != "the settings" {
+			t.Errorf("/cron %s: the control got %q, the screen shows %q", line, c.args, lastMsg(m))
+		}
+	}
+	c.err = errors.New("execute is on or off")
+	m.handleSlash("/cron defaults execute maybe")
+	if lastMsg(m) != "cron: execute is on or off" {
+		t.Errorf("an error prints as %q", lastMsg(m))
+	}
+	plain := newCronModel(&fakeCron{})
+	plain.handleSlash("/cron job j1")
+	if lastMsg(plain) != "cron permissions are not available in this session" {
+		t.Errorf("without the control: %q", lastMsg(plain))
+	}
+	plain.handleSlash("/cron moon")
+	if got := lastMsg(plain); !strings.Contains(got, "| defaults | job <id>]") {
+		t.Errorf("the usage does not name the new commands: %q", got)
 	}
 }
