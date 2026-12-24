@@ -71,7 +71,7 @@ func TestChatPage_MeterAndPopup(t *testing.T) {
 		`<span class="p-conv" style="flex-grow:5000"></span>`,
 		"Conversation</dt><dd>5,000<", "Tools</dt><dd>4,000<", "Instructions</dt><dd>1,500<", "Personality</dt><dd>300<",
 		"Skills</dt><dd>700<", "Facts</dt><dd>500<", "Past conversations</dt><dd>345<", "Kept for the answer</dt><dd>8,000<", "Free</dt><dd>43,655<",
-		"Compacts itself at 22,000 · 17,000 to go", "Last compacted Mar 4 15:06",
+		"Compacts itself when the conversation reaches 22,000 · 17,000 to go", "Last compacted Mar 4 15:06",
 		`action="/chat/compact"`, ` disabled>Compact</button>`,
 		idleShown, `<span class="c-open">Clear</span>`, `action="/chat/clear"`, "Yes, clear", `<span class="c-open">New conversation</span>`, `action="/chat/clear"`, "Yes, new conversation",
 		heldHidden, ">Close</button>")

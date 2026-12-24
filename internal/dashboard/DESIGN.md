@@ -264,7 +264,7 @@ Commands and the meter (TEN-737):
 - Clear, new and compact are refused while a task runs, and the typed line stays in the box. The page signal `$_busy` greys the popup's buttons. Its name starts with an underscore, so the browser never posts it. The tick sends it when a task or a slow command starts or ends, and always the first time. The terminal app's own dashboard does not know of a task typed in the terminal; the agent's lock refuses the press there.
 - The tick sends `#ctx-meter` and `#ctx-body` when the agent's `ContextReport` changes. The stream that carries approvals only has no tick, so it gets neither these nor `$_busy`.
 - F1 in the command list: every expression is a constant. A name is only in its button's `value`, and the expressions read `el.value`.
-- `/image <path>` reads a file on the computer running Tenant through the file tools' secret guard and a size limit. At most 8 images wait, for every signed-in page together, and they go with the next task the operator starts, never with a message added to a running one.
+- `/image <path>` reads a file on the computer running Tenant through the file tools' secret guard and a size limit. At most 8 images wait, for every signed-in page together, and they go with the next task the operator starts, never with a message added to a running one: the row for `/image` and the one after such a message say so. Clearing the conversation drops the images that wait.
 
 ### Forms that don't reload
 

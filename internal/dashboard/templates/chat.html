@@ -11,7 +11,7 @@
 <div class="ctx-total">{{if not .Exact}}About {{end}}{{.Used}}{{with .Limit}} of {{.}}{{end}} tokens{{with .PctText}} · {{.}}{{end}}</div>
 <div class="ctx-bar" role="img" aria-label="{{.BarLabel}}">{{range .Parts}}{{if .N}}<span class="{{.Class}}" style="flex-grow:{{.N}}"></span>{{end}}{{end}}</div>
 <dl class="ctx-rows">{{range .Parts}}<div class="{{.Class}}"><dt><i></i>{{.Label}}</dt><dd>{{.Tokens}}</dd></div>{{end}}</dl>
-{{if .CompactAt}}<div class="ctx-line">Compacts itself at {{.CompactAt}} · {{.CompactLeft}} to go</div>{{end}}
+{{if .CompactAt}}<div class="ctx-line">Compacts itself when the conversation reaches {{.CompactAt}} · {{.CompactLeft}} to go</div>{{end}}
 <div class="ctx-line dim">{{if .Compacted}}Last compacted {{.Compacted}}{{else}}Not compacted yet{{end}}</div>
 {{end}}</div>{{end}}
 

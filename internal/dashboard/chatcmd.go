@@ -26,6 +26,9 @@ const (
 	chatCompactBusy    = "Not compacted: your agent is still answering. Try again when it's done."
 	chatCompactOff     = "This Tenant's conversation can't be compacted from here."
 	chatPlainFailed    = "it didn't work. The Logs page has the reason."
+	chatImageNext      = ": it goes with your next message"
+	chatImageLater     = ": it waits until this task is done, then goes with your next message"
+	chatImagesHeld     = "Sent without the attached images: they wait until this task is done, then go with your next message."
 	wsNoCommands       = "not sent: commands are taken on the Chat page only"
 )
 
@@ -169,6 +172,18 @@ func (s *Server) chatHost() *cmdreg.ChatHost {
 		h.Expand = func(ctx context.Context) (string, error) {
 			text, err := expand(ctx)
 			return text, s.slowErr(ctx, "chat expand", err)
+		}
+	}
+	if image := h.Image; image != nil {
+		h.Image = func(ctx context.Context, arg string) (string, bool) {
+			said, ran := image(ctx, arg)
+			if !ran {
+				return said, false
+			}
+			if busy, _ := s.coord.busy(); busy {
+				return said + chatImageLater, true
+			}
+			return said + chatImageNext, true
 		}
 	}
 	h.Ack = s.plainMark("chat ack", h.Ack)

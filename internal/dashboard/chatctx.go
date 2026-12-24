@@ -13,6 +13,8 @@ type ChatControl struct {
 	Context  func() agent.ContextReport
 	Commands cmdreg.ChatHost
 	Next     func(agent.TurnRequest) agent.TurnRequest
+	Held     func() int
+	Drop     func()
 }
 
 type ContextView struct {
