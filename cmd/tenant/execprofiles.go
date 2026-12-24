@@ -58,6 +58,10 @@ func inheritExecSurface(to, from context.Context) context.Context {
 	if l, _ := from.Value(offsiteLockKey{}).(func(string) bool); l != nil {
 		to = withOffsiteLock(to, l)
 	}
+	if ids, ok := from.Value(fleetMachinesKey{}).([]string); ok {
+		to = withFleetMachines(to, ids)
+	}
+	to = fleetInherit(to, from)
 	if s, _ := from.Value(execSurfaceKey{}).(string); s != "" {
 		return withExecSurface(to, s)
 	}

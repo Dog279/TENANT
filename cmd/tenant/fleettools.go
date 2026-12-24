@@ -248,7 +248,25 @@ type fleetTurnState struct {
 
 var fleetTurns sync.Map
 
+type fleetTeamKey struct{}
+
+type fleetTeam struct {
+	turn    *fleetTurnState
+	session *fleetSessionState
+}
+
+func fleetInherit(to, from context.Context) context.Context {
+	if fleetDeps == nil {
+		return to
+	}
+	return context.WithValue(to, fleetTeamKey{}, &fleetTeam{turn: fleetTurnOf(from),
+		session: &fleetSessionState{worked: map[string]bool{}}})
+}
+
 func fleetTurnOf(ctx context.Context) *fleetTurnState {
+	if t, _ := ctx.Value(fleetTeamKey{}).(*fleetTeam); t != nil {
+		return t.turn
+	}
 	span := runtrace.SpanFromContext(ctx)
 	key := weak.Make(span)
 	v, loaded := fleetTurns.LoadOrStore(key, &fleetTurnState{touched: map[string]string{}, names: map[string]string{}})

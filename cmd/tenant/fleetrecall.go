@@ -280,6 +280,9 @@ type fleetSessionState struct {
 var fleetSessions sync.Map
 
 func fleetSessionOf(ctx context.Context) *fleetSessionState {
+	if t, _ := ctx.Value(fleetTeamKey{}).(*fleetTeam); t != nil {
+		return t.session
+	}
 	id := agent.Conversation(ctx)
 	if id == "" {
 		return nil
