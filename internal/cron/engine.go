@@ -146,6 +146,8 @@ type Engine struct {
 	wg         sync.WaitGroup
 }
 
+const NotAMachineJob = "a job on a fleet machine is a shell job"
+
 func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engine {
 	e := &Engine{
 		runner: runner, persist: persist, now: time.Now, defaultLoc: time.Local,
@@ -176,7 +178,7 @@ func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engi
 		}
 		if d.Machine != "" && d.KindOf() != KindShell {
 			j.LastStatus = "error"
-			j.LastError = "a job on a fleet machine is a shell job"
+			j.LastError = NotAMachineJob
 			j.Enabled = false
 		}
 		if j.LastError != "" {
@@ -417,6 +419,9 @@ func (e *Engine) SetEnabled(id string, on bool, checks ...func(Job) error) (Job,
 	if err := e.checkLocked(j, checks); err != nil {
 		return Job{}, false, err
 	}
+	if on && j.Machine != "" && j.KindOf() != KindShell {
+		return Job{}, false, errors.New("cron: " + NotAMachineJob)
+	}
 	prevEnabled, prevNext := j.Enabled, j.NextRun
 	j.Enabled = on
 	e.scheduleJobLocked(j, e.now())
@@ -591,18 +596,27 @@ func (e *Engine) execute(ctx context.Context, job Job, checks ...func(Job) error
 		}
 	}
 
-	if notify := e.keep(ctx, job.Label(), rec); notify != nil {
+	notify := e.note(rec)
+	_ = e.store(ctx, job.Label(), rec)
+	if notify != nil {
 		notify(formatRunLine(rec), rec)
 	}
 	return rec
 }
 
-func (e *Engine) Record(rec RunRecord) {
-	_ = e.keep(context.Background(), cmp.Or(rec.Name, rec.JobID), rec)
+var ErrRecordKept = errors.New("record kept")
+
+func (e *Engine) Record(rec RunRecord) error {
+	if err := e.store(context.Background(), cmp.Or(rec.Name, rec.JobID), rec); err != nil && !errors.Is(err, ErrRecordKept) {
+		return err
+	}
+	e.note(rec)
+	return nil
 }
 
-func (e *Engine) keep(ctx context.Context, label string, rec RunRecord) func(string, RunRecord) {
+func (e *Engine) note(rec RunRecord) (notify func(string, RunRecord)) {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if idx := e.indexLocked(rec.JobID); idx >= 0 {
 		j := e.jobs[idx]
 		j.LastRun, j.LastSummary = rec.StartedAt, rec.Summary
@@ -615,15 +629,21 @@ func (e *Engine) keep(ctx context.Context, label string, rec RunRecord) func(str
 	if len(e.history) > e.histCap {
 		e.history = append([]RunRecord(nil), e.history[len(e.history)-e.histCap:]...)
 	}
-	notify, persist := e.notify, e.historyPersist
-	e.mu.Unlock()
+	return e.notify
+}
 
-	if persist != nil {
-		if err := persist(rec); err != nil {
-			HistoryNotSaved.Log(ctx, "job", label, "id", rec.JobID, "err", err)
-		}
+func (e *Engine) store(ctx context.Context, label string, rec RunRecord) error {
+	e.mu.Lock()
+	persist := e.historyPersist
+	e.mu.Unlock()
+	if persist == nil {
+		return nil
 	}
-	return notify
+	err := persist(rec)
+	if err != nil {
+		HistoryNotSaved.Log(ctx, "job", label, "id", rec.JobID, "err", err)
+	}
+	return err
 }
 
 func (e *Engine) Start(ctx context.Context) error {

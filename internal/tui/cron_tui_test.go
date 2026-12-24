@@ -162,9 +162,13 @@ func TestSlash_CronEnableDisableRunRemove(t *testing.T) {
 		t.Errorf("enable/disable calls = %v", fc.enableCalls)
 	}
 
-	m.handleSlash("/cron run job1")
-	if len(fc.runCalls) != 1 || fc.runCalls[0] != "job1" {
-		t.Errorf("run calls = %v", fc.runCalls)
+	run := m.handleSlash("/cron run job1")
+	if len(fc.runCalls) != 0 || run == nil {
+		t.Fatalf("a run is started on the screen's own goroutine, where a slow machine freezes it: %v", fc.runCalls)
+	}
+	m.Update(run())
+	if len(fc.runCalls) != 1 || fc.runCalls[0] != "job1" || !strings.Contains(lastMsg(m), "running job1 now") {
+		t.Errorf("run calls = %v, said %q", fc.runCalls, lastMsg(m))
 	}
 
 	m.handleSlash("/cron rm job1")

@@ -78,15 +78,7 @@ func slashCron(m *model, line string) tea.Cmd {
 			m.sysChat("cron: disabled " + j.ID)
 		}
 	case "run":
-		if rest == "" {
-			m.sysChat("usage: /cron run <id>")
-			return nil
-		}
-		if err := m.cfg.Cron.RunNow(rest); err != nil {
-			m.sysChat("cron: " + err.Error())
-		} else {
-			m.sysChat("cron: running " + rest + " now — result will appear in the feed")
-		}
+		return m.cronRun(rest)
 	case "fleet":
 		m.cronFleet(rest)
 	case "defaults", "job":
@@ -116,6 +108,20 @@ func slashCron(m *model, line string) tea.Cmd {
 		m.sysChat("usage: /cron [list | add <schedule> | <prompt> | enable <id> | disable <id> | run <id> | rm <id> | exec on|off | fleet <id> <machine|group>...|none | defaults | job <id>]")
 	}
 	return nil
+}
+
+func (m *model) cronRun(id string) tea.Cmd {
+	if id == "" {
+		m.sysChat("usage: /cron run <id>")
+		return nil
+	}
+	c := m.cfg.Cron
+	return func() tea.Msg {
+		if err := c.RunNow(id); err != nil {
+			return sysChatMsg{text: "cron: " + err.Error()}
+		}
+		return sysChatMsg{text: "cron: running " + id + " now — result will appear in the feed"}
+	}
 }
 
 func (m *model) cronFleet(rest string) {

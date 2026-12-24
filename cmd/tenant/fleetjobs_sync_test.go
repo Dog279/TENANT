@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -61,6 +62,29 @@ func (l *machineJobsLab) options(dir string) fleetJobsOptions {
 
 func (l *machineJobsLab) up() {
 	l.t.Helper()
+	l.down = l.serve(l.ch, l.now)
+}
+
+func (l *machineJobsLab) now() time.Time { return time.Unix(0, l.clock.Load()) }
+
+func (l *machineJobsLab) stalling() (now func() time.Time, stall, release func()) {
+	var gate sync.RWMutex
+	var held atomic.Bool
+	stall = func() { gate.Lock(); held.Store(true) }
+	release = func() {
+		if held.CompareAndSwap(true, false) {
+			gate.Unlock()
+		}
+	}
+	return func() time.Time {
+		gate.RLock()
+		defer gate.RUnlock()
+		return l.now()
+	}, stall, release
+}
+
+func (l *machineJobsLab) serve(ch labChild, now func() time.Time) (down func()) {
+	l.t.Helper()
 	home, err := os.UserHomeDir()
 	if err == nil {
 		err = os.MkdirAll(home, 0o700)
@@ -68,16 +92,16 @@ func (l *machineJobsLab) up() {
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	audit, err := fleet.OpenAudit(l.ch.dir, nil)
+	audit, err := fleet.OpenAudit(ch.dir, nil)
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	gate := fleet.NewGate(l.ch.dir, audit, childRunsCommand)
-	cfg := childJobsConfig(l.ch.dir, gate, audit, quietLog)
-	cfg.Now = func() time.Time { return time.Unix(0, l.clock.Load()) }
+	gate := fleet.NewGate(ch.dir, audit, childRunsCommand)
+	cfg := childJobsConfig(ch.dir, gate, audit, quietLog)
+	cfg.Now = now
 	ctx, cancel := context.WithCancel(context.Background())
 	jobs := fleet.StartJobs(ctx, cfg)
-	client, err := fleet.NewClient(fleet.ClientConfig{Dir: l.ch.dir, Tools: gate.Tools(&labTools{}), Version: "test", User: "svc", Jobs: jobs, Log: quietLog})
+	client, err := fleet.NewClient(fleet.ClientConfig{Dir: ch.dir, Tools: gate.Tools(&labTools{}), Version: "test", User: "svc", Jobs: jobs, Log: quietLog})
 	if err != nil {
 		cancel()
 		l.t.Fatal(err)
@@ -87,16 +111,17 @@ func (l *machineJobsLab) up() {
 		defer close(done)
 		_ = client.Run(ctx)
 	}()
-	l.down = func() {
+	down = func() {
 		cancel()
 		<-done
 		jobs.Wait()
 	}
 	l.t.Cleanup(func() {
-		l.down()
+		down()
 		_ = audit.Close()
 	})
-	l.awaitOnline()
+	eventually(l.t, "the machine links to the master", func() bool { return online(fleetManager(), ch.id) })
+	return down
 }
 
 func (l *machineJobsLab) awaitOnline() {
@@ -129,8 +154,10 @@ func (l *machineJobsLab) passAtOnce() {
 	l.pass()
 }
 
-func (l *machineJobsLab) file() (f machineJobsFile) {
-	b, err := os.ReadFile(fleet.ChildJobsPath(l.ch.dir))
+func (l *machineJobsLab) file() machineJobsFile { return l.fileOf(l.ch) }
+
+func (l *machineJobsLab) fileOf(ch labChild) (f machineJobsFile) {
+	b, err := os.ReadFile(fleet.ChildJobsPath(ch.dir))
 	if err == nil {
 		_ = json.Unmarshal(b, &f)
 	}
@@ -416,6 +443,29 @@ func TestAMachineJobThatCannotBeSentDoesNotStallTheRest(t *testing.T) {
 	if len(logged) != 1 || eventField(logged[0], "why").Text() != "job broken: fleet: a job's command is 1 to 8188 bytes of text" {
 		t.Errorf("the log has %+v", logged)
 	}
+	l.ev.clear()
+	var last croneng.Job
+	for range fleet.MaxMachineJobs {
+		var err error
+		if last, err = l.m.engine.Add(croneng.AddSpec{Name: "extra", Spec: "@daily", Prompt: "uptime", Kind: croneng.KindShell, Enabled: true, Machine: l.ch.id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l.pass()
+	if n := len(l.file().Jobs); n != fleet.MaxMachineJobs {
+		t.Errorf("the machine holds %d jobs, want the %d it takes", n, fleet.MaxMachineJobs)
+	}
+	logged = l.ev.matching(fleet.JobsNotPlaced, "")
+	if len(logged) != 1 || eventField(logged[0], "why").Text() != "job extra: the machine already has 16 scheduled jobs, the most one takes" {
+		t.Errorf("for one job too many the log has %+v", logged)
+	}
+	if _, err := l.m.removeJob(context.Background(), last.ID, actorOperator, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	l.pass()
+	if left := l.m.jobs.liveOf(l.ch.id).left; len(left) != 1 {
+		t.Errorf("with one job fewer, left out: %v", left)
+	}
 }
 
 func (l *machineJobsLab) refusedRun(id, want string, own bool) {
@@ -457,7 +507,7 @@ func TestMachineJobRunsNow(t *testing.T) {
 		func() error { return dashCron{l.m}.Trigger(j.ID, "") },
 		func() error {
 			said, err := l.m.RunJobNow(context.Background(), seen)
-			if want := "started on web1: its result arrives with the machine's next report"; err == nil && said != want {
+			if want := "running on web1: its result arrives with the machine's next report"; err == nil && said != want {
 				t.Errorf("the agent is told %q, want %q", said, want)
 			}
 			return err
@@ -621,6 +671,125 @@ func TestMachineJobsStayWhileTheFleetCannotBeRead(t *testing.T) {
 	l.pass()
 	if n := len(l.m.engine.List()); n != 1 {
 		t.Errorf("%d jobs are left, want 1", n)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	fresh := fleet.Open(l.cfg)
+	l.m.jobs.o.store = func() *fleet.Store { return fresh }
+	l.pass()
+	if n := len(l.m.engine.List()); n != 1 {
+		t.Errorf("after a start without the fleet's file %d jobs are left, want 1", n)
+	}
+}
+
+func TestAJobRemovedAfterALostAnswerLeavesItsMachine(t *testing.T) {
+	l := newMachineJobsLab(t)
+	now, stall, release := l.stalling()
+	l.down = l.serve(l.ch, now)
+	t.Cleanup(release)
+	l.pass()
+	j := l.add("uptime")
+	l.m.jobs.limit = 300 * time.Millisecond
+	stall()
+	l.pass()
+	release()
+	eventually(t, "the machine keeps the job whose answer came too late", func() bool { return len(l.file().Jobs) == 1 })
+	l.m.jobs.limit = fleetJobsLimit
+	if got := l.m.jobs.liveOf(l.ch.id).problem; got != "it did not answer in time" {
+		t.Errorf("the problem is %q", got)
+	}
+	if _, err := l.m.removeJob(context.Background(), j.ID, actorOperator, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	l.pass()
+	if f := l.file(); len(f.Jobs) != 0 {
+		t.Errorf("the machine still runs the removed job: %+v", f.Jobs)
+	}
+}
+
+func TestASlowMachineHoldsUpNoOther(t *testing.T) {
+	l := newMachineJobsLab(t)
+	now, stall, release := l.stalling()
+	l.down = l.serve(l.ch, now)
+	other := l.machine("web2", false)
+	l.serve(other, l.now)
+	t.Cleanup(release)
+	slow := l.add("uptime")
+	l.pass()
+	if _, err := l.m.addJob(context.Background(), croneng.AddSpec{Name: "second", Spec: "@daily", Prompt: "uptime", Enabled: true, Machine: "web2"}, actorOperator, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	l.m.jobs.limit = time.Minute
+	stall()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		l.m.jobs.run(ctx, time.Hour)
+	}()
+	eventually(t, "the other machine takes its job", func() bool { return len(l.fileOf(other).Jobs) == 1 })
+	if err := l.m.SetExec(false, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the other machine is told of the switch", func() bool {
+		f := l.fileOf(other)
+		return len(f.Jobs) == 1 && !f.Jobs[0].Enabled
+	})
+	cancel()
+	<-done
+
+	if err := l.m.SetExec(true, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	l.m.jobs.limit = 300 * time.Millisecond
+	turn := l.m.jobs.turnOf(l.ch.id)
+	if err := turn.take(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := "web1 is still answering an earlier request, so the job was not started"
+	if err := l.m.runAsync(slow.ID); err == nil || err.Error() != want {
+		t.Errorf("behind another request: %v, want %q", err, want)
+	}
+	turn.done()
+	from := time.Now()
+	if err := l.m.runAsync(slow.ID); err == nil || !strings.Contains(err.Error(), "it may have started") {
+		t.Errorf("a machine that does not answer: %v", err)
+	}
+	if took := time.Since(from); took > fleetJobsLimit {
+		t.Errorf("run now came back after %s", took)
+	}
+}
+
+func TestRunNowTwiceSaysOnlyThatItRuns(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	command := "sleep 2"
+	if runtime.GOOS == "windows" {
+		command = "Start-Sleep 2"
+	}
+	seen := cronView(l.add(command))
+	for range 2 {
+		if said, err := l.m.RunJobNow(context.Background(), seen); err != nil || !strings.HasPrefix(said, "running on web1: ") {
+			t.Errorf("told %q, %v", said, err)
+		}
+	}
+	l.awaitResults(1)
+}
+
+func TestAPromptJobOnAMachineSaysWhyItDoesNotRun(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	l.m.engine = croneng.NewEngine([]croneng.JobDef{{ID: "typed", Spec: "@daily", Prompt: "say hi", Enabled: true, Machine: l.ch.id}}, nil, nil)
+	l.m.engine.SetDefaults(croneng.Defaults{Modes: map[string]string{catExec: croneng.ModeAllow}})
+	l.m.jobs = newFleetJobs(l.m.engine, l.m.ExecEnabled, l.options(t.TempDir()))
+	why := "job typed: a job on a fleet machine is a shell job"
+	if err := l.m.runAsync("typed"); err == nil || err.Error() != "web1 did not start the job: "+why {
+		t.Errorf("run now: %v", err)
+	}
+	l.pass()
+	if logged := l.ev.matching(fleet.JobsNotPlaced, ""); len(logged) != 1 || eventField(logged[0], "why").Text() != why {
+		t.Errorf("the log has %+v", logged)
 	}
 }
 

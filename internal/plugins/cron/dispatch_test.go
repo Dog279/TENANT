@@ -97,6 +97,15 @@ func TestToolsGating(t *testing.T) {
 	}
 }
 
+func TestRunNowOnAMachineDoesNotSayItRan(t *testing.T) {
+	f := &fakeManager{runResult: "running on web1: its result arrives with the machine's next report",
+		jobs: []JobView{{ID: "far1", Spec: "@daily", Prompt: "uptime", Kind: "shell", Machine: Machine{ID: "m-web1", Name: "web1"}}}}
+	out, isErr, _ := NewDispatcher(f, approve).Dispatch(context.Background(), call("cron_run_now", `{"id":"far1"}`))
+	if want := "job far1: running on web1: its result arrives with the machine's next report"; isErr || out != want {
+		t.Errorf("the model is told %q, want %q", out, want)
+	}
+}
+
 func TestToolSchemasAreJSON(t *testing.T) {
 	for _, sp := range NewDispatcher(&fakeManager{}, approve).Tools() {
 		var v map[string]any

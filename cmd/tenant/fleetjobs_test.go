@@ -1,7 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,6 +34,7 @@ type jobsLab struct {
 	store  *fleet.Store
 	told   []string
 	bodies []croneng.RunRecord
+	disk   error
 }
 
 func newJobsLab(t *testing.T) *jobsLab {
@@ -47,7 +51,12 @@ func (l *jobsLab) start() {
 		{ID: "here", Spec: "0 3 * * *", Prompt: "say hi", Enabled: true},
 	}, nil, nil)
 	hist := loadCronHistory(l.dir)
-	l.engine.Prime(croneng.PrimeOptions{History: hist, HistoryPersist: func(r croneng.RunRecord) error { return appendCronHistory(l.dir, r) }})
+	l.engine.Prime(croneng.PrimeOptions{History: hist, HistoryPersist: func(r croneng.RunRecord) error {
+		if l.disk != nil && !errors.Is(l.disk, croneng.ErrRecordKept) {
+			return l.disk
+		}
+		return cmp.Or(appendCronHistory(l.dir, r), l.disk)
+	}})
 	l.fj = newFleetJobs(l.engine, func() bool { return true }, fleetJobsOptions{
 		dataDir: l.dir,
 		history: hist,
@@ -59,7 +68,8 @@ func (l *jobsLab) start() {
 }
 
 func (l *jobsLab) take(epoch string, runs ...fleet.JobRun) []croneng.RunRecord {
-	return l.fj.take(context.Background(), jobsBuildBox, fleet.JobsResult{Epoch: epoch, Runs: runs}, l.engine.List())
+	recs, _ := l.fj.take(context.Background(), jobsBuildBox, fleet.JobsResult{Epoch: epoch, Runs: runs}, l.engine.List())
+	return recs
 }
 
 func (l *jobsLab) job(id string) croneng.Job {
@@ -244,6 +254,34 @@ func TestMachineResultIsRecordedOnce(t *testing.T) {
 	if got := l.file().Machines[jobsBuildBox.ID]; got.Acked != 2 {
 		t.Errorf("the results already in the history are not acknowledged: %+v", got)
 	}
+}
+
+func TestAResultThatIsNotStoredIsNotAcknowledged(t *testing.T) {
+	l := newJobsLab(t)
+	full := errors.New("no space left")
+	runs := []fleet.JobRun{jobsEnded(1, 0), jobsEnded(2, 3)}
+	stands := func(when string, acked uint64, records int) {
+		t.Helper()
+		_, got := l.fj.cursor(jobsBuildBox.ID)
+		h, logged := loadCronHistory(l.dir), l.count(croneng.MachineRun)+l.count(croneng.MachineRunFailed)
+		if got != acked || len(h) != records || logged != records || len(l.engine.History()) != records {
+			t.Errorf("%s: acknowledged up to %d, %d in the file, %d logged, %d in the ring; want %d and %d of each", when, got, len(h), logged, len(l.engine.History()), acked, records)
+		}
+	}
+	l.take(jobsEpoch, runs[0])
+	l.disk = full
+	if recs, stored := l.fj.take(context.Background(), jobsBuildBox, fleet.JobsResult{Epoch: jobsEpoch, Runs: runs[1:]}, l.engine.List()); len(recs) != 0 || stored {
+		t.Errorf("a full disk stored %+v (%v)", recs, stored)
+	}
+	stands("the disk is full", 1, 1)
+	l.disk = fmt.Errorf("%w, compaction failed: %w", croneng.ErrRecordKept, full)
+	if recs := l.take(jobsEpoch, runs[1:]...); len(recs) != 1 {
+		t.Errorf("sent again, it is recorded as %+v", recs)
+	}
+	stands("kept, though the file was not made shorter", 2, 2)
+	l.disk = nil
+	l.take(jobsEpoch, runs...)
+	stands("sent once more", 2, 2)
 }
 
 func TestResultForAnotherMachinesJobIsRefused(t *testing.T) {

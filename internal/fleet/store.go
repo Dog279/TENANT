@@ -464,6 +464,13 @@ func (s *Store) Err() error {
 	return err
 }
 
+func (s *Store) OnDisk() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshLocked(false)
+	return s.stamp.exists
+}
+
 func (s *Store) Machines() ([]Machine, error) {
 	d, _, err := s.view()
 	if err != nil {

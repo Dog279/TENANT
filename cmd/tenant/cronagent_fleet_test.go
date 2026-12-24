@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"tenant/internal/control"
 	croneng "tenant/internal/cron"
 	"tenant/internal/fleet"
+	"tenant/internal/model"
 	cronp "tenant/internal/plugins/cron"
 )
 
@@ -97,5 +99,64 @@ func TestSchemeSaysWhatTheMachinesBrokerDoes(t *testing.T) {
 				t.Errorf("exec %s, rules %v: schemeSays %v, the machine's broker %v", mode, rules, got, real)
 			}
 		}
+	}
+}
+
+func TestTheAgentsChangesToAMachineJobAreJudgedThere(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	j := l.add("uptime")
+	cards := l.cards(control.ApproveOnce)
+	set := func(cell, mode string) {
+		t.Helper()
+		if err := l.m.setPerm("", "agent."+cell, []string{mode}, surfaceTUI); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := cronp.NewDispatcher(l.m, newCronGate(l.broker, func(context.Context, string, string) bool { return true }, l.m))
+	said := func(tool, args string) (string, bool) {
+		t.Helper()
+		out, isErr, err := d.Dispatch(operatorCtx(), model.ToolCall{Name: tool, Arguments: json.RawMessage(args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	set("host-exec", "allow")
+	if _, _, err := l.m.engine.SetEnabled(j.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	const runNow, turnOn = "cron_run_now", "cron_set_enabled"
+	args := map[string]string{runNow: `{"id":"` + j.ID + `"}`, turnOn: `{"id":"` + j.ID + `","enabled":true}`}
+	refused := func(when, want string) {
+		t.Helper()
+		for tool, a := range args {
+			if out, isErr := said(tool, a); !isErr || !strings.Contains(out, want) {
+				t.Errorf("%s, %s: %q, want %q", when, tool, out, want)
+			}
+		}
+	}
+	refused("fleet-exec on deny", "fleet-exec (a job that runs on or reaches a fleet machine, execute on), is set to deny")
+	set("fleet-exec", "allow")
+	l.must("permissions", "web1", "set", "exec", "deny")
+	l.sync()
+	refused("the machine on deny", "web1's own permissions block this command there")
+	if now, _ := l.m.job(j.ID); now.Enabled || len(cards()) != 0 {
+		t.Errorf("a refused change was made (%v) or asked about: %+v", now.Enabled, cards())
+	}
+
+	l.must("permissions", "web1", "set", "exec", "ask")
+	l.sync()
+	if out, isErr := said(turnOn, args[turnOn]); isErr {
+		t.Errorf("turning it on: %q", out)
+	}
+	if asked := cards(); len(asked) != 1 || !strings.Contains(asked[0].Detail, "web1's own permissions ask") || !strings.Contains(asked[0].Detail, "runs on web1") {
+		t.Errorf("a machine that asks: %+v", asked)
+	}
+	if out, isErr := said("cron_edit", `{"id":"`+j.ID+`","prompt":"whoami"}`); !isErr || !strings.Contains(out, "a job that runs on a fleet machine is not edited") {
+		t.Errorf("an edit: %q", out)
+	}
+	if now, _ := l.m.job(j.ID); now.Prompt != "uptime" {
+		t.Errorf("the command was changed to %q", now.Prompt)
 	}
 }

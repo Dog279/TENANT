@@ -3,6 +3,7 @@ package cron
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -569,6 +570,36 @@ func TestEngineNeverRunsAJobOnAMachine(t *testing.T) {
 	}
 }
 
+func TestEngineRecordSaysWhenItWasNotStored(t *testing.T) {
+	e, _ := newTestEngine(nil, nil)
+	full := errors.New("no space left")
+	var answer error
+	e.Prime(PrimeOptions{HistoryPersist: func(RunRecord) error { return answer }})
+	j, err := e.Add(AddSpec{Spec: "@every 5m", Prompt: "echo hi", Kind: KindShell, Enabled: true, Machine: "m1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		answer, want error
+		runs         int
+	}{{full, full, 0}, {fmt.Errorf("%w, compaction failed: %w", ErrRecordKept, full), nil, 1}, {nil, nil, 2}} {
+		answer = c.answer
+		if err := e.Record(RunRecord{JobID: j.ID, OK: true}); !errors.Is(err, c.want) {
+			t.Errorf("record %d: %v, want %v", i, err, c.want)
+		}
+		if got := e.List()[0].Runs; got != c.runs || len(e.History()) != c.runs {
+			t.Errorf("after record %d: %d runs, %d in the ring, want %d", i, got, len(e.History()), c.runs)
+		}
+	}
+}
+
+func TestEngineDoesNotTurnOnAPromptJobOnAMachine(t *testing.T) {
+	e := NewEngine([]JobDef{{ID: "x", Spec: "@daily", Prompt: "say hi", Enabled: true, Machine: "m1"}}, nil, nil)
+	if _, changed, err := e.SetEnabled("x", true); err == nil || changed || e.List()[0].Enabled {
+		t.Errorf("turned on: %v, %v", changed, err)
+	}
+}
+
 func TestEngineRecordTakesAResult(t *testing.T) {
 	e, clk := newTestEngine(nil, nil)
 	var saved []RunRecord
@@ -591,7 +622,9 @@ func TestEngineRecordTakesAResult(t *testing.T) {
 		{RunRecord{JobID: j.ID, StartedAt: at.Add(2 * time.Minute), Err: "the machine was asleep", Missed: 4}, "missed", 2},
 		{RunRecord{JobID: j.ID, StartedAt: at.Add(3 * time.Minute), Summary: "fine again", OK: true}, "ok", 3},
 	} {
-		e.Record(c.rec)
+		if err := e.Record(c.rec); err != nil {
+			t.Fatal(err)
+		}
 		got := e.List()[0]
 		if got.LastStatus != c.status || got.LastError != c.rec.Err || got.LastSummary != c.rec.Summary || !got.LastRun.Equal(c.rec.StartedAt) || got.Runs != c.runs {
 			t.Errorf("after record %d the job is %+v, want %s and %d runs", i, got, c.status, c.runs)
@@ -601,7 +634,9 @@ func TestEngineRecordTakesAResult(t *testing.T) {
 		}
 	}
 	before := e.List()[0]
-	e.Record(RunRecord{JobID: "gone", OK: true})
+	if err := e.Record(RunRecord{JobID: "gone", OK: true}); err != nil {
+		t.Fatal(err)
+	}
 	if got := e.List(); len(got) != 1 || got[0].Runs != before.Runs || !got[0].LastRun.Equal(before.LastRun) {
 		t.Errorf("a record of an unknown job changed the jobs: %+v", got)
 	}

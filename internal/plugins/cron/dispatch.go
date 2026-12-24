@@ -573,6 +573,9 @@ func (d *Dispatcher) runNow(ctx context.Context, args json.RawMessage) (string, 
 	if summary == "" {
 		summary = "(no output)"
 	}
+	if j.Machine.ID != "" {
+		return "job " + a.ID + ": " + summary, false, nil
+	}
 	return "ran job " + a.ID + ": " + summary, false, nil
 }
 

@@ -45,7 +45,7 @@ var JobMissed = Cron.Event(2002, event.Warning, "Schedule", "Job {job} missed it
 var HistoryNotSaved = Cron.Event(2003, event.Warning, "Run history", "The run of job {job} was not saved to the run history: {err}", "job", "id", "err").
 	Doc("A job ran, but its record did not reach cron-history.json.",
 		"The data directory is full, unwritable or locked.",
-		"Check the data directory's disk space and permissions. The run's events in this log still hold its outcome.")
+		"Check the data directory's disk space and permissions. The run's events in this log still hold its outcome. A result from a fleet machine is not lost: the machine keeps it and is asked for it again, so this repeats until it is saved.")
 
 var HistoryNotLoaded = Cron.Event(2004, event.Warning, "Run history", "The run history could not be read, so missed runs aren't caught up: {err}", "err").
 	Doc("cron-history.json could not be read at start-up, so no job knows when it last ran.",

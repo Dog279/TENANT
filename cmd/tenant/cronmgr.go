@@ -535,7 +535,7 @@ func appendCronHistory(dataDir string, r croneng.RunRecord) error {
 		return err
 	}
 	if err := compactCronHistory(path); err != nil {
-		return fmt.Errorf("record kept, compaction failed: %w", err)
+		return fmt.Errorf("%w, compaction failed: %w", croneng.ErrRecordKept, err)
 	}
 	return nil
 }
@@ -742,6 +742,9 @@ func cronView(j croneng.Job) cronp.JobView {
 	for i, name := range cronFleetNames(j.Fleet) {
 		v.Fleet = append(v.Fleet, cronp.Machine{ID: j.Fleet[i], Name: name})
 	}
+	if j.Machine != "" {
+		v.Machine = cronp.Machine{ID: j.Machine, Name: machineName(j.Machine)}
+	}
 	return v
 }
 
@@ -886,7 +889,7 @@ func (m *cronManager) RunJobNow(ctx context.Context, seen cronp.JobView) (string
 		if err != nil {
 			return "", err
 		}
-		return "started on " + name + ": its result arrives with the machine's next report", nil
+		return "running on " + name + ": its result arrives with the machine's next report", nil
 	}
 	rec, err := m.engine.RunNow(ctx, seen.ID, cronStillAs(seen))
 	if err != nil {

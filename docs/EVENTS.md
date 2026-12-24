@@ -351,7 +351,7 @@ Writes the `cron` log.
 
 **Why it happens.** The data directory is full, unwritable or locked.
 
-**What to do.** Check the data directory's disk space and permissions. The run's events in this log still hold its outcome.
+**What to do.** Check the data directory's disk space and permissions. The run's events in this log still hold its outcome. A result from a fleet machine is not lost: the machine keeps it and is asked for it again, so this repeats until it is saved.
 
 ### cron 2004
 
