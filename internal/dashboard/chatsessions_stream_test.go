@@ -2,6 +2,8 @@ package dashboard
 
 import (
 	"bytes"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -164,5 +166,65 @@ func TestChatSwitchSeenAfterATaskRanDrawsItsAnswerOnce(t *testing.T) {
 	draw(s.chatTick(cs, ch))
 	if n := strings.Count(page, "whole answer"); n != 1 {
 		t.Errorf("the answer is on the page %d times:\n%s", n, page)
+	}
+}
+
+func TestChatBusySignalFollowsTheAgent(t *testing.T) {
+	p := &pastChat{rows: pastRows(3), entered: make(chan struct{}), release: make(chan struct{})}
+	p.turns = make(chan string)
+	s := pastServer(p)
+	sent := regexp.MustCompile(`(?m)^data: signals \{"_busy":(true|false)\}$`)
+	signals := func(out string) (got []string) {
+		for _, m := range sent.FindAllStringSubmatch(out, -1) {
+			got = append(got, m[1])
+		}
+		return got
+	}
+	pages := []*syncResponse{openEvents(t, s, "/events"), openEvents(t, s, "/events")}
+	only := openEvents(t, s, "/events?only=approvals")
+	const on, off = "true", "false"
+	var want []string
+	step := func(what, state string) {
+		t.Helper()
+		want = append(want, state)
+		for _, page := range pages {
+			streamed(t, page, what, func(out string) bool { return len(signals(out)) >= len(want) }, nil)
+		}
+		time.Sleep(3 * streamEvery)
+		for i, page := range pages {
+			if got := signals(page.String()); !slices.Equal(got, want) {
+				t.Fatalf("%s, page %d: sent %q, want %q", what, i, got, want)
+			}
+		}
+		if page := get(t, s, "/chat").Body.String(); !strings.Contains(page, `data-signals:_busy="`+state+`"`) {
+			t.Errorf("%s: a page loaded now does not start with $_busy %s", what, state)
+		}
+	}
+
+	step("the first tick", off)
+	if got := s.coord.send("work", nil, true, true); got != sendStarted {
+		t.Fatalf("send = %v", got)
+	}
+	step("a task", on)
+	<-p.turns
+	step("the task's end", off)
+
+	answered := make(chan string, 1)
+	go func() { answered <- pressOpen(s, "sess_02", and(here, inPlace)).Body.String() }()
+	select {
+	case <-p.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the load did not start")
+	}
+	step("a conversation that opens", on)
+	p.release <- struct{}{}
+	if body := <-answered; !strings.Contains(body, chatSessionOpened) {
+		t.Fatalf("the open answers:\n%s", body)
+	}
+	step("the open's end", off)
+
+	streamed(t, only, "the queue", func(out string) bool { return strings.Contains(out, "approval-queue") }, nil)
+	if strings.Contains(only.String(), "_busy") {
+		t.Errorf("the approvals-only stream names the signal:\n%s", only.String())
 	}
 }
