@@ -19,6 +19,10 @@ import (
 
 var ErrCorrupt = errors.New("store: logbook.db is corrupt")
 
+var ErrIndex = errors.New("only its search index is damaged; tenant doctor --fix rebuilds it")
+
+const rebuildKey = "fts.rebuild"
+
 func corrupt(err error) error {
 	var se *sqlite.Error
 	if errors.As(err, &se) {
@@ -107,27 +111,56 @@ func Salvage(ctx context.Context, from string, to *Store) (n int, err error) {
 	return n, nil
 }
 
-func (s *Store) Check(ctx context.Context) error {
-	rows, err := s.r.QueryContext(ctx, `PRAGMA quick_check(10)`)
+func (s *Store) quickCheck(ctx context.Context) ([]string, error) {
+	tx, err := s.r.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("store: check: %w", corrupt(err))
+		return nil, fmt.Errorf("store: check: %w", corrupt(err))
+	}
+	defer tx.Rollback()
+	var refreshed int64
+	_ = tx.QueryRowContext(ctx, `SELECT rowid FROM events_fts WHERE events_fts MATCH 'refresh' LIMIT 1`).Scan(&refreshed)
+	rows, err := tx.QueryContext(ctx, `PRAGMA quick_check(10)`)
+	if err != nil {
+		return nil, fmt.Errorf("store: check: %w", corrupt(err))
 	}
 	defer rows.Close()
 	var found []string
 	for rows.Next() {
 		var line string
 		if err := rows.Scan(&line); err != nil {
-			return fmt.Errorf("store: check: %w", err)
+			return nil, fmt.Errorf("store: check: %w", err)
 		}
 		if line != "ok" {
 			found = append(found, line)
 		}
 	}
 	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: check: %w", corrupt(err))
+	}
+	return found, nil
+}
+
+func indexOnly(found []string) bool {
+	return !slices.ContainsFunc(found, func(l string) bool { return !strings.Contains(l, "events_fts") })
+}
+
+func (s *Store) Check(ctx context.Context) error {
+	found, err := s.quickCheck(ctx)
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(found) > 0 && indexOnly(found):
+		return fmt.Errorf("%w: %w: %s", ErrCorrupt, ErrIndex, strings.Join(found, "; "))
+	case len(found) > 0:
+		return fmt.Errorf("%w: %s", ErrCorrupt, strings.Join(found, "; "))
+	}
+	mark, err := s.Meta(ctx, rebuildKey)
+	if err != nil {
 		return fmt.Errorf("store: check: %w", corrupt(err))
 	}
-	if len(found) > 0 {
-		return fmt.Errorf("%w: %s", ErrCorrupt, strings.Join(found, "; "))
+	if began, _, _ := strings.Cut(mark, " "); began != "" {
+		return fmt.Errorf("%w: %w: a rebuild that began %s is running or did not finish", ErrCorrupt, ErrIndex, began[:min(len(began), 35)])
 	}
 	return nil
 }

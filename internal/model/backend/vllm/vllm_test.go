@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -492,7 +493,7 @@ func TestVLLM_ReplayMalformedToolArgsSanitized(t *testing.T) {
 }
 
 func TestVLLM_ReasoningEffort(t *testing.T) {
-	capture := func(t *testing.T, effort string, stream bool) string {
+	capture := func(t *testing.T, kind, effort string, stream bool) string {
 		t.Helper()
 		var gotBody string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -509,7 +510,7 @@ func TestVLLM_ReasoningEffort(t *testing.T) {
 		defer ts.Close()
 		any, err := vllm.New(context.Background(), model.Profile{
 			ID: "test", Backend: "vllm", Endpoint: ts.URL, Model: "fugu-ultra",
-			ToolFormat: "openai", ReasoningEffort: effort,
+			ToolFormat: "openai", ProviderKind: kind, ReasoningEffort: effort,
 		}, nil)
 		if err != nil {
 			t.Fatalf("vllm.New: %v", err)
@@ -529,12 +530,36 @@ func TestVLLM_ReasoningEffort(t *testing.T) {
 		return gotBody
 	}
 
-	for _, stream := range []bool{false, true} {
-		if body := capture(t, "high", stream); !strings.Contains(body, `"reasoning":{"effort":"high"}`) {
-			t.Errorf("stream=%v: reasoning effort not on the wire; body: %s", stream, body)
-		}
-		if body := capture(t, "", stream); strings.Contains(body, `"reasoning"`) {
-			t.Errorf("stream=%v: reasoning field leaked when effort unset; body: %s", stream, body)
+	const nested, topLevel = `"reasoning":{"effort":"high"}`, `"reasoning_effort":"high"`
+	for _, tc := range []struct{ kind, effort, want string }{
+		{"sakana", "high", nested},
+		{"sakana", " High ", nested},
+		{"vllm", "high", topLevel},
+		{"vllm", " High ", topLevel},
+		{"", "high", topLevel},
+		{"sakana", "", ""},
+		{"vllm", "", ""},
+		{"", "", ""},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("kind=%q effort=%q stream=%v", tc.kind, tc.effort, stream), func(t *testing.T) {
+				body := capture(t, tc.kind, tc.effort, stream)
+				if !strings.Contains(body, `"model":"fugu-ultra"`) {
+					t.Fatalf("no chat request reached the server; body: %s", body)
+				}
+				if got := strings.Contains(body, nested); got != (tc.want == nested) {
+					t.Errorf("nested effort on the wire = %v; body: %s", got, body)
+				}
+				if got := strings.Contains(body, topLevel); got != (tc.want == topLevel) {
+					t.Errorf("top-level effort on the wire = %v; body: %s", got, body)
+				}
+				if tc.want != nested && strings.Contains(body, `"reasoning":`) {
+					t.Errorf("a nested reasoning field was sent; body: %s", body)
+				}
+				if tc.want != topLevel && strings.Contains(body, `"reasoning_effort":`) {
+					t.Errorf("a top-level reasoning_effort was sent; body: %s", body)
+				}
+			})
 		}
 	}
 }

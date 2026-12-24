@@ -2919,11 +2919,11 @@ Writes the `logbook` log.
 - **Fields:** `err`
 - **Find it:** `provider:logbook id:3004`
 
-**What it means.** The database is damaged.
+**What it means.** The database is damaged: err names the whole file, or only its search index.
 
-**Why it happens.** A crash of the machine or the disk, or a bad sector.
+**Why it happens.** A crash of the machine or the disk, a bad sector, or a Tenant from before TEN-701 that lost its lock on the file while another program had it open.
 
-**What to do.** Stop every Tenant process and run tenant logs recover.
+**What to do.** When err says only the search index is damaged, run tenant doctor --fix: it sets a copy aside and rebuilds the index from the events. Otherwise stop every Tenant process and run tenant logs recover.
 
 ### logbook 3005
 
@@ -3569,6 +3569,7 @@ Writes the `model` log.
 | [2012](#model-2012) | warning | Vision | `Couldn't tell whether {model} at {endpoint} can see images: {err}` |
 | [2013](#model-2013) | warning | Usage | `{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts` |
 | [2014](#model-2014) | warning | Call | `A claudecode call's folder was not removed: {err}` |
+| [2015](#model-2015) | warning | Structured output | `{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone` |
 | [3001](#model-3001) | error | Call | `Model {profile} unavailable ({reason}): {err}` |
 | [3002](#model-3002) | error | Usage | `Token usage for {model} was not recorded: {err}` |
 | [5001](#model-5001) | info | Swap | `Primary model switched to {provider} ({model})` |
@@ -3667,11 +3668,11 @@ Writes the `model` log.
 - **Fields:** `profile`, `effort`, `err`
 - **Find it:** `provider:model id:2006`
 
-**What it means.** A turn asked for a different reasoning effort, but that variant of the model could not be built.
+**What it means.** A reasoning effort was not used. Either a turn asked for a different effort and that variant of the model could not be built, or config.json holds a reasoning value that a vLLM server does not take; profile then names the provider.
 
-**Why it happens.** The backend refused the profile with the new effort.
+**Why it happens.** The backend refused the profile with the new effort, or the value in config.json is not one of vLLM's levels.
 
-**What to do.** None; the turn ran at the profile's own effort. Check the provider's reasoning setting with /model.
+**What to do.** None; the model runs at its own effort. Set the provider's reasoning with /reasoning, or correct it in config.json.
 
 ### model 2007
 
@@ -3784,6 +3785,20 @@ Writes the `model` log.
 **Why it happens.** The folder could not be deleted: a file in it was still open, or its permissions changed.
 
 **What to do.** Delete the folder named by path. The operating system also clears its temporary folder in time.
+
+### model 2015
+
+`{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone`
+
+- **Level:** warning · **Channel:** operational · **Task:** Structured output · **Log:** model
+- **Fields:** `profile`, `model`, `endpoint`, `err`
+- **Find it:** `provider:model id:2015`
+
+**What it means.** A model server refused a request that asked for a reply in a JSON shape (response_format with a JSON schema), and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.
+
+**Why it happens.** The server, or this model on it, does not take OpenAI's response_format of type json_schema.
+
+**What to do.** None for the jobs: distillation, consolidation, reflection and the soul nudge ask for JSON in their prompts and read it out of the reply. A reply that is not JSON fails that one step (improve/2001 or the job's failure). A newer version of the server may take the field; Tenant asks again after a restart or a model switch.
 
 ### model 3001
 
@@ -6241,6 +6256,7 @@ Writes the `security` log.
 | [4904](#security-4904) | info | Log book | `Sensitive field revealed in {log}: {details}` |
 | [4905](#security-4905) | info | Log book | `Log {log} verified: {details}` |
 | [4906](#security-4906) | error | Log book | `Log {log} failed verification: {details}` |
+| [4907](#security-4907) | info | Log book | `Log book search index rebuilt: {details}` |
 
 ### security 4101
 
@@ -6871,6 +6887,21 @@ Writes the `security` log.
 **Why it happens.** Something edited logbook.db or its archives, or restored an older copy outside tenant backup restore; or the disk corrupted it.
 
 **What to do.** Keep the database and its archives as they are, and read details: it names the first bad record.
+
+### security 4907
+
+`Log book search index rebuilt: {details}`
+
+- **Level:** info · **Channel:** operational · **Task:** Log book · **Log:** security
+- **Fields:** `log`, `details`, `actor`, `surface`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4907`
+
+**What it means.** The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed.
+
+**Why it happens.** The operator ran tenant doctor --fix on a log book whose integrity check named only the search index.
+
+**What to do.** None when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.
 
 ## skills
 
@@ -8138,6 +8169,7 @@ Writes the `turns` log.
 | [1004](#turns-1004) | info | Turn | `operator interjected` |
 | [1005](#turns-1005) | info | Turn | `final response` |
 | [1006](#turns-1006) | info | Judge | `judge checked an answer` |
+| [1007](#turns-1007) | info | Prompt cache | `Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache` |
 | [1101](#turns-1101) | info | Tool call | `Tool {tool} finished in {duration}` |
 | [1201](#turns-1201) | info | Compaction | `working set compacted` |
 | [2001](#turns-2001) | warning | Validation | `tool call rejected {tool}` |
@@ -8265,6 +8297,20 @@ Writes the `turns` log.
 **Why it happens.** The judge loop is on and triage called the prompt a task.
 
 **What to do.** None. A turn sent back repeatedly for the same check suggests the planner can't do that part; read the turn's tool events.
+
+### turns 1007
+
+`Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache`
+
+- **Level:** info · **Channel:** operational · **Task:** Prompt cache · **Log:** turns
+- **Fields:** `agent`, `iter`, `prompt_tokens`, `cached_tokens`
+- **Find it:** `provider:turns id:1007`
+
+**What it means.** One model call of a turn: how much of its prompt the model server took from its cache instead of reading again (TEN-731). The first step of a turn usually reuses the least. Each later step should reuse nearly the whole prompt of the step before it; one that reuses far less lost the cache, and the server read the prompt again. The claudecode backend is different: each step is a new run of the claude CLI, which is sent the whole conversation again, and the figures can add up several model calls of that run. A low number there is not by itself a sign of a lost cache.
+
+**Why it happens.** The model's backend reported cached tokens for the call: a vLLM server started with --enable-prompt-tokens-details, another server or provider that sends usage.prompt_tokens_details.cached_tokens, or the claudecode backend. A server that has never reported a count writes no such line. Once a server has reported a count, a reply without one is shown as 0.
+
+**What to do.** None while later steps reuse most of the prompt. When one does not, text near the start of the prompt changed during the turn, or the server dropped its cache: a compaction, the oldest messages leaving the context budget, an old image replaced by a note, another client of the same server, or a server restart.
 
 ### turns 1101
 

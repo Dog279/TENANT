@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"tenant/internal/fsperm"
 	"tenant/internal/logs"
@@ -128,7 +129,21 @@ func forgetLogbook(ctx context.Context, d Data, s *selection, res *Result, count
 	if err != nil {
 		return fmt.Errorf("privacy: log book archives: %w", err)
 	}
+	if kept := setAside(d.logsDir()); kept > 0 {
+		res.Warnings = append(res.Warnings, fmt.Sprintf("%d set-aside log book file(s) (logbook.db.corrupt-<time> in %s) were not changed and may still hold what was deleted: delete them", kept, d.logsDir()))
+	}
 	return nil
+}
+
+func setAside(dir string) int {
+	found, _ := fs.Glob(os.DirFS(dir), "logbook.db.corrupt-*")
+	n := 0
+	for _, name := range found {
+		if !strings.HasSuffix(name, "-wal") && !strings.HasSuffix(name, "-shm") && !strings.HasSuffix(name, "-journal") {
+			n++
+		}
+	}
+	return n
 }
 
 func exportLogbook(ctx context.Context, d Data, agent, dst string) (int, error) {

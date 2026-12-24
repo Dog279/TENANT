@@ -22,7 +22,7 @@ const ClaudeCodeAutoEndpoint = "claudecode://auto"
 var ProviderKinds = map[string]ProviderKind{
 	"vllm": {
 		ID: "vllm", Label: "vLLM (self-hosted)", Backend: "vllm",
-		DefaultToolFmt: "gemma", Local: true, Wired: true,
+		DefaultToolFmt: "gemma", Local: true, Wired: true, SupportsReasoning: true,
 	},
 	"ollama": {
 		ID: "ollama", Label: "Ollama (local)", Backend: "vllm",

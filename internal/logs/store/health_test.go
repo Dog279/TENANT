@@ -119,8 +119,8 @@ func TestCheckFindsDamage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := s.Check(ctx); !errors.Is(err, ErrCorrupt) {
-		t.Errorf("Check of a damaged store = %v, want ErrCorrupt", err)
+	if err := s.Check(ctx); !errors.Is(err, ErrCorrupt) || errors.Is(err, ErrIndex) {
+		t.Errorf("Check of a store with damaged pages = %v, want ErrCorrupt and not ErrIndex", err)
 	}
 }
 

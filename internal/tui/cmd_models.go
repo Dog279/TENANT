@@ -604,7 +604,7 @@ func (m *model) renderModelList() (string, string) {
 func (m *model) handleReasoning(arg string) tea.Cmd {
 	ctl := m.cfg.Models
 	if !ctl.ReasoningSupported() {
-		m.sysChat("the active provider doesn't support reasoning effort — reasoning models (Sakana Fugu) and claudecode do.\nswitch with /model pick, then /reasoning.")
+		m.sysChat("the active provider doesn't support reasoning effort — Sakana Fugu, a vLLM server and claudecode do.\nswitch with /model pick, then /reasoning.")
 		return nil
 	}
 	if arg != "" {
@@ -617,15 +617,15 @@ func (m *model) handleReasoning(arg string) tea.Cmd {
 		m.sysChat(status)
 		return nil
 	}
-	items := []string{"off (default)"}
+	items := []string{"default"}
 	items = append(items, ctl.ReasoningLevels()...)
 	valueOf := func(label string) string {
-		if label == "off (default)" {
+		if label == "default" {
 			return "off"
 		}
 		return label
 	}
-	mark := "off (default)"
+	mark := "default"
 	if cur := ctl.ReasoningEffort(); cur != "" {
 		for _, it := range items {
 			if it == cur {
@@ -657,7 +657,7 @@ func (m *model) handleReasoning(arg string) tea.Cmd {
 
 func reasoningLabel(effort string) string {
 	if strings.TrimSpace(effort) == "" {
-		return "off"
+		return "default"
 	}
 	return effort
 }
@@ -776,7 +776,7 @@ func modelCommands() []*slashCommand {
 				{Syntax: "/ceiling repeat [n|off]", Desc: "view / live-tune the repeat guard (identical rounds before a forced answer)"}}},
 		{Names: []string{"/reasoning", "/effort"}, Section: "model", Run: slashReasoning,
 			Summary: "pick or live-tune reasoning effort",
-			Rows:    []cmdreg.Row{{Syntax: "/reasoning [level]", Desc: "arrow-key picker / live-tune reasoning effort (Fugu: high/xhigh · claudecode: low→max)"}}},
+			Rows:    []cmdreg.Row{{Syntax: "/reasoning [level]", Desc: "arrow-key picker / live-tune reasoning effort (Fugu: high/xhigh · vLLM: none→max · claudecode: low→max)"}}},
 		{Names: []string{"/route"}, Section: "model", Run: slashRoute,
 			Summary: "prompt-router status, rollout stages, stats and explanations",
 			Rows: []cmdreg.Row{

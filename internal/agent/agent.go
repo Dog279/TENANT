@@ -291,6 +291,11 @@ func (a *Agent) projectSME() string {
 	return a.cfg.RenderProjectSME()
 }
 
+func (a *Agent) promptTop() (held *soul.Soul, userProfile, projectSME, goalHeader string) {
+	return a.soul(), a.cfg.UserProfile.Render(), a.projectSME(),
+		compress.ExtractGoalHeader(latestSummaryContent(a.cfg.Working.Messages()))
+}
+
 func (a *Agent) Interject(msg string) { a.InterjectWithImages(msg, nil) }
 
 func (a *Agent) Attachments() *attach.Store { return a.cfg.Attachments }
@@ -695,7 +700,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	sysPrompt += skillsSection
 	result.SkillsTokens = len(skillsSection) / toolResultCharsPerToken
 
-	goalHeader := compress.ExtractGoalHeader(latestSummaryContent(a.cfg.Working.Messages()))
+	heldSoul, userProfile, projectSME, goalHeader := a.promptTop()
 
 	defer func() {
 		if result == nil || a.cfg.Compactor == nil || ctx.Err() != nil || len(result.Reports) == 0 {
@@ -776,10 +781,10 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 
 		lastReq = assemble.Request{
 			Profile:       profile,
-			Soul:          a.soul(),
+			Soul:          heldSoul,
 			SystemPrompt:  sysPrompt,
-			UserProfile:   a.cfg.UserProfile.Render(),
-			ProjectSME:    a.projectSME(),
+			UserProfile:   userProfile,
+			ProjectSME:    projectSME,
 			GoalHeader:    goalHeader,
 			Tools:         iterTools,
 			Working:       a.cfg.Working,
@@ -1522,6 +1527,9 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 		if err == nil {
 			if resp != nil {
 				a.ownCallIDs(ctx, resp.ToolCalls)
+				if u := resp.Usage; u.CacheReported && u.PromptTokens > 0 {
+					StepCache.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "prompt_tokens", u.PromptTokens, "cached_tokens", u.CachedTokens)
+				}
 			}
 			return resp, nil
 		}

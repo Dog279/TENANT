@@ -20,10 +20,12 @@ import (
 )
 
 type Backend struct {
-	profile     model.Profile
-	client      *http.Client
-	log         *slog.Logger
-	streamUsage atomic.Int32
+	profile       model.Profile
+	client        *http.Client
+	log           *slog.Logger
+	streamUsage   atomic.Int32
+	schemaRefused atomic.Bool
+	cacheSeen     atomic.Bool
 }
 
 func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
@@ -49,17 +51,18 @@ func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
 }
 
 type chatRequest struct {
-	Model         string          `json:"model"`
-	Messages      []wireMsg       `json:"messages"`
-	Tools         []chatTool      `json:"tools,omitempty"`
-	ToolChoice    any             `json:"tool_choice,omitempty"`
-	MaxTokens     int             `json:"max_tokens,omitempty"`
-	Temperature   float32         `json:"temperature,omitempty"`
-	Stop          []string        `json:"stop,omitempty"`
-	Stream        bool            `json:"stream"`
-	GuidedJSON    json.RawMessage `json:"guided_json,omitempty"`
-	StreamOptions *streamOptions  `json:"stream_options,omitempty"`
-	Reasoning     *reasoningSpec  `json:"reasoning,omitempty"`
+	Model           string          `json:"model"`
+	Messages        []wireMsg       `json:"messages"`
+	Tools           []chatTool      `json:"tools,omitempty"`
+	ToolChoice      any             `json:"tool_choice,omitempty"`
+	MaxTokens       int             `json:"max_tokens,omitempty"`
+	Temperature     float32         `json:"temperature,omitempty"`
+	Stop            []string        `json:"stop,omitempty"`
+	Stream          bool            `json:"stream"`
+	ResponseFormat  *responseFormat `json:"response_format,omitempty"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+	Reasoning       *reasoningSpec  `json:"reasoning,omitempty"`
+	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 }
 
 type streamOptions struct {
@@ -77,8 +80,13 @@ type reasoningSpec struct {
 }
 
 func (b *Backend) applyReasoning(body *chatRequest) {
-	if e := strings.TrimSpace(b.profile.ReasoningEffort); e != "" {
+	e := strings.ToLower(strings.TrimSpace(b.profile.ReasoningEffort))
+	switch {
+	case e == "":
+	case b.profile.ProviderKind == "sakana":
 		body.Reasoning = &reasoningSpec{Effort: e}
+	default:
+		body.ReasoningEffort = e
 	}
 }
 
@@ -189,11 +197,7 @@ type chatResponse struct {
 		} `json:"message"`
 		FinishReason string `json:"finish_reason"`
 	} `json:"choices"`
-	Usage struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage"`
+	Usage wireUsage `json:"usage"`
 }
 
 func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -204,7 +208,6 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 		Temperature: req.Temperature,
 		Stop:        req.StopSequences,
 		Stream:      false,
-		GuidedJSON:  req.JSONSchema,
 	}
 	if len(req.Tools) > 0 {
 		body.Tools = make([]chatTool, len(req.Tools))
@@ -219,7 +222,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	b.applyReasoning(&body)
 
 	var resp chatResponse
-	if err := b.postJSON(ctx, b.chatPath(), body, &resp); err != nil {
+	if err := b.postChat(ctx, &body, req.JSONSchema, &resp); err != nil {
 		return nil, err
 	}
 	if len(resp.Choices) == 0 {
@@ -234,11 +237,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	out := &model.GenerateResponse{
 		Text:         adapter.CleanText(content),
 		FinishReason: ch.FinishReason,
-		Usage: model.Usage{
-			PromptTokens:     resp.Usage.PromptTokens,
-			CompletionTokens: resp.Usage.CompletionTokens,
-			TotalTokens:      resp.Usage.TotalTokens,
-		},
+		Usage:        *b.usageOf(resp.Usage),
 	}
 	if len(ch.Message.ToolCalls) > 0 {
 		out.ToolCalls = make([]model.ToolCall, len(ch.Message.ToolCalls))
@@ -316,6 +315,9 @@ func (r tokenizeResponse) n() int {
 }
 
 func (b *Backend) TokenCount(ctx context.Context, text string) (int, error) {
+	if text == "" {
+		return 0, nil
+	}
 	dialect := TokenizeDialect(b.profile.ProviderKind, b.profile.EstimateTokensOnly)
 	if dialect == "" {
 		return estimateTokens(text), nil
@@ -400,6 +402,11 @@ func (b *Backend) Embed(ctx context.Context, texts []string) ([][]float32, error
 }
 
 func (b *Backend) postJSON(ctx context.Context, path string, body, out any) error {
+	_, err := b.postJSONStatus(ctx, path, body, out)
+	return err
+}
+
+func (b *Backend) postJSONStatus(ctx context.Context, path string, body, out any) (status int, err error) {
 	parent := ctx
 	if d := b.profile.RequestTimeout; d > 0 {
 		var cancel context.CancelFunc
@@ -408,12 +415,12 @@ func (b *Backend) postJSON(ctx context.Context, path string, body, out any) erro
 	}
 	buf, err := json.Marshal(body)
 	if err != nil {
-		return fmt.Errorf("%w: marshal: %v", model.ErrInternal, err)
+		return 0, fmt.Errorf("%w: marshal: %v", model.ErrInternal, err)
 	}
 	url := strings.TrimRight(b.profile.Endpoint, "/") + path
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(buf))
 	if err != nil {
-		return fmt.Errorf("%w: build request: %v", model.ErrInternal, err)
+		return 0, fmt.Errorf("%w: build request: %v", model.ErrInternal, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -424,25 +431,25 @@ func (b *Backend) postJSON(ctx context.Context, path string, body, out any) erro
 	resp, err := b.client.Do(req)
 	if err != nil {
 		if b.timedOut(ctx, parent) {
-			return b.timeoutErr()
+			return 0, b.timeoutErr()
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("%w: %v", model.ErrCancelled, err)
+			return 0, fmt.Errorf("%w: %v", model.ErrCancelled, err)
 		}
-		return fmt.Errorf("%w: %v", model.ErrEndpointDown, err)
+		return 0, fmt.Errorf("%w: %v", model.ErrEndpointDown, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode >= 400 {
-		return classifyHTTPError(resp)
+		return resp.StatusCode, classifyHTTPError(resp)
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
 		if b.timedOut(ctx, parent) {
-			return b.timeoutErr()
+			return 0, b.timeoutErr()
 		}
-		return fmt.Errorf("%w: decode: %v", model.ErrInternal, err)
+		return 0, fmt.Errorf("%w: decode: %v", model.ErrInternal, err)
 	}
-	return nil
+	return 0, nil
 }
 
 func (b *Backend) timedOut(ctx, parent context.Context) bool {

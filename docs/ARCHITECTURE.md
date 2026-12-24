@@ -533,8 +533,10 @@ semantic dedup are v1.1 (LLM judge — TODO).
 **Real-model hardening (verified vs Gemma 4):** `extractJSONObject` pulls
 the first balanced `{...}` out of noisy output (```` ```json ```` fences,
 leading/trailing prose) — real models wrap JSON despite instructions and
-vLLM `guided_json` is NOT reliably enforced across builds, so grammar
-constraints are never trusted; output is always defensively parsed.
+a JSON shape is asked for only from a self-hosted vLLM server (`response_format`
+with the schema, dropped for a server that refuses it:
+`docs/changes/structured-replies.md`) and is never trusted; output is always
+defensively parsed.
 **13 tests** + extraction case-table. **Status:** complete, real-model verified.
 
 ### 5.10 `internal/agent` — Agent runtime

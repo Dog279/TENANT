@@ -197,7 +197,7 @@ func (c *commonFlags) applyLaunchConfig() error {
 			c.vllmToolFmt = firstNonEmpty(p.ToolFmt, pk.DefaultToolFmt)
 		}
 		if pk.SupportsReasoning {
-			c.reasoning = p.Reasoning
+			c.reasoning = configuredEffort(lc.Provider, p.Kind, p.Reasoning)
 		}
 		c.vision, c.maxToolResult, c.lazyAbove, c.skillsInline = p.Vision, p.MaxToolResultTokens, p.LazyToolsAbove, p.SkillsInline
 		d, err := requestTimeoutOf(p)

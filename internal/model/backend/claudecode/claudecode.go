@@ -361,6 +361,8 @@ func buildResponse(res *cliResult, adapter toolfmt.Adapter, tools []model.ToolSp
 		Usage: model.Usage{
 			PromptTokens:     res.Usage.InputTokens + res.Usage.CacheReadInputTokens + res.Usage.CacheCreationInputTokens,
 			CompletionTokens: res.Usage.OutputTokens,
+			CachedTokens:     res.Usage.CacheReadInputTokens,
+			CacheReported:    true,
 		},
 	}
 	out.Usage.TotalTokens = out.Usage.PromptTokens + out.Usage.CompletionTokens

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"tenant/internal/logs"
+	"tenant/internal/logs/catalog"
 	"tenant/internal/logs/store"
 )
 
@@ -28,6 +29,8 @@ func (e *doctorEnv) logbookStore() (*store.Store, checkResult) {
 		Fix: "check permissions and disk space on " + e.c.logsRoot()}
 }
 
+const indexFix = "run `tenant doctor --fix`: it sets a copy of logbook.db aside (logbook.db.corrupt-<time>-index, as large as logbook.db), then rebuilds the search index from the events; a running Tenant keeps writing meanwhile"
+
 func checkLogbookIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 	st, none := e.logbookStore()
 	if st == nil {
@@ -36,6 +39,10 @@ func checkLogbookIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 	v, _ := st.Meta(ctx, "schema_version")
 	schema := fmt.Sprintf("schema version %s (this build's: %d)", v, store.SchemaVersion())
 	switch err := st.Check(ctx); {
+	case errors.Is(err, store.ErrIndex) && e.fix:
+		return rebuildLogbookIndex(ctx, e, err)
+	case errors.Is(err, store.ErrIndex):
+		return checkResult{Status: statusFail, Detail: err.Error(), Fix: indexFix}
 	case errors.Is(err, store.ErrCorrupt):
 		return checkResult{Status: statusFail, Detail: err.Error(),
 			Fix: "stop every Tenant process, then start one: it moves logbook.db aside (logbook.db.corrupt-<time>) and starts a new store; the text files keep every event"}
@@ -43,6 +50,45 @@ func checkLogbookIntegrity(ctx context.Context, e *doctorEnv) checkResult {
 		return checkResult{Status: statusWarn, Detail: "quick_check could not run: " + err.Error()}
 	}
 	return checkResult{Status: statusOK, Detail: "quick_check OK; " + schema}
+}
+
+func rebuildLogbookIndex(ctx context.Context, e *doctorEnv, found error) checkResult {
+	st, err := store.Open(filepath.Join(e.c.logsRoot(), "logbook.db"), store.Options{})
+	if err != nil {
+		return indexNotFixed(found.Error(), "logbook.db could not be opened for writing, so nothing was changed: "+err.Error())
+	}
+	defer st.Close()
+	res, err := st.Reindex(ctx)
+	if res.Copy == "" {
+		return indexNotFixed(found.Error(), fmt.Sprintf("nothing was changed: %v", err))
+	}
+	recordReindex(ctx, res, err)
+	kept := filepath.Base(res.Copy)
+	if err != nil {
+		return indexNotFixed(found.Error(), fmt.Sprintf("the rebuild stopped after %d event(s): %v; run `tenant doctor` again, and `tenant doctor --fix` if it still fails (text search misses older events until a rebuild finishes); logbook.db as it was is kept as %s",
+			res.Events, err, kept))
+	}
+	if err := st.Check(ctx); err != nil {
+		return indexNotFixed("the search index was rebuilt, and the check still fails: "+err.Error(), "logbook.db as it was is kept as "+kept)
+	}
+	return checkResult{Status: statusWarn, Fixed: true, Detail: found.Error(),
+		Fix: "rebuilt the search index: " + reindexDetails(res) + "; delete that file once you no longer need it"}
+}
+
+func indexNotFixed(detail, fix string) checkResult {
+	return checkResult{Status: statusFail, Detail: detail, Fix: fix}
+}
+
+func reindexDetails(res store.Reindexed) string {
+	return fmt.Sprintf("%d event(s) indexed; logbook.db as it was is kept as %s", res.Events, filepath.Base(res.Copy))
+}
+
+func recordReindex(ctx context.Context, res store.Reindexed, stopped error) {
+	details := reindexDetails(res)
+	if stopped != nil {
+		details += "; the rebuild stopped: " + stopped.Error()
+	}
+	_ = catalog.AuditLogAdmin(context.WithoutCancel(ctx), catalog.LogReindexed, "*", details, actorOperator, surfaceCLI)
 }
 
 func checkLogbookSize(ctx context.Context, e *doctorEnv) checkResult {
