@@ -45,8 +45,9 @@ tenant privacy export --out DIR [--no-archive] [--only-agent ID]
   - facts every source of which is forgotten;
   - the run records of forgotten turns;
   - SME section versions that cite only forgotten facts;
-  - the turn's events in the archive: the user's message up to the next one, tool calls
-    and results included;
+  - the turn's events in the archive: the user's message up to the start of the next turn,
+    with tool calls and results, messages added while the turn ran, and what a check of the
+    answer sent back;
   - for text, matching archive events, skills and their earlier versions, and lines of
     the synthesized user profile.
 

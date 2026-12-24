@@ -13,7 +13,7 @@ import (
 const InboxCap = 8
 
 const (
-	midTaskKind = "mid_task"
+	midTaskKind = archive.KindMidTask
 	midTaskLead = "[The user interjected mid-task. Address this now, then resume your " +
 		"original task — unless it overrides the task.]\n"
 )

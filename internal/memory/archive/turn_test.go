@@ -82,3 +82,39 @@ func TestTurnPicksTheLatestSendingOfRepeatedWords(t *testing.T) {
 		t.Fatalf("the earlier turn = %+v", got)
 	}
 }
+
+func TestTurnKeepsLinesAddedWhileItRan(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, trace string
+	}{
+		{"added message", KindMidTask, ""},
+		{"judge nudge", KindJudgeNudge, ""},
+		{"added message from before the mark", "", "t1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			at := time.Date(2026, 9, 1, 10, 0, 0, 0, time.UTC)
+			ev := func(role, content, trace, kind string, d time.Duration) Event {
+				e := Event{Timestamp: at.Add(d), AgentID: "main", SessionID: "s", TraceID: trace, Role: role, Content: content}
+				if kind != "" {
+					e.Metadata = map[string]any{"kind": kind}
+				}
+				return e
+			}
+			put(t, dir,
+				ev("user", "go on", tc.trace, "", 0),
+				ev("user", "go on", tc.trace, tc.kind, time.Second),
+				ev("assistant", "done", tc.trace, "", 2*time.Second),
+				ev("user", "thanks", "", "", 3*time.Second),
+				ev("assistant", "welcome", "", "", 4*time.Second),
+				ev("user", "bye", "", "", 5*time.Second))
+			got, err := NewReader(dir).Turn("s", "go on", at.Add(time.Second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 3 || got[2].Content != "done" {
+				t.Fatalf("turn = %+v", got)
+			}
+		})
+	}
+}

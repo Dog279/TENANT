@@ -108,12 +108,13 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 type approvalQueue struct {
 	Configured bool
+	Reopens    bool
 	Items      []ApprovalItem
 	Msg, Err   string
 }
 
 func (s *Server) queue() approvalQueue {
-	q := approvalQueue{Configured: s.approvals != nil}
+	q := approvalQueue{Configured: s.approvals != nil, Reopens: s.chats != nil}
 	if s.approvals == nil {
 		return q
 	}
@@ -264,6 +265,10 @@ func (s *Server) modeRows() []ModeRow {
 	}
 	facts, perms := s.facts(), s.safety.Permissions()
 	boxed := sandboxed(facts, perms)
+	grantUntil := "Allowed without asking until Tenant restarts."
+	if s.chats != nil {
+		grantUntil = "Allowed without asking until you open an earlier conversation or Tenant restarts."
+	}
 	var rows []ModeRow
 	for _, p := range perms {
 		row := ModeRow{Category: p.Category, Title: p.Title, Can: p.Can, Mode: p.Mode, New: p.New, Session: p.Session, Discord: discord[p.Category]}
@@ -276,7 +281,7 @@ func (s *Server) modeRows() []ModeRow {
 		}
 		switch {
 		case p.Session:
-			row.Consequence = "Allowed without asking until you open an earlier conversation or Tenant restarts." + risk
+			row.Consequence = grantUntil + risk
 		case p.Mode == "allow":
 			row.Consequence = "Can " + p.Can + " without asking you." + risk
 		case p.Mode == "deny":

@@ -31,6 +31,17 @@ type archiveEvent struct {
 	Role      string          `json:"role"`
 	Content   string          `json:"content"`
 	ToolCalls json.RawMessage `json:"tool_calls"`
+	TraceID   string          `json:"trace_id"`
+	Meta      json.RawMessage `json:"meta"`
+}
+
+func (e archiveEvent) kind() string {
+	var m struct {
+		Kind any `json:"kind"`
+	}
+	_ = json.Unmarshal(e.Meta, &m)
+	k, _ := m.Kind.(string)
+	return k
 }
 
 const turnWindow = 60
@@ -122,8 +133,11 @@ func scanArchiveFile(path string, s *selection, all bool, turns []episodeRef) (a
 func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool {
 	events := make([]archiveEvent, len(lines))
 	valid := make([]bool, len(lines))
+	starts := make([]bool, len(lines))
+	var tasks archive.TaskStarts
 	for i, l := range lines {
 		valid[i] = json.Unmarshal(l, &events[i]) == nil
+		starts[i] = valid[i] && tasks.Next(events[i].Role, events[i].kind(), events[i].TraceID)
 	}
 	mine := func(i int) bool { return valid[i] && (s.agent == "" || events[i].AgentID == s.agent) }
 	drop := make([]bool, len(lines))
@@ -143,7 +157,7 @@ func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool
 	for _, t := range turns {
 		start := -1
 		for i := range lines {
-			if mine(i) && events[i].Role == "user" && events[i].Content == t.prompt &&
+			if mine(i) && starts[i] && events[i].Content == t.prompt &&
 				events[i].TS.Unix() <= t.ts+turnWindow {
 				start = i
 			}
@@ -152,7 +166,7 @@ func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool
 			continue
 		}
 		for i := start; i < len(lines); i++ {
-			if i > start && valid[i] && events[i].Role == "user" {
+			if i > start && starts[i] {
 				break
 			}
 			if mine(i) {

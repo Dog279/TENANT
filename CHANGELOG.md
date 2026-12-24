@@ -154,6 +154,11 @@ Releases page.
   rebuilds the index from the events while Tenant keeps running (`security/4907`).
   `tenant privacy forget` warns when set-aside log book files exist, since it does not change
   them (TEN-735).
+- **Fixed: forgetting one episode left part of its task in the archive.** `tenant privacy
+  forget --episode`, and an episode found by `--match`, stopped at the next user line, so a
+  message added while the task ran, or a judge's nudge, and everything after it stayed on
+  disk. The whole task now goes. The dashboard's view of where a fact came from shows the
+  whole task too.
 - **Reopen a past conversation from the dashboard.** Under `tenant serve`, **Conversations** on
   the Chat page lists your last 30: the first words or the name you gave it, when it was last
   used, its messages and a rough size. One click opens one, and your next message continues it.

@@ -214,7 +214,7 @@ func (r *restored) keepQuestion() {
 }
 
 func isQuestion(m working.Message) bool {
-	return m.Role == "user" && m.Meta["kind"] != "judge_nudge"
+	return m.Role == "user" && m.Meta["kind"] != archive.KindJudgeNudge
 }
 
 func (a *Agent) noteClipped(r restored) {
@@ -250,7 +250,7 @@ func restoreMessage(ev archive.Event, view resultView) (working.Message, bool) {
 	switch ev.Role {
 	case "user":
 		text := ev.Content
-		if text != "" && ev.Metadata["kind"] == "judge_nudge" {
+		if text != "" && ev.Metadata["kind"] == archive.KindJudgeNudge {
 			text = judgeNudgePrefix + text
 		}
 		m.Content = model.WithNotes(text, restoredImages(ev.Metadata), model.ReasonAgedOut)

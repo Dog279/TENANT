@@ -395,7 +395,7 @@ func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
 	switch {
 	case l.Role == "system" && l.Meta.Kind == SessionTitleKind:
 		s.title, s.titled = clipTitle(l.Meta.Title), true
-	case l.Role == "user" && l.Meta.Kind != "judge_nudge":
+	case l.Role == "user" && l.Meta.Kind != KindJudgeNudge:
 		s.messages++
 		s.asked = true
 		if s.first == "" {

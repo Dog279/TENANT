@@ -869,7 +869,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 					a.cfg.Working.Append(working.Message{Role: "user", Content: judgeNudgePrefix + nudge, Timestamp: ts})
 					a.archiveEvent(ctx, archive.Event{
 						Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
-						Role: "user", Content: nudge, Metadata: map[string]any{"kind": "judge_nudge"},
+						Role: "user", Content: nudge, Metadata: map[string]any{"kind": archive.KindJudgeNudge},
 					})
 					iter--
 					continue

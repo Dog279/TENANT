@@ -32,7 +32,7 @@
     {{- end}}
   </div>
   {{- if .Standing}}
-  <details class="confirm-step go q-session" data-preserve-attr="open"><summary class="btn sm"><span class="c-open">Allow for the rest of this session</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Allow for the rest of this session"><p>Your agent can {{.Can}} without asking again until you turn it off on this page, open an earlier conversation, or Tenant restarts.</p><button type="button" class="btn sm on" data-indicator:_sending data-attr:disabled="$_sending" data-on:click="@post('{{.DecideURL "approve_session"}}', {retryMaxCount:0})">Yes, allow for this session</button></div></details>
+  <details class="confirm-step go q-session" data-preserve-attr="open"><summary class="btn sm"><span class="c-open">Allow for the rest of this session</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Allow for the rest of this session"><p>Your agent can {{.Can}} without asking again until you turn it off on this page{{if $.Reopens}}, open an earlier conversation,{{end}} or Tenant restarts.</p><button type="button" class="btn sm on" data-indicator:_sending data-attr:disabled="$_sending" data-on:click="@post('{{.DecideURL "approve_session"}}', {retryMaxCount:0})">Yes, allow for this session</button></div></details>
   {{- end}}
   {{- end}}
 </div>
