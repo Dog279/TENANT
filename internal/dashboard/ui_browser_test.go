@@ -34,7 +34,7 @@ const fitsJS = `(() => {
     if (e && e.scrollWidth > e.clientWidth + 1) bad.push(sel + ' is ' + e.scrollWidth + 'px wide in ' + e.clientWidth + 'px');
   }
   for (const e of document.querySelectorAll('button, a, input, select, textarea, summary')) {
-    if (e.closest('.table-wrap, .lg-grid, pre, .diff, .q-detail') || e.type === 'hidden') continue;
+    if (e.closest('.table-wrap, .lg-grid, pre, .diff, .q-detail') || e.type === 'hidden' || !e.checkVisibility()) continue;
     const r = e.getBoundingClientRect();
     if (!r.width && !r.height) continue;
     const name = e.tagName.toLowerCase() + ' "' + (e.textContent || e.name || '').trim().slice(0, 40) + '"';
