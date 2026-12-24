@@ -394,7 +394,7 @@ func TestATrialRunStartsNoJob(t *testing.T) {
 	}
 	now := set
 	now.Run = []string{job.ID}
-	if _, err := m.mgr.Jobs(ctx, mach.ID, now); err == nil || !strings.Contains(err.Error(), "trying out an update") {
+	if _, err := m.mgr.Jobs(ctx, mach.ID, now); err == nil || !strings.Contains(err.Error(), "taking an update") {
 		t.Errorf("run now during the trial: %v", err)
 	}
 	end()
@@ -414,4 +414,41 @@ func TestATrialRunStartsNoJob(t *testing.T) {
 		t.Errorf("after the trial the run is %+v", run)
 	}
 	jobAudit(t, dir)
+}
+
+func TestAnUpdateThatWaitsForAJobStartsNoOther(t *testing.T) {
+	m := newFleetMaster(t)
+	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
+	mach := m.confirm("box", digits)
+	upd := &childUpdater{dir: dir, log: quietLog, ready: make(chan childStaged, 1)}
+	ctx, end := context.WithCancel(context.Background())
+	done := make(chan *childStaged, 1)
+	go func() {
+		staged, _ := childServe(ctx, dir, quietLog, func() *fleet.UpdateReport { return nil }, upd)
+		done <- staged
+	}()
+	t.Cleanup(end)
+	m.awaitOnline(mach.ID, true)
+	marker := filepath.Join(realTemp(t), "beat.txt")
+	long, other := childJobSpec(beat(marker), 600), childJobSpec(say("hi"), 60)
+	other.ID = "other"
+	m.jobs(mach.ID, fleet.JobsRequest{Jobs: []fleet.JobSpec{long, other}, Run: []string{long.ID}})
+	awaitBeating(t, marker)
+	upd.ready <- childStaged{to: "9.9.9"}
+	var err error
+	for deadline := time.Now().Add(childWait); err == nil && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		_, err = m.mgr.Jobs(ctx, mach.ID, fleet.JobsRequest{Jobs: []fleet.JobSpec{long, other}, Run: []string{other.ID}})
+	}
+	if err == nil || !strings.Contains(err.Error(), "taking an update") {
+		t.Errorf("run now while the update waits for a job: %v", err)
+	}
+	end()
+	select {
+	case staged := <-done:
+		if staged == nil || staged.to != "9.9.9" {
+			t.Errorf("the child ended with the update %+v", staged)
+		}
+	case <-time.After(childWait):
+		t.Fatal("the child did not stop")
+	}
 }

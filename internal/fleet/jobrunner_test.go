@@ -631,3 +631,48 @@ func TestATrialAnswersAndStartsNothing(t *testing.T) {
 		t.Errorf("after the trial: %+v", runs)
 	}
 }
+
+func TestADrainingMachineStartsNothing(t *testing.T) {
+	j := newJobsRig(t)
+	started, release := j.blocking()
+	other := hourly()
+	other.ID = "other"
+	set := JobsRequest{Jobs: []JobSpec{hourly(), other}}
+	now := set
+	now.Run = []string{"backup"}
+	j.ask(now)
+	<-started
+	j.r.Drain()
+	j.at(4, 1)
+	j.r.tick()
+	j.ask(set)
+	if n := j.r.Running(); n != 1 {
+		t.Errorf("%d jobs run while the machine drains, want the one that ran before", n)
+	}
+	if _, err := j.serve(now); code(err) != codeUnavailable {
+		t.Errorf("run now while the machine drains = %v", err)
+	}
+	close(release)
+	if runs := j.tick(); len(runs) != 1 || runs[0].End != JobEnded || !runs[0].Manual {
+		t.Errorf("after the drain: %+v", runs)
+	}
+	j.restart()
+	runs := j.tick()
+	if len(runs) != 3 || !runs[1].Due.Equal(clock(4, 0)) || !runs[2].Due.Equal(clock(4, 0)) || runs[1].End != JobEnded || runs[2].End != JobEnded {
+		t.Errorf("the process that follows gives %+v", runs)
+	}
+}
+
+func TestAPauseStopsAJobThatADrainWaitsFor(t *testing.T) {
+	j := newJobsRig(t)
+	started, _ := j.blocking()
+	j.ask(JobsRequest{Jobs: []JobSpec{hourly()}, Run: []string{"backup"}})
+	<-started
+	j.r.Drain()
+	if err := SetPaused(j.dir, true); err != nil {
+		t.Fatal(err)
+	}
+	if runs := j.tick(); len(runs) != 1 || runs[0].End != JobStopped {
+		t.Errorf("the pause left the running job: %+v", runs)
+	}
+}

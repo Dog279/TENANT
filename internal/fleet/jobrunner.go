@@ -77,6 +77,7 @@ type JobRunner struct {
 	live     map[string]*liveJob
 	answered uint64
 	unsaved  error
+	draining bool
 }
 
 type jobStart struct {
@@ -122,6 +123,12 @@ func StartJobs(ctx context.Context, cfg JobRunnerConfig) *JobRunner {
 
 func (r *JobRunner) Wait() { r.work.Wait() }
 
+func (r *JobRunner) Drain() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.draining = true
+}
+
 func (r *JobRunner) Running() int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -151,6 +158,9 @@ func (r *JobRunner) scan(now time.Time, runNow []string) {
 	held, changed := r.hold()
 	var starts []jobStart
 	for i := range r.st.Jobs {
+		if r.draining {
+			break
+		}
 		j := &r.st.Jobs[i]
 		if !held && r.live[j.ID] == nil && slices.Contains(runNow, j.ID) {
 			starts, changed = append(starts, r.begin(j, now, time.Time{})), true
@@ -562,11 +572,11 @@ func (r *JobRunner) serve(params json.RawMessage) (json.RawMessage, error) {
 		return nil, mcp.NewError(mcp.ErrInvalidParams, fmt.Sprintf(
 			"fleet: fleet/jobs needs a list of at most %d jobs, each with an id, a schedule and a command: %v", MaxMachineJobs, err))
 	}
-	if r.cfg.Trial && len(req.Run) > 0 {
-		return nil, mcp.NewError(codeUnavailable, "fleet: this machine is trying out an update and starts no job until that is over; ask again in a minute")
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if (r.cfg.Trial || r.draining) && len(req.Run) > 0 {
+		return nil, mcp.NewError(codeUnavailable, "fleet: this machine is taking an update and starts no job until that is over; ask again in a minute")
+	}
 	if err := r.ready(); err != nil {
 		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not read its settings: "+err.Error())
 	}

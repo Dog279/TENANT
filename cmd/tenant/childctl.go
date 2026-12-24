@@ -784,8 +784,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 			select {
 			case s := <-ready:
 				got <- s
-				sleepCtx(linkCtx, time.Second)
-				childDrain(linkCtx, func() int { return client.Running() + jobs.Running() }, log)
+				childFinishWork(linkCtx, client, jobs, log)
 				drop()
 			case <-linkCtx.Done():
 			}

@@ -694,9 +694,10 @@ Its schedule is read in the job's time zone, else in `cron.timezone`, else in th
 The output also says when the sandbox ended the command at a limit or refused it a write.
 
 No job starts while `child-jobs.json` cannot be saved: the machine then answers `could not save
-its jobs` with the reason, and sends no result until a save works. The trial run of an update
-starts no job either and leaves the schedule as it is, so the process that follows starts what
-came due. `/cron run` during a trial is refused; ask again in a minute.
+its jobs` with the reason, and sends no result until a save works. A machine that
+waits for its running work to finish before an update starts no job either, nor does the update's
+trial run. Both leave the schedule as it is, so the process that follows starts what came due.
+`/cron run` during an update is refused; ask again in a minute.
 
 **What the master does.** Every 30 seconds, and at once after a change, the Tenant that holds
 the fleet's links sends each connected machine its whole list of jobs and takes the results it
