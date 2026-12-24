@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -414,6 +415,48 @@ func TestChatSend_AMessageDuringATaskReachesThatTask(t *testing.T) {
 	}
 	if len(r.s.coord.waiting()) != 0 {
 		t.Errorf("still waiting: %q", r.s.coord.waiting())
+	}
+	page := chatPage(t, r.s)
+	if n := strings.Count(page, markedBubble("also say hello", "added mid-task")); n != 1 || strings.Contains(page, "interjected mid-task") {
+		t.Errorf("a reload draws the marked message %d times, or draws its lead", n)
+	}
+}
+
+func TestChatSend_TheCarriedQuestionIsDrawnOnce(t *testing.T) {
+	s, run, _ := midTaskServer(t)
+	s.SetTranscript(func() []working.Message { return nil })
+	row := userBubble("also do X", "")
+	draws := func(ps [][]byte) int { return strings.Count(string(bytes.Join(ps, nil)), row) }
+	ch := make(chan agent.Event, 8)
+	before, between := newChatStream(), newChatStream()
+	typed(t, s, "work", here)
+	run.next(t, "work", "person")
+	n := draws(s.openChat(before, ch, ""))
+	n += draws(s.chatEvent(before, ch, agent.Event{Kind: agent.EventTurnStart, TraceID: "1", Text: "work"}))
+	live := openEvents(t, s, "/events")
+	streamed(t, live, "the first question", func(out string) bool { return strings.Contains(out, userBubble("work", "")) }, nil)
+	sendMidTask(t, s, "also do X", here)
+	n += draws(s.chatEvent(before, ch, agent.Event{Kind: agent.EventTurnEnd, TraceID: "1"}))
+	if n != 0 {
+		t.Errorf("drawn %d times before its task", n)
+	}
+	run.release <- struct{}{}
+	run.next(t, "also do X", "person")
+	start := agent.Event{Kind: agent.EventTurnStart, TraceID: "2", Text: "also do X"}
+	if n := draws(s.chatEvent(before, ch, start)); n != 1 {
+		t.Errorf("a page open since the first task draws it %d times", n)
+	}
+	n = draws(s.openChat(between, ch, ""))
+	if n += draws(s.chatEvent(between, ch, start)); n != 1 {
+		t.Errorf("a page opened between the two tasks draws it %d times", n)
+	}
+	s.broker.Publish(start)
+	out := streamed(t, live, "the carried question and an empty waiting list", func(out string) bool {
+		at := strings.LastIndex(out, `<div id="chat-wait"`)
+		return strings.Contains(out, row) && at > 0 && strings.HasPrefix(out[at:], waitRows(nil))
+	}, nil)
+	if strings.Count(out, row) != 1 {
+		t.Errorf("the stream draws it %d times", strings.Count(out, row))
 	}
 }
 

@@ -448,3 +448,54 @@ func TestChatStream_AMessageReadBetweenTwoTicksDoesNotStayWaiting(t *testing.T) 
 		t.Errorf("sent again: %q", got)
 	}
 }
+
+func TestChatStream_AMessageAddedMidTask(t *testing.T) {
+	s, _ := liveChatServer()
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	s.openChat(cs, ch, "")
+	send := func(ev agent.Event) string { return string(bytes.Join(s.chatEvent(cs, ch, ev), nil)) }
+	send(agent.Event{Kind: agent.EventTurnStart, Text: "work"})
+	send(agent.Event{Kind: agent.EventToken, Text: "half an "})
+	send(agent.Event{Kind: agent.EventToken, Text: "answer"})
+	if got := send(agent.Event{Kind: agent.EventInterject, Agent: "helper", Text: "to a helper"}); strings.Contains(got, `class="bubble`) || !cs.open {
+		t.Errorf("a helper's message reaches the conversation: %s", got)
+	}
+	got := send(agent.Event{Kind: agent.EventInterject, Text: "and <b>X</b>"})
+	bubble := string(patchElements(cs.log(), "append", `<div class="msg user"><div class="bubble">and &lt;b&gt;X&lt;/b&gt;</div><div class="via dim">added mid-task</div></div>`))
+	settled := string(patchElements("#chat-cur", "replace", answerBubble("half an answer", "")))
+	if strings.Count(got, bubble) != 1 || strings.Count(got, settled) != 1 || strings.Index(got, settled) > strings.Index(got, bubble) {
+		t.Errorf("want the open answer settled, then one marked bubble:\n%s", got)
+	}
+	if next := send(agent.Event{Kind: agent.EventToken, Text: "both"}); !strings.Contains(next, "mode append") || strings.Contains(next, "half") {
+		t.Errorf("the next answer does not open its own bubble: %s", next)
+	}
+}
+
+func TestChatStream_AMessageFoldedBeforeTheLogWasReadIsDrawnOnce(t *testing.T) {
+	s, l := liveChatServer()
+	ch := make(chan agent.Event, 8)
+	cs := newChatStream()
+	l.add(working.Message{Role: "user", Content: "work"}, working.Message{Role: "user", Content: "also X", Meta: map[string]any{"kind": "mid_task"}})
+	ch <- agent.Event{Kind: agent.EventInterject, Text: "also X"}
+	out := string(bytes.Join(s.openChat(cs, ch, ""), nil))
+	out += string(bytes.Join(s.chatEvent(cs, ch, <-ch), nil))
+	if n := strings.Count(out, "added mid-task"); n != 1 {
+		t.Errorf("drawn %d times, want once:\n%s", n, out)
+	}
+}
+
+func TestTranscript_MarksAMessageAddedMidTask(t *testing.T) {
+	const lead = "[The user interjected mid-task. Address this now, then resume your original task — unless it overrides the task.]\n"
+	want := `<div class="msg user"><div class="bubble">also &lt;X&gt;</div><div class="via dim">added mid-task</div></div>`
+	for _, content := range []string{lead + "also <X>", "also <X>"} {
+		got := transcriptCards([]working.Message{{Role: "user", Content: content, Meta: map[string]any{"kind": "mid_task"}}}, chatExchanges)
+		if len(got) != 1 || string(got[0]) != want {
+			t.Errorf("%q is drawn as %q", content, got)
+		}
+	}
+	got := transcriptCards([]working.Message{{Role: "user", Content: "also <X>"}}, chatExchanges)
+	if len(got) != 1 || strings.Contains(string(got[0]), "added") {
+		t.Errorf("an ordinary question is drawn as %q", got)
+	}
+}

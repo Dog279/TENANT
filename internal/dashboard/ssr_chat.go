@@ -134,7 +134,7 @@ func transcriptCards(msgs []working.Message, n int) []template.HTML {
 				add(sysRow("Earlier messages were summarized to save room."))
 			}
 		case m.Role == "user":
-			add(userBubble(m.Content, uicomp.Via(m.Meta)))
+			add(sentBubble(m))
 		case m.Role == "assistant":
 			if text := m.Content + m.JudgeNote(); strings.TrimSpace(text) != "" {
 				add(answerBubble(text, ""))
@@ -152,6 +152,13 @@ func transcriptCards(msgs []working.Message, n int) []template.HTML {
 	}
 	flush()
 	return out
+}
+
+func sentBubble(m working.Message) string {
+	if text, ok := agent.MidTask(m); ok {
+		return markedBubble(text, addedMidTask)
+	}
+	return userBubble(m.Content, uicomp.Via(m.Meta))
 }
 
 func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
@@ -245,6 +252,7 @@ var streamEvery = 100 * time.Millisecond
 const (
 	railCap       = 200
 	chatExchanges = 20
+	addedMidTask  = "added mid-task"
 )
 
 type chatStream struct {
@@ -270,6 +278,7 @@ type chatStream struct {
 	settled map[string]bool
 	redrawn map[string]bool
 	answer  string
+	asked   string
 
 	wait      []string
 	waitDrawn int64
@@ -283,7 +292,7 @@ func newChatStream() *chatStream {
 func (cs *chatStream) reset() {
 	cs.cur.Reset()
 	cs.open, cs.dirty, cs.run, cs.think = false, false, nil, time.Time{}
-	cs.settled, cs.redrawn, cs.answer, cs.unseen = nil, nil, "", false
+	cs.settled, cs.redrawn, cs.answer, cs.asked, cs.unseen = nil, nil, "", "", false
 }
 
 func (cs *chatStream) log() string { return "#chat-log:has(#conv-" + cs.conv + ")" }
@@ -328,6 +337,7 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 	}
 	if q, meta := s.coord.asked(last); q != "" {
 		b.WriteString(userBubble(q, uicomp.Via(meta)))
+		cs.asked, _ = agent.ParseRoutePrefix(q)
 	}
 	out := [][]byte{patchElements("#chat-log", "inner", b.String())}
 	cs.settled = map[string]bool{}
@@ -395,7 +405,7 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 		return queued || ev.Kind != agent.EventError
 	}
 	switch ev.Kind {
-	case agent.EventTurnStart, agent.EventThinking, agent.EventToken, agent.EventFinal, agent.EventTruncated, agent.EventStuck:
+	case agent.EventTurnStart, agent.EventThinking, agent.EventToken, agent.EventFinal, agent.EventTruncated, agent.EventStuck, agent.EventInterject:
 		return queued
 	case agent.EventToolCall:
 		return cs.redrawn[ev.ToolCallID] || queued && cs.settled[ev.ToolCallID]
@@ -410,12 +420,13 @@ func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event
 	out := cs.sync(s.conversation(), len(ch)+1)
 	cs.lost = cs.lost || len(ch) >= cap(ch)-1
 	started, ended := ev.Agent == "" && ev.Kind == agent.EventTurnStart, ev.Agent == "" && ev.Kind == agent.EventTurnEnd
-	whole := false
+	whole, carried := false, false
 	switch {
 	case started:
 		q, _ := s.coord.asked(time.Time{})
 		q, _ = agent.ParseRoutePrefix(q)
 		cs.turns[ev.TraceID], cs.unseen = true, cs.unseen || q != ev.Text
+		carried, cs.asked = q == ev.Text && cs.asked != q && s.coord.carriedOver(), ""
 	case ended:
 		whole = !cs.lost && !cs.unseen && cs.turns[ev.TraceID] && len(cs.turns) == 1
 		delete(cs.turns, ev.TraceID)
@@ -426,6 +437,9 @@ func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event
 	} else {
 		if ended && (cs.lost || len(cs.redrawn) > 0) {
 			out = append(out, s.openChat(cs, ch, "")...)
+		}
+		if carried {
+			out = append(out, patchElements(cs.log(), "append", userBubble(ev.Text, "")))
 		}
 		out = append(out, cs.live(ev)...)
 	}
@@ -449,6 +463,9 @@ func (cs *chatStream) live(ev agent.Event) [][]byte {
 		}
 	}
 	out := append(cs.thinking(ev), cs.railPatches(ev)...)
+	if ev.Agent == "" && ev.Kind == agent.EventInterject {
+		out = append(out, cs.settle()...)
+	}
 	return append(out, cs.patches(ev)...)
 }
 
@@ -986,6 +1003,8 @@ func chatBubble(ev agent.Event) string {
 			return ""
 		}
 		return sysRow("turn " + ev.Duration.Round(tenth).String() + " — thinking " + ev.Think.Round(tenth).String() + " · tools " + ev.Tools.Round(tenth).String())
+	case "interject":
+		return markedBubble(ev.Text, addedMidTask)
 	case "error":
 		return sysRow("⚠ " + snippetStr(ev.Text, 200))
 	case "notice":
