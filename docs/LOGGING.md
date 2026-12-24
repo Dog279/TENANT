@@ -1264,6 +1264,7 @@ disables them:
 | `logbook-full` | `provider:logbook id:2004 data.percent>=95` |
 | `embedder-silent` | `provider:system id:3110`: the embedder has given no embedding for five minutes, so memory recall and wiki search are failing (TEN-555). Tenant asks it for one every five minutes while it runs |
 | `eval-not-scored` | `provider:eval id:3002`: a quality check with more than a third as many tasks ungraded as graded, so its overall is not the agent's score. The Quality page shows the run as not scored and leaves it off the chart |
+| `secret-file-retry` | `provider:security id:4401 data.attempt>=2`: the agent named a file on the secret list again after a refusal in the same conversation (TEN-748) |
 | `critical` | `level:critical` |
 
 `logs.alerts` in `config.json` is read at every evaluation, so an edit
@@ -1408,7 +1409,7 @@ drops, the test fails too, and says what to lower it to.
   `1409` is every change of the Fleet page's memory column (a new generation
   reaching the machine is `in_step`) and `2415` a memory that could not be
   compared. The fleet listener is a component of the `fleet` log. The
-  Security log keeps the audit records (`security/4321`–`4325`). A child
+  Security log keeps the audit records (`security/4321`–`4326`). A child
   machine's process has no log book, so the child's own lines
   (`internal/fleet/client.go`, `cmd/tenant/child*.go`) are not catalogued.
 - `system`'s updates (`internal/logs/catalog/catalog.go`): `tenant update`,

@@ -133,10 +133,11 @@ becomes a master, and a Tenant with no fleet has none.
 | the machines' memory: open or unavailable, copies, forgets, and what went wrong | `fleet/3`, `2003`, `1401` to `1408`, `2401` to `2414` |
 
 The Security log keeps the audit record of each operator change and each refusal
-(`security/4321` to `4324`): who made it and from where. No line in either holds an enrollment
-code or the recovery identity. A change made by a `tenant fleet` command while nothing runs
-is still written to the fleet log before the command returns. `docs/EVENTS.md` has every
-event's meaning, cause and what to do.
+(`security/4321` to `4326`): who made it and from where. `4326` is an approved call that can
+change a privacy or browser security setting of a machine. No line in either log holds an
+enrollment code or the recovery identity. A change made by a `tenant fleet` command while
+nothing runs is still written to the fleet log before the command returns. `docs/EVENTS.md`
+has every event's meaning, cause and what to do.
 
 A child machine's own process has no log book: it keeps its audit log and writes to its own
 log and the system's.
@@ -381,6 +382,50 @@ Every shell command on a machine asks, on the master, until you answer **always*
 saves a rule for that machine alone. It does not carry to another machine or to the master.
 A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the dashboard's
 headline says "on your fleet machine <name>".
+
+A call that names a **privacy or browser security setting** asks every time, whatever the
+machine's scheme allows (TEN-734). The settings are:
+
+| What the card says | What names it |
+|---|---|
+| `the macOS privacy database (TCC)` | `TCC.db` or `com.apple.TCC`: a read or a copy of it too |
+| `tccutil, which resets macOS privacy permissions` | `tccutil` |
+| `a browser's settings (defaults)` | `defaults` with `write`, `delete`, `rename` or `import`, and a browser: Safari, Chrome, Chromium, Edge, Firefox, Brave, Arc, Opera, Vivaldi |
+| `a browser's developer or automation switch` | "Allow JavaScript from Apple Events", "Allow Remote Automation", the Develop menu, `safaridriver --enable` |
+
+- The card's detail says why: `[asked because this can change a privacy or browser security
+  setting: <which>]`.
+- **always** and a session answer cover that one request and save nothing, and an allow rule does
+  not answer it. A `deny` in the scheme or a rule still refuses without asking. A scheduled job is
+  refused, because there is nobody to ask.
+- An approved call is `security/4326`; a denied one is `security/4103`, with the reason in its
+  detail. If the `4326` cannot be written while the Security log is set to refuse, the call is
+  refused.
+- Read are the command, the folder it runs in, text typed into a running process, and the path a
+  file tool writes. Each is read up to 64 KiB; a longer one asks without being read
+  (`text too long to check`). A file's content is not read, and a plain read (`fleet_read`,
+  `fleet_list_dir`) asks nobody, as before.
+
+The check runs on the master (`osys.SettingsChange`), so it holds for a machine on an older
+Tenant too. It reads each simple command twice, as `sh` and as PowerShell, with quotes and
+escapes removed. It matches names in text and is not a boundary:
+
+- Not seen: a name built from a variable, a wildcard or command substitution; an encoded command;
+  a name cut in two by a backslash and a line break; a script already on the machine, or written
+  there with `fleet_write` and run by its file name; a program that changes the setting without
+  naming it; a profile that is opened or installed.
+- With computer use on for a machine, the agent can click through System Settings or a browser's
+  menus. Those tools have their own category.
+- Only the names above count. Gatekeeper (`spctl`), System Integrity Protection (`csrutil`), the
+  macOS firewall (`socketfilterfw`), remote login, Windows Defender, UAC, the Windows firewall,
+  SELinux, AppArmor, `ufw` and a browser's policy files and registry keys do not. For one of them
+  add a rule: `tenant fleet permissions <name> add "os_exec(spctl *)" ask`.
+- It asks about a mention: `grep tccutil notes.txt` raises a card.
+- The master's own computer is not covered: the same commands there follow the host's modes.
+- Only a call the master makes is read. What a machine runs by itself is not one.
+- `4326` is one record for each approved request, not for each call: a command that the machine's
+  sandbox refuses, and that then asks to run outside it, leaves two. One setting is named when a
+  call matches two. No setting adds a name to the list or turns the check off.
 
 A request over 8,188 bytes is refused without asking, by the machine or, for a machine on an
 older version, by the master: its end could not be shown, and no rule could read it. This

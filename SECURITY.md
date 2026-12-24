@@ -397,6 +397,78 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     binary.
   - By default they write only to Tenant's own dirs and the operator's
     Desktop, Documents, Downloads and temp dir.
+  - A shell command, Python code or a line typed into a background command that
+    names a file on the secret list (Tenant's secrets and databases, and the
+    credential stores) is refused before any approval, whatever the exec mode.
+    Each refusal of a secret, a file tool's too, is a Security record
+    (`security/4401`). The second under one entry of the list in one
+    conversation fires the built-in alert `secret-file-retry`.
+- **What a command can still reach.** The check above reads the text of a
+  command, of code or of a typed line. **It is not a boundary.** What keeps a
+  command from a file is an enforcing sandbox profile (`exec_profiles`): the
+  `restricted` backend on macOS, or `container`. It hides Tenant's config and
+  data folders and the credential stores, whatever the command calls them.
+  That deny list is not yet as long as the file tools' secret list: the claude
+  CLI's folder, files that plugin settings point at, the dashboard's TLS key
+  and a log folder outside the data folder are not on it.
+  - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
+    `$env:APPDATA` and the like; a relative path, read from the folder the
+    command starts in, from the last four folders named earlier in the command,
+    and after `cd`, `pushd`, `Set-Location` or `os.chdir` from that folder; a
+    path with up to two spaces, quoted or escaped; any letter case; a symbolic
+    link, a hard link or a short name; a listed name that does not exist yet.
+  - Not seen: a path the command builds while it runs (a variable used inside a
+    name, command substitution, string functions, an encoded name), and a name
+    split by quotes or, on macOS and Linux, by a backslash (`~/.ss\h/...`).
+  - Not seen: a wildcard or a brace list that stands for part of a listed
+    file's name. A wildcard inside a listed folder is refused, because the
+    folder is named.
+  - Not seen: the folder a listed file is in, when the folder itself is not
+    listed. `grep -r`, `tar`, `cp -r` or `Get-ChildItem -Recurse | Get-Content`
+    over Tenant's config or data folder reads or copies what is in it, and a
+    copy is not on the list.
+  - Not seen: a script or program on disk, a scheduled shell job the operator
+    made, the arguments of `skill_script` (which asks every time), and Tenant's
+    own commands (`tenant backup --passphrase-file ...` writes an archive that
+    holds the secrets).
+  - Not seen, because the command is somewhere else than the check thinks:
+    - after a `cd` that fails: `cd /nope; cat .ssh/config` reads from the
+      folder it started in;
+    - after the word `cd`, `chdir`, `pushd`, `sl` or `Set-Location` anywhere in
+      the text, even as an argument, when the next word is not a folder:
+      relative names are not read until the next `cd` or named folder
+      (`echo cd x; cat .ssh/id_ed25519`). The same holds for a `cd` into a
+      variable or into a folder the same command makes;
+    - in a folder named more than four named folders earlier;
+    - in `os_python`, the folder and the variables that earlier calls left: the
+      code is read from the home folder;
+    - in a background command: a line typed into it is read from the home
+      folder, not from the folder that command is in.
+  - Not seen: another account's home folder written `~name/...`; a name with
+    `( ) { } , : ; = | & < > ! @ $ %` or a quote mark in it; a path over 1,024
+    bytes or with more than two spaces; on Windows a path that begins with two
+    slashes or backslashes (it may be another computer and is not touched, so
+    `\\localhost\C$\...` is a way around); `/net/...` on macOS and Linux; on
+    macOS a path under an automount point such as `/home`, unless the home
+    folder is there.
+  - Not checked: the write-protected files and the folders the file tools
+    refuse. A command on the host can still write `settings.<agent>.json`.
+  - Not checked: the default start folder itself. Where Tenant's home folder is
+    inside a listed folder (a Windows service that runs as SYSTEM), a command
+    that names nothing (`dir`, `type *`) reads that folder.
+  - Refused though harmless: a command run from the home folder that only
+    mentions a listed name as a word (a search for `.ssh`, an `echo` of a
+    sentence that holds `.npmrc`); Python code that only holds one
+    (`['.git', '.docker']`), whatever folder its runner is in;
+    `ssh -i ~/.ssh/<key>` and other commands that name a file in a credential
+    store.
+  - Too long to check, and refused: more than 1 MiB of text; about 60 KB of code
+    with different words on every line once it has named four or more folders
+    (about 300 KB when it names none); a check that takes more than ten seconds.
+    Such a refusal is not a Security record.
+  - On a fleet machine the refusal is the same, and is in the machine's audit
+    log and the master's fleet log. The Security record and the alert are for
+    the master's own tools only.
 - Eleven plugin channels are available: OS (shell + files), web, SQL, Google
   Workspace, X, iMessage, Discord, wiki, cron, Atlassian, and MCP remote. Each
   has the gate behavior documented in the data-flow matrix.
@@ -658,7 +730,7 @@ What a proof does not cover:
 | **Local secrets** | Credentials are on disk, protected by verified owner-only POSIX modes or a protected current-user-only Windows DACL. On a compromised account, this is insufficient. Use a dedicated user account and full-disk encryption. |
 | **LLM output** | The agent processes and acts on LLM-generated text. Prompt injection is a recognized risk. The read-by-default permission model limits blast radius, but a sufficiently crafted input could trick the agent into requesting an action. Gated actions ask unless the operator already granted an allow mode/flag; network reads do not prompt per request. |
 | **Execution sandbox** | **macOS** (Seatbelt): on by default in dry run, where it logs what it would refuse and re-runs it outside the sandbox, so it confines nothing until `exec_profiles.default.enforce` is `true`. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
-| **Sandbox gaps** | There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read. A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. See `docs/changes/sandbox-seam.md`. |
+| **Sandbox gaps** | There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read. A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
 | **Supply chain** | Go dependencies are pinned in `go.sum`. Run `go vet ./...` and review `go.mod` before building from source. |
 | **Eval harness** | Tenant ships an evaluation harness with adversarial test fixtures. These are designed to probe the agent's safety boundaries. They do not contain real exploits. |
 | **Memory and transcripts** | Agent memory is stored in plaintext SQLite; raw archives, saved transcripts, wiki content/indexes, logs, screenshots, and research artifacts are plaintext files. Sensitive conversation content may persist indefinitely. The `tenant memory` commands manage memory databases but do not remove every auxiliary artifact. |
@@ -691,6 +763,10 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-24 (TEN-748): added to the Permission model the check that refuses a
+  command, code or a typed line that names a secret file, its Security record
+  and alert, and what a command can still reach. The Sandbox gaps row points
+  there.
 - 2026-12-24 (TEN-729, TEN-747): added to the Permission model which pictures
   may leave a fleet machine and what bounds them, what a helper has of its
   starter's fleet access, and the check on `ssh`, `scp` and `sftp` to a fleet
