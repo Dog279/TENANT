@@ -21,6 +21,7 @@ import (
 	croneng "tenant/internal/cron"
 	"tenant/internal/fleet"
 	"tenant/internal/logs"
+	"tenant/internal/logs/catalog"
 	cronp "tenant/internal/plugins/cron"
 	"tenant/internal/plugins/osys"
 )
@@ -35,6 +36,7 @@ const (
 	fleetJobMaxSeconds = 24 * 60 * 60
 	fleetJobsRecord    = "the record of fleet job results"
 	fleetJobsEffect    = "results a machine sends again after a restart may be recorded twice"
+	surfaceFleetGone   = "fleet"
 )
 
 func fleetJobsEvery() time.Duration { return 10 * fleetWatchInterval }
@@ -86,6 +88,11 @@ type jobPlaceError string
 
 func (e jobPlaceError) Error() string { return string(e) }
 
+const (
+	errJobNoLinks   = jobPlaceError("this Tenant does not hold the fleet's links, so the job was not started from here")
+	errJobHeldThere = jobPlaceError("it is paused on the machine itself, or its Tenant is stopping")
+)
+
 func (m *cronManager) trackFleet(ctx context.Context, o fleetJobsOptions) {
 	m.jobs = newFleetJobs(m.engine, m.ExecEnabled, o)
 	go m.jobs.run(ctx, fleetJobsEvery())
@@ -131,29 +138,107 @@ func (fj *fleetJobs) kick() {
 }
 
 func (fj *fleetJobs) pass(ctx context.Context) {
-	mgr := fj.o.mgr()
-	if fj.o.store() == nil || mgr == nil {
+	st, mgr := fj.o.store(), fj.o.mgr()
+	if st == nil || mgr == nil {
 		return
 	}
+	fj.gone(ctx, st)
 	machines, err := mgr.Machines()
 	if err != nil {
 		return
 	}
-	byMachine := map[string][]croneng.Job{}
-	for _, j := range fj.engine.List() {
-		if j.Machine != "" {
-			byMachine[j.Machine] = append(byMachine[j.Machine], j)
+	for _, m := range machines {
+		if m.Online && m.State == fleet.StateConfirmed {
+			fj.refresh(ctx, mgr, m)
 		}
 	}
-	for _, m := range machines {
-		if !m.Online || m.State != fleet.StateConfirmed {
+}
+
+func (fj *fleetJobs) gone(ctx context.Context, st *fleet.Store) {
+	for _, j := range fj.engine.List() {
+		if !fleetMachineID.MatchString(j.Machine) {
 			continue
 		}
-		jobs, live := byMachine[m.ID], fj.liveOf(m.ID)
-		if len(jobs)+len(live.sent) > 0 || !live.linked.Equal(m.Since) {
-			_ = fj.sync(ctx, mgr, m, jobs, nil)
+		m, err := st.Machine(j.Machine)
+		if !errors.Is(err, fleet.ErrUnknown) && (err != nil || !m.Wipe) {
+			continue
+		}
+		if removed, _ := fj.engine.Remove(j.ID); !removed {
+			continue
+		}
+		_ = catalog.ScheduledJobRemoved.Audit(ctx, "id", j.ID, "actor", actorTenant, "surface", surfaceFleetGone)
+		croneng.MachineJobGone.Log(ctx, "job", j.Label(), "id", j.ID, "name", cmp.Or(m.Name, j.Machine), "machine", j.Machine)
+	}
+}
+
+func (fj *fleetJobs) refresh(ctx context.Context, mgr *fleet.Manager, m fleet.MachineStatus) {
+	fj.syncMu.Lock()
+	defer fj.syncMu.Unlock()
+	jobs, live := fj.jobsOn(m.ID), fj.liveOf(m.ID)
+	if len(jobs)+len(live.sent) > 0 || !live.linked.Equal(m.Since) {
+		_ = fj.sync(ctx, mgr, m, jobs, "")
+	}
+}
+
+func (fj *fleetJobs) jobsOn(machine string) []croneng.Job {
+	return slices.DeleteFunc(fj.engine.List(), func(j croneng.Job) bool { return j.Machine != machine })
+}
+
+func (fj *fleetJobs) runNow(ctx context.Context, seen croneng.Job, checks ...func(croneng.Job) error) (name string, err error) {
+	if fj == nil || fj.o.mgr() == nil {
+		return "", errJobNoLinks
+	}
+	mgr := fj.o.mgr()
+	fj.syncMu.Lock()
+	defer fj.syncMu.Unlock()
+	jobs := fj.jobsOn(seen.Machine)
+	i := slices.IndexFunc(jobs, func(j croneng.Job) bool { return j.ID == seen.ID })
+	if i < 0 {
+		return "", fmt.Errorf("no job with id %q", seen.ID)
+	}
+	for _, check := range checks {
+		if err := check(jobs[i]); err != nil {
+			return "", err
 		}
 	}
+	if why := fj.held(jobs[i]); why != "" {
+		why += ", so it was not started"
+		if !fj.execOn() {
+			why += ": turn that on first"
+		}
+		return "", jobPlaceError(why)
+	}
+	machines, err := mgr.Machines()
+	if err != nil {
+		return "", err
+	}
+	m := fleet.MachineStatus{Machine: fleet.Machine{ID: seen.Machine, Name: seen.Machine}}
+	if at := slices.IndexFunc(machines, func(have fleet.MachineStatus) bool { return have.ID == seen.Machine }); at >= 0 {
+		m = machines[at]
+	}
+	name = fleetName(m.Name)
+	if _, left := fj.wanted(jobs[i : i+1]); left[seen.ID] != "" {
+		return name, fmt.Errorf("%s did not start the job: %s", name, left[seen.ID])
+	}
+	return name, jobNotStarted(name, fj.sync(ctx, mgr, m, jobs, seen.ID))
+}
+
+func jobNotStarted(name string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case err == errJobHeldThere:
+		return jobPlaceError(name + " did not start the job: " + err.Error())
+	case errors.Is(err, fleet.ErrOffline):
+		return jobPlaceError(name + " is offline, so the job was not started. It still runs there on its schedule")
+	case errors.Is(err, fleet.ErrPaused):
+		return jobPlaceError(name + " is paused, so the job was not started")
+	case errors.Is(err, fleet.ErrNoJobs):
+		return jobPlaceError(name + " runs a Tenant from before jobs on machines: update it first")
+	case errors.Is(err, fleet.ErrOutcomeUnknown), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return jobPlaceError("the link to " + name + " dropped as the job was being started: it may have started, and its result arrives when the machine next reports")
+	}
+	return fmt.Errorf("%s did not start the job: %s", name, fleetShown(err.Error(), fleetJobsWhyMax))
 }
 
 func (fj *fleetJobs) liveOf(machine string) fleetJobsLive {
@@ -202,9 +287,7 @@ func (fj *fleetJobs) wanted(jobs []croneng.Job) (specs []fleet.JobSpec, left map
 	return specs, left
 }
 
-func (fj *fleetJobs) sync(ctx context.Context, mgr *fleet.Manager, m fleet.MachineStatus, jobs []croneng.Job, run []string) error {
-	fj.syncMu.Lock()
-	defer fj.syncMu.Unlock()
+func (fj *fleetJobs) sync(ctx context.Context, mgr *fleet.Manager, m fleet.MachineStatus, jobs []croneng.Job, run string) (notStarted error) {
 	specs, left := fj.wanted(jobs)
 	was := fj.setLive(m.ID, func(l *fleetJobsLive) { l.left = left })
 	for _, id := range slices.Sorted(maps.Keys(left)) {
@@ -212,7 +295,10 @@ func (fj *fleetJobs) sync(ctx context.Context, mgr *fleet.Manager, m fleet.Machi
 			fleet.JobsNotPlaced.Log(ctx, "name", m.Name, "machine", m.ID, "why", left[id])
 		}
 	}
-	req := fleet.JobsRequest{Jobs: specs, Run: run}
+	req := fleet.JobsRequest{Jobs: specs}
+	if run != "" {
+		req.Run = []string{run}
+	}
 	var told []croneng.RunRecord
 	var last fleet.JobsResult
 	for range fleetJobRounds {
@@ -220,7 +306,14 @@ func (fj *fleetJobs) sync(ctx context.Context, mgr *fleet.Manager, m fleet.Machi
 		res, err := mgr.Jobs(ctx, m.ID, req)
 		if err != nil {
 			fj.announce(m.Machine, told)
-			return fj.failed(ctx, m, len(jobs), err)
+			err = fj.failed(ctx, m, len(jobs), err)
+			if run != "" && req.Run == nil {
+				return notStarted
+			}
+			return err
+		}
+		if req.Run != nil && !slices.ContainsFunc(res.Jobs, func(s fleet.JobState) bool { return s.ID == run && s.Running }) {
+			notStarted = errJobHeldThere
 		}
 		req.Run = nil
 		told = append(told, fj.take(ctx, m.Machine, res, jobs)...)
@@ -231,7 +324,7 @@ func (fj *fleetJobs) sync(ctx context.Context, mgr *fleet.Manager, m fleet.Machi
 	}
 	fj.placed(ctx, m, specs, last.Jobs)
 	fj.announce(m.Machine, told)
-	return nil
+	return notStarted
 }
 
 func (fj *fleetJobs) cursor(machine string) (epoch string, acked uint64) {

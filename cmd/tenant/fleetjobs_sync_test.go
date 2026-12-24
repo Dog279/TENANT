@@ -14,7 +14,9 @@ import (
 	"time"
 
 	croneng "tenant/internal/cron"
+	"tenant/internal/dashboard"
 	"tenant/internal/fleet"
+	"tenant/internal/logs/catalog"
 	"tenant/internal/logs/event"
 	"tenant/internal/plugins/osys"
 )
@@ -409,5 +411,242 @@ func TestAMachineJobThatCannotBeSentDoesNotStallTheRest(t *testing.T) {
 	logged := l.ev.matching(fleet.JobsNotPlaced, "")
 	if len(logged) != 1 || eventField(logged[0], "why").Text() != "job broken: fleet: a job's command is 1 to 8188 bytes of text" {
 		t.Errorf("the log has %+v", logged)
+	}
+}
+
+func (l *machineJobsLab) refusedRun(id, want string, own bool) {
+	l.t.Helper()
+	for path, run := range map[string]func() error{
+		"terminal": func() error { return tuiCron{l.m}.RunNow(id) },
+		"webhook":  func() error { return dashCron{l.m}.Trigger(id, "") },
+		"agent": func() error {
+			j, err := l.m.job(id)
+			if err != nil {
+				return err
+			}
+			_, err = l.m.RunJobNow(context.Background(), cronView(j))
+			return err
+		},
+	} {
+		if err := run(); err == nil || err.Error() != want {
+			l.t.Errorf("%s: %v, want %q", path, err, want)
+		}
+	}
+	err := dashCron{l.m}.RunNow(id)
+	var plain dashboard.PlainError
+	if errors.As(err, &plain) != own {
+		l.t.Errorf("the page got %T %v, want its own sentence %v", err, err, own)
+	}
+	if shown := strings.ToUpper(want[:1]) + want[1:] + "."; own && string(plain) != shown {
+		l.t.Errorf("the page shows %q, want %q", plain, shown)
+	}
+}
+
+func TestMachineJobRunsNow(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	j := l.add(say("now"))
+	seen := cronView(j)
+	for i, run := range []func() error{
+		func() error { return dashCron{l.m}.RunNow(j.ID) },
+		func() error { return tuiCron{l.m}.RunNow(j.ID) },
+		func() error { return dashCron{l.m}.Trigger(j.ID, "") },
+		func() error {
+			said, err := l.m.RunJobNow(context.Background(), seen)
+			if want := "started on web1: its result arrives with the machine's next report"; err == nil && said != want {
+				t.Errorf("the agent is told %q, want %q", said, want)
+			}
+			return err
+		},
+	} {
+		if err := run(); err != nil {
+			t.Fatalf("path %d: %v", i, err)
+		}
+		eventually(t, "the run is recorded", func() bool {
+			l.pass()
+			return len(l.m.engine.History()) == i+1
+		})
+		if r := l.m.engine.History()[i]; !r.OK || r.Machine != l.ch.id || !strings.Contains(r.Summary, "\nnow\n") {
+			t.Errorf("path %d: %+v", i, r)
+		}
+	}
+	ran := l.ev.matching(croneng.MachineRun, "")
+	if len(ran) != 4 {
+		t.Fatalf("%d runs are logged, want 4", len(ran))
+	}
+	for _, e := range ran {
+		if eventField(e, "manual").Text() != "true" {
+			t.Errorf("a run now is logged as %s", fields(e))
+		}
+	}
+	if err := l.m.runAsyncWith(j.ID, "payload"); !errors.Is(err, errPayloadNeedsSafeJob) {
+		t.Errorf("a payload for a command: %v", err)
+	}
+	seen.Prompt = say("another")
+	if _, err := l.m.RunJobNow(context.Background(), seen); !errors.Is(err, errCronJobMoved) {
+		t.Errorf("a job that changed since it was approved: %v", err)
+	}
+	if err := l.m.runAsync("nope"); err == nil || err.Error() != `no job with id "nope"` {
+		t.Errorf("no such job: %v", err)
+	}
+}
+
+func TestRunNowOnAnOfflineMachineSaysSo(t *testing.T) {
+	l := newMachineJobsLab(t)
+	j := l.add("uptime")
+	l.refusedRun(j.ID, "web1 is offline, so the job was not started. It still runs there on its schedule", true)
+	l.must("pause", "web1")
+	l.refusedRun(j.ID, "web1 is paused, so the job was not started", true)
+	l.must("resume", "web1")
+	l.must("revoke", "web1", "--keep-scheme")
+	l.refusedRun(j.ID, "web1 did not start the job: fleet: the machine is revoked", false)
+	l.m.jobs.o.mgr = func() *fleet.Manager { return nil }
+	noLinks := "this Tenant does not hold the fleet's links, so the job was not started from here"
+	l.refusedRun(j.ID, noLinks, true)
+	l.m.jobs = nil
+	l.refusedRun(j.ID, noLinks, true)
+}
+
+func TestRunNowOnAnOlderMachineSaysSo(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.ch.start(t, &labTools{})
+	l.awaitOnline()
+	j := l.add("uptime")
+	l.refusedRun(j.ID, "web1 runs a Tenant from before jobs on machines: update it first", true)
+}
+
+func TestRunNowOnAMachinePausedThereSaysSo(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	j := l.add("uptime")
+	if err := fleet.SetPaused(l.ch.dir, true); err != nil {
+		t.Fatal(err)
+	}
+	l.refusedRun(j.ID, "web1 did not start the job: it is paused on the machine itself, or its Tenant is stopping", true)
+	l.pass()
+	if h := l.m.engine.History(); len(h) != 0 {
+		t.Errorf("the paused machine ran %+v", h)
+	}
+}
+
+func TestRunNowIsRefusedWhileTheSwitchIsOff(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.up()
+	j := l.add(say("never"))
+	if err := l.m.SetExec(false, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	l.refusedRun(j.ID, "scheduled jobs may not make changes, so it was not started: turn that on first", true)
+	if err := l.m.SetExec(true, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.m.setPerm(j.ID, cronPermCategory+catExec, []string{"deny"}, surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	l.refusedRun(j.ID, "Run commands is Deny for this job, so it was not started", true)
+	if f := l.file(); len(f.Jobs)+len(f.Runs) != 0 {
+		t.Errorf("a refused run reached the machine: %+v", f)
+	}
+}
+
+func TestRunNowSaysWhenTheOutcomeIsUnknown(t *testing.T) {
+	want := "the link to web1 dropped as the job was being started: it may have started, and its result arrives when the machine next reports"
+	for _, err := range []error{fleet.ErrOutcomeUnknown, context.DeadlineExceeded, context.Canceled} {
+		if got := jobNotStarted("web1", err); got != jobPlaceError(want) {
+			t.Errorf("%v: %v", err, got)
+		}
+	}
+}
+
+func TestRemovingAMachineRemovesItsJobs(t *testing.T) {
+	for name, leave := range map[string][]string{
+		"remove":            {"remove", "web1", "--yes"},
+		"revoke and delete": {"revoke", "web1", "--delete-scheme"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newMachineJobsLab(t)
+			j := l.add("uptime")
+			here, err := l.m.engine.Add(croneng.AddSpec{Name: "here", Spec: "@daily", Prompt: "say hi", Enabled: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.pass()
+			if n := len(l.m.engine.List()); n != 2 {
+				t.Fatalf("%d jobs before the machine leaves, want 2", n)
+			}
+			l.must(leave...)
+			l.pass()
+			if left := l.m.engine.List(); len(left) != 1 || left[0].ID != here.ID {
+				t.Errorf("the jobs left: %+v", left)
+			}
+			if r := recordsOf(l.ev, catalog.ScheduledJobRemoved); len(r) != 1 || !hasRecord(r, "tenant@fleet", "id="+j.ID) {
+				t.Errorf("the Security log has %q", r)
+			}
+			gone := l.ev.matching(croneng.MachineJobGone, "")
+			if len(gone) != 1 || eventField(gone[0], "job").Text() != "export" || eventField(gone[0], "machine").Text() != l.ch.id {
+				t.Errorf("the cron log has %+v", gone)
+			}
+			l.pass()
+			if n := l.count(croneng.MachineJobGone); n != 1 {
+				t.Errorf("a second pass logs the removal again: %d", n)
+			}
+		})
+	}
+}
+
+func TestARevokedMachineKeepsItsJobs(t *testing.T) {
+	l := newMachineJobsLab(t)
+	j := l.add("uptime")
+	l.must("revoke", "web1", "--keep-scheme")
+	l.pass()
+	if left := l.m.engine.List(); len(left) != 1 || left[0].ID != j.ID || !left[0].Enabled {
+		t.Errorf("the jobs left: %+v", left)
+	}
+}
+
+func TestMachineJobsStayWhileTheFleetCannotBeRead(t *testing.T) {
+	l := newMachineJobsLab(t)
+	l.add("uptime")
+	path := filepath.Join(l.cfg, "fleet.json")
+	if !exists(path) {
+		t.Fatal("the fleet's file is not where this test looks")
+	}
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l.pass()
+	if n := len(l.m.engine.List()); n != 1 {
+		t.Errorf("%d jobs are left, want 1", n)
+	}
+}
+
+func TestAHandWrittenMachineIsNotRemoved(t *testing.T) {
+	l := newMachineJobsLab(t)
+	if _, err := l.m.engine.Add(croneng.AddSpec{Name: "typed", Spec: "@daily", Prompt: "uptime", Kind: croneng.KindShell, Enabled: true, Machine: "mac-studio"}); err != nil {
+		t.Fatal(err)
+	}
+	l.pass()
+	if left := l.m.engine.List(); len(left) != 1 || left[0].Machine != "mac-studio" {
+		t.Errorf("the jobs left: %+v", left)
+	}
+}
+
+func TestAProcessWithoutTheFleetRemovesNoJob(t *testing.T) {
+	l := newMachineJobsLab(t)
+	j := l.add("uptime")
+	saves := 0
+	defs := []croneng.JobDef{{ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: true, Kind: croneng.KindShell, Machine: j.Machine}}
+	other := croneng.NewEngine(defs, nil, func([]croneng.JobDef) error { saves++; return nil })
+	o := l.options(t.TempDir())
+	o.mgr = func() *fleet.Manager { return nil }
+	l.must("revoke", "web1", "--delete-scheme")
+	newFleetJobs(other, l.m.ExecEnabled, o).pass(context.Background())
+	if n := len(other.List()); n != 1 || saves != 0 {
+		t.Errorf("%d jobs are left after %d saves, want 1 and 0", n, saves)
+	}
+	o.mgr = fleetManager
+	newFleetJobs(other, l.m.ExecEnabled, o).pass(context.Background())
+	if n := len(other.List()); n != 0 || saves != 1 {
+		t.Errorf("with the fleet's links: %d jobs are left after %d saves, want 0 and 1", n, saves)
 	}
 }

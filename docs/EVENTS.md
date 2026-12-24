@@ -6839,7 +6839,7 @@ Writes the `security` log.
 
 **What it means.** A cron job was deleted. The cron log's job events name it.
 
-**Why it happens.** The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove.
+**Why it happens.** The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove; or Tenant did, because the fleet machine the job ran on left the fleet (actor tenant, surface fleet).
 
 **What to do.** None when expected.
 

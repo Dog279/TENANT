@@ -288,12 +288,6 @@ func (e *Engine) scheduleAllLocked(now time.Time) {
 	}
 }
 
-func (e *Engine) Has(id string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.indexLocked(id) >= 0
-}
-
 func (e *Engine) History() []RunRecord {
 	e.mu.Lock()
 	defer e.mu.Unlock()

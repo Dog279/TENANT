@@ -695,8 +695,13 @@ func cronFmtTime(t time.Time) string {
 }
 
 func (m *cronManager) runAsync(id string) error {
-	if !m.engine.Has(id) {
-		return fmt.Errorf("no job with id %q", id)
+	j, err := m.job(id)
+	if err != nil {
+		return err
+	}
+	if j.Machine != "" {
+		_, err := m.jobs.runNow(m.base, j)
+		return err
 	}
 	go func() { _, _ = m.engine.RunNow(m.base, id) }()
 	return nil
@@ -715,6 +720,11 @@ func (m *cronManager) runAsyncWith(id, payload string) error {
 	}
 	if _, busy := m.hooked.LoadOrStore(id, true); busy {
 		return dashboard.ErrWebhookBusy
+	}
+	if jobs[i].Machine != "" {
+		defer m.hooked.Delete(id)
+		_, err := m.jobs.runNow(m.base, jobs[i])
+		return err
 	}
 	go func() {
 		defer m.hooked.Delete(id)
@@ -871,6 +881,13 @@ func (m *cronManager) SetJobEnabled(ctx context.Context, seen cronp.JobView, on 
 }
 
 func (m *cronManager) RunJobNow(ctx context.Context, seen cronp.JobView) (string, error) {
+	if j, err := m.job(seen.ID); err == nil && j.Machine != "" {
+		name, err := m.jobs.runNow(ctx, j, cronStillAs(seen))
+		if err != nil {
+			return "", err
+		}
+		return "started on " + name + ": its result arrives with the machine's next report", nil
+	}
 	rec, err := m.engine.RunNow(ctx, seen.ID, cronStillAs(seen))
 	if err != nil {
 		return "", err
@@ -971,7 +988,15 @@ func (a dashCron) SetEnabled(id string, on bool) error {
 	_, _, err := a.m.setJobEnabled(context.Background(), id, on, actorOperator, surfaceDashboard)
 	return err
 }
-func (a dashCron) RunNow(id string) error { return a.m.runAsync(id) }
+func (a dashCron) RunNow(id string) error { return dashPlaceError(a.m.runAsync(id)) }
+
+func dashPlaceError(err error) error {
+	var place jobPlaceError
+	if !errors.As(err, &place) || place == "" {
+		return err
+	}
+	return dashboard.PlainError(strings.ToUpper(string(place[:1])) + string(place[1:]) + ".")
+}
 
 func (a dashCron) Trigger(id, payload string) error { return a.m.runAsyncWith(id, payload) }
 

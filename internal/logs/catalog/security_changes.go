@@ -45,7 +45,7 @@ var ScheduledJobChanged = Security.Event(4702, event.Info, "Scheduled job", "Sch
 var ScheduledJobRemoved = Security.Event(4703, event.Info, "Scheduled job", "Scheduled job {id} removed by the {actor} from {surface}", "id", "actor", "surface").
 	Keywords("audit.success", "config").
 	Doc("A cron job was deleted. The cron log's job events name it.",
-		"The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove.",
+		"The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove; or Tenant did, because the fleet machine the job ran on left the fleet (actor tenant, surface fleet).",
 		"None when expected.")
 
 var CronExecSwitched = Security.Event(4704, event.Info, "Scheduled job", "cron-exec turned {state} from {surface}", "state", "actor", "surface").
