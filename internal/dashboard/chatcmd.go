@@ -13,19 +13,20 @@ import (
 	"tenant/internal/cmdreg"
 )
 
+const chatCommandDone agent.EventKind = "command"
+
 const (
-	chatCommandDone    agent.EventKind = "command"
-	maxChatCommand                     = 4096
-	chatCommandSignIn                  = "Not sent: commands are taken only from a signed-in browser. Your agent did not see it."
-	chatCommandUnknown                 = " is not a command here. Your agent did not see it. /help lists the commands. To send it as a message, start with a word."
-	chatCommandLong                    = "Not sent: that command is too long. Your agent did not see it."
-	chatCommandBusy                    = "Not run: another command is still running. Try again when it's done, or press Stop."
-	chatCompactSignIn                  = "Nothing changed: the conversation is compacted from the Chat page in a signed-in browser."
-	chatCompactStarted                 = "Compacting the conversation."
-	chatCompactBusy                    = "Not compacted: your agent is still answering. Try again when it's done."
-	chatCompactOff                     = "This Tenant's conversation can't be compacted from here."
-	chatPlainFailed                    = "it didn't work. The Logs page has the reason."
-	wsNoCommands                       = "not sent: commands are taken on the Chat page only"
+	maxChatCommand     = 4096
+	chatCommandSignIn  = "Not sent: commands are taken only from a signed-in browser. Your agent did not see it."
+	chatCommandUnknown = " is not a command here. Your agent did not see it. /help lists the commands. To send it as a message, start with a word."
+	chatCommandLong    = "Not sent: that command is too long. Your agent did not see it."
+	chatCommandBusy    = "Not run: another command is still running. Try again when it's done, or press Stop."
+	chatCompactSignIn  = "Nothing changed: the conversation is compacted from the Chat page in a signed-in browser."
+	chatCompactStarted = "Compacting the conversation."
+	chatCompactBusy    = "Not compacted: your agent is still answering. Try again when it's done."
+	chatCompactOff     = "This Tenant's conversation can't be compacted from here."
+	chatPlainFailed    = "it didn't work. The Logs page has the reason."
+	wsNoCommands       = "not sent: commands are taken on the Chat page only"
 )
 
 var chatMenuName = regexp.MustCompile(`^/[a-z]{1,16}$`)

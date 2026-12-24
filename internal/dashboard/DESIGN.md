@@ -43,6 +43,8 @@ The operator is not a developer. They run Tenant on a home computer or a Windows
 | broker, episodic, cycle, wave, SSE, CSRF, bearer, credentials.json | say what it does for the operator, or leave it out |
 | slash commands, backticked commands | a button, or a plain instruction |
 
+One exception (TEN-737): Chat's message box takes slash commands, and the list over it, `/help` and Chat's own answers name them. No other page shows one.
+
 Error text follows the same voice (§6): a control's raw error never reaches a page.
 
 ## 3. Palette
@@ -113,6 +115,10 @@ Text an agent or a request wrote goes through `visibleText` before it is shown (
 
 The activity rail (TEN-520): `.chat-row` holds the chat and `details.activity`, a native toggle whose `#activity-rail` (inside `.rail`) receives one `.line` per event the terminal app's feed would show (`k-turn`, `k-tool`, `k-ok`, `k-err`, `k-sys`), appended by the events stream and capped at 200 by removing the oldest. No script: the toggle is the browser's; the state is not remembered across a reload. The rail scrolls on its own, like the terminal app's feed: it takes the height of the chat row (`.activity::details-content` is the flex box that bounds it; on a phone it is at most 30% of the screen and shrinks to fit), so a long run never makes the page longer or runs under the message box. `.rail` is `column-reverse` around the lines, which puts the scroll's start at the bottom: it shows the newest line and follows it, and stays where you scrolled it (`TestChatRailScrollsInChrome`).
 
+The context meter (TEN-737): `.ctx-meter` is a button in the message box's row that shows how full the model's window is, as a percent and as its own fill. It opens `.ctx-pop`, the second use of the popover for content after the alerts bell: centred, with no anchor and no script, always in the page so the stream keeps it current. In it are the total, `.ctx-bar` (a span per part, sized by `flex-grow`), `.ctx-rows` (a row per part in the bar's colours), where the conversation compacts itself, when it last did, and the buttons Compact, Clear and New conversation. Only `#ctx-meter` and `#ctx-body` are patched. The buttons (`.ctx-actions`) lie outside both, so new figures never close an open confirm step. "About" stands before the total whenever it is Tenant's estimate and not the model server's own count (`ContextReport.Exact`). The rows are shares of the total, not measurements.
+
+The command list (TEN-737): `.cmd-menu` shows while the message box holds one word that starts with `/`. It lies over the conversation and not in the flow, because with a full approval queue it would push the message box off a phone's screen.
+
 ## 5. When to confirm
 
 An action gets a confirm step when it:
@@ -161,7 +167,9 @@ What this does and does not hold against, said plainly:
 What nothing stands in for: with this on, the digits no longer show that the person typing them is at the master. They still have to come from the machine's own screen, and the form says so. Leave it off on a master you can sit at.
 
 
-A tap on a component's button or a form's Send counts as the operator speaking: it starts a turn like a typed message, and never asks first. It is still a message the model proposed, so the bubble says "via choices" or "via form", and a component can never send a slash command.
+A tap on a component's button or a form's Send counts as the operator speaking: it starts a turn like a typed message, and never asks first. It is still a message the model proposed, so the bubble says "via choices" or "via form", and a component can never send a slash command. It is not sent while a task runs.
+
+A typed line that starts with `/` is a command, never a message (`chatCommandLine`, `chatCommand`), also behind one `!big` or `!local`, which the agent would cut off later. Only a signed-in browser runs one: the API key alone gets a row that says so. An unknown word is refused and stays in the box. `POST /chat/interject` and the socket take no command at all. A typed command has no confirm step, `/clear` included: typing the word is the deliberate act. Compact has none either, because the archive keeps every message; its route takes only a signed-in browser with the dashboard's Origin (`signedInBrowser`).
 
 ## 6. States
 
@@ -174,7 +182,7 @@ Every page shows each of these that can happen to it, and a page test covers eac
 | loading | `.loading`, only where a result arrives after the page: the Quality check run, Research, connecting or testing a remote service, and Model's server check (shown while its post is out: `data-indicator:_checking` on the form, `data-show` on the text). Every other page renders complete. |
 | error | `ui-flash` with `?err=` (`role=alert`), shown only with the mark `redirectFlash` adds (below); on a page whose forms don't reload (§8), an error toast |
 | success | `ui-flash` with `?msg=` (`role=status`), marked the same way; on a page whose forms don't reload (§8), a toast |
-| busy | the alerts bell on every page (it turns amber, and the line is behind it), and `ui-busy` where a page has its own work (Research) |
+| busy | the alerts bell on every page (it turns amber, and the line is behind it; for Chat it adds "New messages are added to this task."), and `ui-busy` where a page has its own work (Research) |
 
 **A flash is the dashboard's own words.** `redirectFlash` is the one writer of `?msg=` and `?err=`, and adds `&flash=`, an HMAC of the message under a key made when the process starts. A page reads them with `issuedFlash`, which returns nothing when the mark does not verify, so a crafted link can't put its sender's words in a banner. A bookmarked flash shows nothing after a restart.
 
@@ -223,7 +231,7 @@ Where the popover opens: 8px under the bell, its right edge on the bell's, and n
   A dropped connection, a refusal or the stream ending shows it at once, and the stream's next patch hides it. So such a stream sends a patch as soon as it opens (a snapshot); otherwise a reconnect leaves the banner up. `TestLiveBannerInChrome` checks it.
 - A Datastar request answered 401 means the sign-in has gone stale (the key changed, or another Tenant on this host signed the browser in): the status wrapper in `layout.html` sends the page to the sign-in form, which brings it back. One refused request, not one every 20s in the Security log.
 - Buttons that send a decision carry `data-indicator:_sending` and `data-attr:disabled="$_sending"`, so a double tap sends once.
-- Patches are outer `datastar-patch-elements` (the toast's is `replace`), keyed on element IDs. The IDs are a contract: `#ui-status`, `#toast`, `#approval-queue` (items `#q-<id>`), `#approval-note`, `#research-live`, `#research-history`, Chat's `#chat-cur` (the answer being written) and `#tool-<tag>-<turn>-<id>` (a tool call's card), the Logs page's `#lg-tree`, `#lg-props`, `#lg-clear`, `#lg-grid` (rows `#lg-rows`, paging `#lg-more`), `#lg-count`, `#lg-detail`, and the form regions listed under "Forms that don't reload". There are no new event kinds.
+- Patches are outer `datastar-patch-elements` (the toast's is `replace`), keyed on element IDs. The IDs are a contract: `#ui-status`, `#toast`, `#approval-queue` (items `#q-<id>`), `#approval-note`, `#research-live`, `#research-history`, Chat's `#chat-cur` (the answer being written), `#tool-<tag>-<turn>-<id>` (a tool call's card), `#chat-wait` (messages the task has not read yet), `#ctx-meter` and `#ctx-body` (the context figures), and `#chat-cmds` (the command list, which is never patched), the Logs page's `#lg-tree`, `#lg-props`, `#lg-clear`, `#lg-grid` (rows `#lg-rows`, paging `#lg-more`), `#lg-count`, `#lg-detail`, and the form regions listed under "Forms that don't reload". There are no new event kinds.
 - **F1:** no text from a request or an agent goes into a Datastar attribute other than `data-on:*`, and there only numbers or URLs built with `url.Values.Encode` or `url.PathEscape`. The browser decodes the attribute before Datastar evaluates it, so a quote in it would be script. Untrusted text goes in element content, where html/template escapes it. `template.HTML` is used only through `reportHTML`, which escapes first.
 
 ### Chat
@@ -237,6 +245,26 @@ The Chat page (TEN-515) opens with the conversation so far: the last 20 exchange
 - The answer being written is one bubble, `#chat-cur`, appended on the first token and morphed by id at most every 100 ms (`streamEvery`) with the plain text so far; a fast model can't flood the page or fill the broker's buffer behind a slow browser. The final answer replaces it (`mode replace`) rendered from Markdown through `internal/md`: headings, lists, code, tables and task boxes. HTML inside the answer is text (the copy has no raw-HTML parser) and script links are dropped; the text goes through `visibleText` first. A streaming answer renders as plain text until it is complete, so a half-written list or fence never flickers. Text written before a tool call settles as its own bubble, so the card sits where the call happened; a turn that ends without an answer (Stop) settles its bubble the same way, so the next answer gets its own; a bubble with only whitespace in it is removed.
 - A tool call is a native `<details class="tool">` card, `#tool-<tag>-<turn>-<id>` (the connection's tag, its turn count, and the model's call id or one the stream makes up and matches by name, so a reused id or a reconnect over a page that still holds the old cards never doubles an id; a transcript rendered on load uses `#tool-<id>`): the summary is the name, a short argument and a pill (`running…`, `ok 1.2s`, `error`); the body is what was asked and what came back, capped, through `visibleText`, with "open in Logs" filtered by the message's trace. A card carries `running` until its result arrives; the result morphs the card by id, and a result whose call this connection never saw (the broker dropped it, the page opened mid-turn, or a script's call was refused before it ran) joins the run as a settled card, and is counted. A failed call is open. No script: the expander is the browser's.
 - `.bubble.md table` scrolls inside its box like `.table-wrap`.
+
+Messages during a task (TEN-736):
+
+- Each task gets its own inbox on the turn request (`agent.Inbox`, at most 8 waiting), and a turn with an inbox reads nothing else. So nothing the dashboard sends reaches a terminal turn or a later turn of another kind, and a dashboard task never takes a message typed in the terminal app. `wsCoordinator.send` decides in one locked step whether a message starts a task or is added to the running one.
+- What waits is drawn in `#chat-wait`, over the message box, each marked "waiting". The stream's tick compares the texts and builds markup only when they change, or when an answer to `/chat/send` drew the list (`waitDrawn`: a message read between two ticks would otherwise stay on the page that sent it). A waiting text is drawn cut at 2,000 bytes; the task gets all of it.
+- A reply being written is cut short and asked again with the message. A tool call, or a request waiting for an OK, finishes first. The conversation shows the message where the agent read it, marked "added mid-task", live and after a reload; a half-written answer settles as its own bubble before it.
+- A task that ends with messages unread starts the next one from them, with the stamp of the task they were sent into. For the operator's task that happens only while a sign-in is live (`anySession`; sign-ins end when the dashboard stops serving). Each open page draws the new task's question once (`carrySync`, `carry`, `drew`), also while that task waits behind other work.
+- After Stop, or with nobody signed in, what waited is not sent: a row says why, and the message follows it whole, marked "not sent", as the only copy left.
+- Not added, with a row, and the text stays in the box: a ninth message; one sent while the task is still stopping; one from a sender who is not signed in to the operator's task (also a Security record, 4303). `POST /chat/interject` answers these with 409 and the reason, and the socket with a `notice`.
+- The same text from the same kind of sender within 2 seconds of a task's start is a double submit: it empties the box and adds nothing. So is the newest waiting text sent again.
+- The composer empties the `component` signal before it posts, or what is typed after a tap would be sent as the tapped answer. Its post and a component's carry `retryMaxCount:0`: a retry after a dropped connection would send the message twice.
+
+Commands and the meter (TEN-737):
+
+- The eight commands live once, in `internal/cmdreg`, for the terminal app and this page; `chatHost` gives them what this page can do. An answer is a row (`cmdRow`), not a message: the model never sees it, and it goes on a reload.
+- `/compress` and `/expand` can take longer than an answer may be written for, so they run in the background, one at a time (`chatJob`), for at most 15 minutes. Chat's Stop ends the one that runs, together with the task. The result is a broker event of kind `command`, drawn on every open page, and let through after a clear unless it was already queued then. It is never a `notice`: on `/ws` that word means a refusal of what the client sent.
+- Clear, new and compact are refused while a task runs, and the typed line stays in the box. The page signal `$_busy` greys the popup's buttons. Its name starts with an underscore, so the browser never posts it. The tick sends it when a task or a slow command starts or ends, and always the first time. The terminal app's own dashboard does not know of a task typed in the terminal; the agent's lock refuses the press there.
+- The tick sends `#ctx-meter` and `#ctx-body` when the agent's `ContextReport` changes. The stream that carries approvals only has no tick, so it gets neither these nor `$_busy`.
+- F1 in the command list: every expression is a constant. A name is only in its button's `value`, and the expressions read `el.value`.
+- `/image <path>` reads a file on the computer running Tenant through the file tools' secret guard and a size limit. At most 8 images wait, for every signed-in page together, and they go with the next task the operator starts, never with a message added to a running one.
 
 ### Forms that don't reload
 
