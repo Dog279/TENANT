@@ -50,6 +50,11 @@ var ToolsNotOffered = Cron.Event(2005, event.Warning, "Job run", "Job {job} name
 		"A job without exec is offered only tools that need no approval: an MCP tool needs approval unless its server marks it read-only and Tenant trusts that server's marks (--mcp-trust-annotations, or trust_annotations on a local server in mcp_servers). A held tool, cron and connector tools are never offered to a job.",
 		"Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.")
 
+var FleetGroupGone = Cron.Event(2006, event.Warning, "Job run", "Job {job} may reach fleet group {groups}, which is not there", "job", "id", "groups").
+	Doc("A job's fleet list, or the default it follows, names a fleet group that no longer exists, or the fleet's groups cannot be read, so this run reaches none of that group's machines.",
+		"The group was deleted or renamed after the job or the default was set.",
+		"Give the job or the default machines or a group that exists: /cron job <id> fleet, /cron defaults fleet, or the Scheduled jobs page.")
+
 var JobAdded = Cron.Event(5001, event.Info, "Job", "Job {job} added: {spec}", "job", "id", "spec", "kind", "exec", "tz", "enabled").
 	Doc("A cron job was created.",
 		"The agent (cron_add), /cron add or the dashboard added it.",

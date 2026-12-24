@@ -15,6 +15,7 @@ import (
 	"tenant/internal/approval"
 	"tenant/internal/config"
 	croneng "tenant/internal/cron"
+	"tenant/internal/logs/event/eventtest"
 	"tenant/internal/memory/soul"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
@@ -262,6 +263,8 @@ type cronRunLab struct {
 	gate    *execGate
 	offered bool
 	answers []bool
+	reach   []string
+	prompt  string
 }
 
 func (l *cronRunLab) Tools() []model.ToolSpec {
@@ -271,13 +274,15 @@ func (l *cronRunLab) Tools() []model.ToolSpec {
 func (l *cronRunLab) Dispatch(ctx context.Context, _ model.ToolCall) (string, bool, error) {
 	ok := originConfirm(nil)(ctx, "os_write", "write "+l.target)
 	l.answers = append(l.answers, ok)
+	l.reach, _ = ctx.Value(fleetMachinesKey{}).([]string)
 	return fmt.Sprintf("allowed: %v", ok), !ok, nil
 }
 
 func (l *cronRunLab) generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 	offered := slices.ContainsFunc(req.Tools, func(sp model.ToolSpec) bool { return sp.Name == cronProbeTool })
 	l.offered = l.offered || offered
-	if offered && req.Messages[len(req.Messages)-1].Role == "user" {
+	if last := req.Messages[len(req.Messages)-1]; offered && last.Role == "user" {
+		l.prompt = last.Content
 		return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: cronProbeTool, Arguments: []byte("{}")}}}, nil
 	}
 	return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
@@ -646,5 +651,110 @@ func TestCronWiringIsWhole(t *testing.T) {
 			}
 			at += i + len(line)
 		}
+	}
+}
+
+func TestCronReachAndGroups(t *testing.T) {
+	f := wiredLab(t)
+	ids := map[string]string{}
+	for _, name := range []string{"web1", "db1", "old1"} {
+		ids[name] = f.machine(name, false).id
+	}
+	f.must("revoke", "old1", "--keep-scheme")
+	if _, err := defaultFleet.CreateGroup("Lab"); err != nil {
+		t.Fatal(err)
+	}
+	join := func(names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if _, err := defaultFleet.AddMembers("lab", []string{ids[name]}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	join("web1")
+
+	l := newCronRunLab(t,
+		croneng.JobDef{ID: "follows", UseDefault: []string{croneng.SettingFleet}, Exec: true},
+		croneng.JobDef{ID: "own", Name: "nightly", Exec: true},
+	)
+	l.defaults(config.CronDefaults{Fleet: []string{ids["web1"], "group:lab"}})
+	if _, err := l.engine.Update("own", func(d *croneng.JobDef) error {
+		d.Fleet = []string{"group:lab", ids["old1"]}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rec := eventtest.Capture(t)
+	run := func(id string, machines ...string) string {
+		t.Helper()
+		got, err := l.engine.RunNow(context.Background(), id)
+		if err != nil || !got.OK {
+			t.Fatalf("job %s: %+v %v", id, got, err)
+		}
+		var want []string
+		for _, name := range machines {
+			want = append(want, ids[name])
+		}
+		slices.Sort(want)
+		if !slices.Equal(l.reach, want) {
+			t.Errorf("job %s reaches %v, want %v (%v)", id, l.reach, want, machines)
+		}
+		for _, name := range []string{"web1", "db1"} {
+			if told := strings.Contains(l.prompt, "- "+name+" ("); told != slices.Contains(machines, name) {
+				t.Errorf("job %s is told about %s: %v\n%s", id, name, told, l.prompt)
+			}
+		}
+		return got.Summary
+	}
+	names := func(want ...string) {
+		t.Helper()
+		for _, j := range (tuiCron{&cronManager{engine: l.engine}}).Jobs() {
+			if j.ID == "own" && !slices.Equal(slices.Sorted(slices.Values(j.Fleet)), want) {
+				t.Errorf("the job's machines show as %q, want %q", j.Fleet, want)
+			}
+		}
+		if got := cronFleetNames([]string{ids["web1"]}); !slices.Equal(got, []string{"web1"}) {
+			t.Errorf("a machine shows as %q", got)
+		}
+	}
+
+	run("follows", "web1")
+	run("own", "web1", "old1")
+	names("group Lab", ids["old1"]+" (revoked)")
+	join("db1")
+	run("follows", "web1", "db1")
+	if got := run("own", "web1", "db1", "old1"); got != "done" {
+		t.Errorf("a run that reaches its group says %q", got)
+	}
+	if data := eventData(rec, "cron", 2006); data != nil {
+		t.Errorf("a group that is there was logged as gone: %v", data)
+	}
+
+	if _, err := defaultFleet.DeleteGroup("lab"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := run("own", "old1"), "⚠️ Job nightly may reach fleet group lab, which is not there\n\ndone"; got != want {
+		t.Errorf("the summary is %q, want %q", got, want)
+	}
+	if got, want := eventData(rec, "cron", 2006), map[string]string{"job": "nightly", "id": "own", "groups": "lab"}; !maps.Equal(got, want) {
+		t.Errorf("cron/2006 holds %v, want %v", got, want)
+	}
+	run("follows", "web1")
+	names("group lab (gone)", ids["old1"]+" (revoked)")
+}
+
+func TestCronReachWithUnreadableGroups(t *testing.T) {
+	prev := defaultFleet
+	t.Cleanup(func() { defaultFleet = prev })
+	defaultFleet = approval.NewFleet(categorize)
+	defaultFleet.LoadLayers(nil, []byte(`"not groups"`))
+	if _, err := defaultFleet.Groups(); err == nil {
+		t.Fatal("the groups can be read")
+	}
+	const id = "m0123456789abcdef"
+	ids, warn := cronMachines(context.Background(), croneng.Job{JobDef: croneng.JobDef{ID: "j1", Fleet: []string{"group:web", id, "group:lab"}}}, "other\n\n")
+	if want := "⚠️ Job j1 may reach fleet group lab, web, which is not there\n\nother\n\n"; !slices.Equal(ids, []string{id}) || warn != want {
+		t.Errorf("reach %v, warning %q; want %s alone and %q", ids, warn, id, want)
 	}
 }

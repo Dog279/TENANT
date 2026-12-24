@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"tenant/internal/approval"
@@ -202,4 +204,51 @@ func cronSaveJobs(cfgDir string, lc *launchConfig) func([]croneng.JobDef) error 
 		}
 		return persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) { lc.Cron.Jobs = jobs })
 	}
+}
+
+const cronGroupRef = "group:"
+
+func cronReach(entries []string) (ids, gone []string) {
+	for _, entry := range entries {
+		name, isGroup := strings.CutPrefix(entry, cronGroupRef)
+		if !isGroup {
+			ids = append(ids, entry)
+			continue
+		}
+		g, err := defaultFleet.Group(name)
+		if err != nil {
+			gone = append(gone, name)
+			continue
+		}
+		ids = append(ids, g.Machines...)
+	}
+	slices.Sort(ids)
+	slices.Sort(gone)
+	return slices.Compact(ids), slices.Compact(gone)
+}
+
+func cronMachines(ctx context.Context, job croneng.Job, warn string) ([]string, string) {
+	ids, gone := cronReach(job.Fleet)
+	if len(gone) == 0 {
+		return ids, warn
+	}
+	groups := strings.Join(gone, ", ")
+	croneng.FleetGroupGone.Log(ctx, "job", job.Label(), "id", job.ID, "groups", groups)
+	return ids, fmt.Sprintf("⚠️ Job %s may reach fleet group %s, which is not there\n\n", job.Label(), groups) + warn
+}
+
+func cronFleetNames(entries []string) []string {
+	out := fleetNames(entries)
+	for i, entry := range entries {
+		name, isGroup := strings.CutPrefix(entry, cronGroupRef)
+		if !isGroup {
+			continue
+		}
+		if g, err := defaultFleet.Group(name); err == nil {
+			out[i] = "group " + g.Name
+		} else {
+			out[i] = "group " + name + " (gone)"
+		}
+	}
+	return out
 }

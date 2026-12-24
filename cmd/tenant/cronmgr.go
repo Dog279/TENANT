@@ -170,6 +170,7 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		if job.Exec && !switchAllows(true, execOn()) {
 			return "", "", errCronSwitchOff
 		}
+		job.Fleet, warn = cronMachines(ctx, job, warn)
 		prompt, override := cronPrompt(ctx, job)
 		res, err := ag.Turn(d.runCtx(ctx, job), agent.TurnRequest{
 			UserQuery: prompt, RouteSurface: agent.RouteSurfaceCron, RouteOverride: override,
@@ -736,7 +737,7 @@ func (a tuiCron) Jobs() []tui.CronJobView {
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus,
-			Fleet: fleetNames(j.Fleet),
+			Fleet: cronFleetNames(j.Fleet),
 		})
 	}
 	return out

@@ -244,6 +244,7 @@ Writes the `cron` log.
 | [2003](#cron-2003) | warning | Run history | `The run of job {job} was not saved to the run history: {err}` |
 | [2004](#cron-2004) | warning | Run history | `The run history could not be read, so missed runs aren't caught up: {err}` |
 | [2005](#cron-2005) | warning | Job run | `Job {job} names tools it is not offered: {tools}` |
+| [2006](#cron-2006) | warning | Job run | `Job {job} may reach fleet group {groups}, which is not there` |
 | [5001](#cron-5001) | info | Job | `Job {job} added: {spec}` |
 | [5002](#cron-5002) | info | Job | `Job {job} {state}` |
 | [5003](#cron-5003) | info | Job | `Job {job} removed` |
@@ -361,6 +362,20 @@ Writes the `cron` log.
 **Why it happens.** A job without exec is offered only tools that need no approval: an MCP tool needs approval unless its server marks it read-only and Tenant trusts that server's marks (--mcp-trust-annotations, or trust_annotations on a local server in mcp_servers). A held tool, cron and connector tools are never offered to a job.
 
 **What to do.** Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.
+
+### cron 2006
+
+`Job {job} may reach fleet group {groups}, which is not there`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `groups`
+- **Find it:** `provider:cron id:2006`
+
+**What it means.** A job's fleet list, or the default it follows, names a fleet group that no longer exists, or the fleet's groups cannot be read, so this run reaches none of that group's machines.
+
+**Why it happens.** The group was deleted or renamed after the job or the default was set.
+
+**What to do.** Give the job or the default machines or a group that exists: /cron job <id> fleet, /cron defaults fleet, or the Scheduled jobs page.
 
 ### cron 5001
 
