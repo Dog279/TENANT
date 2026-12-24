@@ -29,6 +29,8 @@ type chatPageData struct {
 	Transcript   []template.HTML
 	Wait         template.HTML
 	CanClear     bool
+	Busy         bool
+	Ctx          *ContextView
 	Msg, Err     string
 }
 
@@ -40,6 +42,10 @@ func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
 	d.Transcript = s.transcriptHTML(chatExchanges)
 	d.Wait = template.HTML(waitRows(s.coord.waiting()))
 	_, d.CanClear = s.agent.(conversationClearer)
+	d.Busy = s.turnRunning()
+	if s.chat.Context != nil {
+		d.Ctx = s.contextView(s.chat.Context())
+	}
 	s.render(w, s.tmpl.chat, d)
 }
 
@@ -283,6 +289,11 @@ type chatStream struct {
 	wait      []string
 	waitDrawn int64
 	waitSent  bool
+
+	told    bool
+	busy    bool
+	ctxSent bool
+	ctx     agent.ContextReport
 }
 
 func newChatStream() *chatStream {
@@ -380,6 +391,8 @@ func (s *Server) waitSync(cs *chatStream) [][]byte {
 
 func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
 	out := append(cs.sync(s.conversation(), len(ch)), s.waitSync(cs)...)
+	out = append(out, cs.busyPatch(s.turnRunning())...)
+	out = append(out, s.ctxSync(cs)...)
 	if cs.lost && len(ch) == 0 {
 		return append(out, s.openChat(cs, ch, "")...)
 	}

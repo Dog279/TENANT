@@ -2108,6 +2108,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		cfg:         dcfg,
 		runner:      ag,
 		transcript:  ag.Conversation,
+		chat:        dashChat(c, pf, ag, modelCtl, st.episodic),
 		tools:       dashTools{mainTools},
 		mem:         dashMemory{memCtl},
 		cron:        dashCronCtl,

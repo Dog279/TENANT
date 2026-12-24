@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -404,8 +405,13 @@ func TestTranscriptLeavesOutACallWithNoResult(t *testing.T) {
 	}
 }
 
-func waitTick(s *Server, cs *chatStream) string {
+func rawTick(s *Server, cs *chatStream) string {
 	return string(bytes.Join(s.chatTick(cs, make(chan agent.Event)), nil))
+}
+
+func waitTick(s *Server, cs *chatStream) string {
+	const signal = "event: datastar-patch-signals\ndata: signals {\"_busy\":%v}\n\n"
+	return strings.NewReplacer(fmt.Sprintf(signal, true), "", fmt.Sprintf(signal, false), "").Replace(rawTick(s, cs))
 }
 
 func TestChatStream_TheWaitingListFollowsTheCoordinator(t *testing.T) {

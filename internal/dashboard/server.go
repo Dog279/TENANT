@@ -55,6 +55,7 @@ type Server struct {
 	cfg          Config
 	agent        AgentRunner
 	transcript   func() []working.Message
+	chat         ChatControl
 	tools        ToolControl
 	mem          MemoryControl
 	cron         CronControl
