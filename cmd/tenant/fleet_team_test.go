@@ -2,14 +2,20 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
 	"tenant/internal/control"
 	"tenant/internal/fleet"
+	"tenant/internal/model"
+	"tenant/internal/model/testllm"
+	"tenant/internal/orchestra"
 	"tenant/internal/runtrace"
 )
 
@@ -123,5 +129,223 @@ func TestAHelpersWriteAsksAfterItsStarterReadAnotherMachine(t *testing.T) {
 				t.Fatalf("%d prompts, %q", n, card.Detail)
 			}
 		})
+	}
+}
+
+func fleetTeamRig(t *testing.T, calls ...model.ToolCall) (*TeamRuntime, *testllm.Fake) {
+	t.Helper()
+	st, closeStores, err := openStores(&commonFlags{agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(closeStores)
+	planner := testllm.New()
+	var mu sync.Mutex
+	planner.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(calls) == 0 {
+			return &model.GenerateResponse{Text: "finished", FinishReason: "stop"}, nil
+		}
+		next := calls[0]
+		calls = calls[1:]
+		return &model.GenerateResponse{ToolCalls: []model.ToolCall{next}}, nil
+	}
+	bus := orchestra.NewBus()
+	bus.Register("main")
+	return newTeamRuntime(TeamConfig{Bus: bus, Router: fleetTestRouter(t, planner), Stores: st, Shared: newToolMux(),
+		OrchID: "main", Log: fleetQuiet}), planner
+}
+
+func spawnFor(t *testing.T, tool spawnTool, ctx context.Context, role, task string) (string, bool) {
+	t.Helper()
+	args, err := json.Marshal(map[string]string{"role": role, "task": task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, isErr, err := tool.Dispatch(ctx, model.ToolCall{Name: "spawn_agent", Arguments: args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, isErr
+}
+
+func hasTool(specs []model.ToolSpec, name string) bool {
+	return slices.ContainsFunc(specs, func(s model.ToolSpec) bool { return s.Name == name })
+}
+
+func turnOff(t *testing.T, m *toolMux, name string) {
+	t.Helper()
+	if _, _, err := m.SetEnabled(name, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAHelperHasTheFleetToolsItsStarterHas(t *testing.T) {
+	r := newFleetToolRig(t)
+	r.child("web1", &kidTools{})
+	rt, _ := fleetTeamRig(t)
+	own := newToolMux()
+	own.Add("orchestrator", spawnTool{rt: rt, own: own})
+	fleetToolSync(own, nil)()
+	turnOff(t, own, "fleet_exec")
+
+	helper, done := rt.agentTools("h", own)
+	defer done()
+	found, err := helper.Search(context.Background(), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sp := range fleetToolSpecs() {
+		want := sp.Name != "fleet_exec"
+		if hasTool(found, sp.Name) != want || hasTool(helper.CoreTools(), sp.Name) != want {
+			t.Errorf("%s: found %v, core %v, want %v", sp.Name, hasTool(found, sp.Name), hasTool(helper.CoreTools(), sp.Name), want)
+		}
+	}
+	if hasTool(helper.All(), "spawn_agent") {
+		t.Error("a helper may spawn")
+	}
+
+	read := fleetCall("c1", "fleet_read", map[string]any{"host": "web1", "path": "/etc/hostname"})
+	if out, isErr, err := helper.Dispatch(fleetTurnCtx(), read); err != nil || isErr {
+		t.Fatalf("a tool that is on: %q %v", out, err)
+	}
+	turnOff(t, own, "fleet_read")
+	if out, isErr, err := helper.Dispatch(fleetTurnCtx(), read); err != nil || !isErr || out != "tool fleet_read is disabled (/enable fleet_read)" {
+		t.Errorf("a tool turned off after the helper started: %q %v", out, err)
+	}
+
+	var hit string
+	own.Add("look", fakePlugin{name: "look", lastHit: &hit})
+	view := fleetView{of: own}
+	for _, name := range []string{"spawn_agent", "look_do"} {
+		out, isErr, err := view.Dispatch(fleetTurnCtx(), fleetCall("c2", name, map[string]any{"role": "worker", "task": "work"}))
+		if err != nil || !isErr || out != "unknown tool: "+name {
+			t.Errorf("the view passed on %s: %q %v", name, out, err)
+		}
+	}
+	if hit != "" || len(held(rt)) != 0 {
+		t.Errorf("the starter's own tools were reached: %q, %v", hit, held(rt))
+	}
+
+	bare, doneBare := rt.agentTools("h")
+	defer doneBare()
+	for _, sp := range fleetToolSpecs() {
+		if hasTool(bare.All(), sp.Name) || hasTool(rt.cfg.Shared.All(), sp.Name) {
+			t.Errorf("%s is on a helper no tool set was given to, or on the shared set", sp.Name)
+		}
+	}
+}
+
+func TestAHelperIsToldTheMachinesItsOriginReaches(t *testing.T) {
+	l := wiredLab(t)
+	web := l.machine("web1", false)
+	l.machine("nas", false)
+	fleetRelayBroker(surfaceDiscord, newDiscordApprovalBroker(fleetQuiet))
+	rt, _ := fleetTeamRig(t)
+	own := newToolMux()
+	fleetToolSync(own, nil)()
+	helper, done := rt.agentTools("h", own)
+	defer done()
+	bare, doneBare := rt.agentTools("h")
+	defer doneBare()
+
+	base := context.Background()
+	for _, c := range []struct {
+		name     string
+		starter  context.Context
+		tools    composite
+		web, nas bool
+	}{
+		{"the operator", base, helper, true, true},
+		{"a job with one machine", withFleetMachines(withExecSurface(base, surfaceCronExec), []string{web.id}), helper, true, false},
+		{"a turn closed to the fleet", withFleetMachines(base, nil), helper, false, false},
+		{"a relay not opened to the fleet", withExecSurface(base, surfaceDiscord), helper, false, false},
+		{"no fleet tools", base, bare, false, false},
+	} {
+		got := fleetHandover(helperCtx(c.starter, "h"), c.tools)
+		if strings.Contains(got, "- web1 (") != c.web || strings.Contains(got, "- nas (") != c.nas || (got != "") != c.web {
+			t.Errorf("%s: %q", c.name, got)
+		}
+	}
+}
+
+func TestAHelperWorksOnAFleetMachineUnderItsOwnName(t *testing.T) {
+	l := wiredLab(t)
+	ch := l.machine("web1", true)
+	shown := l.cards(control.ApproveOnce)
+	hub := memoryLogs(t)
+	rt, planner := fleetTeamRig(t, fleetCall("c1", "fleet_exec", map[string]any{"host": "web1", "command": say("from-a-helper")}))
+	own := newToolMux()
+	fleetToolSync(own, nil)()
+
+	turn := agent.ByOperator(fleetTurnCtx())
+	out, isErr := spawnFor(t, spawnTool{rt: rt, own: own, timeout: 30 * time.Second}, turn, "programmer", "run a command on web1")
+	if isErr || !strings.Contains(out, "main-programmer-1") {
+		t.Fatalf("spawn_agent: %q", out)
+	}
+	if report := teamAwait(t, rt, turn); !strings.Contains(report, "finished") {
+		t.Fatalf("the helper did not finish: %s", report)
+	}
+	if cards := shown(); len(cards) != 1 || cards[0].HostName != "web1" || !strings.Contains(cards[0].Detail, "from-a-helper") {
+		t.Fatalf("cards: %+v", cards)
+	}
+
+	first := planner.Generated[0]
+	told := false
+	for _, m := range first.Messages {
+		told = told || m.Role == "user" && strings.Contains(m.Content, "\n- web1 (")
+	}
+	if !told {
+		t.Error("the helper was not told the machine's name")
+	}
+	for _, sp := range fleetToolSpecs() {
+		if !hasTool(first.Tools, sp.Name) {
+			t.Errorf("the helper was not offered %s", sp.Name)
+		}
+	}
+
+	sum, err := fleet.VerifyAudit(ch.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	made := lastFleetEvent(t, hub, "fleet/1201")
+	if made.Field("agent") != "main-programmer-1" || made.Field("origin") != "local" || made.Field("name") != "web1" || made.Field("audit") != sum.LastHash {
+		t.Errorf("the fleet log: %s", made.Line())
+	}
+	if call, done := lastCallBy(t, ch.dir); call != "main-programmer-1" || done != "main-programmer-1" {
+		t.Errorf("the machine's records are by %q and %q", call, done)
+	}
+}
+
+func TestWhoMaySpawnHasTheFleetTools(t *testing.T) {
+	r := newFleetToolRig(t)
+	r.child("web1", &kidTools{})
+	rt, _ := fleetTeamRig(t)
+	own := newToolMux()
+	own.Add("orchestrator", spawnTool{rt: rt, own: own})
+	fleetToolSync(own, nil)()
+	full := composite{local: own}
+	safe, _ := restrictReadComms(full, full, "t", notCron)
+	hook, _ := restrictSurface(full, full, "t", payloadSafe, notForPayload)
+	job, _ := restrictExec(full, full, "t", notCron)
+	relay, _ := restrictForDiscord(full, full)
+	var spawners []string
+	for _, v := range []struct {
+		name string
+		reg  agent.ToolRegistry
+	}{{"main", full}, {"relay", relay}, {"exec job", job}, {"job", safe}, {"webhook job", hook}} {
+		if _, ok := v.reg.Get("spawn_agent"); !ok {
+			continue
+		}
+		spawners = append(spawners, v.name)
+		for _, sp := range fleetToolSpecs() {
+			if _, ok := v.reg.Get(sp.Name); !ok {
+				t.Errorf("%s may spawn and has no %s, which its helper would have", v.name, sp.Name)
+			}
+		}
+	}
+	if want := []string{"main", "relay", "exec job"}; !slices.Equal(spawners, want) {
+		t.Errorf("%v may spawn, want %v", spawners, want)
 	}
 }

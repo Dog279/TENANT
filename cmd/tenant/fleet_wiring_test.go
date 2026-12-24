@@ -159,12 +159,16 @@ func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
 			t.Fatal(err)
 		}
 		var wired, synced token.Pos
+		handed := false
 		for _, decl := range f.Decls {
 			d, ok := decl.(*ast.FuncDecl)
 			if !ok || d.Name.Name != fn || d.Body == nil {
 				continue
 			}
 			ast.Inspect(d.Body, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.CompositeLit); ok {
+					handed = handed || handsItsOwnTools(lit)
+				}
 				if call, ok := n.(*ast.CallExpr); ok {
 					switch id, _ := call.Fun.(*ast.Ident); {
 					case id == nil:
@@ -181,7 +185,25 @@ func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
 			t.Errorf("%s: %s must call wireFleetTools before it builds the main agent's tools (fleetToolSync): wired at %v, tools at %v",
 				file, fn, fset.Position(wired), fset.Position(synced))
 		}
+		if !handed {
+			t.Errorf("%s: %s must give spawn_agent the main agent's own tools (spawnTool{own: mainLocal}), or a helper has no fleet tools", file, fn)
+		}
 	}
+}
+
+func handsItsOwnTools(lit *ast.CompositeLit) bool {
+	if id, ok := lit.Type.(*ast.Ident); !ok || id.Name != "spawnTool" {
+		return false
+	}
+	return slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
+		kv, ok := e.(*ast.KeyValueExpr)
+		if !ok {
+			return false
+		}
+		key, _ := kv.Key.(*ast.Ident)
+		val, _ := kv.Value.(*ast.Ident)
+		return key != nil && val != nil && key.Name == "own" && val.Name == "mainLocal"
+	})
 }
 
 func TestAFleetToolNamesTheProcessThatHoldsTheFleet(t *testing.T) {

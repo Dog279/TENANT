@@ -163,6 +163,55 @@ func fleetToolSync(local *toolMux, host agent.ToolDispatcher) func() {
 	}
 }
 
+type fleetView struct{ of *toolMux }
+
+func (v fleetView) Tools() []model.ToolSpec {
+	var out []model.ToolSpec
+	for _, s := range fleetToolSpecs() {
+		if on, ok := v.of.Get(s.Name); ok {
+			out = append(out, on)
+		}
+	}
+	return out
+}
+
+func (v fleetView) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
+	if !strings.HasPrefix(call.Name, "fleet_") {
+		return "unknown tool: " + call.Name, true, nil
+	}
+	return v.of.Dispatch(ctx, call)
+}
+
+func (v fleetView) Refuses(ctx context.Context, call model.ToolCall) (string, bool) {
+	if !strings.HasPrefix(call.Name, "fleet_") {
+		return "", false
+	}
+	return v.of.Refuses(ctx, call)
+}
+
+var _ agent.ToolRefuser = fleetView{}
+
+func fleetToolView(local, of *toolMux) {
+	for _, s := range fleetToolSpecs() {
+		local.Pin(s.Name)
+	}
+	local.Add(fleetLabel, fleetView{of: of})
+}
+
+func fleetHandover(ctx context.Context, tools composite) string {
+	if !tools.local.HasPlugin(fleetLabel) {
+		return ""
+	}
+	d, o, _ := fleetOpen(ctx)
+	switch {
+	case d == nil:
+		return ""
+	case o.Machines != nil:
+		return fleetRosterOf(o.Machines)
+	}
+	return fleetRoster()
+}
+
 func fleetOS(reported string) string {
 	switch reported {
 	case "windows", "linux":

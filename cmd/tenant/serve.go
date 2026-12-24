@@ -377,7 +377,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	life.AddFunc(lifecycle.Release, "team runtime", rt.Close)
 
 	mainLocal, mainTools := newToolMux(), composite{}
-	mainLocal.Add("orchestrator", spawnTool{rt: rt})
+	mainLocal.Add("orchestrator", spawnTool{rt: rt, own: mainLocal})
 	mainLocal.Add("team", orchestra.CommsTool{Bus: bus, Self: c.agent})
 	mainLocal.Add("memory", memoryTool{sem: st.semantic, emb: skEmb, embedderID: embedderID, agentID: c.agent, note: noteProfile})
 	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
