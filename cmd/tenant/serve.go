@@ -616,6 +616,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		runner:      gated,
 		transcript:  ag.Conversation,
 		chat:        dashChat(c, pf, ag, modelCtl, st.episodic),
+		chats:       dashChatSessions{ix: archive.NewSessionIndex(c.dataDir, c.agent), ag: ag},
 		tools:       dashTools{mainTools},
 		mem:         dashMemory{memCtl},
 		cron:        dashCronCtl,

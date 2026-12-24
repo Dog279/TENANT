@@ -107,3 +107,32 @@ func TestSessionLoad_ServeDropsSessionGrants(t *testing.T) {
 		t.Errorf("%s: OnSessionLoad is %q, want broker.DropSessionGrants: a reopened session must ask for every approval again", serve[0].pos, got)
 	}
 }
+
+func TestChatSessions_WiredInServeOnly(t *testing.T) {
+	dropsGrants := map[string]bool{}
+	for _, lit := range packageLiterals(t, "agent.Config") {
+		if _, ok := lit.keys["OnSessionLoad"]; ok {
+			dropsGrants[lit.file] = true
+		}
+	}
+	managers, wired := map[string]int{}, map[string]bool{}
+	for _, lit := range packageLiterals(t, "dashboardManager") {
+		managers[lit.file]++
+		if _, ok := lit.keys["chats"]; !ok {
+			continue
+		}
+		wired[lit.file] = true
+		if !dropsGrants[lit.file] {
+			t.Errorf("%s: chats is set, but no agent.Config in this file sets OnSessionLoad: a reopened session would keep its approvals", lit.pos)
+		}
+	}
+	if managers["serve.go"] != 1 || managers["commands.go"] != 1 {
+		t.Fatalf("dashboardManager literals by file: %v; want one in serve.go and one in commands.go", managers)
+	}
+	if !wired["serve.go"] {
+		t.Error("serve.go: the dashboardManager has no chats: tenant serve does not offer earlier conversations")
+	}
+	if wired["commands.go"] {
+		t.Error("commands.go: the dashboardManager has chats: the terminal app's tasks do not pass the dashboard's hold, so it must not offer earlier conversations")
+	}
+}
