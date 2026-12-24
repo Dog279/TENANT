@@ -38,6 +38,7 @@ const (
 	sessionFilesMax  = 50000
 	sessionHeadKeys  = 8
 	sessionResultCap = 32 << 10
+	sessionSettled   = 5 * time.Second
 )
 
 type SessionInfo struct {
@@ -180,7 +181,11 @@ func (ix *SessionIndex) month(name string, seen, live map[string]bool, room *int
 		path := filepath.Join(dir, e.Name())
 		f := ix.fileOf(path, info)
 		live[path] = true
-		t := ix.tailOf(path, f)
+		t, err := ix.tailOf(path, f)
+		if err != nil {
+			seen[id] = !errors.Is(err, fs.ErrNotExist)
+			continue
+		}
 		if !t.ok {
 			continue
 		}
@@ -204,19 +209,22 @@ func (ix *SessionIndex) fileOf(path string, info fs.FileInfo) *sessionFile {
 	return f
 }
 
-func (ix *SessionIndex) tailOf(path string, f *sessionFile) sessionTail {
+func (ix *SessionIndex) tailOf(path string, f *sessionFile) (sessionTail, error) {
 	if f.tail != nil {
-		return *f.tail
+		return *f.tail, nil
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return sessionTail{}
+		return sessionTail{}, fmt.Errorf("archive: open %s: %w", path, err)
 	}
 	defer file.Close()
-	line, clean := lastLine(file, f.size)
+	line, clean, err := lastLine(file, f.size)
+	if err != nil {
+		return sessionTail{}, fmt.Errorf("archive: read %s: %w", path, err)
+	}
 	head, ok := headOf(line)
 	f.tail = &sessionTail{lineHead: head, ok: ok, clean: clean}
-	return *f.tail
+	return *f.tail, nil
 }
 
 func (ix *SessionIndex) own(h lineHead) bool {
@@ -279,23 +287,23 @@ func (ix *SessionIndex) scanOf(path string, f *sessionFile) (*sessionScan, error
 	return s, nil
 }
 
-func lastLine(f *os.File, size int64) (line []byte, clean bool) {
+func lastLine(f *os.File, size int64) (line []byte, clean bool, err error) {
 	for _, window := range [...]int64{4 << 10, sessionBuf, sessionLineMax} {
 		start := max(size-window, 0)
 		buf := make([]byte, size-start)
 		if _, err := f.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
-			return nil, false
+			return nil, false, err
 		}
 		if end := bytes.LastIndexByte(buf, '\n'); end >= 0 {
 			if begin := bytes.LastIndexByte(buf[:end], '\n'); begin >= 0 || start == 0 {
-				return buf[begin+1 : end], end == len(buf)-1
+				return buf[begin+1 : end], end == len(buf)-1, nil
 			}
 		}
 		if start == 0 {
 			break
 		}
 	}
-	return nil, false
+	return nil, false, nil
 }
 
 func peekLine(head []byte) (lineHead, bool) {
@@ -307,6 +315,13 @@ func peekLine(head []byte) (lineHead, bool) {
 	for i := 0; i < sessionHeadKeys; i++ {
 		k, err := dec.Token()
 		if err != nil {
+			return h, false
+		}
+		if h.role != "" {
+			switch k {
+			case "content", "tool_calls", "tool_result", "meta", json.Delim('}'):
+				return h, h.agentID != "" && !h.ts.IsZero()
+			}
 			return h, false
 		}
 		v, err := dec.Token()
@@ -326,7 +341,6 @@ func peekLine(head []byte) (lineHead, bool) {
 			h.origin = s
 		case "role":
 			h.role = s
-			return h, !h.ts.IsZero()
 		}
 	}
 	return h, false
@@ -427,26 +441,37 @@ func (ix *SessionIndex) Rename(id, title string) error {
 	if err != nil {
 		return err
 	}
-	c, ok := ix.locate(months, id)
-	if !ok {
-		return ErrNoSession
+	c, err := ix.locate(months, id)
+	if err != nil {
+		return err
 	}
 	return appendTitle(c, id, title)
 }
 
-func (ix *SessionIndex) locate(months []string, id string) (sessionCand, bool) {
+func (ix *SessionIndex) locate(months []string, id string) (sessionCand, error) {
 	for _, m := range months {
 		path := filepath.Join(ArchiveDir(ix.dir), m, id+".jsonl")
 		info, err := os.Lstat(path)
-		if err != nil || !info.Mode().IsRegular() {
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular() {
 			continue
 		}
-		f := ix.fileOf(path, info)
-		if t := ix.tailOf(path, f); t.ok {
-			return sessionCand{id: id, path: path, file: f, tail: t}, ix.own(t.lineHead)
+		if err != nil {
+			return sessionCand{}, fmt.Errorf("archive: stat %s: %w", path, err)
 		}
+		f := ix.fileOf(path, info)
+		t, err := ix.tailOf(path, f)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !t.ok {
+			continue
+		}
+		if err != nil {
+			return sessionCand{}, err
+		}
+		if !ix.own(t.lineHead) {
+			break
+		}
+		return sessionCand{id: id, path: path, file: f, tail: t}, nil
 	}
-	return sessionCand{}, false
+	return sessionCand{}, ErrNoSession
 }
 
 func cleanTitle(s string) (string, error) {
@@ -484,7 +509,11 @@ func appendTitle(c sessionCand, id, title string) error {
 	}
 	record = append(record, '\n')
 	if !c.tail.clean {
-		record = append([]byte{'\n'}, record...)
+		if time.Since(c.file.mtime) < sessionSettled {
+			record = append([]byte{'\n'}, record...)
+		} else if err := repairTruncatedTail(c.path); err != nil {
+			return err
+		}
 	}
 	f, err := openArchiveFile(c.path, os.O_APPEND|os.O_WRONLY)
 	if errors.Is(err, fs.ErrNotExist) {

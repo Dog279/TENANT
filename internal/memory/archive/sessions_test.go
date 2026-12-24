@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -434,6 +435,10 @@ func TestPeekLine(t *testing.T) {
 		"role after a long content":  {head + `"content":"` + strings.Repeat("x", 600) + `","role":"user"}`, false, true, ""},
 		"not JSON":                   {"hello", false, false, ""},
 		"no time":                    {`{"agent_id":"main","role":"user"}`, false, false, ""},
+		"origin after role":          {head + `"role":"user","origin":"relay","content":"hi"}`, false, true, OriginRelay},
+		"agent after role":           {`{"ts":"2026-05-16T12:00:00Z","role":"user","agent_id":"main","content":"hi"}`, false, true, ""},
+		"nothing after role":         {head + `"role":"user"}`, true, true, ""},
+		"cut after role":             {head + `"role":"user"` + strings.Repeat(" ", 600) + `,"origin":"relay"}`, false, true, OriginRelay},
 		"an object before role":      {head + `"meta":{"role":"tool"},"role":"user"}`, false, true, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -675,13 +680,75 @@ func TestSessionRename_ReturnsAWriteError(t *testing.T) {
 }
 
 func TestSessionRename_AfterATornLine(t *testing.T) {
+	for name, c := range map[string]struct {
+		age  time.Duration
+		kept bool
+	}{
+		"left by a crash":          {time.Hour, false},
+		"perhaps still in writing": {0, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, said("s", "user", "hi", sessionT0))
+			path := PathFor(dir, sessionT0, "s")
+			appendRaw(t, path, `{"ts":"2026-05-20T00:00:00Z","agent_id":"main","session_id":"s","role":"user","content":"my secret`)
+			when := time.Now().Add(-c.age)
+			if err := os.Chtimes(path, when, when); err != nil {
+				t.Fatal(err)
+			}
+			named(t, dir, "s", "Home")
+			got := only(t, dir)
+			if got.Title != "Home" || got.Messages != 1 || !got.LastUsed.Equal(sessionT0) {
+				t.Errorf("got %+v", got)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Contains(raw, []byte("my secret")) != c.kept {
+				t.Errorf("the unfinished line kept = %v, want %v", !c.kept, c.kept)
+			}
+			if !c.kept && len(stored(t, dir, "s")) != 2 {
+				t.Error("want the message and the name, nothing else")
+			}
+		})
+	}
+}
+
+func TestSessions_AnUnreadableNewestFileIsNotReplacedByAnOlderOne(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("a file's mode does not stop this user from reading it")
+	}
 	dir := t.TempDir()
-	put(t, dir, said("s", "user", "hi", sessionT0))
-	appendRaw(t, PathFor(dir, sessionT0, "s"), `{"ts":"2026-05-20T00:00:00Z","agent_id":"main","session_id":"s","role":"user"`)
-	named(t, dir, "s", "Home")
-	got := only(t, dir)
-	if got.Title != "Home" || got.Messages != 1 || !got.LastUsed.Equal(sessionT0) {
-		t.Errorf("got %+v", got)
+	june := sessionT0.AddDate(0, 1, 0)
+	put(t, dir, said("s", "user", "in may", sessionT0), said("s", "user", "in june", june), said("other", "user", "hi", sessionT0))
+	path := PathFor(dir, june, "s")
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	before := archiveSizes(t, dir)
+	ix := NewSessionIndex(dir, "main")
+	wantIDs(t, listed(t, ix, 30), "other")
+	if err := ix.Rename("s", "Home"); !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("Rename = %v, want the read error", err)
+	}
+	if after := archiveSizes(t, dir); !maps.Equal(before, after) {
+		t.Errorf("the archive changed: %v, want %v", after, before)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := listed(t, ix, 30)
+	wantIDs(t, got, "s", "other")
+	if got[0].Messages != 2 || !got[0].LastUsed.Equal(june) {
+		t.Errorf("got %+v, want both months", got[0])
+	}
+}
+
+func TestTailOf_AReadErrorIsNotCached(t *testing.T) {
+	f := &sessionFile{size: 10}
+	if _, err := NewSessionIndex("", "main").tailOf(t.TempDir(), f); err == nil || f.tail != nil {
+		t.Errorf("reading a folder: err = %v, cached %+v", err, f.tail)
 	}
 }
 
