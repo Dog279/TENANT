@@ -603,7 +603,18 @@ shutdown's own last events.
   exclusively too. `store.Salvage` (for `tenant logs recover`) copies what
   can still be read from the moved file into the store, keyword `recovered`.
   The housekeeper runs `quick_check` once a day (`logbook/1002`, or critical
-  `logbook/3004`).
+  `logbook/3004`), and the error says when only the search index is damaged.
+- **A damaged search index** (`events_fts`) leaves the events in place but can
+  make text search miss some. The store still opens, so it is not set aside.
+  `tenant doctor --fix` repairs it beside a running Tenant. It copies
+  `logbook.db` with `VACUUM INTO` to `logbook.db.corrupt-<time>-index`, empties
+  the index (`delete-all`) and fills it again from the events in steps of 5,000
+  rows. The row `fts.rebuild` in `meta` marks a rebuild that is running or did
+  not finish, and the check reports it. A rerun reuses the copy that row names
+  while the file is still there and the check finds no new damage.
+  `tenant logs recover` never takes the `-index` copy, named or not: its events
+  are already in the store. Why it works this way:
+  `docs/changes/logbook-search-index.md`.
 - **When the queue is full,** an operational event waits up to 1 ms and a
   diagnostic one not at all, then it is dropped and counted per log
   (`Hub.Summary`). A `security` event is never queued: it forces its batch to
@@ -894,7 +905,8 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   export; `4803` a backup written; `4804` a backup restored, after the
   re-anchor record.
 - **The log book**: `4901` cleared, `4902` reconfigured, `4903` exported,
-  `4904` a sensitive field revealed, `4905`/`4906` a verify passed or failed.
+  `4904` a sensitive field revealed, `4905`/`4906` a verify passed or failed,
+  `4907` the search index rebuilt by `tenant doctor --fix`, with the copy's name.
   Verifying the Security log and its audit export bundle write theirs;
   `catalog.AuditLogAdmin` is the call for the rest.
 
@@ -911,11 +923,14 @@ approvals move into `security`; it goes in the next.
 
 Both open `logbook.db` read-only (`store.Options.ReadOnly`): they create,
 tighten and migrate nothing there, and read beside a running serve without
-holding it up.
+holding it up. The one exception is `tenant doctor --fix` on a damaged search
+index, which opens a second, writable store for the repair.
 
 - **`tenant doctor`** adds six `log book …` checks: its **location** (a
   `logs.dir` outside the data dir is left out of `tenant backup`), its
-  **integrity** (`quick_check` and the schema version), its **size** (the
+  **integrity** (`quick_check` and the schema version; when only the search
+  index is damaged, `--fix` sets a copy aside, rebuilds the index and files
+  `security/4907`), its **size** (the
   database and WAL against `logs.budget_mb`, and the fullest logs against
   their limits; WARN over the budget, or a `keep` log past its limit), who
   holds the **housekeeper** lease (role, pid, host and boot ID from `boots`;
@@ -1130,7 +1145,8 @@ features.
   (or the stream's `restart` message) says so.
 - **Sensitive values** are `«sensitive»` unless the request adds
   `sensitive=1`. A reveal, an export, a clear, a change of a log's settings
-  and a check each file a Security record (`security/4901`–`4906`), naming the
+  and a check each file a Security record (`security/4901`–`4907`, where `4907`
+  is the index rebuild of `tenant doctor --fix`, not an API call), naming the
   operator and the surface: `dashboard`, or `cli` for `tenant logs` reading
   locally.
 - **Events from outside** (`POST /api/events`, the v1 `POST /api/logs/{source}`
