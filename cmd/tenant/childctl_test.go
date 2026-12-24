@@ -1214,10 +1214,11 @@ func TestChildSecretList(t *testing.T) {
 	m.refused(id, "os_write_file", map[string]any{"path": filepath.Join(vault, "new.txt"), "content": "x"}, "holds secrets")
 	m.refused(id, "os_list_dir", map[string]any{"path": vault}, "holds secrets")
 
-	for _, own := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir),
-		filepath.Join(fleet.AuditDir(dir), "audit.jsonl"), launchConfigPath(dir)} {
-		m.refused(id, "os_read_file", map[string]any{"path": own}, "holds secrets")
-		m.refused(id, "os_write_file", map[string]any{"path": own, "content": "{}"}, "holds secrets")
+	own := []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir),
+		filepath.Join(fleet.AuditDir(dir), "audit.jsonl"), launchConfigPath(dir)}
+	for _, p := range own {
+		m.refused(id, "os_read_file", map[string]any{"path": p}, "holds secrets")
+		m.refused(id, "os_write_file", map[string]any{"path": p, "content": "{}"}, "holds secrets")
 	}
 	m.refused(id, "os_write_file", map[string]any{"path": fleet.PausedPath(dir), "content": "x"}, "holds secrets")
 	if exe := exePath(); exe != "" {
@@ -1233,6 +1234,11 @@ func TestChildSecretList(t *testing.T) {
 		}
 		m.refused(id, "os_read_file", map[string]any{"path": device}, "protected directory")
 		m.refused(id, "os_read_file", map[string]any{"path": passwords}, "holds secrets")
+	}
+	for _, p := range append(own, secret) {
+		if res := m.refused(id, "os_exec", map[string]any{"command": printFile(p)}, "holds secrets"); strings.Contains(res.Text, "Security log") {
+			t.Errorf("a machine keeps no Security log, but it says so: %q", res.Text)
+		}
 	}
 	if m.askedCount() != asked {
 		t.Errorf("the master was asked %d times about what the machine refuses outright", m.askedCount()-asked)
