@@ -239,15 +239,20 @@ Writes the `cron` log.
 | [1](#cron-1) | info | Scheduler | `Scheduler started with {jobs} jobs, {enabled} enabled` |
 | [1001](#cron-1001) | info | Job run | `Run of job {job}` |
 | [1002](#cron-1002) | info | Schedule | `Job {job} missed its run at {due}; it runs once now` |
+| [1003](#cron-1003) | info | Job run | `Job {job} ran on {name} in {took}` |
 | [2001](#cron-2001) | warning | Schedule | `Job {job} can't be scheduled and stays disabled: {err}` |
 | [2002](#cron-2002) | warning | Schedule | `Job {job} missed its run at {due}: {reason}` |
 | [2003](#cron-2003) | warning | Run history | `The run of job {job} was not saved to the run history: {err}` |
 | [2004](#cron-2004) | warning | Run history | `The run history could not be read, so missed runs aren't caught up: {err}` |
 | [2005](#cron-2005) | warning | Job run | `Job {job} names tools it is not offered: {tools}` |
+| [2006](#cron-2006) | warning | Job run | `Job {job} may reach fleet group {groups}, which is not there` |
+| [2011](#cron-2011) | warning | Job run | `Job {job} failed on {name}: {err}` |
+| [2012](#cron-2012) | warning | Schedule | `Job {job} missed {count} run(s) on {name}, due from {first}: {reason}` |
 | [5001](#cron-5001) | info | Job | `Job {job} added: {spec}` |
 | [5002](#cron-5002) | info | Job | `Job {job} {state}` |
 | [5003](#cron-5003) | info | Job | `Job {job} removed` |
 | [5004](#cron-5004) | info | Job | `cron-exec turned {state}` |
+| [5011](#cron-5011) | info | Job | `Job {job} removed with its machine {name}` |
 | [9001](#cron-9001) | verbose | Job run | `Job {job} printed {bytes} bytes` |
 
 ### cron 1
@@ -292,6 +297,20 @@ Writes the `cron` log.
 
 **What to do.** None. Turn cron.catchup off to skip missed runs instead.
 
+### cron 1003
+
+`Job {job} ran on {name} in {took}`
+
+- **Level:** info · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`, `started`, `took`, `exit`, `run`, `manual`, `output` (sensitive, masked: `output`)
+- **Find it:** `provider:cron id:1003`
+
+**What it means.** A job that lives on a fleet machine ran there and its command ended with exit code 0. The machine ran it by its own clock, with or without a link, and this Tenant recorded it when the machine next reported: started is the machine's time, and the event's own time is when the report arrived. output is the end of what the command printed, at most 2,000 bytes: that machine's words, untrusted.
+
+**Why it happens.** The job's schedule came due on the machine, or someone ran it now (manual is true).
+
+**What to do.** None.
+
 ### cron 2001
 
 `Job {job} can't be scheduled and stays disabled: {err}`
@@ -332,7 +351,7 @@ Writes the `cron` log.
 
 **Why it happens.** The data directory is full, unwritable or locked.
 
-**What to do.** Check the data directory's disk space and permissions. The run's events in this log still hold its outcome.
+**What to do.** Check the data directory's disk space and permissions. The run's events in this log still hold its outcome. A result from a fleet machine is not lost: the machine keeps it and is asked for it again, so this repeats until it is saved.
 
 ### cron 2004
 
@@ -362,17 +381,59 @@ Writes the `cron` log.
 
 **What to do.** Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.
 
+### cron 2006
+
+`Job {job} may reach fleet group {groups}, which is not there`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `groups`
+- **Find it:** `provider:cron id:2006`
+
+**What it means.** A job's fleet list, or the default it follows, names a fleet group that no longer exists, or the fleet's groups cannot be read, so this run reaches none of that group's machines.
+
+**Why it happens.** The group was deleted or renamed after the job or the default was set.
+
+**What to do.** Give the job or the default machines or a group that exists: /cron job <id> fleet, /cron defaults fleet, or the Scheduled jobs page.
+
+### cron 2011
+
+`Job {job} failed on {name}: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`, `started`, `took`, `exit`, `err`, `run`, `manual`, `output` (sensitive, masked: `output`)
+- **Find it:** `provider:cron id:2011`
+
+**What it means.** A job that lives on a fleet machine did not end well there: its command exited with another code than 0, ran past the job's time limit and was ended, was cut short when the machine's Tenant stopped or was paused, could not be started, or was refused by the machine itself (its ceiling, its tool list, its audit log or its sandbox). err says which. output is the end of what the command printed, or the machine's reason for refusing: that machine's words, untrusted.
+
+**Why it happens.** The command failed, or the machine's own limits do not let its master run it.
+
+**What to do.** Read err and output. A refusal is decided by the machine's own settings: tenant child status on the machine shows its ceiling. Run the job now (/cron run, the Scheduled jobs page) to try again.
+
+### cron 2012
+
+`Job {job} missed {count} run(s) on {name}, due from {first}: {reason}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Schedule · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`, `count`, `first`, `last`, `reason`, `run`
+- **Find it:** `provider:cron id:2012`
+
+**What it means.** Runs of a job that lives on a fleet machine came due there and did not happen. The machine counted them and reported them when it next could. first and last are when the first and the last of them were due, by the machine's clock.
+
+**Why it happens.** The machine's Tenant was not running or the machine was asleep; the machine was paused, on itself or by its master; or the job's last run was still going. A run found due more than five minutes late is not started.
+
+**What to do.** Run the job now if the missed run matters (/cron run, the Scheduled jobs page). The built-in alert rule fleet-job-missed fires on this event.
+
 ### cron 5001
 
 `Job {job} added: {spec}`
 
 - **Level:** info · **Channel:** operational · **Task:** Job · **Log:** cron
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`, `machine`
 - **Find it:** `provider:cron id:5001`
 
 **What it means.** A cron job was created.
 
-**Why it happens.** The agent (cron_add), /cron add or the dashboard added it.
+**Why it happens.** The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.
 
 **What to do.** None.
 
@@ -417,6 +478,20 @@ Writes the `cron` log.
 **Why it happens.** /cron exec or the dashboard flipped it.
 
 **What to do.** None when intended.
+
+### cron 5011
+
+`Job {job} removed with its machine {name}`
+
+- **Level:** info · **Channel:** operational · **Task:** Job · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`
+- **Find it:** `provider:cron id:5011`
+
+**What it means.** A job that lived on a fleet machine was deleted because the machine left the fleet.
+
+**Why it happens.** The machine was removed (tenant fleet remove, /fleet remove, Remove and wipe), or its record was deleted (revoke with delete).
+
+**What to do.** None when intended. Add the job again for another machine if it is still needed.
 
 ### cron 9001
 
@@ -1267,6 +1342,7 @@ Writes the `fleet` log.
 | [1407](#fleet-1407) | info | Memory | `The memory of revoked machine {machine} was deleted` |
 | [1408](#fleet-1408) | info | Memory | `The memory of removed machine {machine} was moved to {dir}` |
 | [1409](#fleet-1409) | info | Memory | `Memory of machine {machine} is {state}: {detail}` |
+| [1501](#fleet-1501) | info | Jobs | `Machine {name} holds its scheduled jobs: {jobs}` |
 | [2001](#fleet-2001) | warning | Listener | `Fleet port: {err}` |
 | [2002](#fleet-2002) | warning | Listener | `Could not record who holds the fleet: {err}` |
 | [2003](#fleet-2003) | warning | Memory | `The machines' memory is unavailable: {why}` |
@@ -1298,6 +1374,10 @@ Writes the `fleet` log.
 | [2413](#fleet-2413) | warning | Memory | `Machine {machine} was not told to drop its older copies after a forget: {err}` |
 | [2414](#fleet-2414) | warning | Memory | `A forget left for the machines' memory cannot be read; it was moved aside to {file}` |
 | [2415](#fleet-2415) | warning | Memory | `The memory of machine {machine} could not be compared: {detail}` |
+| [2501](#fleet-2501) | warning | Jobs | `Machine {name} did not take its scheduled jobs: {why}` |
+| [2502](#fleet-2502) | warning | Jobs | `Machine {name} started its record of job results over` |
+| [2503](#fleet-2503) | warning | Jobs | `Machine {name} dropped {count} job results before it could report them` |
+| [2504](#fleet-2504) | warning | Jobs | `A job result from machine {name} was not recorded: {why}` |
 | [3001](#fleet-3001) | error | Listener | `Fleet port on {addr} did not start: {err}` |
 | [3101](#fleet-3101) | error | Setup | `A spent enrollment code for {name} was presented again from {remote}` |
 | [5001](#fleet-5001) | info | Setup | `The addresses machines dial are now {addresses}` |
@@ -1729,6 +1809,20 @@ Writes the `fleet` log.
 **Why it happens.** The master made a new generation (a turn worked on the machine, a note, a forget), the machine connected, or the regular comparison ran.
 
 **What to do.** None for in_step. behind puts itself right when the machine is next online; if it stays, read detail.
+
+### fleet 1501
+
+`Machine {name} holds its scheduled jobs: {jobs}`
+
+- **Level:** info · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `jobs`, `enabled`
+- **Find it:** `provider:fleet id:1501`
+
+**What it means.** A machine took the scheduled jobs its master has for it, after they changed or after this Tenant started. It runs them by its own clock from now on, link or no link, and keeps each result until the master has it. jobs is how many, enabled how many of them are on.
+
+**Why it happens.** A job on the machine was added, changed, turned on or off or removed; the switch for jobs that make changes was turned; or this Tenant started.
+
+**What to do.** None.
 
 ### fleet 2001
 
@@ -2165,6 +2259,62 @@ Writes the `fleet` log.
 **Why it happens.** The master's copy cannot be read or is damaged with no copy left on either side, the machine's copy could not be rebuilt from, the machine's Tenant is too old to keep a copy, or the comparison did not settle.
 
 **What to do.** Read detail. It is tried again every five minutes; for an old Tenant, update the machine.
+
+### fleet 2501
+
+`Machine {name} did not take its scheduled jobs: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `why`
+- **Find it:** `provider:fleet id:2501`
+
+**What it means.** This Tenant could not put its scheduled jobs for a machine on that machine, so the machine keeps the jobs it had before, or none. Logged once for each cause.
+
+**Why it happens.** The machine runs a Tenant from before jobs on machines, could not write its audit record or its job file, or could not read a job's schedule or time zone.
+
+**What to do.** For an older Tenant, update the machine (tenant fleet update). Otherwise read why; it is tried again every 30 seconds.
+
+### fleet 2502
+
+`Machine {name} started its record of job results over`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`
+- **Find it:** `provider:fleet id:2502`
+
+**What it means.** A machine numbers the results of its scheduled jobs so that its master takes each one once. This machine began a new numbering: results it had not yet reported under the old one are lost, and its jobs are put back at once.
+
+**Why it happens.** The machine's job file (child-jobs.json) was deleted, damaged or put back from an older copy, or the machine was given this master anew.
+
+**What to do.** None for a machine that was reinstalled. Otherwise find out what changed the file on the machine.
+
+### fleet 2503
+
+`Machine {name} dropped {count} job results before it could report them`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `count`
+- **Find it:** `provider:fleet id:2503`
+
+**What it means.** A machine keeps the results of its scheduled jobs until its master has them, the newest 1,024. It was out of reach for so long that older ones were dropped to make room. Those runs happened; their results are gone.
+
+**Why it happens.** The link was down, or this Tenant was stopped, for longer than the machine's jobs take to make 1,024 results.
+
+**What to do.** None. A job that runs every minute makes that many in 17 hours: schedule it less often, or keep the master reachable.
+
+### fleet 2504
+
+`A job result from machine {name} was not recorded: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `why`, `job`, `run`, `started`, `exit`
+- **Find it:** `provider:fleet id:2504`
+
+**What it means.** A machine reported a result that was not recorded as a run: it is for a job this Tenant does not have on that machine, or one of its values is out of range. It was dropped, and the machine told so, so it is not sent again.
+
+**Why it happens.** The job was removed here while the machine was out of reach and ran there meanwhile; or the machine runs a different or modified Tenant.
+
+**What to do.** None for a job you removed. A machine that reports jobs it was never given should be treated as compromised: tenant fleet revoke it.
 
 ### fleet 3001
 
@@ -6338,6 +6488,7 @@ Writes the `security` log.
 | [4703](#security-4703) | info | Scheduled job | `Scheduled job {id} removed by the {actor} from {surface}` |
 | [4704](#security-4704) | info | Scheduled job | `cron-exec turned {state} from {surface}` |
 | [4705](#security-4705) | info | Scheduled job | `Scheduled job {job} queued by a webhook from {remote}` |
+| [4706](#security-4706) | info | Scheduled job | `Scheduled job default {setting} set to {value} from {surface}` |
 | [4801](#security-4801) | info | Data lifecycle | `Privacy deletion ({reason}) by the {actor}: {removed}` |
 | [4802](#security-4802) | info | Data lifecycle | `Personal data exported to {dir}: {files} files` |
 | [4803](#security-4803) | info | Data lifecycle | `Backup written to {path}` |
@@ -6376,7 +6527,7 @@ Writes the `security` log.
 
 **What it means.** A gated action was allowed, so it went ahead: once, for the session, or always (which sets its category, or its tool rule, to allow).
 
-**Why it happens.** The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver.
+**Why it happens.** The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver, or, for a change the agent makes to the schedule, the scheduled-job permissions (via cron_preset; detail starts with the setting that allowed it).
 
 **What to do.** None when intended. To be asked again, set the category back to ask (/permissions).
 
@@ -6391,7 +6542,7 @@ Writes the `security` log.
 
 **What it means.** A gated action was denied, so it did not run.
 
-**Why it happens.** The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).
+**Why it happens.** The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver, or the scheduled-job permissions for a change the agent makes to the schedule (via cron_preset; detail starts with the setting that refused it)), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).
 
 **What to do.** None when intended; otherwise check the category's approval mode.
 
@@ -6790,13 +6941,13 @@ Writes the `security` log.
 `Scheduled job {job} added by the {actor} from {surface}`
 
 - **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `actor`, `surface`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `fleet`, `machine`, `owner`, `permissions`, `actor`, `surface`
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4701`
 
-**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.
+**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.
 
-**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.
+**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.
 
 **What to do.** None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).
 
@@ -6809,9 +6960,9 @@ Writes the `security` log.
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4702`
 
-**What it means.** A cron job was enabled or disabled.
+**What it means.** A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.
 
-**Why it happens.** The operator changed it (/cron, the dashboard), or the agent did with cron_set_enabled.
+**Why it happens.** The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.
 
 **What to do.** None when expected.
 
@@ -6826,7 +6977,7 @@ Writes the `security` log.
 
 **What it means.** A cron job was deleted. The cron log's job events name it.
 
-**Why it happens.** The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove.
+**Why it happens.** The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove; or Tenant did, because the fleet machine the job ran on left the fleet (actor tenant, surface fleet).
 
 **What to do.** None when expected.
 
@@ -6859,6 +7010,21 @@ Writes the `security` log.
 **Why it happens.** A program holding the dashboard's key called the job's webhook.
 
 **What to do.** None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).
+
+### security 4706
+
+`Scheduled job default {setting} set to {value} from {surface}`
+
+- **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
+- **Fields:** `setting`, `value`, `was`, `actor`, `surface`
+- **Keywords:** `audit.success`, `config`
+- **Find it:** `provider:security id:4706`
+
+**What it means.** A default that scheduled jobs follow changed: execute, the fleet machines and groups a job may reach, allow or deny for one kind of action, or what the agent may schedule (agent.host, agent.host_exec, agent.fleet, agent.fleet_exec). Every job with no value of its own for that setting follows the new one from its next run; was is the value before.
+
+**Why it happens.** The operator changed it: /cron defaults, or the dashboard's Scheduled jobs page.
+
+**What to do.** None when expected. Otherwise set it back (/cron defaults) and check who can reach the terminal app and the dashboard.
 
 ### security 4801
 

@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -17,6 +18,7 @@ type fakeCron struct {
 	addKind     string
 	addExec     bool
 	addTZ       string
+	addMachine  string
 	addErr      error
 	removeCalls []string
 	enableCalls []string
@@ -29,10 +31,11 @@ func (f *fakeCron) Jobs() []CronJobView { return f.jobs }
 func (f *fakeCron) Add(s CronAddSpec) (CronJobView, error) {
 	f.addCalls++
 	f.addSpec, f.addPrompt, f.addKind, f.addExec, f.addTZ = s.Spec, s.Prompt, s.Kind, s.Exec, s.TZ
+	f.addMachine = s.Machine
 	if f.addErr != nil {
 		return CronJobView{}, f.addErr
 	}
-	v := CronJobView{ID: "job1", Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ, NextRun: "2026-06-08 09:00"}
+	v := CronJobView{ID: "job1", Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ, Machine: s.Machine, NextRun: "2026-06-08 09:00"}
 	f.jobs = append(f.jobs, v)
 	return v, nil
 }
@@ -128,6 +131,60 @@ func TestParseCronAdd(t *testing.T) {
 	if plain.Spec != "@every 30m" || plain.Exec || plain.Kind != "" {
 		t.Errorf("plain parse = %+v", plain)
 	}
+	for _, c := range []struct {
+		in   string
+		want CronAddSpec
+	}{
+		{"on=web1 @daily", CronAddSpec{Machine: "web1", Kind: "shell", Spec: "@daily"}},
+		{"ON=Web1 tz=UTC 0 9 * * *", CronAddSpec{Machine: "Web1", Kind: "shell", TZ: "UTC", Spec: "0 9 * * *"}},
+		{"shell on=web1 @daily", CronAddSpec{Machine: "web1", Kind: "shell", Spec: "@daily"}},
+		{"@daily on=web1", CronAddSpec{Spec: "@daily on=web1"}},
+	} {
+		if got, err := parseCronAdd(c.in); err != nil || got != c.want {
+			t.Errorf("parseCronAdd(%q) = %+v, %v; want %+v", c.in, got, err, c.want)
+		}
+	}
+	if got, err := parseCronAdd("on= @daily"); err == nil {
+		t.Errorf("on= with no machine is read as %+v, a command on this computer", got)
+	}
+}
+
+func TestSlash_CronAddOnAMachine(t *testing.T) {
+	fc := &fakeCron{}
+	m := newCronModel(fc)
+	m.handleSlash("/cron add on= @daily | df -h /")
+	if fc.addCalls != 0 || !strings.Contains(lastMsg(m), "usage: /cron add [shell|exec] [on=<machine>] [tz=<zone>] <schedule> | <payload>") {
+		t.Errorf("on= with no machine added %d jobs and said %q", fc.addCalls, lastMsg(m))
+	}
+	m.handleSlash("/cron add on=web1 @daily | df -h /")
+	if fc.addCalls != 1 || fc.addMachine != "web1" || fc.addKind != "shell" || fc.addSpec != "@daily" || fc.addPrompt != "df -h /" {
+		t.Errorf("the control was given %+v", fc)
+	}
+	if want := "cron: scheduled job1 [shell on:web1] (@daily) — next run 2026-06-08 09:00"; lastMsg(m) != want {
+		t.Errorf("said %q, want %q", lastMsg(m), want)
+	}
+}
+
+func TestSlash_CronListShowsTheMachine(t *testing.T) {
+	fc := &fakeCron{jobs: []CronJobView{
+		{ID: "a", Spec: "@daily", Prompt: "df -h /", Kind: "shell", Enabled: true, Machine: "web1", State: "unknown", Note: "web1 is paused", LastStatus: "ok"},
+		{ID: "b", Spec: "@daily", Prompt: "uptime", Kind: "shell", Enabled: true, Machine: "build-box", State: "waiting"},
+		{ID: "c", Spec: "@daily", Prompt: "say hi", Enabled: true},
+	}}
+	m := newCronModel(fc)
+	plain, styled := m.renderCronList()
+	for _, want := range []string{
+		"[shell on:web1]", "    df -h /\n    unknown: web1 is paused\n    last: ok",
+		"[shell on:build-box]", "    uptime\n    waiting\n",
+		"[prompt]", "    say hi\n  3 job(s)",
+	} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("/cron list lacks %q in:\n%s", want, plain)
+		}
+	}
+	if !strings.Contains(styled, "unknown: web1 is paused") {
+		t.Errorf("the drawn list lacks the state:\n%s", styled)
+	}
 }
 
 func TestSlash_CronAddRequiresPipe(t *testing.T) {
@@ -161,9 +218,13 @@ func TestSlash_CronEnableDisableRunRemove(t *testing.T) {
 		t.Errorf("enable/disable calls = %v", fc.enableCalls)
 	}
 
-	m.handleSlash("/cron run job1")
-	if len(fc.runCalls) != 1 || fc.runCalls[0] != "job1" {
-		t.Errorf("run calls = %v", fc.runCalls)
+	run := m.handleSlash("/cron run job1")
+	if len(fc.runCalls) != 0 || run == nil {
+		t.Fatalf("a run is started on the screen's own goroutine, where a slow machine freezes it: %v", fc.runCalls)
+	}
+	m.Update(run())
+	if len(fc.runCalls) != 1 || fc.runCalls[0] != "job1" || !strings.Contains(lastMsg(m), "running job1 now") {
+		t.Errorf("run calls = %v, said %q", fc.runCalls, lastMsg(m))
 	}
 
 	m.handleSlash("/cron rm job1")
@@ -209,5 +270,41 @@ func TestSlash_CronUnavailable(t *testing.T) {
 	m.handleSlash("/cron")
 	if !strings.Contains(strings.ToLower(lastMsg(m)), "not available") {
 		t.Errorf("nil Cron control should say unavailable; got:\n%s", lastMsg(m))
+	}
+}
+
+type permsCron struct {
+	fakeCron
+	args []string
+	err  error
+}
+
+func (c *permsCron) CronPerms(args []string) (string, error) {
+	c.args = args
+	return "the settings", c.err
+}
+
+func TestSlashCronPerms(t *testing.T) {
+	c := &permsCron{}
+	m := newCronModel(c)
+	for _, line := range []string{"defaults", "defaults set write deny", "job j1 fleet web1 lab"} {
+		m.handleSlash("/cron " + line)
+		if !slices.Equal(c.args, strings.Fields(line)) || lastMsg(m) != "the settings" {
+			t.Errorf("/cron %s: the control got %q, the screen shows %q", line, c.args, lastMsg(m))
+		}
+	}
+	c.err = errors.New("execute is on or off")
+	m.handleSlash("/cron defaults execute maybe")
+	if lastMsg(m) != "cron: execute is on or off" {
+		t.Errorf("an error prints as %q", lastMsg(m))
+	}
+	plain := newCronModel(&fakeCron{})
+	plain.handleSlash("/cron job j1")
+	if lastMsg(plain) != "cron permissions are not available in this session" {
+		t.Errorf("without the control: %q", lastMsg(plain))
+	}
+	plain.handleSlash("/cron moon")
+	if got := lastMsg(plain); !strings.Contains(got, "| defaults | job <id>]") {
+		t.Errorf("the usage does not name the new commands: %q", got)
 	}
 }

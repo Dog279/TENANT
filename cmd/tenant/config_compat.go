@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"tenant/internal/config"
 	"tenant/internal/orchestra"
@@ -58,7 +59,11 @@ func launchConfigPath(cfgDir string) string { return config.Path(cfgDir) }
 
 func loadLaunchConfig(cfgDir string) (*launchConfig, error) { return config.Load(cfgDir) }
 
+var persistMu sync.Mutex
+
 func persistLaunchConfig(cfgDir string, mem *launchConfig, fn func(*launchConfig)) error {
+	persistMu.Lock()
+	defer persistMu.Unlock()
 	err := config.Persist(cfgDir, mem, fn)
 	if err != nil {
 		sysNotSaved.Log(context.Background(), "what", "config.json", "path", config.Path(cfgDir), "err", err)

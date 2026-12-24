@@ -127,11 +127,16 @@ type fleetOps struct {
 	local   func() (approval.Scheme, error)
 }
 
-func (o fleetOps) machine(ref string) (fleet.Machine, error) {
+func (o fleetOps) find(ref string) (fleet.Machine, error) {
 	m, err := o.store.ByName(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
-		m, err = o.store.Machine(ref)
+		return o.store.Machine(ref)
 	}
+	return m, err
+}
+
+func (o fleetOps) machine(ref string) (fleet.Machine, error) {
+	m, err := o.find(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
 		return fleet.Machine{}, fmt.Errorf("no machine %s in this fleet (tenant fleet list)", fleetQuote(ref))
 	}
@@ -302,8 +307,8 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 }
 
 const removeWords = "The machine deletes everything of its child's: its fleet key and child.json, the copies of its memory, its audit log, " +
-	"its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
-	"Here its record and approval settings are deleted, it leaves its groups, and its memory is moved to an archive folder. " +
+	"its scheduled jobs, its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
+	"Here its record and approval settings are deleted, it leaves its groups, and its scheduled jobs are removed. Its memory is moved to an archive folder. " +
 	"To use the machine again it has to be enrolled again."
 
 func (o fleetOps) remove(ref string) (m fleet.Machine, said string, err error) {

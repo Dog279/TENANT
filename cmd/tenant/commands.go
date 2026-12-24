@@ -2030,34 +2030,15 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}); cerr != nil {
 		pushSys("cron: disabled (" + cerr.Error() + ")")
 	} else {
-		var cronDefs []cron.JobDef
-		if c.lc != nil {
-			for _, j := range c.lc.Cron.Jobs {
-				cronDefs = append(cronDefs, cron.JobDef{
-					ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt,
-					Enabled: j.Enabled, Kind: j.Kind, Exec: j.Exec, TZ: j.TZ, Fleet: j.Fleet,
-				})
-			}
-		}
-		cronEngine = cron.NewEngine(cronDefs, cronRunner, func(defs []cron.JobDef) error {
-			if c.lc == nil {
-				return nil
-			}
-			jobs := make([]cronJobConfig, len(defs))
-			for i, d := range defs {
-				jobs[i] = cronJobConfig{
-					ID: d.ID, Name: d.Name, Spec: d.Spec, Prompt: d.Prompt,
-					Enabled: d.Enabled, Kind: d.Kind, Exec: d.Exec, TZ: d.TZ, Fleet: d.Fleet,
-				}
-			}
-			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.Jobs = jobs })
-		})
+		cronEngine = cron.NewEngine(cronJobDefs(c.lc), cronRunner, cronSaveJobs(c.cfgDir, c.lc))
+		cronEngine.SetDefaults(cronDefaultsFrom(c.lc))
 		cronEngine.SetPaused(degraded.Degraded)
+		cronHist := loadCronHistory(c.dataDir)
 		cronEngine.Prime(cron.PrimeOptions{
 			Location: cronLoc,
 			Catchup:  cronCatchup,
 			PerRun:   cronPerRun(c.lc),
-			History:  loadCronHistory(c.dataDir),
+			History:  cronHist,
 			HistoryPersist: func(r cron.RunRecord) error {
 				return appendCronHistory(c.dataDir, r)
 			},
@@ -2069,7 +2050,10 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			}
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
+		cronMgr.usePerms(c.cfgDir, c.lc)
+		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
+			tell: deliver.cronRun, history: cronHist, mgr: fleetManager, store: fleetStore})
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr)))
 		tuiCronCtl = tuiCron{cronMgr}
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {
@@ -2441,6 +2425,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 	agentCtl := &agentControl{cfgDir: c.cfgDir, rt: rt}
 	goalCtl := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), deliver.toChannel)
+	cronInLoop(tuiCronCtl, goalCtl.Active)
 	dashMgr.safety = broker
 	dashMgr.safetyFacts = newSafetyFacts()
 	dashMgr.agents = newDashAgents(agentCtl)

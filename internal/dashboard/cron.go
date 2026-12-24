@@ -3,6 +3,7 @@ package dashboard
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -30,12 +31,15 @@ type CronControl interface {
 }
 
 type CronAddSpec struct {
-	Name   string
-	Spec   string
-	Prompt string
-	Kind   string
-	Exec   bool
-	TZ     string
+	Name     string
+	Spec     string
+	Prompt   string
+	Kind     string
+	TZ       string
+	Machine  string
+	Set      map[string]string
+	OwnFleet bool
+	Fleet    []string
 }
 
 type CronJobView struct {
@@ -51,6 +55,12 @@ type CronJobView struct {
 	LastRun    string
 	LastStatus string
 	LastError  string
+	Machine    string
+	State      string
+	Note       string
+	Runs       string
+	Settings   []CronSetting
+	Fleet      *CronFleetView
 }
 
 func (s *Server) SetCron(c CronControl) { s.cron = c }
@@ -62,6 +72,8 @@ func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /cron/delete", needConfirm(nil, s.handleCronDeleteForm))
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
 	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
+	mux.HandleFunc("POST /cron/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleCronPermission))
+	mux.HandleFunc("POST /cron/fleet", needConfirm(confirmUnless("action", "remove"), s.handleCronFleet))
 	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
 }
 
@@ -116,39 +128,67 @@ type cronPageData struct {
 	Days       []string
 	Err        string
 	Msg        string
+	Perms      *CronPermsView
+	PermsErr   string
+	FleetErr   string
+	Edit       *cronEdit
 }
 
-func (s *Server) cronData() cronPageData {
+func (s *Server) cronData(ctx context.Context) cronPageData {
 	d := cronPageData{layoutData: layoutData{Title: "Scheduled jobs", Page: "cron"}, Days: weekDays}
-	if s.cron != nil {
-		d.Configured = true
-		d.Jobs = s.cron.Jobs()
-		d.ExecOn = s.cron.ExecEnabled()
+	if s.cron == nil {
+		return d
+	}
+	d.Configured, d.Jobs, d.ExecOn = true, s.cron.Jobs(), s.cron.ExecEnabled()
+	for i := range d.Jobs {
+		d.Jobs[i].Runs = cronRunsHref(d.Jobs[i].ID)
+	}
+	if pc, ok := s.cron.(CronPermControl); ok {
+		v := pc.Permissions()
+		d.Perms = &v
+		if v.Err != nil {
+			d.PermsErr = s.flashFor(ctx, "cron settings", v.Err, cronPermsBroken)
+		} else if v.FleetErr != nil {
+			d.FleetErr = s.flashFor(ctx, "cron fleet list", v.FleetErr, cronFleetBroken)
+		}
 	}
 	return d
 }
 
+func cronRunsHref(id string) string {
+	plain := func(c rune) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_'
+	}
+	if id == "" || strings.ContainsFunc(id, func(c rune) bool { return !plain(c) }) {
+		return ""
+	}
+	return logsHref("log:cron data.id:" + id)
+}
+
 func (s *Server) handleCronPage(w http.ResponseWriter, r *http.Request) {
-	d := s.cronData()
-	d.Msg, d.Err = issuedFlash(r.URL.Query())
+	q := r.URL.Query()
+	d := s.cronData(r.Context())
+	problem := d.PermsErr
+	if d.open(q.Get("job"), q.Get("defaults") != "") {
+		problem = cronGone
+	}
+	if r.Header.Get("Datastar-Request") != "" {
+		s.formReply(w, r, "/cron", "", problem, func() (string, error) { return part(s.tmpl.cron, "jobs-edit", d) })
+		return
+	}
+	d.Msg, d.Err = issuedFlash(q)
 	s.render(w, s.tmpl.cron, d)
 }
 
 func (s *Server) cronDone(w http.ResponseWriter, r *http.Request, msg, errMsg string, added bool) {
 	s.formDone(w, r, "/cron", msg, errMsg, func() (string, error) {
-		d := s.cronData()
+		d := s.cronData(r.Context())
 		parts := []string{"jobs-flash", "jobs-body"}
 		if added && d.Configured {
 			d.AddKey = "-" + rand.Text()
 			parts = append(parts, "jobs-add")
 		}
-		var buf bytes.Buffer
-		for _, p := range parts {
-			if err := s.tmpl.cron.ExecuteTemplate(&buf, p, d); err != nil {
-				return "", err
-			}
-		}
-		return buf.String(), nil
+		return cronParts(s.tmpl.cron, d, parts...)
 	})
 }
 
@@ -172,12 +212,25 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 	prompt := strings.TrimSpace(r.FormValue("prompt"))
 	kind := strings.TrimSpace(r.FormValue("kind"))
 	tz := strings.TrimSpace(r.FormValue("tz"))
-	exec := r.FormValue("exec") == "true" || r.FormValue("exec") == "on"
 	if spec == "" || prompt == "" {
 		s.cronDone(w, r, "", "A job needs a schedule and something to do.", false)
 		return
 	}
-	if err := s.cron.Add(CronAddSpec{Name: name, Spec: spec, Prompt: prompt, Kind: kind, Exec: exec, TZ: tz}); err != nil {
+	add, fresh, problem := cronOwn(r.Form, s.cronData(r.Context()))
+	_, signedIn := s.signedInBrowser(r)
+	switch {
+	case fresh && !signedIn:
+		refused(r, "scheduled job settings without a signed-in browser", r.Pattern)
+		http.Error(w, cronSignIn, http.StatusForbidden)
+		return
+	case problem != "":
+		s.cronDone(w, r, "", problem, false)
+		return
+	case !signedIn:
+		add = add.asBefore()
+	}
+	add.Name, add.Spec, add.Prompt, add.Kind, add.TZ = name, spec, prompt, kind, tz
+	if err := s.cron.Add(add); err != nil {
 		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron add", err,
 			"Couldn't schedule that job. Check the schedule (for example 0 9 * * 1-5, or @every 30m) and the time zone."), false)
 		return
@@ -199,7 +252,7 @@ func (s *Server) handleCronExecForm(w http.ResponseWriter, r *http.Request) {
 		s.cronDone(w, r, "Scheduled jobs may make changes now: jobs that run a command, or that you let make changes, get the tools that change things.", "", false)
 		return
 	}
-	s.cronDone(w, r, "Scheduled jobs can't make changes now.", "", false)
+	s.cronDone(w, r, "Scheduled jobs can't make changes now. A job that runs a command or makes changes fails until this is on again.", "", false)
 }
 
 func (s *Server) cronJob(id string) (name string, ok bool) {

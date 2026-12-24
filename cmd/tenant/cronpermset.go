@@ -1,0 +1,269 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"tenant/internal/approval"
+	"tenant/internal/config"
+	croneng "tenant/internal/cron"
+	"tenant/internal/logs/catalog"
+)
+
+type cronPermChange struct {
+	name    string
+	value   string
+	entries []string
+}
+
+var (
+	errCronPermSame = errors.New("nothing changes")
+	errCronShellJob = errors.New("a shell job runs one command on this computer, so it has no execute or fleet setting: deny exec for it, or turn it off")
+)
+
+func (m *cronManager) setPerm(id, setting string, values []string, surface string) error {
+	if len(values) > maxCronPermValues {
+		return fmt.Errorf("at most %d machines and groups", maxCronPermValues)
+	}
+	if slices.ContainsFunc(values, func(v string) bool { return len(v) > maxCronPermValue }) {
+		return errors.New("that value is too long")
+	}
+	if id == "" {
+		c, err := parseCronPerm(setting, values, false, false)
+		if err != nil {
+			return err
+		}
+		return m.setDefault(c, surface)
+	}
+	j, err := m.job(id)
+	if err != nil {
+		return err
+	}
+	c, err := parseCronPerm(setting, values, true, j.KindOf() == croneng.KindShell)
+	if err != nil {
+		return err
+	}
+	return m.editJob(id, c.state(), surface, c.onJob)
+}
+
+func (m *cronManager) resetPerms(id, surface string) error {
+	return m.editJob(id, "back on the defaults", surface, func(d *croneng.JobDef) {
+		d.Exec, d.Fleet, d.UseDefault, d.Permissions = false, nil, nil, nil
+		if d.KindOf() != croneng.KindShell {
+			d.UseDefault = []string{croneng.SettingExec, croneng.SettingFleet}
+		}
+	})
+}
+
+func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobDef)) error {
+	if _, err := m.job(id); err != nil {
+		return err
+	}
+	j, err := m.engine.Update(id, func(d *croneng.JobDef) error {
+		was := *d
+		was.UseDefault, was.Permissions = slices.Clone(d.UseDefault), maps.Clone(d.Permissions)
+		edit(d)
+		if d.Exec == was.Exec && slices.Equal(d.Fleet, was.Fleet) && slices.Equal(d.UseDefault, was.UseDefault) && maps.Equal(d.Permissions, was.Permissions) {
+			return errCronPermSame
+		}
+		return nil
+	})
+	if errors.Is(err, errCronPermSame) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_ = catalog.ScheduledJobChanged.Audit(context.Background(), "job", j.Label(), "id", j.ID, "state", state,
+		"actor", actorOperator, "surface", surface)
+	m.jobs.kick()
+	return nil
+}
+
+func (m *cronManager) setDefault(c cronPermChange, surface string) error {
+	m.permsMu.Lock()
+	defer m.permsMu.Unlock()
+	next := m.cronConfig()
+	was := cronDefaultValue(next, c.name)
+	c.onDefaults(&next)
+	value := cronDefaultValue(next, c.name)
+	if value == was {
+		return nil
+	}
+	if err := m.savePerms(c.onDefaults); err != nil {
+		return err
+	}
+	m.defaults, m.agentMay = next.Defaults, next.AgentMay
+	m.engine.SetDefaults(cronEngineDefaults(m.defaults))
+	_ = catalog.ScheduledJobDefaultChanged.Audit(context.Background(), "setting", c.name, "value", value, "was", was,
+		"actor", actorOperator, "surface", surface)
+	m.jobs.kick()
+	return nil
+}
+
+func cronDefaultValue(c config.Cron, name string) string {
+	switch cell, isCell := strings.CutPrefix(name, cronPermMay); {
+	case isCell:
+		return cmp.Or(c.AgentMay[cell], cronFirstMay[cell])
+	case name == cronPermExecute:
+		return onOff(c.Defaults.Exec)
+	case name == cronPermFleet:
+		return cmp.Or(strings.Join(c.Defaults.Fleet, ", "), cronPermNone)
+	}
+	return cmp.Or(c.Defaults.Permissions[name], cronFirstModes[name])
+}
+
+func (c cronPermChange) onDefaults(to *config.Cron) {
+	switch cell, isCell := strings.CutPrefix(c.name, cronPermMay); {
+	case isCell:
+		to.AgentMay = cronOverlay(to.AgentMay, cell, c.value, cronFirstMay[cell])
+	case c.name == cronPermExecute:
+		to.Defaults.Exec = c.value == "on"
+	case c.name == cronPermFleet:
+		to.Defaults.Fleet = slices.Clone(c.entries)
+	default:
+		to.Defaults.Permissions = cronOverlay(to.Defaults.Permissions, c.name, c.value, cronFirstModes[c.name])
+	}
+}
+
+func cronOverlay(saved map[string]string, key, value, first string) map[string]string {
+	out := map[string]string{}
+	maps.Copy(out, saved)
+	out[key] = value
+	if value == first {
+		delete(out, key)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func (c cronPermChange) onJob(d *croneng.JobDef) {
+	follow := c.value == cronPermDefault
+	switch c.name {
+	case cronPermExecute:
+		cronFollow(d, croneng.SettingExec, follow)
+		if !follow {
+			d.Exec = c.value == "on"
+		}
+	case cronPermFleet:
+		cronFollow(d, croneng.SettingFleet, follow)
+		if !follow {
+			d.Fleet = c.entries
+		}
+	default:
+		if follow {
+			delete(d.Permissions, c.name)
+			return
+		}
+		if d.Permissions == nil {
+			d.Permissions = map[string]string{}
+		}
+		d.Permissions[c.name] = c.value
+	}
+}
+
+func cronFollow(d *croneng.JobDef, setting string, follow bool) {
+	if d.UsesDefault(setting) == follow {
+		return
+	}
+	if follow {
+		d.UseDefault = append(d.UseDefault, setting)
+		return
+	}
+	d.UseDefault = slices.DeleteFunc(d.UseDefault, func(s string) bool { return s == setting })
+}
+
+func (c cronPermChange) state() string {
+	switch {
+	case c.name == cronPermFleet && c.value == cronPermDefault:
+		return "fleet machines follow the default"
+	case c.name == cronPermFleet:
+		return "fleet machines: " + strings.Join(c.entries, ", ")
+	case c.value == cronPermDefault:
+		return c.name + " follows the default"
+	}
+	return c.name + " " + c.value
+}
+
+func parseCronPerm(setting string, values []string, forJob, shell bool) (cronPermChange, error) {
+	setting = strings.ToLower(strings.TrimSpace(setting))
+	word := ""
+	if len(values) == 1 {
+		word = strings.ToLower(strings.TrimSpace(values[0]))
+	}
+	c := cronPermChange{name: setting, value: word}
+	follow := forJob && word == cronPermDefault
+	cat, isCategory := strings.CutPrefix(setting, cronPermCategory)
+	cell, isCell := strings.CutPrefix(setting, cronPermMay)
+	switch {
+	case isCategory:
+		c.name = cat
+		mode, err := parseCronMode(cat, word, forJob, shell)
+		c.value = mode
+		return c, err
+	case isCell:
+		return parseCronMay(cell, word, forJob)
+	case setting != cronPermExecute && setting != cronPermFleet:
+		return c, fmt.Errorf("unknown setting %s", fleetQuote(setting))
+	case shell:
+		return c, errCronShellJob
+	case follow:
+		return c, nil
+	case setting == cronPermFleet:
+		entries, err := cronFleetEntries(values)
+		c.value, c.entries = "", entries
+		return c, err
+	case word == "on" || word == "off":
+		return c, nil
+	case forJob:
+		return c, errors.New("execute is on, off or default")
+	}
+	return c, errors.New("execute is on or off")
+}
+
+func parseCronMode(cat, word string, forJob, shell bool) (string, error) {
+	if _, settable := cronFirstModes[cat]; !settable {
+		if slices.Contains(approval.Categories, cat) {
+			return "", fmt.Errorf("%s stays blocked for every scheduled job and cannot be allowed here", cat)
+		}
+		return "", fmt.Errorf("no kind of action %s (one of exec, write, destructive, web, send, egress)", fleetQuote(cat))
+	}
+	if shell && cat != catExec {
+		return "", errCronShellJob
+	}
+	if forJob && word == cronPermDefault {
+		return word, nil
+	}
+	mode, ok := approval.ParseMode(word)
+	switch {
+	case ok && mode == approval.ModeAsk:
+		return "", errors.New("a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny")
+	case ok:
+		return mode.String(), nil
+	case forJob:
+		return "", fmt.Errorf("%s is allow, deny or default", cat)
+	}
+	return "", fmt.Errorf("%s is allow or deny", cat)
+}
+
+func parseCronMay(cell, word string, forJob bool) (cronPermChange, error) {
+	if forJob {
+		return cronPermChange{}, errors.New("what your agent may schedule is one setting for every job: /cron defaults agent")
+	}
+	cell = strings.ReplaceAll(cell, "-", "_")
+	if _, known := cronFirstMay[cell]; !known {
+		return cronPermChange{}, errors.New("what your agent may schedule is set for host, host-exec, fleet or fleet-exec")
+	}
+	mode, ok := approval.ParseMode(word)
+	if !ok {
+		return cronPermChange{}, fmt.Errorf("%s is allow, ask or deny", strings.ReplaceAll(cell, "_", "-"))
+	}
+	return cronPermChange{name: cronPermMay + cell, value: mode.String()}, nil
+}

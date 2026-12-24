@@ -175,7 +175,7 @@ func installExistingFakes(s *Server, mode fakeMode) {
 	if mode == failing {
 		gh.listErr = errors.New(rawStoreClosed)
 	}
-	s.SetCron(&fakeCronCtl{jobs: jobs, execOn: true})
+	s.SetCron(harnessCron(jobs))
 	s.SetGitHubRepos(gh)
 	s.SetSecrets(&fakeSecrets{views: keys})
 	s.SetEval(&fakeEvalCtl{sched: EvalScheduleView{Desc: "daily at 03:15", HasRun: true, LastWhen: "today 03:15", LastScore: 81, LastPass: 40, LastTotal: 50, Trend: "up"}, points: points, diff: longURL(0), judge: longName(0)})

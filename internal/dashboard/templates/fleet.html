@@ -434,9 +434,9 @@
     <button type="submit" class="btn sm">Rename</button>
   </form>
   <div class="cronactions mt">
-    {{template "ui-confirm" (confirm "/fleet/remove" "Remove and wipe" "This machine is taken out of the fleet and deletes everything of its child's: its fleet key, the copies of its memory, its audit log, its working files and its own service. Only the Tenant binary stays, as after a fresh install. Here its record and approval settings are deleted, and this Tenant moves its copy of the machine's memory to an archive folder. An offline machine wipes itself when it next connects. To use it again it has to be enrolled again." "machine" $m.ID)}}
-    {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke, keep its settings" "This machine can no longer connect, and its link closes within a second. Its approval settings stay under its id, for a machine enrolled later to take over." "machine" $m.ID "settings" "keep")}}
-    {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke and delete" "This machine can no longer connect, and its record and approval settings are deleted. To use it again it has to be enrolled again." "machine" $m.ID "settings" "delete")}}
+    {{template "ui-confirm" (confirm "/fleet/remove" "Remove and wipe" "This machine is taken out of the fleet and deletes everything of its child's: its fleet key, the copies of its memory, its audit log, its scheduled jobs, its working files and its own service. Only the Tenant binary stays, as after a fresh install. Here its record and approval settings are deleted, and its scheduled jobs are removed. This Tenant moves its copy of the machine's memory to an archive folder. An offline machine wipes itself when it next connects. To use it again it has to be enrolled again." "machine" $m.ID)}}
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke, keep its settings" "This machine can no longer connect, and its link closes within a second. Its approval settings stay under its id, for a machine enrolled later to take over. Its scheduled jobs stay here, held." "machine" $m.ID "settings" "keep")}}
+    {{template "ui-confirm" (confirm "/fleet/revoke" "Revoke and delete" "This machine can no longer connect, and its record and approval settings are deleted. Its scheduled jobs are removed. To use it again it has to be enrolled again." "machine" $m.ID "settings" "delete")}}
   </div>
   {{else if $m.Wipe}}
   <div class="dim">This machine is removed. Its child deletes itself when it next connects, and this record goes then.</div>

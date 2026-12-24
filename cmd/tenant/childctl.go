@@ -731,13 +731,13 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
 	seeSwitch()
 	defer mux.Close()
-	who := childAccount(false)
+	jobs := startChildJobs(ctx, dir, gate, audit, mux, log)
 	memory, err := shadow.OpenChildStore(childMemoryDir(dir))
 	if err != nil {
 		log.Warn("fleet child: no copy of this machine's memory can be kept", "err", err)
 		memory = nil
 	}
-	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: who, Hello: hello, Memory: memory, Log: log,
+	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: childAccount(false), Hello: hello, Memory: memory, Jobs: jobs, Log: log,
 		DesktopBuilt: desktop.Built, DesktopSet: screen.fromMaster, DesktopAccess: screen.access.report}
 	var ready chan childStaged
 	if upd != nil {
@@ -785,7 +785,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 			case s := <-ready:
 				got <- s
 				sleepCtx(linkCtx, time.Second)
-				childDrain(linkCtx, client.Running, log)
+				childDrain(linkCtx, func() int { return client.Running() + jobs.Running() }, log)
 				drop()
 			case <-linkCtx.Done():
 			}
@@ -854,7 +854,7 @@ func childWipe(ctx context.Context, dir, exe string) error {
 		}
 	}
 	remove(fleet.ChildIdentityPath(dir), fleet.ChildNextIdentityPath(dir), fleet.ChildPath(dir), fleet.ChildPath(dir)+".lock",
-		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir), childMemoryDir(dir), fleet.AuditDir(dir),
+		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir), fleet.ChildJobsPath(dir), childMemoryDir(dir), fleet.AuditDir(dir),
 		filepath.Join(dir, "config.json"), config.CredentialsPath(dir),
 		childDataDir(dir), selfupdate.PrevPath(exe))
 	sweepOldBinaries(exe)
@@ -1067,7 +1067,7 @@ func childUninstall(ctx context.Context, out io.Writer, dir string) error {
 		name = " " + child.Name
 	}
 	for _, p := range []string{fleet.ChildPath(dir), fleet.ChildPath(dir) + ".lock", fleet.ChildIdentityPath(dir), fleet.ChildNextIdentityPath(dir),
-		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir)} {
+		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir), fleet.ChildJobsPath(dir)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

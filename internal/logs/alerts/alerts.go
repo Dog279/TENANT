@@ -52,6 +52,7 @@ var Builtin = []Spec{
 	{Name: "embedder-silent", Filter: "provider:system id:3110"},
 	{Name: "eval-not-scored", Filter: "provider:eval id:3002"},
 	{Name: "secret-file-retry", Filter: "provider:security id:4401 data.attempt>=2"},
+	{Name: "fleet-job-missed", Filter: "provider:cron id:2012"},
 	{Name: "critical", Filter: "level:critical"},
 }
 

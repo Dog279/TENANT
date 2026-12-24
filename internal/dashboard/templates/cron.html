@@ -6,14 +6,16 @@
 <div class="col">{{template "jobs-body" .}}</div>
 </div>
 {{else}}{{template "jobs-body" .}}{{end}}
+{{template "jobs-edit" .}}
 {{end}}
 
 {{/* The parts a Scheduled jobs form re-renders in place (cronDone). Every
      form posts through Datastar to its own fixed URL; a job's id is a form
      field (F1). #jobs-flash empties with the first in-place answer, #jobs-body
-     shows every change, and #jobs-add comes back only after a job is added,
-     with a new form id so its boxes are empty again. The ids aren't
-     cron-<id>, which a job's card uses. */}}
+     shows every change, #jobs-add comes back only after a job is added,
+     with a new form id so its boxes are empty again, and #jobs-edit (the
+     permissions popup) is drawn again by every change made in it, with
+     #jobs-own (cronEdited). The ids aren't cron-<id>, which a job's card uses. */}}
 {{define "jobs-flash"}}<div id="jobs-flash">{{template "ui-flash" .}}</div>{{end}}
 
 {{/* jobs-add is the add form (TEN-547). When is a list of common schedules
@@ -43,9 +45,15 @@
           <option value="custom">Custom…</option>
         </select>
       </label>
+      {{with .Machines}}<label>Where
+        <select name="machine">
+          <option value="">This computer</option>
+          {{range .}}<option value="{{.ID}}">{{visibleText .Name}}</option>{{end}}
+        </select>
+      </label>{{end}}
       <label>Time zone
         <select name="tz">
-          <option value="">the computer running Tenant</option>
+          <option value="">the computer it runs on</option>
           <option>UTC</option>
           <option>America/New_York</option>
           <option>America/Chicago</option>
@@ -121,12 +129,6 @@
           <input type="date" name="date" class="cinput">
         </label>
       </div>
-      <div class="dim when-help">
-        <span class="h-weekly">Tick the days and hours it runs: click, or hold and drag. Every day you tick runs at the same hours.</span>
-        <span class="h-daily">Tick the hours it runs, under any day: it runs at those hours every day.</span>
-        <span class="h-monthly">Tick the hours it runs, under any day: it runs at those hours on that day of every month. A month without that day is skipped.</span>
-        <span class="h-yearly">Tick the hours it runs, under any day: it runs at those hours on that date every year.</span>
-      </div>
       <div class="wk" role="group" aria-label="Days and hours"
         data-on:pointerdown="evt.target.matches('.wk input') && (el.from = evt.target.value.split('-').map(Number), el.paint = !evt.target.checked, el.was = [...el.querySelectorAll('input')].map(c => c.checked), evt.target.checked = el.paint)"
         data-on:pointerover="el.from && evt.buttons === 1 && evt.target.matches('.wk input') && (([d, h]) => el.querySelectorAll('input').forEach((c, i) => { const [x, y] = c.value.split('-').map(Number); c.checked = (x - el.from[0]) * (x - d) <= 0 && (y - el.from[1]) * (y - h) <= 0 ? el.paint : el.was[i] }))(evt.target.value.split('-').map(Number))"
@@ -139,20 +141,49 @@
     </fieldset>
     <details class="advanced"><summary>Type a schedule instead</summary>
       <input type="text" name="spec" placeholder="0 9 * * 1-5, or @every 30m" class="cinput wide" aria-label="A typed schedule">
-      <div class="dim">What you type here is used instead of the choice above.</div>
     </details>
     <div class="crow">
       <label>What it does
         <select name="kind">
           <option value="prompt">Ask your agent (safe)</option>
-          <option value="shell">Run a command on the computer running Tenant (risky)</option>
+          <option value="shell">Run a command (risky)</option>
         </select>
       </label>
-      <label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>
+      {{if not .Perms}}<label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>{{end}}
     </div>
+    {{template "jobs-own" .}}
     <div class="actions"><button type="submit" class="btn on">Schedule</button></div>
   </form>
 </div>{{end}}
+
+{{/* jobs-own is a new job's own settings (TEN-746). A box left at Default
+     follows the default, and says what that is, so a change to the defaults
+     in the popup draws it again (cronEdited): what is picked in it stays,
+     and so does its being open. CSS hides it for a job that runs a
+     command, here or on a fleet machine. */}}
+{{define "jobs-own"}}{{with .AddRows}}
+<details class="advanced cronperms" id="jobs-own" data-preserve-attr="open"><summary>Permissions</summary>
+  <div class="crow">
+    {{range .}}
+    <label>{{.Title}}
+      <select name="set">
+        <option value="">Default: {{.Word}}</option>
+        <option value="{{.Key}}=allow">Allow</option>
+        <option value="{{.Key}}=deny">Deny</option>
+      </select>
+    </label>
+    {{end}}
+  </div>
+  {{with $.Choices}}
+  <label>Fleet machines <span class="dim">Default: {{$.DefaultReach}}</span>
+    <select name="target" multiple size="4">
+      <option value="none">No fleet machine</option>
+      {{range .}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}
+    </select>
+  </label>
+  {{end}}
+</details>
+{{end}}{{end}}
 
 {{define "jobs-body"}}<div id="jobs-body">
 {{if not .Configured}}
@@ -173,9 +204,9 @@
       {{end}}
     </div>
   </div>
-  <div class="dim">While this is off, a job that runs a command or that you let make changes still runs, but can only look things up: its steps that change things or send messages (a Discord post, for example) fail without an obvious error.</div>
 </div>
 
+{{if .Perms}}{{template "jobs-defaults" .}}{{end}}
 {{range .Jobs}}
 <div class="card cronjob" id="cron-{{.ID}}">
   <div class="ghead">
@@ -184,22 +215,29 @@
     <span class="sp"></span>
     <code class="spec">{{.Spec}}</code>
     {{if eq .Kind "shell"}}<span class="risk">runs a command</span>{{end}}
-    {{if .Exec}}<span class="risk">makes changes</span>{{end}}
+    {{if .MakesChanges}}<span class="risk">makes changes</span>{{end}}
+    {{if .HasOwn}}<span class="tag">own settings</span>{{end}}
+    {{with $.Stopped .}}<span class="act-errtag">{{.}}</span>{{end}}
+    {{if .State}}<span class="{{if eq .State "running"}}on-tag{{else}}risk{{end}}">{{.State}}</span>{{end}}
     {{if .TZ}}<span class="dim">{{.TZ}}</span>{{end}}
   </div>
   <div class="dim">id {{.ID}} · next {{if .NextRun}}{{.NextRun}}{{else}}—{{end}}{{if .LastStatus}} · last {{.LastStatus}}{{if .LastRun}} at {{.LastRun}}{{end}}{{end}}</div>
-  {{if .LastError}}<div class="risk">last run failed: {{visibleText .LastError}}</div>{{end}}
+  <div class="dim">runs on {{.Where}}{{if .Fleet}} · reaches {{.Reach}}{{end}}</div>
+  {{if .Note}}<div class="dim">{{visibleText .Note}}</div>{{end}}
+  {{if .LastError}}<div class="risk">{{if ne .LastStatus "missed"}}last run failed: {{end}}{{visibleText .LastError}}</div>{{end}}
   <div class="prompt">{{visibleText .Prompt}}</div>
   <div class="cronactions">
     <form method="POST" action="/cron/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/run', {contentType:'form', retryMaxCount:0})">
       <input type="hidden" name="job" value="{{.ID}}">
-      <button type="submit" class="btn sm">Run now</button>
+      <button type="submit" class="btn sm"{{if $.Stopped .}} disabled{{end}}>Run now</button>
     </form>
     <form method="POST" action="/cron/enable" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/enable', {contentType:'form', retryMaxCount:0})">
       <input type="hidden" name="job" value="{{.ID}}">
       <input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}">
       <button type="submit" class="btn sm">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
     </form>
+    {{if .Runs}}<a class="btn sm" href="{{.Runs}}">Runs</a>{{end}}
+    {{if and $.Perms (not $.PermsErr)}}{{if .Editable}}<a class="btn sm" href="/cron?job={{.ID}}" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>{{else}}<button type="button" class="btn sm" disabled>Permissions</button>{{end}}{{end}}
     {{template "ui-confirm" (inline (confirm "/cron/delete" "Delete" "This job is deleted and won't run again. To bring it back you add it again." "job" .ID))}}
   </div>
 </div>
@@ -209,3 +247,96 @@
 
 {{end}}
 </div>{{end}}
+
+{{/* cron-mode is a setting's value as a pill, in the words of the buttons
+     that set it. */}}
+{{define "cron-mode"}}<span class="{{if eq . "deny"}}act-errtag{{else if eq . "ask"}}risk{{else}}tag{{end}}">{{if eq . "deny"}}Deny{{else if eq . "ask"}}Ask{{else}}Allow{{end}}</span>{{end}}
+
+{{/* jobs-defaults shows what a job starts with and what the agent may
+     schedule (TEN-746): state only. Edit opens the popup that changes
+     them. It is inside #jobs-body, so every change redraws it. */}}
+{{define "jobs-defaults"}}<div class="card" id="jobs-defaults">
+  <div class="row">
+    <strong>Defaults for jobs</strong>
+    {{if not .PermsErr}}<div class="cronactions"><a class="btn sm" href="/cron?defaults=1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Edit</a></div>{{end}}
+  </div>
+  {{if .PermsErr}}<div class="banner err" role="alert">{{.PermsErr}}</div>{{else}}
+  {{with .ChangesMode}}<div class="cronfact"><span class="dim">Make changes</span> {{template "cron-mode" .}}</div>{{end}}
+  <div class="cronfact"><span class="dim">Allowed</span> <span>{{.Allowed}}</span></div>
+  <div class="cronfact"><span class="dim">Denied</span> <span>{{.Denied}}</span></div>
+  <div class="cronfact"><span class="dim">Fleet machines</span> <span>{{.DefaultReach}}</span></div>
+  {{with .FleetErr}}<div class="banner err" role="alert">{{.}}</div>{{end}}
+  {{with .AgentRows}}
+  <div class="card-head mt">What your agent may schedule</div>
+  {{range .}}<div class="cronfact"><span>{{.Title}}</span> {{template "cron-mode" .Mode}}</div>{{end}}
+  {{end}}
+  {{end}}
+</div>{{end}}
+
+{{/* jobs-edit is the popup that sets permissions (TEN-746): the defaults,
+     or one job's own. #jobs-edit is always on the page, empty while no popup
+     is open, so the answer to a tap on Edit or Permissions has somewhere to
+     go. Every control saves at once and the answer redraws the popup, so
+     there is no OK: Done and Escape close it. The controls are the ones
+     Approvals & safety uses (perm-seg in ui.html), without Ask, since a job
+     runs with nobody to ask, and for a job with a fourth state, Default,
+     which names the value it gives. A job is named by its id in a field
+     called job; no job means the defaults.
+     The fleet machines are a list: Take out is one tap, Add is a step. The
+     Add form's id is new in every answer, so nothing stays picked in it; a
+     row has no id, so its form (and the throttle that stops a double tap
+     from taking two out) passes to the row that moves up. */}}
+{{define "jobs-edit"}}<div id="jobs-edit">{{with .Edit}}
+<div class="modal" role="dialog" aria-modal="true" aria-labelledby="jobs-edit-head" data-on:keydown__window="evt.key === 'Escape' && document.getElementById('jobs-edit').replaceChildren()">
+  <div class="modal-card wide">
+    <div class="card-head" id="jobs-edit-head">{{.Head}}</div>
+    {{range .Segs}}
+    <div class="perm">
+      <div class="perm-text"><b>{{.Title}}</b></div>
+      {{if .Fixed}}<div class="seg" role="group" aria-label="{{.Title}}"><button type="button" class="btn sm on" disabled aria-pressed="true">{{.Fixed}}</button></div>{{else}}{{template "perm-seg" .PermSeg}}{{end}}
+    </div>
+    {{end}}
+    {{with .Fleet}}
+    <div class="perm">
+      <div class="perm-text"><b>Fleet machines</b></div>
+      {{if .JobID}}{{if .Own}}{{template "ui-confirm" .DefaultStep}}{{else}}<button type="button" class="btn sm on" disabled aria-pressed="true">Default</button>{{end}}{{end}}
+    </div>
+    {{if .Err}}<div class="banner err" role="alert">{{.Err}}</div>{{else}}
+    {{$job := .JobID}}
+    {{range .Targets}}
+    <div class="ghead">
+      <span class="nm">{{visibleText (or .Name .ID)}}</span>{{if .Group}} <span class="tag">group</span>{{end}}{{if .Gone}} <span class="dim">no longer in the fleet</span>{{end}}
+      <span class="sp"></span>
+      <form method="POST" action="/cron/fleet" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/fleet', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="job" value="{{$job}}"><input type="hidden" name="action" value="remove"><input type="hidden" name="target" value="{{.ID}}"><button type="submit" class="btn sm">Take out</button></form>
+    </div>
+    {{else}}
+    {{template "ui-empty" "No fleet machine."}}
+    {{end}}
+    {{if .Addable}}
+    <form method="POST" action="/cron/fleet" class="cronactions mt" id="jobs-fleet-add-{{.Key}}" data-on:submit__prevent__throttle.1s="@post('/cron/fleet', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="job" value="{{$job}}">
+      <input type="hidden" name="action" value="add">
+      <input type="hidden" name="confirm" value="yes">
+      <select name="target" multiple size="4" aria-label="Machines and groups to add" required>{{range .Addable}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}</select>
+      <details class="confirm-step go"><summary class="btn sm"><span class="c-open">Add</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Add"><p>{{.AddSaid}}</p><button type="submit" class="btn sm">Yes, add</button></div></details>
+    </form>
+    {{end}}
+    {{end}}
+    {{end}}
+    {{with .AgentSegs}}
+    <h2>What your agent may schedule</h2>
+    {{range .}}
+    <div class="perm">
+      <div class="perm-text"><b>{{.Title}}</b></div>
+      {{template "perm-seg" .}}
+    </div>
+    {{end}}
+    {{end}}
+    <div class="cronactions mt">
+      <a class="btn on" href="/cron" data-on:click__prevent="document.getElementById('jobs-edit').replaceChildren()">Done</a>
+      <span class="sp"></span>
+      {{if .Job}}{{if .Job.HasOwn}}{{template "ui-confirm" .ResetStep}}{{else}}<button type="button" class="btn sm" disabled>Use the defaults</button>{{end}}{{end}}
+    </div>
+  </div>
+</div>
+{{end}}</div>{{end}}

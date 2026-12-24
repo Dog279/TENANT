@@ -199,8 +199,12 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   sends use plugin-specific gates. Depending on the path, authorization is a
   per-action approval, a persisted permission mode, an `--allow-*` flag, or
   feature enablement. Ordinary SQL writes and MCP memory writes are flag-only;
-  cron mutation tools are marked gated but have no dispatcher-side confirmation
-  hook. See the approval matrix in `docs/DATAFLOW.md`.
+  every change the agent makes to the schedule passes one gate, which allows,
+  asks or refuses by what the operator set for scheduled jobs, and refuses to
+  add or edit a job so that it has more than the defaults for jobs. From a chat
+  relay, a scheduled job or a script it refuses, or leaves the change to the
+  ordinary approval. See the approval matrix in `docs/DATAFLOW.md` and
+  `docs/changes/cron-permissions.md`.
 - Interactive destructive paths ask unless the operator has already selected an
   applicable allow mode; scheduled exec runs only after separate job/global
   opt-ins and applies additional destructive-command checks.

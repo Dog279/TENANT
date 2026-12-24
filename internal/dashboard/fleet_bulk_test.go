@@ -870,6 +870,8 @@ func TestFleetRemoveAndGroupsFromAMachine(t *testing.T) {
 	one := page(s, "/fleet/"+fleetConfirmed)
 	for _, want := range []string{
 		`<span class="c-open">Remove and wipe</span>`, `Only the Tenant binary stays, as after a fresh install.`,
+		`its audit log, its scheduled jobs, its working files`, `settings are deleted, and its scheduled jobs are removed. This Tenant moves`,
+		`Its scheduled jobs stay here, held.`, `settings are deleted. Its scheduled jobs are removed.`,
 		`<form method="POST" action="/fleet/remove"><input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="confirm" value="yes">`,
 		`<input type="hidden" name="group" value="web"><input type="hidden" name="machine" value="` + fleetConfirmed + `"><input type="hidden" name="back" value="` + fleetConfirmed + `"><button type="submit" class="btn sm">Take out</button>`,
 		`<select name="group" aria-label="A group to add this machine to"><option value="db">db</option></select>`,

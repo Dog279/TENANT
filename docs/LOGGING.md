@@ -836,7 +836,8 @@ filled in as for any event. Keywords are `audit.success` or `audit.failure`.
   dashboard, `discord:<user id>` on a Discord card and `telegram:<user id>` on
   a Telegram one, with the card's `nonce`;
   the operator on an iMessage reply, with its nonce), or a standing setting
-  (`mode`, `session`, `rule`, `lock`, `cron`), or `no_surface`. Every broker
+  (`mode`, `session`, `rule`, `lock`, `cron`, or `cron_preset`: what the
+  agent may schedule, set for scheduled jobs), or `no_surface`. Every broker
   path writes them, prompts and policy verdicts alike; so do the cron-exec
   auto-approver (origin `cron`), peer pairing (category `pairing`, asked by
   the `peer`) and a click on an external approval link (category `external`,
@@ -894,10 +895,15 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   `/skill configure` and `clear`, `tenant setup`, `tenant model add|remove`,
   `tenant privacy forget --connector`. `internal/secrets` doesn't log; token
   refreshes a plugin makes on its own aren't recorded.
-- **Scheduled jobs** (`4701` added, `4702` enabled or disabled, `4703`
-  removed, `4704` the cron-exec switch): from `/cron`, the dashboard, and the
-  agent's `cron_*` tools, which ask first since TEN-670 (the record names the
-  approval) and never make, turn on or run a job that runs commands. `4705` is a run a
+- **Scheduled jobs** (`4701` added, `4702` enabled or disabled, edited, or one
+  of its own settings changed, `4703` removed, `4704` the cron-exec switch,
+  `4706` a default that jobs follow or what the agent may schedule, with the
+  value before): from `/cron`, the dashboard, and, but for `4704` and `4706`,
+  the agent's `cron_*` tools. Those follow the scheduled-job permissions on the
+  operator's own turns, and the record names the approval: `via` is
+  `cron_preset` when a setting decided unasked. From a relay, a job or a script
+  they ask first, never make, turn on or run a job that runs commands, name no
+  fleet machine and edit nothing. `4705` is a run a
   webhook queued (`POST /api/cron/{id}/run`), with the remote address and the
   size of the payload it sent.
 - **Data lifecycle**: `4801` a privacy deletion (forget, prune, and the
@@ -1282,6 +1288,7 @@ disables them:
 | `embedder-silent` | `provider:system id:3110`: the embedder has given no embedding for five minutes, so memory recall and wiki search are failing (TEN-555). Tenant asks it for one every five minutes while it runs |
 | `eval-not-scored` | `provider:eval id:3002`: a quality check with more than a third as many tasks ungraded as graded, so its overall is not the agent's score. The Quality page shows the run as not scored and leaves it off the chart |
 | `secret-file-retry` | `provider:security id:4401 data.attempt>=2`: the agent named a file on the secret list again after a refusal in the same conversation (TEN-748) |
+| `fleet-job-missed` | `provider:cron id:2012`: runs of a job that lives on a fleet machine came due there and did not happen (TEN-743). The machine reports them when it next can, so the alert comes with the report, not at the due time |
 | `critical` | `level:critical` |
 
 `logs.alerts` in `config.json` is read at every evaluation, so an edit

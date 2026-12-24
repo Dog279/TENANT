@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"strings"
 	"tenant/internal/cmdreg"
@@ -28,10 +30,11 @@ func slashCron(m *model, line string) tea.Cmd {
 		addSpec, perr := parseCronAdd(specPart)
 		prompt = strings.TrimSpace(prompt)
 		if perr != nil || !ok || addSpec.Spec == "" || prompt == "" {
-			m.sysChat("usage: /cron add [shell|exec] [tz=<zone>] <schedule> | <payload>\n" +
+			m.sysChat("usage: /cron add [shell|exec] [on=<machine>] [tz=<zone>] <schedule> | <payload>\n" +
 				"  e.g. /cron add 0 9 * * 1-5 | run the test suite and summarize failures\n" +
 				"  e.g. /cron add @every 30m | check the build status\n" +
 				"  e.g. /cron add shell @daily | go test ./...        (DANGEROUS, needs cron-exec)\n" +
+				"  e.g. /cron add on=web1 @daily | df -h /                (a command on a fleet machine, needs cron-exec)\n" +
 				"  e.g. /cron add exec tz=America/New_York 0 8 * * * | clean up temp files")
 			return nil
 		}
@@ -40,11 +43,7 @@ func slashCron(m *model, line string) tea.Cmd {
 		if err != nil {
 			m.sysChat("cron: " + err.Error())
 		} else {
-			mode := j.Kind
-			if j.Exec {
-				mode += "+exec"
-			}
-			m.sysChat(fmt.Sprintf("cron: scheduled %s [%s] (%s) — next run %s", j.ID, mode, j.Spec, cronDash(j.NextRun)))
+			m.sysChat(fmt.Sprintf("cron: scheduled %s [%s] (%s) — next run %s", j.ID, cronMode(j), j.Spec, cronDash(j.NextRun)))
 		}
 	case "rm", "remove", "del", "delete":
 		if rest == "" {
@@ -78,35 +77,11 @@ func slashCron(m *model, line string) tea.Cmd {
 			m.sysChat("cron: disabled " + j.ID)
 		}
 	case "run":
-		if rest == "" {
-			m.sysChat("usage: /cron run <id>")
-			return nil
-		}
-		if err := m.cfg.Cron.RunNow(rest); err != nil {
-			m.sysChat("cron: " + err.Error())
-		} else {
-			m.sysChat("cron: running " + rest + " now — result will appear in the feed")
-		}
+		return m.cronRun(rest)
 	case "fleet":
-		fc, ok := m.cfg.Cron.(CronFleetControl)
-		ff := strings.Fields(rest)
-		if !ok || len(ff) < 2 {
-			m.sysChat("usage: /cron fleet <id> <machine>... | none   (the fleet machines this job may reach; none by default)")
-			return nil
-		}
-		names := ff[1:]
-		if len(names) == 1 && strings.EqualFold(names[0], "none") {
-			names = nil
-		}
-		j, err := fc.SetFleet(ff[0], names)
-		switch {
-		case err != nil:
-			m.sysChat("cron: " + err.Error())
-		case len(j.Fleet) == 0:
-			m.sysChat("cron: " + j.ID + " reaches no fleet machine")
-		default:
-			m.sysChat("cron: " + j.ID + " may reach " + strings.Join(j.Fleet, ", ") + " and no other fleet machine; each call is still checked by that machine's scheme, and unattended, ask means no")
-		}
+		m.cronFleet(rest)
+	case "defaults", "job":
+		m.cronPerms(fields)
 	case "exec":
 		arg := strings.ToLower(strings.TrimSpace(rest))
 		switch arg {
@@ -121,7 +96,7 @@ func slashCron(m *model, line string) tea.Cmd {
 			if err := m.cfg.Cron.SetExec(on); err != nil {
 				m.sysChat("cron: " + err.Error())
 			} else if on {
-				m.sysChat("cron exec: ENABLED — shell + exec-opted-in jobs may now run UNATTENDED with dangerous tools (irreversible actions + config writes are still blocked). Disable with /cron exec off")
+				m.sysChat("cron exec: ENABLED — shell + exec-opted-in jobs may now run UNATTENDED with dangerous tools, within /cron defaults and each job's own settings (Tenant's own config stays blocked). Disable with /cron exec off")
 			} else {
 				m.sysChat("cron exec: disabled — dangerous jobs are now inert (deny-by-default)")
 			}
@@ -129,9 +104,62 @@ func slashCron(m *model, line string) tea.Cmd {
 			m.sysChat("usage: /cron exec [on | off | status]")
 		}
 	default:
-		m.sysChat("usage: /cron [list | add <schedule> | <prompt> | enable <id> | disable <id> | run <id> | rm <id> | exec on|off | fleet <id> <machine>...|none]")
+		m.sysChat("usage: /cron [list | add <schedule> | <prompt> | enable <id> | disable <id> | run <id> | rm <id> | exec on|off | fleet <id> <machine|group>...|none | defaults | job <id>]")
 	}
 	return nil
+}
+
+func (m *model) cronRun(id string) tea.Cmd {
+	if id == "" {
+		m.sysChat("usage: /cron run <id>")
+		return nil
+	}
+	c := m.cfg.Cron
+	return func() tea.Msg {
+		if err := c.RunNow(id); err != nil {
+			return sysChatMsg{text: "cron: " + err.Error()}
+		}
+		return sysChatMsg{text: "cron: running " + id + " now — result will appear in the feed"}
+	}
+}
+
+func (m *model) cronFleet(rest string) {
+	fc, ok := m.cfg.Cron.(CronFleetControl)
+	ff := strings.Fields(rest)
+	if !ok || len(ff) < 2 {
+		m.sysChat("usage: /cron fleet <id> <machine|group>... | none   (the fleet machines and groups this job may reach; none by default)")
+		return
+	}
+	names := ff[1:]
+	if len(names) == 1 && strings.EqualFold(names[0], "none") {
+		names = nil
+	}
+	j, err := fc.SetFleet(ff[0], names)
+	switch {
+	case err != nil:
+		m.sysChat("cron: " + err.Error())
+	case len(j.Fleet) == 0:
+		m.sysChat("cron: " + j.ID + " reaches no fleet machine")
+	default:
+		m.sysChat("cron: " + j.ID + " may reach " + strings.Join(j.Fleet, ", ") + " and no other fleet machine; each call is still checked by that machine's scheme, and unattended, ask means no")
+	}
+}
+
+type CronPermsControl interface {
+	CronPerms(args []string) (string, error)
+}
+
+func (m *model) cronPerms(args []string) {
+	pc, ok := m.cfg.Cron.(CronPermsControl)
+	if !ok {
+		m.sysChat("cron permissions are not available in this session")
+		return
+	}
+	text, err := pc.CronPerms(args)
+	if err != nil {
+		text = "cron: " + err.Error()
+	}
+	m.sysChat(text)
 }
 
 func (m *model) renderCronList() (string, string) {
@@ -162,19 +190,7 @@ func (m *model) renderCronList() (string, string) {
 		if j.Enabled {
 			mark, markStyled = "●", cOnMark.Render("●")
 		}
-		mode := j.Kind
-		if mode == "" {
-			mode = "prompt"
-		}
-		if j.Exec {
-			mode += "+exec"
-		}
-		if j.TZ != "" {
-			mode += " " + j.TZ
-		}
-		if len(j.Fleet) > 0 {
-			mode += " fleet:" + strings.Join(j.Fleet, ",")
-		}
+		mode := cronMode(j)
 		head := fmt.Sprintf("%s %s  %s  [%s]  id:%s  next:%s", mark, name, j.Spec, mode, j.ID, cronDash(j.NextRun))
 		p.WriteString("  " + head + "\n")
 		modeStyle := cDim
@@ -188,6 +204,7 @@ func (m *model) renderCronList() (string, string) {
 		prompt := "    " + cronClip(j.Prompt, 88)
 		p.WriteString(prompt + "\n")
 		s.WriteString("    " + cDim.Render(cronClip(j.Prompt, 88)) + "\n")
+		cronStateLine(&p, &s, j)
 
 		if j.LastStatus != "" {
 			st := "    last: " + j.LastStatus + " @ " + cronDash(j.LastRun)
@@ -208,6 +225,35 @@ func (m *model) renderCronList() (string, string) {
 	return p.String(), s.String()
 }
 
+func cronMode(j CronJobView) string {
+	mode := cmp.Or(j.Kind, "prompt")
+	if j.Exec {
+		mode += "+exec"
+	}
+	if j.TZ != "" {
+		mode += " " + j.TZ
+	}
+	if len(j.Fleet) > 0 {
+		mode += " fleet:" + strings.Join(j.Fleet, ",")
+	}
+	if j.Machine != "" {
+		mode += " on:" + j.Machine
+	}
+	return mode
+}
+
+func cronStateLine(plain, styled *strings.Builder, j CronJobView) {
+	if j.State == "" {
+		return
+	}
+	line := j.State
+	if j.Note != "" {
+		line += ": " + j.Note
+	}
+	plain.WriteString("    " + line + "\n")
+	styled.WriteString("    " + cDim.Render(line) + "\n")
+}
+
 func parseCronAdd(specPart string) (CronAddSpec, error) {
 	var s CronAddSpec
 	toks := strings.Fields(specPart)
@@ -221,6 +267,11 @@ func parseCronAdd(specPart string) (CronAddSpec, error) {
 			s.Exec = true
 		case strings.HasPrefix(strings.ToLower(t), "tz="):
 			s.TZ = t[len("tz="):]
+		case strings.HasPrefix(strings.ToLower(t), "on="):
+			s.Machine, s.Kind = t[len("on="):], "shell"
+			if s.Machine == "" {
+				return s, errors.New("on= names no machine")
+			}
 		default:
 			s.Spec = strings.TrimSpace(strings.Join(toks[i:], " "))
 			return s, nil
@@ -282,11 +333,17 @@ func cronCommands() []*slashCommand {
 			Rows: []cmdreg.Row{
 				{Syntax: "/cron [list]", Desc: "view scheduled recurring jobs"},
 				{Syntax: "/cron add <sched> | <prompt>", Desc: "schedule a job, e.g. 0 9 * * 1-5 | run the tests"},
+				{Syntax: "/cron add on=<machine> <sched> | <command>", Desc: "schedule a command on a fleet machine; each run is reported back here"},
 				{Syntax: "/cron enable <id> | disable <id>", Desc: "pause or resume a job"},
 				{Syntax: "/cron run <id>", Desc: "run a job once now (result appears in the feed)"},
 				{Syntax: "/cron rm <id>", Desc: "delete a job"},
 				{Syntax: "/cron exec on|off", Desc: "global kill-switch for dangerous shell/exec jobs (default off)"},
-				{Syntax: "/cron fleet <id> <machine>... | none", Desc: "the fleet machines a job may reach (none by default)"},
+				{Syntax: "/cron fleet <id> <machine|group>... | none", Desc: "the fleet machines and groups a job may reach, as its own list (none by default)"},
+				{Syntax: "/cron defaults", Desc: "what a job follows unless it has its own value, and what your agent may schedule"},
+				{Syntax: "/cron defaults execute on|off | fleet <machine|group>...|none", Desc: "the default for execute, and for the fleet machines and groups a job may reach"},
+				{Syntax: "/cron defaults set <category> allow|deny", Desc: "the default for one kind of action, e.g. /cron defaults set send deny"},
+				{Syntax: "/cron defaults agent <host|host-exec|fleet|fleet-exec> allow|ask|deny", Desc: "what your agent may schedule: a job on this computer only, or one that runs on or reaches a fleet machine, with execute off or on"},
+				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | reset]", Desc: "one job's settings, each its own value or default; reset puts it back on the defaults"},
 			}},
 		{Names: []string{"/deliver"}, Section: "automation", Run: slashDeliver,
 			Summary: "where cron and /goal results go besides the activity feed",
