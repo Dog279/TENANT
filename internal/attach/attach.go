@@ -70,6 +70,59 @@ func (s *Store) Add(ctx context.Context, src []byte, name string) (model.Image, 
 	return model.Image{Path: path, MIME: mime, Width: w, Height: h, Name: name}, nil
 }
 
+func Fit(ctx context.Context, src []byte, most int) ([]byte, error) {
+	if len(src) > MaxSourceBytes {
+		return nil, fmt.Errorf("%w: %d MB (the limit is %d MB)", ErrTooLarge, len(src)>>20, MaxSourceBytes>>20)
+	}
+	out, mime, _, _, err := normalize(ctx, src)
+	if err != nil {
+		return nil, err
+	}
+	if mime == "image/gif" || len(out) > most {
+		if out, err = asJPEG(out); err != nil {
+			return nil, err
+		}
+		if len(out) > most {
+			return nil, fmt.Errorf("%w: %d bytes as a JPEG, and %d fit", ErrTooLarge, len(out), most)
+		}
+	}
+	if err := Fitted(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func Fitted(src []byte) error {
+	switch Sniff(src) {
+	case "image/png", "image/jpeg":
+	case "":
+		return ErrNotImage
+	default:
+		return ErrUnsupported
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(src))
+	if err != nil {
+		return fmt.Errorf("%w: %v", ErrNotImage, err)
+	}
+	if w, h := model.FitImage(cfg.Width, cfg.Height); cfg.Width < 1 || cfg.Height < 1 || w != cfg.Width || h != cfg.Height || len(src) > MaxImageBytes {
+		return fmt.Errorf("%w: %d×%d pixels in %d bytes, more than a model is given", ErrTooLarge, cfg.Width, cfg.Height, len(src))
+	}
+	if _, _, err := image.Decode(bytes.NewReader(src)); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotImage, err)
+	}
+	return nil
+}
+
+func asJPEG(src []byte) ([]byte, error) {
+	img, _, err := image.Decode(bytes.NewReader(src))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnsupported, err)
+	}
+	b := img.Bounds()
+	out, _, err := encode(scale(img, b.Dx(), b.Dy()), "image/jpeg")
+	return out, err
+}
+
 func Sniff(b []byte) string {
 	if isHEIC(b) {
 		return "image/heic"

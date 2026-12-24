@@ -250,3 +250,156 @@ func TestFit(t *testing.T) {
 		t.Errorf("model.FitImage(1500,1500) = %d×%d, over the area cap", w, h)
 	}
 }
+
+func noise() func(int, int) color.Color {
+	r := rand.New(rand.NewSource(1))
+	return func(int, int) color.Color {
+		return color.RGBA{uint8(r.Intn(256)), uint8(r.Intn(256)), uint8(r.Intn(256)), 255}
+	}
+}
+
+func jpegOf(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)), nil); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func gifOf(t *testing.T, w, h, frames int) []byte {
+	t.Helper()
+	r := rand.New(rand.NewSource(1))
+	anim := &gif.GIF{}
+	for range frames {
+		f := image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.Black, color.White})
+		for i := range f.Pix {
+			f.Pix[i] = uint8(r.Intn(2))
+		}
+		anim.Image, anim.Delay = append(anim.Image, f), append(anim.Delay, 10)
+	}
+	var b bytes.Buffer
+	if err := gif.EncodeAll(&b, anim); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+func pngHeader(t *testing.T, w, h uint32) []byte {
+	t.Helper()
+	header := pngOf(t, 1, 1, solid(color.White))[:33]
+	binary.BigEndian.PutUint32(header[16:], w)
+	binary.BigEndian.PutUint32(header[20:], h)
+	binary.BigEndian.PutUint32(header[29:], crc32.ChecksumIEEE(header[12:29]))
+	return header
+}
+
+func wantPicture(t *testing.T, b []byte, mime string, w, h int) {
+	t.Helper()
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(b))
+	if err != nil || Sniff(b) != mime || cfg.Width != w || cfg.Height != h {
+		t.Fatalf("got %s %d×%d (%v), want %s %d×%d", Sniff(b), cfg.Width, cfg.Height, err, mime, w, h)
+	}
+	if err := Fitted(b); err != nil {
+		t.Fatalf("Fitted: %v", err)
+	}
+}
+
+func TestFitGivesWhatAddSaves(t *testing.T) {
+	src := pngOf(t, 3000, 2000, func(x, y int) color.Color { return color.RGBA{uint8(x), uint8(y), 80, 255} })
+	out, err := Fit(context.Background(), src, MaxImageBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPicture(t, out, Sniff(out), 1313, 875)
+	img, err := newStore(t).Add(context.Background(), src, "big.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(img.Path)
+	if err != nil || !bytes.Equal(saved, out) {
+		t.Errorf("Add saved %d bytes (%v), Fit gave %d different ones", len(saved), err, len(out))
+	}
+	small := pngOf(t, 800, 600, solid(color.White))
+	if out, err = Fit(context.Background(), small, len(small)); err != nil || !bytes.Equal(out, small) {
+		t.Errorf("a picture that fits changed: %d bytes to %d, %v", len(small), len(out), err)
+	}
+}
+
+func TestFitTurnsToJPEGWhenThePictureIsOverTheRoom(t *testing.T) {
+	src := pngOf(t, 800, 600, noise())
+	most := len(src) - 1
+	out, err := Fit(context.Background(), src, most)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPicture(t, out, "image/jpeg", 800, 600)
+	if len(out) > most {
+		t.Errorf("%d bytes, over the %d that fit", len(out), most)
+	}
+	if out, err := Fit(context.Background(), src, 10); out != nil || !errors.Is(err, ErrTooLarge) {
+		t.Errorf("room for 10 bytes: %d bytes, err = %v, want ErrTooLarge", len(out), err)
+	}
+	if out, err := Fit(context.Background(), make([]byte, MaxSourceBytes+1), MaxImageBytes); out != nil || !errors.Is(err, ErrTooLarge) {
+		t.Errorf("21 MB: %d bytes, err = %v, want ErrTooLarge", len(out), err)
+	}
+}
+
+func TestFitNeverGivesAGIF(t *testing.T) {
+	for _, c := range []struct{ w, h, frames, mw, mh int }{
+		{64, 64, 3, 64, 64},
+		{3000, 2000, 1, 1313, 875},
+	} {
+		out, err := Fit(context.Background(), gifOf(t, c.w, c.h, c.frames), MaxImageBytes)
+		if err != nil {
+			t.Fatalf("%d×%d: %v", c.w, c.h, err)
+		}
+		wantPicture(t, out, "image/jpeg", c.mw, c.mh)
+	}
+}
+
+func TestFitRefusesAWebpItCannotConvert(t *testing.T) {
+	old := goos
+	t.Cleanup(func() { goos = old })
+	goos = "linux"
+	webp := append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), make([]byte, 40)...)
+	for _, most := range []int{MaxImageBytes, 10} {
+		if out, err := Fit(context.Background(), webp, most); out != nil || !errors.Is(err, ErrUnsupported) {
+			t.Errorf("room for %d: %d bytes, err = %v, want ErrUnsupported", most, len(out), err)
+		}
+	}
+}
+
+func TestFittedTakesAWholePictureOfModelSize(t *testing.T) {
+	pic, jpg, anim := pngOf(t, 800, 600, noise()), jpegOf(t, 800, 600), gifOf(t, 64, 64, 3)
+	cutGIF := anim[:len(anim)/2]
+	if _, _, err := image.Decode(bytes.NewReader(cutGIF)); err != nil {
+		t.Fatalf("the cut gif has no whole first frame: %v", err)
+	}
+	if _, err := gif.DecodeAll(bytes.NewReader(cutGIF)); err == nil {
+		t.Fatal("the cut gif is whole")
+	}
+	for name, c := range map[string]struct {
+		b    []byte
+		want error
+	}{
+		"png":                     {pic, nil},
+		"jpeg":                    {jpg, nil},
+		"text":                    {[]byte("hello, not an image"), ErrNotImage},
+		"nothing":                 {nil, ErrNotImage},
+		"png header":              {pic[:33], ErrNotImage},
+		"png cut in the middle":   {pic[:len(pic)/2], ErrNotImage},
+		"jpeg cut in the middle":  {jpg[:len(jpg)/2], ErrNotImage},
+		"gif":                     {anim, ErrUnsupported},
+		"gif cut after one frame": {cutGIF, ErrUnsupported},
+		"webp":                    {append([]byte("RIFF\x00\x00\x00\x00WEBPVP8 "), make([]byte, 40)...), ErrUnsupported},
+		"heic":                    {ftyp("heic", "mif1", "heic"), ErrUnsupported},
+		"png over model size":     {pngOf(t, 3000, 2000, solid(color.White)), ErrTooLarge},
+		"header of a pixel bomb":  {pngHeader(t, 30_000, 30_000), ErrTooLarge},
+		"png over the byte limit": {append(bytes.Clone(pic), make([]byte, MaxImageBytes)...), ErrTooLarge},
+	} {
+		if err := Fitted(c.b); !errors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want %v", name, err, c.want)
+		}
+	}
+}
