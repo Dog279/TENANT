@@ -23,6 +23,8 @@ func TestVLLM_CachedTokens(t *testing.T) {
 		{"no details, none seen yet", `{` + counts + `}`, 0, false},
 		{"null details, none seen yet", `{` + counts + `,"prompt_tokens_details":null}`, 0, false},
 		{"null count, none seen yet", `{` + counts + `,"prompt_tokens_details":{"cached_tokens":null}}`, 0, false},
+		{"details of another shape", `{` + counts + `,"prompt_tokens_details":"x"}`, 0, false},
+		{"a count of another shape", `{` + counts + `,"prompt_tokens_details":{"cached_tokens":"96"}}`, 0, false},
 		{"a count", `{` + counts + `,"prompt_tokens_details":{"cached_tokens":96}}`, 96, true},
 		{"no details after a count", `{` + counts + `}`, 0, true},
 		{"more than the prompt", `{` + counts + `,"prompt_tokens_details":{"cached_tokens":250}}`, 100, true},

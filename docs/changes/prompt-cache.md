@@ -59,7 +59,11 @@ as a lost cache.
   its server has reported once (`cacheSeen`), and from then on a reply without the field
   counts as 0, reported.
 - **The clamp.** The count comes from outside, so it is held between 0 and `PromptTokens`.
-- **The `claudecode` backend** passes on the cache-read count it already parsed.
+- **Another shape.** `prompt_tokens_details` is decoded apart from the reply. When it is not
+  the expected shape, it counts as left out, and the reply is kept.
+- **The `claudecode` backend** passes on the cache-read count it already parsed. Each step is a
+  new run of the claude CLI, and with a picture that run can make several model calls, whose
+  figures are added up. A low number there is not by itself a sign of a lost cache.
 - **The `anthropic` backend** reports nothing, because it requests no caching. Requesting it
   would change what a call costs, which is a decision of its own.
 
