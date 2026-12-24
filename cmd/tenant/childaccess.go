@@ -79,7 +79,6 @@ func (a *accessWatch) look(ctx context.Context) {
 	marked = marked && time.Since(at) <= accessKept()
 	a.mu.Lock()
 	wanted := a.wanted
-	a.wanted = false
 	skip := a.stopped || !marked && (!wanted || a.cancel != nil)
 	a.mu.Unlock()
 	if skip {
@@ -91,7 +90,7 @@ func (a *accessWatch) look(ctx context.Context) {
 	}
 	if err := a.audit.DesktopChanged(by, "", auditAccessAsked); err != nil {
 		a.mu.Lock()
-		a.asked = time.Now()
+		a.asked, a.wanted = time.Now(), false
 		a.mu.Unlock()
 		a.record(ctx, desktop.State{}, fmt.Errorf("the audit log did not take the record: %w", err))
 		return
@@ -106,7 +105,7 @@ func (a *accessWatch) begin(ctx context.Context, by string) {
 		return
 	}
 	now := time.Now()
-	a.asked, a.until, a.by = now, now.Add(accessWait()), by
+	a.asked, a.until, a.by, a.wanted = now, now.Add(accessWait()), by, false
 	start := func() {}
 	if a.cancel != nil {
 		a.again = true
@@ -344,6 +343,9 @@ func childAccess(ctx context.Context, out io.Writer, dir string, child fleet.Chi
 	case err != nil:
 		fmt.Fprintln(out, "Stopped waiting. The requests stay on this Mac's screen; `tenant child desktop access` shows where they stand.")
 		return nil
+	case !taken && !exists(fleet.AccessAskPath(dir)):
+		fmt.Fprintln(out, "The running child took the request and has not said what came of it: `tenant child status` shows whether it still runs, and `tenant child desktop access` asks again.")
+		return exitError{code: 3}
 	case !taken:
 		fmt.Fprintln(out, "The running child did not take the request: its service may not be running (`tenant child status`). A child that starts within two minutes still asks.")
 		return exitError{code: 3}
@@ -359,7 +361,7 @@ func awaitAnswer(ctx context.Context, out io.Writer, dir string, since time.Time
 		}
 		now, err := fleet.ReadAccess(dir)
 		if err != nil || now.Asked.Before(since) {
-			if !taken && i+1 >= accessTakenPolls {
+			if !taken && i+1 >= accessTakenPolls && exists(fleet.AccessAskPath(dir)) {
 				break
 			}
 			continue

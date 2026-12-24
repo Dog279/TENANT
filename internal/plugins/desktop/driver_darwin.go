@@ -57,13 +57,16 @@ func macCommand(ctx context.Context, name string, args ...string) (*exec.Cmd, in
 	if prefix != nil {
 		name, args = prefix[0], append(append(prefix[1:], name), args...)
 	}
-	return exec.CommandContext(ctx, name, args...), uid, nil
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = macWaitDelay
+	return cmd, uid, nil
 }
 
 const (
-	askTimeout  = 15 * time.Second
-	sendTimeout = 30 * time.Second
-	macCharGap  = 5
+	askTimeout   = 15 * time.Second
+	sendTimeout  = 30 * time.Second
+	macWaitDelay = time.Second
+	macCharGap   = 5
 )
 
 //go:embed darwin.js

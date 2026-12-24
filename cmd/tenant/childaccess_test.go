@@ -37,7 +37,10 @@ func (noScreen) Send(context.Context, desktop.Target, []desktop.Step) error {
 
 type fakeScreen struct {
 	noScreen
-	grants bool
+	grants    bool
+	onState   func()
+	onRequest func()
+	reqErr    error
 
 	mu     sync.Mutex
 	st     desktop.State
@@ -47,6 +50,9 @@ type fakeScreen struct {
 }
 
 func (f *fakeScreen) State(context.Context) (desktop.State, error) {
+	if f.onState != nil {
+		f.onState()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.states++
@@ -54,6 +60,9 @@ func (f *fakeScreen) State(context.Context) (desktop.State, error) {
 }
 
 func (f *fakeScreen) Request(_ context.Context, what string) error {
+	if f.onRequest != nil {
+		f.onRequest()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.asked = append(f.asked, what)
@@ -61,7 +70,7 @@ func (f *fakeScreen) Request(_ context.Context, what string) error {
 		f.st.Screen = f.st.Screen || what == desktop.AccessScreen
 		f.st.Input = f.st.Input || what == desktop.AccessInput
 	}
-	return nil
+	return f.reqErr
 }
 
 func (f *fakeScreen) requests() []string {
@@ -226,6 +235,78 @@ func TestARepeatedRequestOpensTheListAgain(t *testing.T) {
 	}
 	if recs := desktopRecords(t, r.dir); !slices.Equal(recs, []string{askedByMachine, askedByMachine}) {
 		t.Errorf("the audit log holds %q", recs)
+	}
+}
+
+func TestTheMasterIsToldItIsAskingWhileTheRequestIsRecorded(t *testing.T) {
+	r := newAccessRig(t, &fakeScreen{})
+	var during []*fleet.DesktopAccess
+	if err := r.audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	audit, err := fleet.OpenAudit(r.dir, func(string) {
+		during = append(during, r.w.report(context.Background(), true, false))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = audit.Close() })
+	r.w.audit = audit
+	if got := r.w.report(context.Background(), true, true); got == nil || !got.Asking {
+		t.Fatalf("the master's ask was answered %+v", got)
+	}
+	r.w.look(context.Background())
+	if len(during) != 1 || during[0] == nil || !during[0].Asking {
+		t.Errorf("while the request was being recorded the master was answered %+v", during)
+	}
+	r.w.mu.Lock()
+	defer r.w.mu.Unlock()
+	if r.w.wanted || r.w.cancel == nil {
+		t.Errorf("after the look: still wanted %v, running %v", r.w.wanted, r.w.cancel != nil)
+	}
+}
+
+func TestARequestThatDidNotGoThroughIsLoggedAndWaitedOn(t *testing.T) {
+	events := captureChannelEvents(t)
+	f := &fakeScreen{reqErr: errors.New("System Settings did not open")}
+	r := newAccessRig(t, f)
+	r.markAndLook()
+	got := r.awaitFile("a state that says asking", func(a fleet.ChildAccess) bool { return a.Asking })
+	passes := f.stateCalls()
+	awaitAccess(t, "two more passes", func() bool { return f.stateCalls() >= passes+2 })
+	if got = r.file(); !got.Asking || got.Problem != "" {
+		t.Errorf("after a failed request the file says %+v", got)
+	}
+	logged := events.matching(desktop.AccessNotAsked, "")
+	if len(logged) != 1 || !strings.Contains(fmt.Sprint(eventField(logged[0], "why").Value), "System Settings did not open") {
+		t.Errorf("%d events for the failed request: %+v", len(logged), logged)
+	}
+	if n := len(events.matching(desktop.AccessAsked, "")); n != 0 {
+		t.Errorf("a failed request was logged as asked %d times", n)
+	}
+}
+
+func TestAHelpersOwnTimeoutIsAFailure(t *testing.T) {
+	r := newAccessRig(t, &fakeScreen{err: fmt.Errorf("osascript: %w", context.DeadlineExceeded)})
+	r.markAndLook()
+	got := r.awaitFile("the failure", func(a fleet.ChildAccess) bool { return a.Problem != "" })
+	if got.Problem != fleet.AccessFailed || got.Asking {
+		t.Errorf("after a helper timed out the file says %+v", got)
+	}
+}
+
+func TestACheckTheMasterHungUpOnIsNotRecorded(t *testing.T) {
+	events := captureChannelEvents(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &fakeScreen{onState: cancel, err: context.Canceled}
+	r := newAccessRig(t, f)
+	got := r.w.report(ctx, true, true)
+	if f.stateCalls() != 1 || got == nil || got.Problem != "" || got.Asking {
+		t.Errorf("a check cut short, after %d checks, was answered %+v", f.stateCalls(), got)
+	}
+	if exists(fleet.AccessPath(r.dir)) || len(events.matching(desktop.AccessNotAsked, "")) != 0 {
+		t.Error("a check cut short was recorded")
 	}
 }
 
@@ -594,6 +675,39 @@ func TestARequestNobodyTakesSaysSo(t *testing.T) {
 	saysAll(t, out.String(), "The running child did not take the request")
 	if strings.Contains(out.String(), ": on.") {
 		t.Errorf("an old answer was read as this request's:\n%s", out.String())
+	}
+}
+
+func TestASlowRequestIsNotReadAsNobodyThere(t *testing.T) {
+	var once sync.Once
+	f := &fakeScreen{grants: true, onRequest: func() {
+		once.Do(func() { time.Sleep(2 * accessTakenPolls * childPoll) })
+	}}
+	dir, child := accessChild(t, f)
+	startWaitingChild(t, dir)
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); err != nil {
+		t.Errorf("a request that took its time: %v", err)
+	}
+	saysAll(t, out.String(), "Both are on")
+}
+
+func TestARequestTakenAndNeverAnsweredSaysSo(t *testing.T) {
+	dir, child := accessChild(t, &fakeScreen{})
+	go func() {
+		for end := time.Now().Add(childWait); time.Now().Before(end); time.Sleep(time.Millisecond) {
+			if _, ok := fleet.TakeAccessAsk(dir); ok {
+				return
+			}
+		}
+	}()
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); exitCode(err) != 3 {
+		t.Errorf("a child that took the request and stopped: %v, want exit 3", err)
+	}
+	saysAll(t, out.String(), "took the request and has not said what came of it")
+	if strings.Contains(out.String(), "did not take the request") {
+		t.Errorf("a taken request was called not taken:\n%s", out.String())
 	}
 }
 

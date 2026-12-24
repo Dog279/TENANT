@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -62,13 +64,19 @@ func TestAskingAMacIsLoggedOnTheMaster(t *testing.T) {
 
 func TestWhatAskingAMacSays(t *testing.T) {
 	const unsaid = "Nothing was asked: this Mac did not say what macOS allows."
+	const unanswered = "This Mac did not answer. Reload to see whether it is asking."
 	for name, c := range map[string]struct {
 		access *fleet.DesktopAccess
 		err    error
 		want   string
 	}{
 		"asking":                     {access: &fleet.DesktopAccess{Asking: true}},
-		"an error":                   {err: errors.New("the machine is offline"), want: "Nothing was asked: the machine is offline."},
+		"offline":                    {err: fleet.ErrOffline, want: "Nothing was asked: the machine is offline."},
+		"no holder":                  {err: noHolderError("no process holds the fleet"), want: "Nothing was asked: no process holds the fleet."},
+		"nothing to ask for":         {err: fleet.ErrNoDesktopAccess, want: "Nothing was asked: " + strings.TrimPrefix(fleet.ErrNoDesktopAccess.Error(), "fleet: ") + "."},
+		"no switch":                  {err: fleet.ErrNoDesktopSwitch, want: "Nothing was asked: " + strings.TrimPrefix(fleet.ErrNoDesktopSwitch.Error(), "fleet: ") + "."},
+		"a dropped link":             {err: fmt.Errorf("%w (closed)", fleet.ErrOutcomeUnknown), want: unanswered},
+		"a timeout":                  {err: context.DeadlineExceeded, want: unanswered},
 		"nobody":                     {access: &fleet.DesktopAccess{Problem: fleet.AccessNobody}, want: "Nothing was asked: nobody is logged in at this Mac's screen."},
 		"failed":                     {access: &fleet.DesktopAccess{Problem: fleet.AccessFailed}, want: unsaid},
 		"both on":                    {access: &fleet.DesktopAccess{Screen: true, Input: true}, want: "Nothing was asked: macOS already lets Tenant see this Mac's screen, and click and type on it."},
@@ -86,6 +94,15 @@ func TestWhatAskingAMacSays(t *testing.T) {
 		if !errors.As(err, &plain) || string(plain) != c.want {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
+	}
+}
+
+func TestAMachinesOwnRefusalIsNotShown(t *testing.T) {
+	refused := errors.New("fleet: the machine refused fleet/desktop: its own words (-32005)")
+	err := fleetAskSaid(fleet.DesktopState{}, refused)
+	var plain dashboard.PlainError
+	if !errors.Is(err, refused) || errors.As(err, &plain) {
+		t.Errorf("a refusal became %#v, want the error itself, which the page logs and does not show", err)
 	}
 }
 

@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/procprotect"
 )
 
 func TestEveryKeyCanBePressed(t *testing.T) {
@@ -458,6 +461,25 @@ func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 		if err != nil || uid != -1 || cmd.Path != osascript {
 			t.Errorf("macCommand for a person: %v, %d, %v", cmd, uid, err)
 		}
+	}
+}
+
+func TestAHelperLeftBehindDoesNotHoldTheCall(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a root child's command goes through launchctl and sudo")
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	cmd, _, err := macCommand(short, "/bin/sh", "-c", "sleep 15 & wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := procprotect.Output(cmd); err == nil {
+		t.Error("a command past its deadline returned no error")
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Errorf("the call took %v past a deadline of 200ms: what it left behind held it", took)
 	}
 }
 
