@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ const (
 	childJobsFileName = "child-jobs.json"
 	childJobsVersion  = 1
 	maxChildJobsBytes = 8 << 20
+	maxDueSteps       = 10000
 )
 
 func ChildJobsPath(dir string) string { return filepath.Join(dir, childJobsFileName) }
@@ -45,29 +47,235 @@ type childJob struct {
 
 type jobsDiff struct{ added, changed, removed int }
 
+type JobOutcome struct {
+	End     string
+	Exit    int
+	Tail    string
+	Clipped bool
+}
+
 type JobRunnerConfig struct {
-	Dir   string
-	Audit *AuditLog
-	Now   func() time.Time
-	Tell  func(warn bool, line string, kv ...any)
+	Dir    string
+	Audit  *AuditLog
+	Action string
+	Run    func(ctx context.Context, call string, job JobSpec) JobOutcome
+	Tick   time.Duration
+	Late   time.Duration
+	Now    func() time.Time
+	Tell   func(warn bool, line string, kv ...any)
 }
 
 type JobRunner struct {
 	cfg   JobRunnerConfig
 	child *ChildFile
+	ctx   context.Context
+	work  sync.WaitGroup
 
-	mu sync.Mutex
-	st *childJobs
+	mu       sync.Mutex
+	st       *childJobs
+	live     map[string]*liveJob
+	answered uint64
 }
 
-func newJobRunner(cfg JobRunnerConfig) *JobRunner {
+type liveJob struct {
+	master       string
+	started, due time.Time
+	manual       bool
+	cancel       context.CancelFunc
+}
+
+func newJobRunner(ctx context.Context, cfg JobRunnerConfig) *JobRunner {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	if cfg.Tell == nil {
 		cfg.Tell = func(bool, string, ...any) {}
 	}
-	return &JobRunner{cfg: cfg, child: OpenChild(ChildPath(cfg.Dir))}
+	if cfg.Tick <= 0 {
+		cfg.Tick = time.Second
+	}
+	return &JobRunner{cfg: cfg, child: OpenChild(ChildPath(cfg.Dir)), ctx: ctx, live: map[string]*liveJob{}}
+}
+
+func StartJobs(ctx context.Context, cfg JobRunnerConfig) *JobRunner {
+	r := newJobRunner(ctx, cfg)
+	r.work.Go(func() {
+		tick := time.NewTicker(r.cfg.Tick)
+		defer tick.Stop()
+		for r.tick() {
+			select {
+			case <-ctx.Done():
+			case <-tick.C:
+			}
+		}
+	})
+	return r
+}
+
+func (r *JobRunner) Wait() { r.work.Wait() }
+
+func (r *JobRunner) Running() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.live)
+}
+
+func (r *JobRunner) tick() (more bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ctx.Err() == nil && r.ready() == nil {
+		r.scan(r.wall(), nil)
+	}
+	return r.ctx.Err() == nil
+}
+
+func (r *JobRunner) wall() time.Time { return r.cfg.Now().Round(0).UTC() }
+
+func (r *JobRunner) scan(now time.Time, runNow []string) {
+	if r.ctx.Err() != nil || len(r.st.Jobs)+len(r.live) == 0 {
+		return
+	}
+	held, changed := r.hold()
+	var starts []func()
+	for i := range r.st.Jobs {
+		j := &r.st.Jobs[i]
+		if !held && r.live[j.ID] == nil && slices.Contains(runNow, j.ID) {
+			starts, changed = append(starts, r.begin(j, now, time.Time{})), true
+		}
+		start, moved := r.due(j, now, held)
+		if start != nil {
+			starts = append(starts, start)
+		}
+		changed = changed || moved
+	}
+	if changed {
+		r.keep(r.st)
+	}
+	for _, start := range starts {
+		r.work.Go(start)
+	}
+}
+
+func (r *JobRunner) hold() (held, changed bool) {
+	was := r.st.Held
+	if held = Paused(r.cfg.Dir); !held {
+		if link, err := ReadChildStatus(r.cfg.Dir); err == nil {
+			r.st.Held = heldBy(link, was)
+		}
+		held = r.st.Held != ""
+	}
+	if held {
+		r.stop()
+	}
+	return held, r.st.Held != was
+}
+
+func heldBy(link ChildStatus, was string) string {
+	switch link.State {
+	case LinkConnected:
+		return ""
+	case LinkPaused, LinkWaiting, LinkRevoked, LinkRemoved:
+		return string(link.State)
+	case LinkRejected:
+		if link.Detail == notOfTheFleet {
+			return string(link.State)
+		}
+	}
+	return was
+}
+
+func (r *JobRunner) stop() {
+	for _, l := range r.live {
+		l.cancel()
+	}
+}
+
+func (r *JobRunner) due(j *childJob, now time.Time, held bool) (start func(), moved bool) {
+	if !j.Enabled {
+		return nil, false
+	}
+	if !jobTime(j.Cursor) || j.Cursor.After(now.Add(r.cfg.Late)) {
+		j.Cursor = now
+		return nil, true
+	}
+	first, before, last, n := j.dueBy(now)
+	if n == 0 {
+		return nil, false
+	}
+	j.Cursor = last
+	switch {
+	case held:
+		r.miss(j.ID, first, last, n, JobMissedHeld)
+	case r.live[j.ID] != nil:
+		r.miss(j.ID, first, last, n, JobMissedBusy)
+	case now.Sub(last) > r.cfg.Late:
+		r.miss(j.ID, first, last, n, JobMissedDown)
+	default:
+		if n > 1 {
+			r.miss(j.ID, first, before, n-1, JobMissedDown)
+		}
+		start = r.begin(j, now, last)
+	}
+	return start, true
+}
+
+func (r *JobRunner) miss(job string, first, last time.Time, n int, why string) {
+	r.cfg.Tell(true, "fleet child: scheduled runs were missed", "job", job, "count", n, "why", why)
+	for i := len(r.st.Runs) - 1; i >= 0; i-- {
+		run := &r.st.Runs[i]
+		if run.Job != job {
+			continue
+		}
+		if run.Missed > 0 && run.Why == why && run.Seq > r.answered && run.Missed+n <= maxJobMissed {
+			run.Missed, run.Last = run.Missed+n, last
+			return
+		}
+		break
+	}
+	r.st.queue(JobRun{Job: job, Due: first, Last: last, Missed: n, Why: why})
+}
+
+func (r *JobRunner) begin(j *childJob, now, due time.Time) (start func()) {
+	ctx, cancel := context.WithCancel(withJob(r.ctx, r.cfg.Action, j.Command))
+	l := &liveJob{master: r.st.Master, started: now, due: due, manual: due.IsZero(), cancel: cancel}
+	r.live[j.ID] = l
+	j.Started, j.Due, j.Manual = l.started, l.due, l.manual
+	job := j.JobSpec
+	return func() { r.run(ctx, job, l) }
+}
+
+func (r *JobRunner) run(ctx context.Context, job JobSpec, l *liveJob) {
+	defer l.cancel()
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(job.TimeoutS+1)*time.Second)
+	defer cancel()
+	from := r.cfg.Now()
+	out := r.outcome(ctx, "job-"+job.ID+"-"+strconv.FormatInt(l.started.UnixNano(), 36), job)
+	took := min(max(r.cfg.Now().Sub(from).Milliseconds(), 0), maxJobTookMS)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.live, job.ID)
+	r.cfg.Tell(false, "fleet child: a scheduled job ended", "job", job.ID, "end", out.End, "exit", out.Exit, "took", time.Duration(took)*time.Millisecond)
+	if r.st.Master != l.master {
+		return
+	}
+	for i := range r.st.Jobs {
+		if j := &r.st.Jobs[i]; j.ID == job.ID {
+			j.Started, j.Due, j.Manual = time.Time{}, time.Time{}, false
+		}
+	}
+	r.st.queue(JobRun{Job: job.ID, Due: l.due, Started: l.started, TookMS: took,
+		End: out.End, Exit: out.Exit, Tail: out.Tail, Clipped: out.Clipped, Manual: l.manual})
+	r.keep(r.st)
+}
+
+func (r *JobRunner) outcome(ctx context.Context, call string, job JobSpec) (out JobOutcome) {
+	defer func() {
+		if p := recover(); p != nil {
+			out = JobOutcome{End: JobNotStarted, Tail: fmt.Sprintf("fleet: the job panicked: %v", p)}
+		}
+	}()
+	return r.cfg.Run(ctx, call, job)
 }
 
 func (r *JobRunner) ready() error {
@@ -76,7 +284,9 @@ func (r *JobRunner) ready() error {
 		return err
 	}
 	if r.st == nil || r.st.Master != cur.MasterFingerprint {
+		r.stop()
 		r.load(cur.MasterFingerprint)
+		r.answered = r.st.Seq
 	}
 	return nil
 }
@@ -217,19 +427,40 @@ func (s *childJobs) set(want []JobSpec, now time.Time) jobsDiff {
 	return d
 }
 
+func (j childJob) clock() (*cron.Schedule, *time.Location) {
+	sched, err := cron.Parse(j.Spec)
+	if err != nil {
+		return nil, time.UTC
+	}
+	loc, err := j.zone()
+	if err != nil {
+		return nil, time.UTC
+	}
+	return sched, loc
+}
+
 func (j childJob) next() time.Time {
 	if !j.Enabled {
 		return time.Time{}
 	}
-	sched, err := cron.Parse(j.Spec)
-	if err != nil {
-		return time.Time{}
-	}
-	loc, err := j.zone()
-	if err != nil {
-		return time.Time{}
-	}
+	sched, loc := j.clock()
 	return sched.Next(j.Cursor.In(loc))
+}
+
+func (j childJob) dueBy(now time.Time) (first, before, last time.Time, n int) {
+	sched, loc := j.clock()
+	at := j.Cursor.In(loc)
+	for n < maxDueSteps {
+		at = sched.Next(at)
+		if at.IsZero() || at.After(now) {
+			break
+		}
+		before, last = last, at.UTC()
+		if n++; n == 1 {
+			first = last
+		}
+	}
+	return first, before, last, n
 }
 
 func (s *childJobs) answer() JobsResult {
@@ -301,16 +532,31 @@ func (r *JobRunner) serve(params json.RawMessage) (json.RawMessage, error) {
 	if err := r.ready(); err != nil {
 		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not read its settings: "+err.Error())
 	}
-	now := r.cfg.Now()
+	now := r.wall()
 	next := r.st.clone()
 	acked := next.ack(req.Epoch, req.Ack)
-	if d := next.set(req.Jobs, now); d != (jobsDiff{}) {
+	d := next.set(req.Jobs, now)
+	for i := range next.Jobs {
+		j := &next.Jobs[i]
+		if l := r.live[j.ID]; l != nil && l.master == next.Master {
+			j.Started, j.Due, j.Manual = l.started, l.due, l.manual
+		}
+	}
+	if d != (jobsDiff{}) {
 		if err := r.take(next, d, req.Jobs, now); err != nil {
 			return nil, err
 		}
 	} else if acked {
 		r.keep(next)
 	}
+	if next.Epoch != r.st.Epoch {
+		r.answered = next.Seq
+	}
 	r.st = next
-	return encode(r.st.answer())
+	r.scan(now, req.Run)
+	res := r.st.answer()
+	if n := len(res.Runs); n > 0 {
+		r.answered = max(r.answered, res.Runs[n-1].Seq)
+	}
+	return encode(res)
 }

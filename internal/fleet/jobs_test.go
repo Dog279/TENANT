@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,9 @@ type jobsRig struct {
 	audit *AuditLog
 	now   time.Time
 	told  []string
+	ctx   context.Context
+	end   context.CancelFunc
+	run   func(ctx context.Context, call string, job JobSpec) JobOutcome
 	r     *JobRunner
 }
 
@@ -29,12 +33,24 @@ func newJobsRig(t *testing.T) *jobsRig {
 		t.Fatal(err)
 	}
 	j.audit, _ = openAudit(t, j.dir)
+	j.run = func(context.Context, string, JobSpec) JobOutcome { return JobOutcome{End: JobEnded} }
 	j.restart()
+	t.Cleanup(func() {
+		j.end()
+		j.r.Wait()
+	})
 	return j
 }
 
 func (j *jobsRig) restart() {
-	j.r = newJobRunner(JobRunnerConfig{Dir: j.dir, Audit: j.audit, Now: func() time.Time { return j.now },
+	if j.r != nil {
+		j.end()
+		j.r.Wait()
+	}
+	j.ctx, j.end = context.WithCancel(context.Background())
+	j.r = newJobRunner(j.ctx, JobRunnerConfig{Dir: j.dir, Audit: j.audit, Now: func() time.Time { return j.now },
+		Action: "os_exec", Late: 5 * time.Minute,
+		Run:  func(ctx context.Context, call string, job JobSpec) JobOutcome { return j.run(ctx, call, job) },
 		Tell: func(warn bool, line string, _ ...any) { j.told = append(j.told, fmt.Sprintf("%v %s", warn, line)) }})
 }
 
@@ -190,7 +206,8 @@ func TestJobsSetIsAuditedThenSaved(t *testing.T) {
 		t.Errorf("the file = %+v", d)
 	}
 
-	j.now = j.now.Add(2 * time.Hour)
+	given := j.now
+	j.now = j.now.Add(30 * time.Minute)
 	j.ask(JobsRequest{Jobs: []JobSpec{other, goodJob()}})
 	if n := len(j.records()); n != 2 {
 		t.Errorf("the same set in another order made %d records, want the 2 there were", n)
@@ -201,11 +218,11 @@ func TestJobsSetIsAuditedThenSaved(t *testing.T) {
 	if recs = j.records(); len(recs) != 4 || recs[3].Note != "0 added, 1 changed, 1 removed" {
 		t.Fatalf("audit = %+v", recs)
 	}
-	if want := time.Date(2030, 1, 2, 4, 0, 0, 0, time.UTC); !res.Jobs[0].Next.Equal(want) {
-		t.Errorf("a new command moved the next run to %v, want it kept at %v", res.Jobs[0].Next, want)
+	if at := j.disk().Jobs[0].Cursor; !at.Equal(given) {
+		t.Errorf("a new command made the schedule start from %v, want it kept from %v", at, given)
 	}
 	changed.Spec = "30 * * * *"
-	if res = j.ask(JobsRequest{Jobs: []JobSpec{changed}}); !res.Jobs[0].Next.Equal(time.Date(2030, 1, 2, 5, 30, 0, 0, time.UTC)) {
+	if res = j.ask(JobsRequest{Jobs: []JobSpec{changed}}); !res.Jobs[0].Next.Equal(time.Date(2030, 1, 2, 4, 30, 0, 0, time.UTC)) {
 		t.Errorf("a new schedule's next run is %v, want the first from now", res.Jobs[0].Next)
 	}
 

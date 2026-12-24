@@ -27,7 +27,10 @@ import (
 	"tenant/internal/secrets"
 )
 
-const childStatusFileName = "child-link.json"
+const (
+	childStatusFileName = "child-link.json"
+	notOfTheFleet       = "the master rejected this machine: it is not part of the fleet"
+)
 
 type LinkState string
 
@@ -224,7 +227,7 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) setStatus(state LinkState, addr, detail string) {
 	c.mu.Lock()
 	moved := c.status.State != state || c.status.Address != addr
-	write := moved || (state == LinkConnected && c.status.Detail != detail)
+	write := moved || c.status.Detail != detail && (state == LinkConnected || detail == notOfTheFleet)
 	if moved {
 		c.status = ChildStatus{State: state, Since: time.Now().UTC().Truncate(time.Second), Address: addr, Certificate: c.id.Fingerprint}
 	}
@@ -307,7 +310,7 @@ func (c *Client) dialLink(ctx context.Context, cfg *tls.Config, addr string) (*t
 	case statusRemoved:
 		return nil, LinkRemoved, errors.New("the master's operator removed this machine from the fleet")
 	case statusUnknown:
-		return nil, LinkRejected, errors.New("the master rejected this machine: it is not part of the fleet")
+		return nil, LinkRejected, errors.New(notOfTheFleet)
 	}
 	return nil, LinkOffline, fmt.Errorf("the master answered %d", int(status))
 }
@@ -602,7 +605,18 @@ type asker struct {
 	audit string
 }
 
+type jobKey struct{}
+
+type jobGrant struct{ action, command string }
+
+func withJob(ctx context.Context, action, command string) context.Context {
+	return context.WithValue(ctx, jobKey{}, jobGrant{action, command})
+}
+
 func Confirm(ctx context.Context, action, detail string) bool {
+	if g, job := ctx.Value(jobKey{}).(jobGrant); job {
+		return action == g.action && detail == g.command
+	}
 	a, _ := ctx.Value(askKey{}).(*asker)
 	if a == nil {
 		return false
