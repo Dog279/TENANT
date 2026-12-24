@@ -279,6 +279,31 @@ func TestRouteRuntimeAssistedSuggestionBecomesGoldOnBigAcceptance(t *testing.T) 
 	}
 }
 
+func TestRouteRuntimeRemembersNoSuggestionNobodyCanAccept(t *testing.T) {
+	engine := route.NewEngine(routeClassifierFunc(func(context.Context, string) (route.Signal, error) {
+		return route.Signal{Label: "big", Complexity: 5, Latency: time.Millisecond}, nil
+	}), t.TempDir(), 10)
+	rt := &routeRuntime{
+		cfg:    resolvedRouteConfig{Enabled: true, Mode: route.ModeShadow, Assist: true},
+		engine: engine, pendingSuggestions: make(map[string]string), log: slog.Default(),
+	}
+	for _, surface := range []agent.RouteSurface{agent.RouteSurfaceCron, agent.RouteSurfacePeer} {
+		obs := rt.Hook()(context.Background(), agent.RouteRequest{
+			AgentID: "main", SessionID: "sess-" + string(surface), UserQuery: "design the migration",
+			Surface: surface, PlannerRole: model.RolePlanner,
+		})
+		if d, ok := engine.NthRecent(1); !ok || !d.AssistedSuggestion {
+			t.Fatalf("%s: decision = %+v; the test needs one marked as a suggestion", surface, d)
+		}
+		if strings.Contains(obs.Text, "!big") {
+			t.Errorf("%s: observation offers !big where nobody can answer: %q", surface, obs.Text)
+		}
+	}
+	if n := len(rt.pendingSuggestions); n != 0 {
+		t.Errorf("%d suggestions remembered for surfaces that cannot accept one", n)
+	}
+}
+
 func TestRouteRuntimeStatusUsesParseableProbeWithoutHistory(t *testing.T) {
 	classifier := routeClassifierFunc(func(context.Context, string) (route.Signal, error) {
 		return route.Signal{Domain: "General", Complexity: 1, Label: "small", Latency: 3 * time.Millisecond}, nil

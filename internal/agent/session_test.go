@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -245,4 +248,53 @@ func TestArchive_EveryEventCarriesTheAgentsOrigin(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSessionID_IsReadThroughTheAccessor(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fset := token.NewFileSet()
+	accessor := 0
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, decl := range file.Decls {
+			fn, _ := decl.(*ast.FuncDecl)
+			if fn != nil && fn.Recv == nil && fn.Name.Name == "New" {
+				continue
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				sel, ok := n.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "SessionID" || !isConfig(sel.X) {
+					return true
+				}
+				if fn != nil && fn.Recv != nil && fn.Name.Name == "SessionID" {
+					accessor++
+					return true
+				}
+				t.Errorf("%s: reads cfg.SessionID, which a clear leaves behind; call SessionID()", fset.Position(sel.Pos()))
+				return true
+			})
+		}
+	}
+	if accessor != 1 {
+		t.Fatalf("found %d reads in the accessor, want 1; the scan is looking in the wrong place", accessor)
+	}
+}
+
+func isConfig(expr ast.Expr) bool {
+	switch x := expr.(type) {
+	case *ast.Ident:
+		return x.Name == "cfg"
+	case *ast.SelectorExpr:
+		return x.Sel.Name == "cfg"
+	}
+	return false
 }
