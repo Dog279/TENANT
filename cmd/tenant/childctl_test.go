@@ -1078,7 +1078,7 @@ func TestChildEndToEnd(t *testing.T) {
 		}
 	}
 	for where, known := range map[string][]string{
-		dir:                 {"child.json", "child.json.lock", "child-identity.pem", "child-link.json", "child-paused", "audit", "memory"},
+		dir:                 {"child.json", "child.json.lock", "child-identity.pem", "child-link.json", "child-jobs.json", "child-paused", "audit", "memory"},
 		fleet.AuditDir(dir): {"audit.jsonl", "audit.lock"},
 		childDataDir(dir):   {"proc", "screenshots", "wiki", "mcp", "logs"},
 	} {
@@ -1214,7 +1214,7 @@ func TestChildSecretList(t *testing.T) {
 	m.refused(id, "os_write_file", map[string]any{"path": filepath.Join(vault, "new.txt"), "content": "x"}, "holds secrets")
 	m.refused(id, "os_list_dir", map[string]any{"path": vault}, "holds secrets")
 
-	for _, own := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir),
+	for _, own := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.ChildJobsPath(dir),
 		filepath.Join(fleet.AuditDir(dir), "audit.jsonl"), launchConfigPath(dir)} {
 		m.refused(id, "os_read_file", map[string]any{"path": own}, "holds secrets")
 		m.refused(id, "os_write_file", map[string]any{"path": own, "content": "{}"}, "holds secrets")
@@ -1297,13 +1297,16 @@ func TestChildUninstall(t *testing.T) {
 	m.awaitOnline(mach.ID, true)
 	m.ok(mach.ID, "os_sysinfo", nil)
 	stop()
+	if err := os.WriteFile(fleet.ChildJobsPath(dir), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	rec := &cmdRecorder{}
 	rec.install(t)
 	var out bytes.Buffer
 	if err := childUninstall(context.Background(), &out, dir); err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, out.String())
 	}
-	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir), childDataDir(dir)} {
+	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildJobsPath(dir), childDataDir(dir)} {
 		if exists(gone) {
 			t.Errorf("uninstall left %s", gone)
 		}
@@ -1663,7 +1666,7 @@ func TestChildWipe(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tenant")
 	notes := filepath.Join(dir, "notes.txt")
 	for _, p := range []string{exe, selfupdate.PrevPath(exe), notes, filepath.Join(dir, "config.json"), config.CredentialsPath(dir),
-		filepath.Join(childMemoryDir(dir), "copy"), fleet.PausedPath(dir)} {
+		filepath.Join(childMemoryDir(dir), "copy"), fleet.PausedPath(dir), fleet.ChildJobsPath(dir)} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -1687,7 +1690,7 @@ func TestChildWipe(t *testing.T) {
 	if now, _ := os.Getwd(); now != wd {
 		t.Errorf("the wipe left this process in %s, not %s", now, wd)
 	}
-	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir),
+	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildJobsPath(dir),
 		fleet.AuditDir(dir), childMemoryDir(dir), filepath.Join(dir, "config.json"), config.CredentialsPath(dir), childDataDir(dir), selfupdate.PrevPath(exe)} {
 		if exists(gone) {
 			t.Errorf("the wipe left %s", gone)

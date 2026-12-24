@@ -159,8 +159,8 @@ func childRunsCommand(action string) bool {
 	return !declared || strings.HasPrefix(action, "os_exec") || slices.Contains(desktop.Acts, action)
 }
 
-func childExecConfig(dir, data string, confirm confirmFunc, current func() (fleet.Child, error)) osys.Config {
-	profile := func(context.Context) (execProfile, string, error) {
+func childExecProfile(dir, data string, current func() (fleet.Child, error)) func(context.Context) (execProfile, string, error) {
+	return func(context.Context) (execProfile, string, error) {
 		cur, err := current()
 		if err != nil {
 			return execProfile{}, surfaceChild, err
@@ -172,6 +172,10 @@ func childExecConfig(dir, data string, confirm confirmFunc, current func() (flee
 		}
 		return p, surfaceChild, nil
 	}
+}
+
+func childExecConfig(dir, data string, confirm confirmFunc, current func() (fleet.Child, error)) osys.Config {
+	profile := childExecProfile(dir, data, current)
 	return osys.Config{
 		Runner: func(ctx context.Context, command string, timeout time.Duration) (string, error) {
 			p, surface, err := profile(ctx)

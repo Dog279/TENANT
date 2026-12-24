@@ -46,7 +46,7 @@ func managedSecrets(cfgDir, dataDir string) ([]managedSecret, error) {
 			add(cfgDir, path)
 		}
 		child := filepath.Join(cfgDir, "child")
-		for _, path := range []string{fleet.ChildPath(child), fleet.ChildIdentityPath(child), fleet.ChildNextIdentityPath(child), fleet.ChildStatusPath(child)} {
+		for _, path := range []string{fleet.ChildPath(child), fleet.ChildIdentityPath(child), fleet.ChildNextIdentityPath(child), fleet.ChildStatusPath(child), fleet.ChildJobsPath(child)} {
 			add(cfgDir, path)
 		}
 		entries, err := os.ReadDir(mcpCacheDir(cfgDir))

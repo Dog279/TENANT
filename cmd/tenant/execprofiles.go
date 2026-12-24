@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"tenant/internal/agent"
@@ -1030,19 +1031,32 @@ func execute(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol s
 }
 
 func outputTail(s string) string {
-	const n = 512
-	if len(s) > n+8<<10 {
-		s = s[len(s)-(n+8<<10):]
+	tail, clipped := clipTail(s, 512)
+	if clipped {
+		return "…" + tail
 	}
-	s = strings.TrimSpace(logs.Scrub(s))
+	return tail
+}
+
+func clipTail(s string, n int) (tail string, clipped bool) {
+	const window = 8 << 10
+	if clipped = len(s) > n+window; clipped {
+		s = s[len(s)-(n+window):]
+	}
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return ' '
+		}
+		return r
+	}, logs.Scrub(s)))
 	if len(s) <= n {
-		return s
+		return s, clipped
 	}
 	i := len(s) - n
-	for !utf8.RuneStart(s[i]) {
+	for i < len(s) && !utf8.RuneStart(s[i]) {
 		i++
 	}
-	return "…" + s[i:]
+	return s[i:], true
 }
 
 func logSandboxRun(ctx context.Context, surface, backend string, enforce bool, cmd sandbox.Command, res sandbox.Result) {
