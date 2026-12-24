@@ -446,3 +446,267 @@ func TestAMachineWithNothingToAskSaysNothing(t *testing.T) {
 		}
 	}
 }
+
+func startWaitingChild(t *testing.T, dir string) {
+	t.Helper()
+	startChild(t, dir)
+	awaitStatus(t, dir, "waiting for confirmation", 3)
+}
+
+func accessChild(t *testing.T, f *fakeScreen) (dir string, child fleet.Child) {
+	t.Helper()
+	m := newFleetMaster(t)
+	dir, _, _ = enrollChild(t, m, "box", childInstallOpts{})
+	child, err := fleet.LoadChild(fleet.ChildPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.install(t)
+	return dir, child
+}
+
+func saysAll(t *testing.T, got string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(got, w) {
+			t.Errorf("missing %q in:\n%s", w, got)
+		}
+	}
+}
+
+func TestAccessDoesNotTouchTheSwitch(t *testing.T) {
+	f := &fakeScreen{grants: true}
+	dir, _ := accessChild(t, f)
+	turnComputerUseOn(t, dir)
+	before := mustRead(t, fleet.ChildPath(dir))
+	var out bytes.Buffer
+	if err := childDesktop(context.Background(), &out, dir, "access"); exitCode(err) != 3 {
+		t.Errorf("access with no child running: %v", err)
+	}
+	saysAll(t, out.String(), "did not take the request")
+	if after := mustRead(t, fleet.ChildPath(dir)); !bytes.Equal(before, after) {
+		t.Errorf("access changed child.json:\n before %s\n after  %s", before, after)
+	}
+}
+
+func TestAChildAsksMacOSWhenToldOnTheMachine(t *testing.T) {
+	f := &fakeScreen{grants: true}
+	dir, child := accessChild(t, f)
+	startWaitingChild(t, dir)
+	exe, err := resolveExe(exePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const ceiling = "macOS gave this to the Tenant program"
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+	got := out.String()
+	saysAll(t, got,
+		"only on the word of a person at this Mac",
+		"The running child is asking for them now",
+		"Command-Shift-G, and enter "+exe+".\n",
+		"Waiting for both.",
+		"\nScreen & System Audio Recording: on.\n",
+		"\nAccessibility: on.\n",
+		"Both are on: macOS lets Tenant see this Mac's screen, and click and type on it. Computer use itself is still off here",
+		"\n"+ceiling)
+	if asked := f.requests(); !slices.Equal(asked, []string{"screen", "input"}) {
+		t.Errorf("macOS was asked for %v", asked)
+	}
+	if exists(fleet.AccessAskPath(dir)) {
+		t.Error("the request was left behind")
+	}
+
+	child.Ceiling, child.Desktop = fleet.CeilingNoExec, true
+	out.Reset()
+	if err := childAccess(context.Background(), &out, dir, child, true); err != nil {
+		t.Fatalf("asked again: %v\n%s", err, out.String())
+	}
+	saysAll(t, out.String(), "Both are on")
+	for _, not := range []string{ceiling, "still off here"} {
+		if strings.Contains(out.String(), not) {
+			t.Errorf("a no-exec machine with computer use on was told %q:\n%s", not, out.String())
+		}
+	}
+	if asked := f.requests(); len(asked) != 2 {
+		t.Errorf("with both on macOS was asked again: %v", asked)
+	}
+}
+
+func TestNobodyLoggedInIsSaidAndNothingIsAsked(t *testing.T) {
+	f := &fakeScreen{err: desktop.ErrNobody}
+	dir, child := accessChild(t, f)
+	startWaitingChild(t, dir)
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); exitCode(err) != 3 {
+		t.Errorf("nobody logged in: %v, want exit 3", err)
+	}
+	saysAll(t, out.String(), "Nobody is logged in at this Mac's screen, so macOS has nobody to ask.")
+	if asked := f.requests(); len(asked) != 0 {
+		t.Errorf("macOS was asked for %v", asked)
+	}
+}
+
+func TestARequestThatFailedSaysSo(t *testing.T) {
+	dir, child := accessChild(t, &fakeScreen{err: errors.New("the helper broke")})
+	startWaitingChild(t, dir)
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); exitCode(err) != 3 {
+		t.Errorf("a failed request: %v, want exit 3", err)
+	}
+	saysAll(t, out.String(), "macOS could not be asked: the child's log says why.")
+}
+
+func TestStillOffSaysHowToGoOn(t *testing.T) {
+	dir, child := accessChild(t, &fakeScreen{})
+	startWaitingChild(t, dir)
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); exitCode(err) != 3 {
+		t.Errorf("a wait that ended with both off: %v, want exit 3", err)
+	}
+	saysAll(t, out.String(),
+		"Still off: Screen & System Audio Recording and Accessibility. macOS is no longer being asked",
+		"select it, press -, and add it again with +.",
+		"restart the child and ask again: launchctl kickstart -k gui/$(id -u)/com.tenant.child\n")
+	if strings.Contains(out.String(), ": on.") {
+		t.Errorf("it says something is on:\n%s", out.String())
+	}
+	if got := childRestartHint(childSystemDir()); got != "sudo launchctl kickstart -k system/com.tenant.child" {
+		t.Errorf("the machine's own child is restarted with %q", got)
+	}
+}
+
+func TestARequestNobodyTakesSaysSo(t *testing.T) {
+	f := &fakeScreen{grants: true}
+	dir, child := accessChild(t, f)
+	old := time.Now().Add(-time.Hour)
+	if err := fleet.WriteAccess(dir, fleet.ChildAccess{DesktopAccess: fleet.DesktopAccess{Screen: true, Input: true}, At: old, Asked: old}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := childAccess(context.Background(), &out, dir, child, true); exitCode(err) != 3 {
+		t.Errorf("no child running: %v, want exit 3", err)
+	}
+	saysAll(t, out.String(), "The running child did not take the request")
+	if strings.Contains(out.String(), ": on.") {
+		t.Errorf("an old answer was read as this request's:\n%s", out.String())
+	}
+}
+
+func TestStoppingTheWaitLeavesTheRequests(t *testing.T) {
+	dir, child := accessChild(t, &fakeScreen{})
+	startWaitingChild(t, dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		defer cancel()
+		for ctx.Err() == nil {
+			if got, err := fleet.ReadAccess(dir); err == nil && got.Asking {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	var out bytes.Buffer
+	if err := childAccess(ctx, &out, dir, child, true); err != nil {
+		t.Errorf("a stopped wait: %v", err)
+	}
+	saysAll(t, out.String(), "Stopped waiting. The requests stay on this Mac's screen")
+	if got, err := fleet.ReadAccess(dir); err != nil || !got.Asking {
+		t.Errorf("after the command stopped waiting the child says %+v, %v", got, err)
+	}
+}
+
+func TestInstallAsksMacOSAndDoesNotWaitOffATerminal(t *testing.T) {
+	f := (&fakeScreen{grants: true}).install(t)
+	dir, _, said := enrollChild(t, newFleetMaster(t), "box", childInstallOpts{})
+	saysAll(t, said,
+		"updates:  ",
+		"`tenant child status` shows where this machine stands.\n\nmacOS lets a program see the screen",
+		"The running child is asking for them now",
+		"If Tenant is not in the list",
+		"Not waiting for the answer, since this is not a terminal")
+	if !exists(fleet.AccessAskPath(dir)) {
+		t.Error("the install left no request for the child")
+	}
+	if len(f.requests()) != 0 {
+		t.Error("the install asked macOS itself")
+	}
+	if c, err := fleet.LoadChild(fleet.ChildPath(dir)); err != nil || c.Desktop {
+		t.Errorf("after an install computer use is on: %+v, %v", c, err)
+	}
+}
+
+func TestInstallSaysNothingOfMacOSWhereThereIsNothingToAsk(t *testing.T) {
+	dir, _, said := enrollChild(t, newFleetMaster(t), "box", childInstallOpts{})
+	if strings.Contains(said, "macOS") || !strings.HasSuffix(said, "shows where this machine stands.\n") {
+		t.Errorf("the install said:\n%s", said)
+	}
+	if exists(fleet.AccessAskPath(dir)) {
+		t.Error("the install left a request nothing can take")
+	}
+}
+
+func TestChildStatusSaysWhatMacOSAllows(t *testing.T) {
+	at := time.Date(2026, 11, 18, 12, 0, 0, 0, time.Local)
+	dir, _ := accessChild(t, &fakeScreen{})
+	check := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		if err := childDesktop(context.Background(), &out, dir, ""); err != nil {
+			t.Fatal(err)
+		}
+		st, _ := status(dir)
+		for _, got := range []string{out.String(), st} {
+			if want == "" && strings.Contains(got, "macOS access") || want != "" && !strings.Contains(got, "\n"+want+"\n") {
+				t.Errorf("want the line %q in:\n%s", want, got)
+			}
+		}
+	}
+	check("macOS access: not asked for yet. `tenant child desktop access` has macOS ask for Screen & System Audio Recording and Accessibility.")
+	for _, tc := range []struct {
+		a    fleet.DesktopAccess
+		want string
+	}{
+		{fleet.DesktopAccess{Screen: true, Input: true}, "macOS access: seeing the screen on, clicking and typing on, as the running child saw it at 2026-11-18 12:00:00."},
+		{fleet.DesktopAccess{Screen: true}, "macOS access: seeing the screen on, clicking and typing off, as the running child saw it at 2026-11-18 12:00:00. `tenant child desktop access` has macOS ask for what is off."},
+		{fleet.DesktopAccess{Input: true, Asking: true}, "macOS access: seeing the screen off, clicking and typing on, as the running child saw it at 2026-11-18 12:00:00. It is asking on this Mac's screen now."},
+		{fleet.DesktopAccess{Problem: fleet.AccessNobody}, "macOS access: not known: nobody was logged in at this Mac's screen at 2026-11-18 12:00:00."},
+		{fleet.DesktopAccess{Problem: fleet.AccessFailed}, "macOS access: not known: macOS could not be asked at 2026-11-18 12:00:00 (the child's log says why)."},
+	} {
+		if err := fleet.WriteAccess(dir, fleet.ChildAccess{DesktopAccess: tc.a, At: at}); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.want)
+	}
+	if err := os.WriteFile(fleet.AccessPath(dir), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := accessLine(dir); !strings.HasPrefix(got, "macOS access: not known: ") {
+		t.Errorf("a file that does not parse: %q", got)
+	}
+	if err := os.Remove(fleet.AccessPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	childScreen = func() desktop.Driver { return noScreen{} }
+	check("")
+}
+
+func TestNothingToAskForOffAMac(t *testing.T) {
+	dir, _, _ := enrollChild(t, newFleetMaster(t), "box", childInstallOpts{})
+	var out bytes.Buffer
+	err := childDesktop(context.Background(), &out, dir, "access")
+	if desktop.Built {
+		if err != nil {
+			t.Errorf("access where there is nothing to ask: %v", err)
+		}
+		saysAll(t, out.String(), "Nothing to ask for")
+	} else if exitCode(err) != 2 || !strings.Contains(err.Error(), "not built") {
+		t.Errorf("access where nothing is built: %v, want a usage error", err)
+	}
+	if exists(fleet.AccessAskPath(dir)) {
+		t.Error("a request was left where nothing can take it")
+	}
+}

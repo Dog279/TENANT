@@ -361,14 +361,14 @@ func TestChildDesktopCommand(t *testing.T) {
 	m := newFleetMaster(t)
 	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
 	var out bytes.Buffer
-	if err := childDesktop(&out, dir, ""); err != nil || !strings.Contains(out.String(), "Computer use:") {
+	if err := childDesktop(context.Background(), &out, dir, ""); err != nil || !strings.Contains(out.String(), "Computer use:") {
 		t.Fatalf("status: %q, %v", out.String(), err)
 	}
-	if err := childDesktop(&out, dir, "sideways"); exitCode(err) != 2 {
+	if err := childDesktop(context.Background(), &out, dir, "sideways"); exitCode(err) != 2 {
 		t.Errorf("an unknown word: %v, want a usage error", err)
 	}
 	if !desktop.Built {
-		if err := childDesktop(&out, dir, "enable"); exitCode(err) != 2 || !strings.Contains(err.Error(), "not built") {
+		if err := childDesktop(context.Background(), &out, dir, "enable"); exitCode(err) != 2 || !strings.Contains(err.Error(), "not built") {
 			t.Fatalf("enable where nothing is built: %v", err)
 		}
 		return
@@ -394,7 +394,7 @@ func TestChildDesktopCommand(t *testing.T) {
 		return r
 	}
 	out.Reset()
-	if err := childDesktop(&out, dir, "enable"); err != nil || !strings.Contains(out.String(), "Computer use: on") {
+	if err := childDesktop(context.Background(), &out, dir, "enable"); err != nil || !strings.Contains(out.String(), "Computer use: on") {
 		t.Fatalf("enable: %q, %v", out.String(), err)
 	}
 	if c, _ := fleet.LoadChild(fleet.ChildPath(dir)); !c.Desktop {
@@ -407,7 +407,7 @@ func TestChildDesktopCommand(t *testing.T) {
 		t.Errorf("status with it on:\n%s", st)
 	}
 	out.Reset()
-	if err := childDesktop(&out, dir, "disable"); err != nil || !strings.Contains(out.String(), "Computer use: off") {
+	if err := childDesktop(context.Background(), &out, dir, "disable"); err != nil || !strings.Contains(out.String(), "Computer use: off") {
 		t.Fatalf("disable: %q, %v", out.String(), err)
 	}
 	if r := record("off"); r.From != "on" {
@@ -559,7 +559,7 @@ func TestTheMasterTurnsAMachinesSwitch(t *testing.T) {
 	serves(true)
 
 	var out bytes.Buffer
-	if err := childDesktop(&out, dir, "disable"); err != nil {
+	if err := childDesktop(context.Background(), &out, dir, "disable"); err != nil {
 		t.Fatal(err)
 	}
 	if r := record("off"); r.By != desktopByMachine {

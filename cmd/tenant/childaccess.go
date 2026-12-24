@@ -4,6 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,6 +27,11 @@ func accessKept() time.Duration  { return 120 * childPoll }
 const (
 	auditAccessAsked = "macOS asked for access"
 	accessByMacOS    = "macOS"
+
+	accessPolls      = 330
+	accessTakenPolls = 20
+	accessScreenName = "Screen & System Audio Recording"
+	accessInputName  = "Accessibility"
 )
 
 type accessWatch struct {
@@ -285,4 +295,164 @@ func childHowAccess() string {
 		"Ask on its screen, on the machine's page of the master's dashboard (Fleet, the machine, Computer use), " +
 		"has macOS show its request on the Mac and opens System Settings at the right list; " +
 		"`tenant child desktop access` on the Mac, in an elevated terminal, does the same."
+}
+
+func childInstalled(ctx context.Context, out io.Writer, dir string, spec serviceSpec, child fleet.Child, system bool) {
+	fmt.Fprintln(out, updatesLine(child))
+	_, where := spec.installed(ctx)
+	when := "every time this account logs on"
+	if system {
+		when = "at every boot"
+	}
+	fmt.Fprintf(out, "Installed %s: it connects again %s. `tenant child status` shows where this machine stands.\n", where, when)
+	if _, ok := childScreen().(desktop.Requester); !ok {
+		return
+	}
+	f, ok := out.(*os.File)
+	fmt.Fprintln(out)
+	_ = childAccess(ctx, out, dir, child, ok && fileIsTerminal(f))
+}
+
+func childAccess(ctx context.Context, out io.Writer, dir string, child fleet.Child, wait bool) error {
+	if _, ok := childScreen().(desktop.Requester); !ok {
+		if !desktop.Built {
+			return exitError{2, "the screen tools are not built for " + runtime.GOOS + " yet, so there is nothing to ask its system for"}
+		}
+		fmt.Fprintln(out, "Nothing to ask for: this system has no switch of its own for seeing the screen or for clicking and typing.")
+		return nil
+	}
+	since := time.Now()
+	if err := fleet.AskAccess(dir); err != nil {
+		return fmt.Errorf("the request could not be left for the running child: %w", err)
+	}
+	exe := "the tenant binary"
+	if path := exePath(); path != "" {
+		if resolved, err := resolveExe(path); err == nil {
+			exe = resolved
+		}
+	}
+	fmt.Fprintf(out, "macOS lets a program see the screen, and click and type, only on the word of a person at this Mac. Computer use needs both: %s, and %s.\n"+
+		"The running child is asking for them now, one after the other. Each time macOS shows its request and System Settings opens at the list: switch Tenant on there.\n"+
+		"If Tenant is not in the list, press + under it, then Command-Shift-G, and enter %s.\n", accessScreenName, accessInputName, exe)
+	if !wait {
+		fmt.Fprintln(out, "Not waiting for the answer, since this is not a terminal: `tenant child desktop access` shows where it stands and asks again.")
+		return nil
+	}
+	fmt.Fprintln(out, "Waiting for both. Ctrl-C stops the wait, not the requests.")
+	got, taken, err := awaitAnswer(ctx, out, dir, since)
+	switch {
+	case err != nil:
+		fmt.Fprintln(out, "Stopped waiting. The requests stay on this Mac's screen; `tenant child desktop access` shows where they stand.")
+		return nil
+	case !taken:
+		fmt.Fprintln(out, "The running child did not take the request: its service may not be running (`tenant child status`). A child that starts within two minutes still asks.")
+		return exitError{code: 3}
+	}
+	return accessOutcome(out, dir, child, got.DesktopAccess)
+}
+
+func awaitAnswer(ctx context.Context, out io.Writer, dir string, since time.Time) (got fleet.ChildAccess, taken bool, err error) {
+	var screen, input bool
+	for i := range accessPolls {
+		if !sleepCtx(ctx, childPoll) {
+			return got, taken, ctx.Err()
+		}
+		now, err := fleet.ReadAccess(dir)
+		if err != nil || now.Asked.Before(since) {
+			if !taken && i+1 >= accessTakenPolls {
+				break
+			}
+			continue
+		}
+		got, taken = now, true
+		if got.Screen && !screen {
+			screen = true
+			fmt.Fprintln(out, accessScreenName+": on.")
+		}
+		if got.Input && !input {
+			input = true
+			fmt.Fprintln(out, accessInputName+": on.")
+		}
+		if !got.Asking {
+			break
+		}
+	}
+	return got, taken, nil
+}
+
+func accessOutcome(out io.Writer, dir string, child fleet.Child, got fleet.DesktopAccess) error {
+	switch {
+	case got.Problem == fleet.AccessNobody:
+		fmt.Fprintln(out, "Nobody is logged in at this Mac's screen, so macOS has nobody to ask. Log in there, then run `tenant child desktop access` again.")
+		return exitError{code: 3}
+	case got.Problem != "":
+		fmt.Fprintln(out, "macOS could not be asked: the child's log says why. `tenant child desktop access` tries again.")
+		return exitError{code: 3}
+	case got.Screen && got.Input:
+		said := "Both are on: macOS lets Tenant see this Mac's screen, and click and type on it."
+		if !child.Desktop {
+			said += " Computer use itself is still off here: `tenant child desktop enable` turns it on, and so can its master."
+		}
+		fmt.Fprintln(out, said)
+		if child.Ceiling == fleet.CeilingFull {
+			fmt.Fprintln(out, "macOS gave this to the Tenant program, not to its screen tools alone: with this machine's ceiling at full, a command its master runs here can use it whatever the computer-use switch says. A no-exec or read-only ceiling stops that.")
+		}
+		return nil
+	}
+	var off []string
+	if !got.Screen {
+		off = append(off, accessScreenName)
+	}
+	if !got.Input {
+		off = append(off, accessInputName)
+	}
+	fmt.Fprintf(out, "Still off: %s. macOS is no longer being asked; `tenant child desktop access` asks again.\n"+
+		"If Tenant already shows as on in that list (after an update it does, and macOS no longer honours it), select it, press -, and add it again with +.\n",
+		strings.Join(off, " and "))
+	if hint := childRestartHint(dir); hint != "" {
+		fmt.Fprintf(out, "If it is on and this still says off, restart the child and ask again: %s\n", hint)
+	}
+	return exitError{code: 3}
+}
+
+func childRestartHint(dir string) string {
+	system := isSystemChild(dir)
+	spec, err := childSpecFor("darwin", "", dir, system)
+	if err != nil {
+		return ""
+	}
+	if system {
+		return "sudo launchctl kickstart -k system/" + spec.Label
+	}
+	return "launchctl kickstart -k gui/$(id -u)/" + spec.Label
+}
+
+func accessLine(dir string) string {
+	const line = "macOS access: "
+	got, err := fleet.ReadAccess(dir)
+	if err != nil {
+		if _, ok := childScreen().(desktop.Requester); !ok {
+			return ""
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return line + "not asked for yet. `tenant child desktop access` has macOS ask for " + accessScreenName + " and " + accessInputName + "."
+		}
+		return line + "not known: " + err.Error()
+	}
+	at := got.At.Local().Format("2006-01-02 15:04:05")
+	switch got.Problem {
+	case "":
+	case fleet.AccessNobody:
+		return line + "not known: nobody was logged in at this Mac's screen at " + at + "."
+	default:
+		return line + "not known: macOS could not be asked at " + at + " (the child's log says why)."
+	}
+	said := fmt.Sprintf("%sseeing the screen %s, clicking and typing %s, as the running child saw it at %s.", line, onOff(got.Screen), onOff(got.Input), at)
+	switch {
+	case got.Asking:
+		said += " It is asking on this Mac's screen now."
+	case !got.Screen || !got.Input:
+		said += " `tenant child desktop access` has macOS ask for what is off."
+	}
+	return said
 }

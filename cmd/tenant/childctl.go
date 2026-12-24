@@ -32,7 +32,7 @@ import (
 	"tenant/internal/version"
 )
 
-const childUsage = "usage: tenant child install [--dir D] [--ceiling full|no-exec|read-only] [--updates release|master] | rehome | updates [release|master] | desktop [enable|disable] | status | pause | resume | audit | uninstall"
+const childUsage = "usage: tenant child install [--dir D] [--ceiling full|no-exec|read-only] [--updates release|master] | rehome | updates [release|master] | desktop [enable|disable|access] | status | pause | resume | audit | uninstall"
 
 const childCodeEnv = "TENANT_ENROLL_CODE"
 
@@ -103,7 +103,7 @@ func cmdChild(ctx context.Context, args []string) error {
 	case "updates":
 		return childUpdates(os.Stdout, dir, fs.Arg(0))
 	case "desktop":
-		return childDesktop(os.Stdout, dir, fs.Arg(0))
+		return childDesktop(ctx, os.Stdout, dir, fs.Arg(0))
 	case "status":
 		return childStatus(ctx, os.Stdout, dir)
 	case "pause", "resume":
@@ -285,13 +285,7 @@ func childInstall(ctx context.Context, in io.Reader, out io.Writer, dir string, 
 		return fmt.Errorf("this machine is enrolled, but its service was not installed: %w\n"+
 			"`tenant child run --dir %q` holds the link from this terminal; `tenant child uninstall` undoes the enrollment", err, dir)
 	}
-	fmt.Fprintln(out, updatesLine(child))
-	_, where := spec.installed(ctx)
-	when := "every time this account logs on"
-	if o.system {
-		when = "at every boot"
-	}
-	fmt.Fprintf(out, "Installed %s: it connects again %s. `tenant child status` shows where this machine stands.\n", where, when)
+	childInstalled(ctx, out, dir, spec, child, o.system)
 	return nil
 }
 
@@ -462,7 +456,7 @@ func desktopLine(c fleet.Child) string {
 	return "Computer use: off. The master cannot see or work this machine's screen. `tenant child desktop enable` turns it on, and so can its master."
 }
 
-func childDesktop(out io.Writer, dir, arg string) error {
+func childDesktop(ctx context.Context, out io.Writer, dir, arg string) error {
 	path := fleet.ChildPath(dir)
 	old, err := fleet.LoadChild(path)
 	switch {
@@ -473,22 +467,30 @@ func childDesktop(out io.Writer, dir, arg string) error {
 	case err != nil:
 		return err
 	}
-	var on bool
+	var on, ask bool
 	switch strings.ToLower(arg) {
 	case "", "status":
 		fmt.Fprintln(out, desktopLine(old))
+		if line := accessLine(dir); line != "" {
+			fmt.Fprintln(out, line)
+		}
 		return nil
 	case "enable", "on":
 		on = true
 	case "disable", "off":
+	case "access":
+		ask = true
 	default:
-		return exitError{2, "usage: tenant child desktop [enable|disable]"}
+		return exitError{2, "usage: tenant child desktop [enable|disable|access]"}
 	}
 	if on && !desktop.Built {
 		return exitError{2, "the screen tools are not built for " + runtime.GOOS + " yet, so there is nothing to switch on"}
 	}
 	if isSystemChild(dir) && !childElevated() {
 		return exitError{2, "this is the machine's own child: `tenant child desktop` needs an elevated terminal"}
+	}
+	if ask {
+		return childAccess(ctx, out, dir, old, true)
 	}
 	now := old
 	if old.Desktop != on {
@@ -903,6 +905,9 @@ func childStatus(ctx context.Context, out io.Writer, dir string) error {
 		strings.Join(child.MasterAddresses, ", "), child.Ceiling, only, child.Sandbox)
 	fmt.Fprintln(out, updatesLine(child))
 	fmt.Fprintln(out, desktopLine(child))
+	if line := accessLine(dir); line != "" {
+		fmt.Fprintln(out, line)
+	}
 	if spec, err := childSpecFor(runtime.GOOS, "", dir, isSystemChild(dir)); err == nil {
 		if ok, where := spec.installed(ctx); ok {
 			fmt.Fprintf(out, "service:  %s\n", where)
