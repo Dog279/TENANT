@@ -268,6 +268,54 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     The `no-exec` ceiling refuses the pointer and the keyboard. A child that
     runs as root starts the screen programs in the logged-in user's session,
     as that user.
+  - A picture leaves a fleet machine only with a call in which its tool asked
+    the master for something and was allowed. The screen tools ask for every
+    look and action, so their pictures go. An image file read
+    (`os_read_image`) and a page's screenshot (`web_screenshot`) ask nobody:
+    their pictures stay on the machine, and the call fails and says so.
+    - What bounds one, on the machine: four pictures an answer, the bytes the
+      master asked for with the call, and never more than three eighths of a
+      frame of the link (1.5 MiB). On the master: the same limits again, and
+      each picture must be a whole png or jpeg no larger than a model is
+      given. Its header is checked before it is decoded, and bytes from a
+      machine are never handed to `sips`. If one fails, none is taken.
+    - The master writes the picture's name, and the link carries none, so
+      nothing a machine chose stands outside the frame that marks its output
+      as untrusted. What the picture shows is that machine's output, and as
+      untrusted as its text.
+- **Helpers and the fleet.** A helper started with `spawn_agent` has the fleet
+  tools of the agent that started it and no more.
+  - Its tools are the starter's own entries, not a second set: one the
+    operator turned off is refused for the helper too. Only the `fleet_*`
+    names pass.
+  - The starter's origin, approver, relay lock and list of machines are copied
+    to it, so its calls meet the same checks and the same cards. The rule that
+    a fleet machine's screen is worked only from an operator's turn holds for
+    it as for its starter.
+  - What the turn has read is shared by the starter and its helpers, so work
+    split between them still asks before it writes on a second machine.
+  - Every kind of turn that may start a helper has the fleet tools itself
+    (`TestWhoMaySpawnHasTheFleetTools`), so a helper is not a way to get them.
+  - A helper started from an iMessage turn is not stopped when that turn ends.
+    It keeps its fleet tools and the ended turn's state, and what it asks
+    still goes to the iMessage approver.
+- **Going around the fleet.** A command of the agent's that opens `ssh`, `scp`
+  or `sftp` to a machine the fleet can name skips that machine's audit log,
+  pause, ceiling and approval settings. It asks every time, as
+  `os_exec_around_fleet`, whatever the `exec` category allows; only a tool rule
+  with that exact name allows it for good, and a scheduled job is refused.
+  Each one is recorded (`fleet/2204`). **It is a rail for an agent looking for
+  another way in, not a boundary against a command written to get past it.**
+  - It sees a machine's fleet name, with or without a domain, and the address
+    its link comes from, also as a jump host (`-J`, `-o ProxyJump`) or
+    `-o HostName`, and inside `sh -c` and the like. While the machine list
+    cannot be read, every such command asks.
+  - It does not see an alias from an ssh config, another DNS name, the address
+    of a machine that is not connected, rsync, mosh, PuTTY or PowerShell
+    remoting, or ssh opened from `os_python`, a script, a skill, a running
+    process or a scheduled shell job, or from one fleet machine to another.
+    An SSH login that the agent should not use has to be taken off the
+    computer.
 - **Offsite surfaces.** A turn from the Discord relay or the iMessage responder
   is approved by that surface's own broker, never the local one. iMessage modes
   default to `deny`; Discord's default to `ask`, a button in the channel. Tool
@@ -643,6 +691,10 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-24 (TEN-729, TEN-747): added to the Permission model which pictures
+  may leave a fleet machine and what bounds them, what a helper has of its
+  starter's fleet access, and the check on `ssh`, `scp` and `sftp` to a fleet
+  machine, with what that check does not see.
 - 2026-12-12 (TEN-635): added to What is machine-checked the functions that
   check the fleet audit log's chain and the Security log's, and what their
   proof leaves out: the hash functions, what the callers read and compute,

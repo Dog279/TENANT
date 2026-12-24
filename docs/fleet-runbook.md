@@ -369,6 +369,14 @@ machine in its context (name, OS, online or not). `host` is always a machine's n
 | `fleet_write`, `fleet_edit`, `fleet_copy` | change a file; copy one text file between the master and the machine |
 | `fleet_tools`, `fleet_call` | what else the machine serves (browser, SQL, wiki, local MCP servers), and a call to it |
 
+A helper your agent starts with `spawn_agent` gets the fleet tools your agent has on at that
+moment. Each of its calls is decided as your agent's would be: the same origin, the same
+machine settings, the same cards. A tool you turned off is off for the helper too, at once; one
+you turn on later is not offered to a helper that is already running. Research runs,
+`tenant orchestrate` and the MCP bridge give their helpers no fleet tools. A task that names a
+tool your agent has and the helper would not have is refused before anything starts, with the
+names.
+
 Every shell command on a machine asks, on the master, until you answer **always**: that
 saves a rule for that machine alone. It does not carry to another machine or to the master.
 A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the dashboard's
@@ -394,10 +402,68 @@ it: `tenant fleet relay discord on`; `/cron fleet <job-id> <machine>...` in the 
 What comes back from a machine is framed (`[fleet web1 (m…, linux): os_exec. …]` down to
 `[/fleet …]`) and labelled untrusted. Text one machine returned that turns up in a later
 outbound call meets the egress check; after a turn has read from one machine, anything but a
-plain read on another asks, whatever that machine's scheme says.
+plain read on another asks, whatever that machine's scheme says. A turn and the helpers it
+started count as one here: what a helper read on one machine makes a write on another ask,
+whichever of them makes it. A helper started from an iMessage turn is not stopped when that turn
+ends, and it keeps the ended turn's state: what the next turn reads does not make its writes ask.
 
-A picture a tool makes on a machine (a screenshot, an image file read) stays there: the link
-carries text. The result says so.
+The picture a screen tool makes on a machine (a look, and the picture after each action) comes
+back with the result of `fleet_call`, and the master's model is shown it, under a name the master
+writes (`web1: picture 1 of 1`).
+
+- A picture leaves a machine only with a call in which the tool asked the master for something
+  and was allowed. An image file read (`os_read_image`) and a page's screenshot
+  (`web_screenshot`) ask nobody, so their pictures stay on the machine, and the call fails and
+  says so. The file was still read and the screenshot is still saved on the machine.
+- The machine sizes a picture before it sends it: at most 1568 pixels on the long side and 1.15
+  megapixels, as a png or a jpeg. The master says with each call how much it takes. One answer
+  carries at most four pictures and 1.5 MiB of them, and the master takes a whole png or jpeg of
+  that size and nothing else.
+- A picture goes with a call's first answer only: `fleet_process` with `result` has none.
+- When a picture cannot go, none of that call's pictures do, the call fails, and its first line
+  says why. A master or a machine on v0.4.3-rc.2 or older carries text only: the look fails and
+  says which side to update. With an older machine that is known only after the call, so you may
+  approve a look that then fails.
+- `fleet/2203` records each time a picture did not reach the model.
+
+### A command that goes around the fleet
+
+`ssh`, `scp` or `sftp` run on the master to one of its machines is not a fleet call: the
+machine's audit log has no record of it, and its pause, ceiling and approval settings do not
+apply. So a command of the agent's that opens one of the three to a machine's fleet name (with or
+without a domain: `web1`, `web1.example.com`), or to the address its link comes from, asks first,
+every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
+session answer, an **always** answer or a rule for the ssh command does not answer it; `exec` on
+deny refuses it, and a tool rule with that exact name allows it for good. After a yes the command
+goes through the usual approval of a command, so with `exec` on ask there are two cards. A
+scheduled job is refused.
+
+The card shows the command, and after it one of these:
+
+- `[AROUND THE FLEET: ssh to web1 (m…), one of your fleet machines. Sent this way the command is
+  not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
+  approval settings do not apply.]`
+- `[AROUND THE FLEET: ssh to "web1". The fleet's machine list (fleet.json) cannot be read right
+  now, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
+  not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
+  approval settings do not apply.]` While the list cannot be read, every `ssh`, `scp` and `sftp`
+  with a destination asks.
+
+`fleet/2204` records each one, approved or not.
+
+It catches an agent looking for another way in. It does not stop a command written to get past
+it. Not seen:
+
+- an alias from an ssh config, a DNS name that is not the machine's fleet name, the address of a
+  machine that is not connected to this process (a paused one is not), an IPv6 address without
+  brackets, and any `-o` option but `HostName` and `ProxyJump`;
+- a machine that is not confirmed yet;
+- rsync, mosh, PuTTY's tools and PowerShell remoting;
+- ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
+  process, or a scheduled shell job;
+- a command on one fleet machine that opens ssh to another.
+
+If the agent should have no such way in at all, take the SSH login off the master.
 
 ## 3a. Groups and default categories (TEN-546)
 
@@ -559,6 +625,13 @@ advisory: a command runs as the account that owns `child.json`.
 Every call is in the machine's audit log (`<child dir>/audit/audit.jsonl`, hash-chained, and a
 line in the system log) before it runs. The master's own record of the call (`fleet` log,
 event `fleet/1201`) carries the hash of that record, so the two can be laid side by side.
+
+Both of a call's audit records, the one before it runs and the one after (`done`), have `by`: the
+agent on the master that made the call, by the last 64 bytes of its id. A master on an older
+Tenant sends no name, and then there is no `by`. It is a label; nothing is decided on it.
+`fleet/1201` has the same string as `agent`, and `pictures`, how many pictures the answer carried.
+The `done` record of a call that made a picture says in `note` how many went and each one's size
+and SHA-256, or why none went. The picture itself is never in the log.
 
 ## 4a. Computer use on a machine
 
