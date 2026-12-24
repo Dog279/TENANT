@@ -883,21 +883,26 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 	jobs := a.m.engine.List()
 	out := make([]dashboard.CronJobView, 0, len(jobs))
 	for _, j := range jobs {
+		settings, reach := dashCronSettings(cronJobPerms(j).Rows)
 		out = append(out, dashboard.CronJobView{
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
+			Settings: settings, Fleet: reach,
 		})
 	}
 	return out
 }
 
 func (a dashCron) Add(s dashboard.CronAddSpec) error {
-	_, err := a.m.addJob(context.Background(), croneng.AddSpec{
-		Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true, Kind: s.Kind, Exec: s.Set[dashboard.CronKeyChanges] == "allow", TZ: s.TZ,
-	}, actorOperator, surfaceDashboard)
+	spec, err := dashCronSpec(s)
+	if err != nil {
+		return err
+	}
+	_, err = a.m.addJob(context.Background(), spec, actorOperator, surfaceDashboard)
 	return err
 }
+
 func (a dashCron) Remove(id string) error {
 	_, err := a.m.removeJob(context.Background(), id, actorOperator, surfaceDashboard)
 	return err
