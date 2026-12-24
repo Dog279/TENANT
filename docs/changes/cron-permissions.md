@@ -97,9 +97,11 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
 Every change goes through one gate (`cronGate.decide`), which sees the job as it would be.
 
 **Whose turn.** Only an operator's own turn (`operatorTurn`: the terminal app, or Chat in a
-signed-in browser) meets the settings. From a chat relay, a scheduled job or a script the rule is
-TEN-670's: making, turning on or running a job that runs commands is refused, so are an add that
-names a machine and every edit, and the rest goes to the ordinary approval.
+signed-in browser) meets the settings. From a chat relay, a scheduled job or a script with the
+API key the rule is TEN-670's: making, turning on or running a job that runs commands is refused,
+so are an add that names a machine and every edit, and the rest goes to the ordinary approval.
+A `tool_script` the agent runs is part of the turn it runs in: on an operator's turn its `cron_*`
+calls meet the settings like any other call.
 
 **The order**, on an operator's turn:
 

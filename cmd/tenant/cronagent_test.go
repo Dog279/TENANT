@@ -219,6 +219,23 @@ func TestCronGateOtherTurnsGainNothing(t *testing.T) {
 	}
 }
 
+func TestCronGateTakesAToolScriptAsPartOfItsTurn(t *testing.T) {
+	open := cronAgentPreset{Host: modeAllow, HostExec: modeAllow, Exec: true, RunCommands: true}
+	l := newGateLab(t)
+	l.preset = open
+	if ok, refusal := l.g.decide(agent.MarkFromScript(operatorCtx()), add(execJob)); !ok || refusal != "" || len(l.asked)+len(l.confirmed) != 0 {
+		t.Errorf("a tool_script on the operator's turn: ok %v, refusal %q, asked %q, confirmed %q", ok, refusal, l.asked, l.confirmed)
+	}
+	for name, ctx := range map[string]context.Context{
+		"a relay":               withExecSurface(operatorCtx(), surfaceDiscord),
+		"a script with the key": dashboard.ScriptTurn(operatorCtx()),
+	} {
+		if ok, refusal := l.g.decide(agent.MarkFromScript(ctx), add(execJob)); ok || !strings.Contains(refusal, "a script with the API key") {
+			t.Errorf("a tool_script on the turn of %s: ok %v, refusal %q", name, ok, refusal)
+		}
+	}
+}
+
 func TestCronGateKeepsTheGuardsThatWereThere(t *testing.T) {
 	open := cronAgentPreset{Host: modeAsk, HostExec: modeAsk, Fleet: modeAsk, FleetExec: modeAsk, Exec: true, RunCommands: true, Reaches: func(string) bool { return true }}
 	rule := func(pattern, mode string) {
