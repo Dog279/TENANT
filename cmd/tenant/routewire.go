@@ -233,7 +233,7 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 				}
 				if p, err := r.roleProfile(effortRole); err == nil {
 					kind := providerKinds[p.ProviderKind]
-					d.EffortHint = route.EffortHintFor(d.Signal(), kind.SupportsReasoning, p.ReasoningEffort)
+					d.EffortHint = route.EffortHintFor(d.Signal(), routeRaisesEffort(kind), p.ReasoningEffort)
 				}
 			},
 		})
@@ -270,7 +270,7 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 		if obs.Applied && d.EffortHint != "" {
 			if p, err := r.roleProfile(obs.Role); err == nil {
 				kind := providerKinds[p.ProviderKind]
-				if hint := route.EffortHintFor(d.Signal(), kind.SupportsReasoning, p.ReasoningEffort); hint != "" {
+				if hint := route.EffortHintFor(d.Signal(), routeRaisesEffort(kind), p.ReasoningEffort); hint != "" {
 					obs.EffortHint = hint
 					obs.Tags = append(obs.Tags, "route:effort="+hint)
 				}
@@ -288,6 +288,10 @@ func (r *routeRuntime) Hook() agent.RouteHook {
 		}
 		return obs
 	}
+}
+
+func routeRaisesEffort(kind providerKind) bool {
+	return kind.SupportsReasoning && !kind.Local
 }
 
 func (r *routeRuntime) rememberSuggestion(agentID, sessionID, decisionID string) {

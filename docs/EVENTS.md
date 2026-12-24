@@ -3667,11 +3667,11 @@ Writes the `model` log.
 - **Fields:** `profile`, `effort`, `err`
 - **Find it:** `provider:model id:2006`
 
-**What it means.** A turn asked for a different reasoning effort, but that variant of the model could not be built.
+**What it means.** A reasoning effort was not used. Either a turn asked for a different effort and that variant of the model could not be built, or config.json holds a reasoning value that a vLLM server does not take; profile then names the provider.
 
-**Why it happens.** The backend refused the profile with the new effort.
+**Why it happens.** The backend refused the profile with the new effort, or the value in config.json is not one of vLLM's levels.
 
-**What to do.** None; the turn ran at the profile's own effort. Check the provider's reasoning setting with /model.
+**What to do.** None; the model runs at its own effort. Set the provider's reasoning with /reasoning, or correct it in config.json.
 
 ### model 2007
 

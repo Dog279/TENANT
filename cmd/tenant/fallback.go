@@ -58,7 +58,7 @@ func providerGenProfiles(cfgDir string, lc *launchConfig, name string, planCeili
 		c.requestTimeout = d
 	}
 	if pk.SupportsReasoning {
-		c.reasoning = pc.Reasoning
+		c.reasoning = configuredEffort(name, pc.Kind, pc.Reasoning)
 	}
 	gen, factories, err := genProfiles(c)
 	if err != nil {

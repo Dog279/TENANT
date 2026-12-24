@@ -7,12 +7,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"tenant/internal/agent"
+	"tenant/internal/logs/event/eventtest"
 	usagestore "tenant/internal/memory/usage"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
@@ -331,6 +334,15 @@ func TestSetReasoningEffort(t *testing.T) {
 	if got, _ := loadLaunchConfig(dir); got.Providers["sakana"].Reasoning != "" {
 		t.Errorf("off should clear; got %q", got.Providers["sakana"].Reasoning)
 	}
+	if _, err := mc.SetReasoningEffort("high"); err != nil {
+		t.Fatalf("SetReasoningEffort(high) again: %v", err)
+	}
+	if _, err := mc.SetReasoningEffort("none"); err != nil {
+		t.Fatalf("SetReasoningEffort(none): %v", err)
+	}
+	if got, _ := loadLaunchConfig(dir); got.Providers["sakana"].Reasoning != "" {
+		t.Errorf("none should clear on sakana; got %q", got.Providers["sakana"].Reasoning)
+	}
 	if _, err := mc.SetReasoningEffort("ludicrous"); err == nil {
 		t.Error("expected error for unknown reasoning level")
 	}
@@ -344,6 +356,122 @@ func TestSetReasoningEffort(t *testing.T) {
 	}
 	if mc.ReasoningSupported() {
 		t.Error("ReasoningSupported should be false when openai is the active provider")
+	}
+}
+
+func TestSetReasoningEffortVLLM(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	dir := t.TempDir()
+	lc := &launchConfig{
+		Provider: "lab",
+		Providers: map[string]*providerConfig{
+			"lab": {Kind: "vllm", Endpoint: srv.URL, Model: "m", ToolFmt: "openai", Vision: "off"},
+		},
+	}
+	if err := lc.Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	mc := &modelControl{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agentID: "main", ag: newEchoAg(t),
+		log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	if !mc.ReasoningSupported() {
+		t.Error("ReasoningSupported() = false for kind vllm")
+	}
+	if got := mc.ReasoningLevels(); !slices.Equal(got, []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}) {
+		t.Errorf("ReasoningLevels() = %v", got)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"low", "low"}, {"off", ""}, {"none", "none"}, {"default", ""}, {"max", "max"},
+	} {
+		if _, err := mc.SetReasoningEffort(tc.in); err != nil {
+			t.Fatalf("SetReasoningEffort(%s): %v", tc.in, err)
+		}
+		saved, err := loadLaunchConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := saved.Providers["lab"].Reasoning; got != tc.want {
+			t.Errorf("%s saved as %q, want %q", tc.in, got, tc.want)
+		}
+		p, err := mc.ag.Router().ForRole(model.RolePlanner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.ReasoningEffort != tc.want {
+			t.Errorf("%s: the live planner runs at %q, want %q", tc.in, p.ReasoningEffort, tc.want)
+		}
+	}
+	if _, err := mc.SetReasoningEffort("ludicrous"); err == nil {
+		t.Error("expected error for unknown reasoning level")
+	}
+}
+
+func TestConfiguredEffort(t *testing.T) {
+	for _, tc := range []struct {
+		kind, effort, want, logged string
+	}{
+		{"vllm", "low", "low", ""},
+		{"vllm", " High ", " High ", ""},
+		{"vllm", "", "", ""},
+		{"vllm", "off", "", "off"},
+		{"vllm", "ludicrous", "", "ludicrous"},
+		{"vllm", strings.Repeat("x", 500), "", strings.Repeat("x", 32)},
+		{"sakana", "ludicrous", "ludicrous", ""},
+		{"claudecode", "max", "max", ""},
+	} {
+		t.Run(tc.kind+"/"+tc.effort[:min(len(tc.effort), 12)], func(t *testing.T) {
+			rec := eventtest.Capture(t)
+			if got := configuredEffort("lab", tc.kind, tc.effort); got != tc.want {
+				t.Errorf("configuredEffort = %q, want %q", got, tc.want)
+			}
+			want := 0
+			if tc.logged != "" {
+				want = 1
+			}
+			if n := len(rec.Events()); n != want {
+				t.Fatalf("%d events, want %d", n, want)
+			}
+			if want == 0 {
+				return
+			}
+			if d := eventData(rec, "model", 2006); d["profile"] != "lab" || d["effort"] != tc.logged {
+				t.Errorf("model/2006 = %v, want profile lab and effort %q", d, tc.logged)
+			}
+		})
+	}
+}
+
+func TestConfiguredEffortReachesBothProfileBuilders(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	for _, tc := range []struct{ configured, want string }{{"low", "low"}, {"ludicrous", ""}} {
+		dir := t.TempDir()
+		lc := &launchConfig{
+			Provider: "lab",
+			Providers: map[string]*providerConfig{
+				"lab": {Kind: "vllm", Endpoint: srv.URL, Model: "m", ToolFmt: "openai", Vision: "off", Reasoning: tc.configured},
+			},
+		}
+		if err := lc.Save(dir); err != nil {
+			t.Fatal(err)
+		}
+		c := &commonFlags{cfgDir: dir, dataDir: filepath.Join(dir, "data"), agent: "main", embedDim: defaultEmbedDim}
+		if err := c.resolve(); err != nil {
+			t.Fatal(err)
+		}
+		if c.reasoning != tc.want {
+			t.Errorf("active provider with %q runs at %q, want %q", tc.configured, c.reasoning, tc.want)
+		}
+		gen, _, err := providerGenProfiles(dir, lc, "lab", 0)
+		if err != nil || len(gen) == 0 {
+			t.Fatalf("providerGenProfiles = %v, %v", gen, err)
+		}
+		for _, p := range gen {
+			if p.ReasoningEffort != tc.want {
+				t.Errorf("fallback profile %s with %q runs at %q, want %q", p.ID, tc.configured, p.ReasoningEffort, tc.want)
+			}
+		}
 	}
 }
 

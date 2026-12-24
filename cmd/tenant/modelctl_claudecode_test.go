@@ -4,6 +4,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -71,6 +72,9 @@ func TestReasoningLevelsPerKind(t *testing.T) {
 	}
 	if f := reasoningLevelsForKind("sakana"); len(f) != 2 || f[0] != "high" || f[1] != "xhigh" {
 		t.Fatalf("fugu levels changed: %v", f)
+	}
+	if v := reasoningLevelsForKind("vllm"); !slices.Equal(v, []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("vllm levels = %v", v)
 	}
 }
 

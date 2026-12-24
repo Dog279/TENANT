@@ -30,9 +30,9 @@ var GatingIdle = Events.Event(2005, event.Warning, "Configuration", "health_gati
 		"Add a fallback with /model fallback, or remove health_gating.")
 
 var EffortUnavailable = Events.Event(2006, event.Warning, "Reasoning effort", "Reasoning effort {effort} unavailable for {profile}; using its default: {err}", "profile", "effort", "err").
-	Doc("A turn asked for a different reasoning effort, but that variant of the model could not be built.",
-		"The backend refused the profile with the new effort.",
-		"None; the turn ran at the profile's own effort. Check the provider's reasoning setting with /model.")
+	Doc("A reasoning effort was not used. Either a turn asked for a different effort and that variant of the model could not be built, or config.json holds a reasoning value that a vLLM server does not take; profile then names the provider.",
+		"The backend refused the profile with the new effort, or the value in config.json is not one of vLLM's levels.",
+		"None; the model runs at its own effort. Set the provider's reasoning with /reasoning, or correct it in config.json.")
 
 var SwapUnready = Events.Event(2007, event.Warning, "Swap", "Switched to {provider}, but it is not ready: {problem}", "provider", "model", "endpoint", "problem").
 	Doc("The primary model was switched, but the check right after found it unreachable or not serving the model.",
