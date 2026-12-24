@@ -449,24 +449,46 @@ func (m *Manager) Result(ctx context.Context, id, callID string) (Result, error)
 }
 
 type DesktopState struct {
-	Built bool
-	On    bool
+	Built  bool
+	On     bool
+	Access *DesktopAccess
 }
 
 var ErrNoDesktopSwitch = errors.New("fleet: this machine's Tenant is older than computer use, so it has no switch for it: update the machine first")
 
+var ErrNoDesktopAccess = errors.New("fleet: this machine has no permission of its system's to ask for, or its Tenant is older than asking: update the machine first")
+
 func (m *Manager) Desktop(ctx context.Context, id string, set *bool) (DesktopState, error) {
+	return m.desktop(ctx, id, desktopParams{Set: set})
+}
+
+func (m *Manager) DesktopAccess(ctx context.Context, id string) (DesktopState, error) {
+	return m.desktop(ctx, id, desktopParams{Access: true})
+}
+
+func (m *Manager) DesktopAsk(ctx context.Context, id string) (DesktopState, error) {
+	st, err := m.desktop(ctx, id, desktopParams{Access: true, Ask: true})
+	if err == nil && st.Access == nil {
+		return st, ErrNoDesktopAccess
+	}
+	return st, err
+}
+
+func (m *Manager) desktop(ctx context.Context, id string, p desktopParams) (DesktopState, error) {
 	l, err := m.live(id, false)
 	if err != nil {
 		return DesktopState{}, err
 	}
 	var res desktopResult
-	if err := l.request(ctx, requestTime, methodDesktop, desktopParams{Set: set}, &res); err != nil {
-		var rpc *mcp.Error
-		if errors.As(err, &rpc) && rpc.Code == mcp.ErrMethodNotFound {
+	if err := l.request(ctx, requestTime, methodDesktop, p, &res); err != nil {
+		if errors.Is(err, errNotServed) {
 			return DesktopState{}, ErrNoDesktopSwitch
 		}
 		return DesktopState{}, err
+	}
+	if res.Access != nil {
+		clean := res.Access.cleaned()
+		res.Access = &clean
 	}
 	return DesktopState(res), nil
 }

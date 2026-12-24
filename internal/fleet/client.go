@@ -77,6 +77,7 @@ type ClientConfig struct {
 	Memory        *shadow.ChildStore
 	DesktopBuilt  bool
 	DesktopSet    func(on bool)
+	DesktopAccess func(ctx context.Context, on, ask bool) *DesktopAccess
 	Log           *slog.Logger
 }
 
@@ -360,7 +361,7 @@ func (l *childLink) HandleRequest(ctx context.Context, method string, params jso
 	case methodAddresses:
 		return c.addresses(params)
 	case methodDesktop:
-		return c.desktop(params)
+		return c.desktop(ctx, params)
 	case methodMemoryList, methodMemoryPut, methodMemoryGet, methodMemoryPurge:
 		if c.cfg.Memory == nil {
 			break
@@ -550,11 +551,11 @@ func (c *Client) addresses(params json.RawMessage) (json.RawMessage, error) {
 	return emptyObject, nil
 }
 
-func (c *Client) desktop(params json.RawMessage) (json.RawMessage, error) {
+func (c *Client) desktop(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
 	var p desktopParams
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, mcp.NewError(mcp.ErrInvalidParams, "fleet: fleet/desktop takes set, true or false, or nothing")
+			return nil, mcp.NewError(mcp.ErrInvalidParams, "fleet: fleet/desktop takes set, access and ask, each true or false, or nothing")
 		}
 	}
 	cur, err := c.file.Current()
@@ -576,7 +577,14 @@ func (c *Client) desktop(params json.RawMessage) (json.RawMessage, error) {
 		}
 		cur.Desktop = *p.Set
 	}
-	return encode(desktopResult{Built: c.cfg.DesktopBuilt, On: cur.Desktop})
+	if p.Ask && !cur.Desktop {
+		return nil, mcp.NewError(codeUnavailable, "fleet: computer use is switched off on this machine, so its system is not asked to allow it: switch it on first")
+	}
+	res := desktopResult{Built: c.cfg.DesktopBuilt, On: cur.Desktop}
+	if (p.Access || p.Ask) && c.cfg.DesktopAccess != nil {
+		res.Access = c.cfg.DesktopAccess(ctx, cur.Desktop, p.Ask)
+	}
+	return encode(res)
 }
 
 func (c *Client) update(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {

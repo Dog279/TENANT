@@ -250,12 +250,15 @@ type helloResult struct {
 }
 
 type desktopParams struct {
-	Set *bool `json:"set,omitempty"`
+	Set    *bool `json:"set,omitempty"`
+	Access bool  `json:"access,omitempty"`
+	Ask    bool  `json:"ask,omitempty"`
 }
 
 type desktopResult struct {
-	Built bool `json:"built"`
-	On    bool `json:"on"`
+	Built  bool           `json:"built"`
+	On     bool           `json:"on"`
+	Access *DesktopAccess `json:"access,omitempty"`
 }
 
 type toolsResult struct {
