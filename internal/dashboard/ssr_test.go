@@ -405,7 +405,7 @@ func TestSSR_DatastarColonSyntax(t *testing.T) {
 	cases := []struct {
 		path, want, reject string
 	}{
-		{"/chat", `data-on:submit__prevent="@post('/chat/send', {requestCancellation:'disabled'})"`, "data-on-submit"},
+		{"/chat", `data-on:submit__prevent="$component='';@post('/chat/send', {requestCancellation:'disabled', retryMaxCount:0})"`, "data-on-submit"},
 		{"/chat", `data-bind:text`, "data-bind-text"},
 		{"/chat", `data-on:click="@post('/chat/stop', {retryMaxCount:0})"`, "data-on-click"},
 		{"/tools", `data-on:click="@post('\/tools\/`, "data-on-click"},
