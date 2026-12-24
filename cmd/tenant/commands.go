@@ -2522,10 +2522,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	life.AddFunc(lifecycle.Intake, "fleet listener", startFleetHub(ctx, c, "tui", broker, pushSys, log.With("source", "fleet")))
 	fleetCtl := newFleetTUIControl(c, stg, &stgMu)
 
-	modelName := c.vllmModel
-	if c.backend == "echo" || modelName == "" {
-		modelName = c.backend
-	}
+	modelName := launchModelName(c)
 	reconnectMon := &reconnectMonitor{cfgDir: c.cfgDir, feed: sysCh, ctx: ctx, log: log.With("source", "model")}
 	if degraded.Degraded() && degraded.class == degradeReachability {
 		reconnectMon.OnGenerationDown()

@@ -443,7 +443,7 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 			cs.stale, cs.backlog = false, 0
 			return false
 		}
-		return queued || ev.Kind != agent.EventError
+		return queued || ev.Kind != agent.EventError && ev.Kind != chatCommandDone
 	}
 	if ev.Kind == agent.EventInterject {
 		i := slices.Index(cs.folded, ev.Text)
@@ -1009,6 +1009,7 @@ func (s *Server) handleChatInterject(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleChatStop(w http.ResponseWriter, _ *http.Request) {
 	s.coord.stopActive()
+	s.job.stop()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1066,6 +1067,8 @@ func chatBubble(ev agent.Event) string {
 		return markedBubble(ev.Text, addedMidTask)
 	case "error":
 		return errorRow(ev.Text)
+	case "command":
+		return cmdRow(ev.Text)
 	case "notice":
 		return sysRow(snippetStr(ev.Text, 200))
 	}

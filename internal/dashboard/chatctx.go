@@ -6,10 +6,12 @@ import (
 	"strings"
 
 	"tenant/internal/agent"
+	"tenant/internal/cmdreg"
 )
 
 type ChatControl struct {
-	Context func() agent.ContextReport
+	Context  func() agent.ContextReport
+	Commands cmdreg.ChatHost
 }
 
 type ContextView struct {
@@ -28,7 +30,7 @@ type ContextPart struct {
 func (s *Server) SetChat(c ChatControl) { s.chat = c }
 
 func (s *Server) turnRunning() bool {
-	if busy, _ := s.coord.busy(); busy {
+	if busy, _ := s.coord.busy(); busy || s.job.running() {
 		return true
 	}
 	if l, ok := s.agent.(liveness); ok {
@@ -39,7 +41,7 @@ func (s *Server) turnRunning() bool {
 }
 
 func (s *Server) contextView(r agent.ContextReport) *ContextView {
-	v := &ContextView{Known: r.Known, Exact: r.Exact, Busy: s.turnRunning(), Used: thousands(int64(r.Used))}
+	v := &ContextView{Known: r.Known, Exact: r.Exact, Busy: s.turnRunning(), CanCompact: s.chat.Commands.Compact != nil, Used: thousands(int64(r.Used))}
 	_, v.CanClear = s.agent.(conversationClearer)
 	if r.Limit > 0 {
 		v.Limit = thousands(int64(r.Limit))

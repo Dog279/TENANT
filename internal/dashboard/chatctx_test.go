@@ -74,6 +74,10 @@ func TestChatPage_MeterAndPopup(t *testing.T) {
 		`action="/chat/compact"`, ` disabled>Compact</button>`,
 		idleShown, `<span class="c-open">Clear</span>`, `action="/chat/clear"`, "Yes, clear", `<span class="c-open">New conversation</span>`, `action="/chat/clear"`, "Yes, new conversation",
 		heldHidden, ">Close</button>")
+	s := New(Config{}, &clearRunner{}, &fakeTools{}, nil, nil, nil)
+	s.SetChat(ChatControl{Context: fullReport, Commands: newFakeHost().commands()})
+	says(t, "a host that can compact", get(t, s, "/chat").Body.String(),
+		`action="/chat/compact"`, `@post('/chat/compact',`, `<button type="submit" class="btn sm" data-attr:disabled="$_busy">Compact</button>`)
 	saysNot(t, "an exact report", page, "About 12,345", "Not compacted yet")
 }
 

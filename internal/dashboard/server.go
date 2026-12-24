@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/cmdreg"
 	"tenant/internal/httplimits"
 	"tenant/internal/logs"
 	"tenant/internal/logs/event"
@@ -56,6 +57,8 @@ type Server struct {
 	agent        AgentRunner
 	transcript   func() []working.Message
 	chat         ChatControl
+	cmds         *cmdreg.Registry[cmdreg.Chat]
+	job          chatJob
 	tools        ToolControl
 	mem          MemoryControl
 	cron         CronControl
@@ -122,6 +125,7 @@ func New(cfg Config, runner AgentRunner, tools ToolControl, mem MemoryControl, b
 	}
 	s.coord = newWSCoordinator(runner, broker)
 	s.coord.live = s.anySession
+	s.cmds = cmdreg.ChatRegistry()
 	s.tmpl = parseSSR()
 	s.routes()
 	return s
