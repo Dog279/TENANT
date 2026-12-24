@@ -32,6 +32,7 @@ func childMemoryDir(dir string) string { return filepath.Join(dir, "memory") }
 
 type desktopWatch struct {
 	master atomic.Bool
+	access *accessWatch
 
 	mu      sync.Mutex
 	last    bool
@@ -48,6 +49,7 @@ func (w *desktopWatch) fromMaster(bool) { w.master.Store(true) }
 func (w *desktopWatch) look(ctx context.Context, current func() (fleet.Child, error), audit *fleet.AuditLog, mux *toolMux) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.access.look(ctx)
 	first := !w.started
 	w.started = true
 	cur, err := current()
@@ -97,6 +99,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 			Confirm: confirm,
 			Present: func(context.Context) bool { return true },
 			Own:     ownDashboard,
+
+			HowAccess: childHowAccess(),
 		}))
 		if cur, err := current(); err != nil || !cur.Desktop {
 			_, _, _ = mux.SetEnabled("desktop", false)

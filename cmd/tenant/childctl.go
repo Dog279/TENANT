@@ -718,7 +718,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	}
 	gate := fleet.NewGate(dir, audit, childRunsCommand)
 	mux, stopTools := buildChildMux(ctx, dir, gate.Confirm, gate.Current, log)
-	screen := &desktopWatch{}
+	screen := &desktopWatch{access: newAccessWatch(dir, audit, mux)}
 	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
 	seeSwitch()
 	defer mux.Close()
@@ -729,7 +729,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 		memory = nil
 	}
 	cfg := fleet.ClientConfig{Dir: dir, Tools: gate.Tools(mux), Version: version.Version, User: who, Hello: hello, Memory: memory, Log: log,
-		DesktopBuilt: desktop.Built, DesktopSet: screen.fromMaster}
+		DesktopBuilt: desktop.Built, DesktopSet: screen.fromMaster, DesktopAccess: screen.access.report}
 	var ready chan childStaged
 	if upd != nil {
 		cfg.Update, ready = upd.piece, upd.ready
@@ -845,7 +845,7 @@ func childWipe(ctx context.Context, dir, exe string) error {
 		}
 	}
 	remove(fleet.ChildIdentityPath(dir), fleet.ChildNextIdentityPath(dir), fleet.ChildPath(dir), fleet.ChildPath(dir)+".lock",
-		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), childMemoryDir(dir), fleet.AuditDir(dir),
+		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir), childMemoryDir(dir), fleet.AuditDir(dir),
 		filepath.Join(dir, "config.json"), config.CredentialsPath(dir),
 		childDataDir(dir), selfupdate.PrevPath(exe))
 	sweepOldBinaries(exe)
@@ -1055,7 +1055,7 @@ func childUninstall(ctx context.Context, out io.Writer, dir string) error {
 		name = " " + child.Name
 	}
 	for _, p := range []string{fleet.ChildPath(dir), fleet.ChildPath(dir) + ".lock", fleet.ChildIdentityPath(dir), fleet.ChildNextIdentityPath(dir),
-		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir)} {
+		fleet.ChildStatusPath(dir), fleet.PausedPath(dir), fleet.ChildUpdatePath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir)} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

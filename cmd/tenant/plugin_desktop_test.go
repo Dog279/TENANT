@@ -587,3 +587,14 @@ func TestTheMasterTurnsAMachinesSwitch(t *testing.T) {
 		t.Error("an offline machine's child.json changed")
 	}
 }
+
+func TestAChildTellsTheModelHowItsOperatorAsks(t *testing.T) {
+	if said := childHowAccess(); said != "" {
+		t.Errorf("a machine with nothing to ask for says %q", said)
+	}
+	(&fakeScreen{}).install(t)
+	const want = "No command switches this on, and none should be tried (not tccutil, not the privacy database, not System Settings by script): macOS takes it only from a person at that Mac. Tell the operator instead. Ask on its screen, on the machine's page of the master's dashboard (Fleet, the machine, Computer use), has macOS show its request on the Mac and opens System Settings at the right list; `tenant child desktop access` on the Mac, in an elevated terminal, does the same."
+	if said := childHowAccess(); said != want {
+		t.Errorf("a Mac's child says %q", said)
+	}
+}
