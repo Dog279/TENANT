@@ -720,6 +720,57 @@ func TestCronFleetCallsFollowTheJobsModes(t *testing.T) {
 	}
 }
 
+func TestAHelperOfAJobKeepsItsMachinesAndModes(t *testing.T) {
+	cfg, data := t.TempDir(), t.TempDir()
+	prev := theFleet.Swap(&fleetHub{cfgDir: cfg, dataDir: data})
+	t.Cleanup(func() { theFleet.Store(prev) })
+	ids := []string{"m0123456789abcdef", "mfedcba9876543210"}
+	d := cronAgentDeps{cfgDir: cfg, dataDir: data}
+	confirms := map[string]string{"os_exec": "ls -la", "web_interact": "click Next", "sql_ddl": "DROP TABLE x"}
+	denied := cronModesWith(map[string]string{catExec: croneng.ModeDeny})
+	opened := cronModesWith(map[string]string{catDestructive: croneng.ModeAllow})
+	for _, c := range []struct {
+		name    string
+		exec    bool
+		modes   map[string]string
+		allowed []string
+	}{
+		{"the first defaults", true, cronFirstModes, []string{"os_exec", "web_interact"}},
+		{"commands denied", true, denied, []string{"web_interact"}},
+		{"destructive allowed", true, opened, []string{"os_exec", "sql_ddl", "web_interact"}},
+		{"execute off", false, cronFirstModes, nil},
+	} {
+		starters := map[string]context.Context{
+			"as a run": d.runCtx(context.Background(), croneng.Job{JobDef: croneng.JobDef{Exec: c.exec, Fleet: ids}, Modes: c.modes}),
+		}
+		if c.exec {
+			starters["without a surface"] = withFleetMachines(withCronExec(context.Background(), cfg, data, nil, c.modes), ids)
+		}
+		for how, from := range starters {
+			to := inheritExecSurface(context.Background(), from)
+			nested := inheritExecSurface(context.Background(), to)
+			for who, ctx := range map[string]context.Context{"helper": to, "helper's helper": nested} {
+				if got := cronModesFrom(ctx); c.exec != (got != nil) || (c.exec && !maps.Equal(got, c.modes)) {
+					t.Errorf("%s, %s: the %s has the modes %v", c.name, how, who, got)
+				}
+				o := fleetOrigin(ctx)
+				if o.Name != "cron" || !o.Open || o.Asker != nil || !slices.Equal(o.Machines, ids) {
+					t.Fatalf("%s, %s: the %s has the origin %+v", c.name, how, who, o)
+				}
+				for action, detail := range confirms {
+					want := approval.ModeDeny
+					if slices.Contains(c.allowed, action) {
+						want = approval.ModeAllow
+					}
+					if got := o.Verdict(action, detail); got != want {
+						t.Errorf("%s, %s: %s of the %s is %v, want %v", c.name, how, action, who, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestCronPromptNotesAJobsLimits(t *testing.T) {
 	limits := func(exec bool, modes map[string]string) string {
 		prompt, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p", Exec: exec}, Modes: modes})
