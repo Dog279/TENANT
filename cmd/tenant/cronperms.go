@@ -13,6 +13,7 @@ import (
 	"tenant/internal/config"
 	croneng "tenant/internal/cron"
 	"tenant/internal/fleet"
+	"tenant/internal/tui"
 )
 
 const (
@@ -454,4 +455,23 @@ func (m *cronManager) AgentMay(onFleet, exec bool) approval.Mode {
 
 func (m *cronManager) cronConfig() config.Cron {
 	return config.Cron{Defaults: m.defaults, AgentMay: m.agentMay}
+}
+
+func (m *cronManager) inLoop(active func() bool) {
+	m.permsMu.Lock()
+	defer m.permsMu.Unlock()
+	m.loop = active
+}
+
+func (m *cronManager) looping() bool {
+	m.permsMu.Lock()
+	active := m.loop
+	m.permsMu.Unlock()
+	return active != nil && active()
+}
+
+func cronInLoop(c tui.CronControl, active func() bool) {
+	if t, ok := c.(tuiCron); ok {
+		t.m.inLoop(active)
+	}
 }

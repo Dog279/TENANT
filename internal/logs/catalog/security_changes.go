@@ -30,16 +30,16 @@ var SecretDeleted = Security.Event(4603, event.Info, "Secret", "Secret {secret} 
 		"The operator removed a key or a model, cleared a skill field, or forgot a connected service (tenant privacy forget --connector).",
 		"None when expected. The integration that used it stops working until a new one is stored.")
 
-var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "actor", "surface").
+var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "fleet", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.",
-		"The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.",
+	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any.",
+		"The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.",
 		"None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).")
 
 var ScheduledJobChanged = Security.Event(4702, event.Info, "Scheduled job", "Scheduled job {job} {state} by the {actor} from {surface}", "job", "id", "state", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was enabled or disabled.",
-		"The operator changed it (/cron, the dashboard), or the agent did with cron_set_enabled.",
+	Doc("A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.",
+		"The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.",
 		"None when expected.")
 
 var ScheduledJobRemoved = Security.Event(4703, event.Info, "Scheduled job", "Scheduled job {id} removed by the {actor} from {surface}", "id", "actor", "surface").

@@ -582,6 +582,7 @@ type cronManager struct {
 	defaults  config.CronDefaults
 	agentMay  map[string]string
 	savePerms func(edit func(*config.Cron)) error
+	loop      func() bool
 }
 
 func newCronManager(base context.Context, engine *croneng.Engine, gate *execGate, persistExec func(bool) error) *cronManager {

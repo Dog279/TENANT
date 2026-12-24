@@ -683,7 +683,7 @@ func TestCronWiringIsWhole(t *testing.T) {
 			"cronEngine.Prime(",
 			"newCronManager(",
 			"cronMgr.usePerms(c.cfgDir, c.lc)",
-			"cronplugin.NewDispatcher(cronMgr, cronplugin.Legacy(mux.MCPConfirm()))",
+			"cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr))",
 		} {
 			i := strings.Index(string(src[at:]), line)
 			if i < 0 {
@@ -691,6 +691,13 @@ func TestCronWiringIsWhole(t *testing.T) {
 				break
 			}
 			at += i + len(line)
+		}
+		if strings.Contains(string(src), "cronplugin.Legacy(") {
+			t.Errorf("%s: the cron tools still get the old rule", file)
+		}
+		_, after, _ := strings.Cut(string(src), "newGoalControl(")
+		if file == "commands.go" && !strings.Contains(after, "cronInLoop(tuiCronCtl, goalCtl.Active)") {
+			t.Errorf("%s: the cron gate is not told about the goal loop", file)
 		}
 	}
 }

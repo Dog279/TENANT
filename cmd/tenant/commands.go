@@ -2050,7 +2050,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
 		cronMgr.usePerms(c.cfgDir, c.lc)
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, cronplugin.Legacy(mux.MCPConfirm())))
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr)))
 		tuiCronCtl = tuiCron{cronMgr}
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {
@@ -2421,6 +2421,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 	agentCtl := &agentControl{cfgDir: c.cfgDir, rt: rt}
 	goalCtl := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), deliver.toChannel)
+	cronInLoop(tuiCronCtl, goalCtl.Active)
 	dashMgr.safety = broker
 	dashMgr.safetyFacts = newSafetyFacts()
 	dashMgr.agents = newDashAgents(agentCtl)

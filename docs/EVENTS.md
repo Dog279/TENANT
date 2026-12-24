@@ -6284,7 +6284,7 @@ Writes the `security` log.
 
 **What it means.** A gated action was allowed, so it went ahead: once, for the session, or always (which sets its category, or its tool rule, to allow).
 
-**Why it happens.** The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver.
+**Why it happens.** The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver, or, for a change the agent makes to the schedule, the scheduled-job permissions (via cron_preset; detail starts with the setting that allowed it).
 
 **What to do.** None when intended. To be asked again, set the category back to ask (/permissions).
 
@@ -6299,7 +6299,7 @@ Writes the `security` log.
 
 **What it means.** A gated action was denied, so it did not run.
 
-**Why it happens.** The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).
+**Why it happens.** The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver, or the scheduled-job permissions for a change the agent makes to the schedule (via cron_preset; detail starts with the setting that refused it)), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).
 
 **What to do.** None when intended; otherwise check the category's approval mode.
 
@@ -6668,13 +6668,13 @@ Writes the `security` log.
 `Scheduled job {job} added by the {actor} from {surface}`
 
 - **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `actor`, `surface`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `fleet`, `actor`, `surface`
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4701`
 
-**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.
+**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any.
 
-**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.
+**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.
 
 **What to do.** None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).
 
@@ -6687,9 +6687,9 @@ Writes the `security` log.
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4702`
 
-**What it means.** A cron job was enabled or disabled.
+**What it means.** A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.
 
-**Why it happens.** The operator changed it (/cron, the dashboard), or the agent did with cron_set_enabled.
+**Why it happens.** The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.
 
 **What to do.** None when expected.
 
