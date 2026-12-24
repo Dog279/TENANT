@@ -53,6 +53,8 @@ type CronJobView struct {
 	LastError  string
 }
 
+func (j CronJobView) NeedsSwitch() bool { return j.Kind == "shell" || j.Exec }
+
 func (s *Server) SetCron(c CronControl) { s.cron = c }
 
 func (s *Server) mountCronSSR(mux *http.ServeMux) {
@@ -116,6 +118,13 @@ type cronPageData struct {
 	Days       []string
 	Err        string
 	Msg        string
+}
+
+func (d cronPageData) Stopped(j CronJobView) string {
+	if !d.ExecOn && j.NeedsSwitch() {
+		return "fails while changes are off"
+	}
+	return ""
 }
 
 func (s *Server) cronData() cronPageData {
@@ -199,7 +208,7 @@ func (s *Server) handleCronExecForm(w http.ResponseWriter, r *http.Request) {
 		s.cronDone(w, r, "Scheduled jobs may make changes now: jobs that run a command, or that you let make changes, get the tools that change things.", "", false)
 		return
 	}
-	s.cronDone(w, r, "Scheduled jobs can't make changes now.", "", false)
+	s.cronDone(w, r, "Scheduled jobs can't make changes now. A job that runs a command or makes changes fails until this is on again.", "", false)
 }
 
 func (s *Server) cronJob(id string) (name string, ok bool) {

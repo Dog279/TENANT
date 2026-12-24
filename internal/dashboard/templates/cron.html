@@ -121,12 +121,6 @@
           <input type="date" name="date" class="cinput">
         </label>
       </div>
-      <div class="dim when-help">
-        <span class="h-weekly">Tick the days and hours it runs: click, or hold and drag. Every day you tick runs at the same hours.</span>
-        <span class="h-daily">Tick the hours it runs, under any day: it runs at those hours every day.</span>
-        <span class="h-monthly">Tick the hours it runs, under any day: it runs at those hours on that day of every month. A month without that day is skipped.</span>
-        <span class="h-yearly">Tick the hours it runs, under any day: it runs at those hours on that date every year.</span>
-      </div>
       <div class="wk" role="group" aria-label="Days and hours"
         data-on:pointerdown="evt.target.matches('.wk input') && (el.from = evt.target.value.split('-').map(Number), el.paint = !evt.target.checked, el.was = [...el.querySelectorAll('input')].map(c => c.checked), evt.target.checked = el.paint)"
         data-on:pointerover="el.from && evt.buttons === 1 && evt.target.matches('.wk input') && (([d, h]) => el.querySelectorAll('input').forEach((c, i) => { const [x, y] = c.value.split('-').map(Number); c.checked = (x - el.from[0]) * (x - d) <= 0 && (y - el.from[1]) * (y - h) <= 0 ? el.paint : el.was[i] }))(evt.target.value.split('-').map(Number))"
@@ -139,7 +133,6 @@
     </fieldset>
     <details class="advanced"><summary>Type a schedule instead</summary>
       <input type="text" name="spec" placeholder="0 9 * * 1-5, or @every 30m" class="cinput wide" aria-label="A typed schedule">
-      <div class="dim">What you type here is used instead of the choice above.</div>
     </details>
     <div class="crow">
       <label>What it does
@@ -173,7 +166,6 @@
       {{end}}
     </div>
   </div>
-  <div class="dim">While this is off, a job that runs a command or that you let make changes still runs, but can only look things up: its steps that change things or send messages (a Discord post, for example) fail without an obvious error.</div>
 </div>
 
 {{range .Jobs}}
@@ -185,6 +177,7 @@
     <code class="spec">{{.Spec}}</code>
     {{if eq .Kind "shell"}}<span class="risk">runs a command</span>{{end}}
     {{if .Exec}}<span class="risk">makes changes</span>{{end}}
+    {{with $.Stopped .}}<span class="act-errtag">{{.}}</span>{{end}}
     {{if .TZ}}<span class="dim">{{.TZ}}</span>{{end}}
   </div>
   <div class="dim">id {{.ID}} · next {{if .NextRun}}{{.NextRun}}{{else}}—{{end}}{{if .LastStatus}} · last {{.LastStatus}}{{if .LastRun}} at {{.LastRun}}{{end}}{{end}}</div>
@@ -193,7 +186,7 @@
   <div class="cronactions">
     <form method="POST" action="/cron/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/run', {contentType:'form', retryMaxCount:0})">
       <input type="hidden" name="job" value="{{.ID}}">
-      <button type="submit" class="btn sm">Run now</button>
+      <button type="submit" class="btn sm"{{if $.Stopped .}} disabled{{end}}>Run now</button>
     </form>
     <form method="POST" action="/cron/enable" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/enable', {contentType:'form', retryMaxCount:0})">
       <input type="hidden" name="job" value="{{.ID}}">
