@@ -609,8 +609,9 @@ func fleetUsage() error {
   resume <name>           switch a paused machine on again
   revoke <name> [--keep-scheme | --delete-scheme]
   remove <name> [--yes]   take a machine out of the fleet and have it wipe itself: its child
-                          deletes its key, memory copies, audit log, files and service, and
-                          only the Tenant binary stays; its memory here goes to an archive folder
+                          deletes its key, memory copies, audit log, scheduled jobs, files and
+                          service, and only the Tenant binary stays; its scheduled jobs here are
+                          removed and its memory here goes to an archive folder
   permissions <name> [set <category> <mode> | add <pattern> <mode> | rm <pattern>]
   permissions <name> --from defaults|master
                           lay the fleet's rules and its groups' rules over one machine again,
@@ -1305,7 +1306,7 @@ func fleetRevokeCmd(args []string) error {
 		return err
 	}
 	if !*keep && !*del {
-		answer, err := fleetAsk(fmt.Sprintf("Revoke %s (%s). Keep its approval scheme under its id, or delete it? [keep/delete, Enter alone cancels]: ", fleetName(m.Name), m.ID))
+		answer, err := fleetAsk(fmt.Sprintf("Revoke %s (%s). Keep its approval scheme under its id (its scheduled jobs stay here, held), or delete it (its scheduled jobs are removed)? [keep/delete, Enter alone cancels]: ", fleetName(m.Name), m.ID))
 		switch answer = strings.ToLower(answer); {
 		case err != nil:
 			return fmt.Errorf("%w; say --keep-scheme or --delete-scheme", err)

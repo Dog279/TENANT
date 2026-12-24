@@ -1064,7 +1064,8 @@ func TestFleetTUIControl(t *testing.T) {
 		t.Fatalf("config.json: imessage %v relay %v", lc.IMessage.AllowFleet, lc.Relay.AllowFleet)
 	}
 
-	if out, err := ctl.Revoke("web1", ""); err != nil || !strings.Contains(out, "/fleet revoke web1 keep") {
+	if out, err := ctl.Revoke("web1", ""); err != nil || !strings.Contains(out, "/fleet revoke web1 keep") ||
+		!strings.Contains(out, "its scheduled jobs stay here, held") || !strings.Contains(out, "its scheduled jobs are removed") {
 		t.Fatalf("/fleet revoke: %v %s", err, out)
 	}
 	if _, err := ctl.Revoke("web1", "maybe"); err == nil {

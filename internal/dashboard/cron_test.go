@@ -424,7 +424,7 @@ func TestCron_AddFormOffersWhereOnlyWithMachines(t *testing.T) {
 	}
 	f.view.Choices = f.view.Choices[2:]
 	for name, c := range map[string]CronControl{"a fleet without machines": f, "a control without settings": &fakeCronCtl{}} {
-		if body := get(t, cronPermsServer(c), "/cron").Body.String(); strings.Contains(body, where) || !strings.Contains(body, "Run a command (risky)") || !strings.Contains(body, `<option value="">the computer it runs on</option>`) {
+		if body := get(t, cronPermsServer(c), "/cron").Body.String(); strings.Contains(body, where) || !strings.Contains(body, "Run a command (risky)") || !strings.Contains(body, `<option value="">the default</option>`) {
 			t.Errorf("%s: the form offers Where, or lost its words:\n%s", name, body)
 		}
 	}

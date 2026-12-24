@@ -212,7 +212,7 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 				`"prompt":{"type":"string","description":"the instruction to run each time; for kind shell, the command line"},`+
 				`"name":{"type":"string","description":"optional short label"},`+
 				`"enabled":{"type":"boolean","description":"start enabled (default true)"},`+
-				`"tz":{"type":"string","description":"optional IANA timezone, e.g. America/New_York (default: server timezone)"},`+
+				`"tz":{"type":"string","description":"optional IANA timezone, e.g. America/New_York (default: the configured time zone, else the clock of the computer the job runs on)"},`+
 				`"kind":{"type":"string","enum":["prompt","shell"],"description":"default prompt"},`+more+
 				`,"runs_on":{"type":"string","description":"the fleet machine a shell job runs on, by name; leave out to run on this computer"}`, "spec", "prompt"),
 			Gated: true},
@@ -408,7 +408,7 @@ func (d *Dispatcher) add(ctx context.Context, args json.RawMessage) (string, boo
 		return "could not add job: " + err.Error(), true, nil
 	}
 	if j.Machine.ID != "" {
-		return fmt.Sprintf("scheduled a command on %s as job %s: the machine runs it by its own clock and reports each run here", j.Machine.Name, j.ID), false, nil
+		return placed(j), false, nil
 	}
 	kind := j.Kind
 	if j.Exec {
@@ -419,6 +419,23 @@ func (d *Dispatcher) add(ctx context.Context, args json.RawMessage) (string, boo
 		out += "; it may reach " + names(j.Fleet) + "." + fleetStillChecked
 	}
 	return out, false, nil
+}
+
+func placed(j JobView) string {
+	out := fmt.Sprintf("scheduled a command on %s as job %s: ", j.Machine.Name, j.ID)
+	if j.Enabled {
+		out += "the machine runs it by its own clock and reports each run here"
+	} else {
+		out += "it is off, and runs there once it is turned on"
+	}
+	if j.State == "" || j.State == "waiting" {
+		return out
+	}
+	out += ". The machine has not confirmed it yet: " + j.State
+	if j.Note != "" {
+		out += " (" + j.Note + ")"
+	}
+	return out
 }
 
 type editArgs struct {

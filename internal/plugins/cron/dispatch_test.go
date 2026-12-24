@@ -14,6 +14,8 @@ type fakeManager struct {
 	jobs      []JobView
 	addErr    error
 	addCalls  int
+	addState  string
+	addNote   string
 	lastAdd   AddSpec
 	editCalls int
 	lastEdit  Edit
@@ -43,7 +45,7 @@ func (f *fakeManager) AddJob(_ context.Context, s AddSpec) (JobView, error) {
 		return JobView{}, f.addErr
 	}
 	return JobView{ID: "abc123", Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: s.Enabled, Kind: s.Kind, Exec: s.Exec, TZ: s.TZ,
-		Fleet: s.Fleet, Machine: s.Machine, NextRun: "soon"}, nil
+		Fleet: s.Fleet, Machine: s.Machine, State: f.addState, Note: f.addNote, NextRun: "soon"}, nil
 }
 func (f *fakeManager) CheckWhen(spec, tz string) error {
 	if spec == "nonsense" || strings.HasPrefix(tz, "Mars") {
@@ -318,6 +320,20 @@ func TestAddPlacesACommandOnAMachine(t *testing.T) {
 	if f.lastAdd.Machine != far || len(f.lastAdd.Fleet) != 0 || f.lastAdd.Kind != "shell" {
 		t.Errorf("the manager got %+v", f.lastAdd)
 	}
+	const runs, off = "the machine runs it by its own clock and reports each run here", "it is off, and runs there once it is turned on"
+	for _, c := range []struct{ enabled, state, note, want string }{
+		{"true", "waiting", "", runs},
+		{"false", "waiting", "", off},
+		{"true", "unknown", "web1 is paused", runs + ". The machine has not confirmed it yet: unknown (web1 is paused)"},
+		{"false", "not placed", "", off + ". The machine has not confirmed it yet: not placed"},
+	} {
+		f.addState, f.addNote = c.state, c.note
+		out, isErr, _ := d.Dispatch(context.Background(), call("cron_add", `{"spec":"@daily","prompt":"df","kind":"shell","runs_on":"web1","enabled":`+c.enabled+`}`))
+		if want := "scheduled a command on web1 as job abc123: " + c.want; isErr || out != want {
+			t.Errorf("enabled %s, state %q: %q, want %q", c.enabled, c.state, out, want)
+		}
+	}
+	f.addState, f.addNote = "", ""
 	out, isErr, _ = d.Dispatch(context.Background(), call("cron_add", `{"spec":"@daily","prompt":"df","kind":"shell","runs_on":"  "}`))
 	if isErr || f.lastAdd.Machine.ID != "" || out != "scheduled shell job abc123 (next run: soon)" {
 		t.Errorf("an empty runs_on is this computer: %q, %+v", out, f.lastAdd)

@@ -727,8 +727,8 @@ An older Tenant's `tenant child audit` also refuses a log that holds a `desktop`
 
 ```
 tenant fleet revoke web1                    # at a terminal: asks whether to keep or delete its scheme
-tenant fleet revoke web1 --keep-scheme      # the record and the scheme stay under its id
-tenant fleet revoke web1 --delete-scheme    # both go
+tenant fleet revoke web1 --keep-scheme      # the record and the scheme stay under its id; its scheduled jobs stay, held
+tenant fleet revoke web1 --delete-scheme    # both go, and its scheduled jobs here
 ```
 
 From then on the master refuses the machine's certificate. The process that holds the fleet
