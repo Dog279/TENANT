@@ -12,12 +12,12 @@ Releases page.
   with `exec` on Allow and also on Ask, where a read-only command runs without a request.
   Each refusal of a secret is `security/4401`, and the second for one entry of the list in
   one conversation fires the new built-in alert `secret-file-retry`. **New conversation** and
-  `/clear` do not start that count over. A shell job the agent adds or edits for this
-  computer is refused the same way, and a fleet machine refuses such a command at every run
-  of a job placed on it. This is a check of text and not a boundary: `SECURITY.md` lists
-  what it cannot see, and an enforcing sandbox profile is what keeps a command from these
-  files. What stops working through the agent: `ssh -i` with a key in `~/.ssh`, and any
-  other command that names a file in a credential store (TEN-748).
+  `/clear` start that count over; a reopened conversation keeps its own. A shell job the agent
+  adds or edits for this computer is refused the same way, and a fleet machine refuses such a
+  command at every run of a job placed on it. This is a check of text and not a boundary:
+  `SECURITY.md` lists what it cannot see, and an enforcing sandbox profile is what keeps a
+  command from these files. What stops working through the agent: `ssh -i` with a key in
+  `~/.ssh`, and any other command that names a file in a credential store (TEN-748).
 - **Security: a call on a fleet machine that can change a privacy or browser security
   setting asks every time.** With commands allowed on a machine, the agent could turn on a
   browser's automation switch, run `tccutil`, or read and write the macOS privacy database
@@ -154,6 +154,28 @@ Releases page.
   rebuilds the index from the events while Tenant keeps running (`security/4907`).
   `tenant privacy forget` warns when set-aside log book files exist, since it does not change
   them (TEN-735).
+- **Reopen a past conversation from the dashboard.** Under `tenant serve`, **Conversations** on
+  the Chat page lists your last 30: the first words or the name you gave it, when it was last
+  used, its messages and a rough size. One click opens one, and your next message continues it.
+  Every open Chat page follows, on every device. The rows are greyed out while your agent
+  answers, and only a signed-in browser can list, open or rename. **Rename** gives a name of up
+  to 80 characters, which `tenant privacy forget --session` removes with the conversation. While
+  one opens, Chat takes no new message on any page; a long one is summarized as it opens, which
+  can take a couple of minutes, and **Stop** ends the wait. Every tool call comes back with its
+  result, or with an error saying it was interrupted, and what was read keeps its data labels. A
+  picture comes back as a line naming the saved file, so the model no longer sees it. "Allow for
+  the rest of this session" now also ends when an earlier conversation is opened, and the card
+  says so. On Chat, `/ack` and `/undo` mark the last answer of the open conversation. New
+  events: `turns/1302` and `turns/2302` (TEN-740, TEN-741, TEN-742).
+- **A new conversation is a new session.** **New conversation** and `/clear` now start a session
+  with its own archive file (`archive/YYYY-MM/<session>.jsonl`). One file held everything since
+  Tenant started, and a compaction after a clear could summarise the cleared conversation back
+  into the prompt. Session ids are random; they were taken from the clock and could repeat. Each
+  archive line says where its session came from (`origin`: `operator`, `relay` or `sub-agent`);
+  older lines have none. What was kept per session starts fresh too: `os_python` gets a new
+  runner, and `team_await` reports only helpers started in the conversation that asks. Approvals
+  for the rest of the session stay. A compaction reads at most the newest 8 MiB of the
+  session's archive (TEN-739, TEN-741).
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`

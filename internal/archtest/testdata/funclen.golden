@@ -27,7 +27,7 @@ cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 95
 cmd/tenant/commands.go:cmdX 77
 cmd/tenant/completion.go:writeCompletion 73
-cmd/tenant/dashboardmgr.go:dashboardManager.enable 125
+cmd/tenant/dashboardmgr.go:dashboardManager.enable 124
 cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
 cmd/tenant/doctorfleet.go:checkFleetMachine 74
