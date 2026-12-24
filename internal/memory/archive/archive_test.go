@@ -423,3 +423,36 @@ func TestValidSessionID(t *testing.T) {
 		}
 	}
 }
+
+func TestArchive_StreamMalformedLineIsErrParse(t *testing.T) {
+	dir := t.TempDir()
+	path := archive.PathFor(dir, time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC), "s")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	line := func(text string) string {
+		return `{"ts":"2026-05-16T00:00:00Z","agent_id":"a","session_id":"s","role":"user","content":"` + text + "\"}\n"
+	}
+	if err := os.WriteFile(path, []byte(line("one")+"{not json}\n"+line("two")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	var errs []error
+	for e, err := range archive.NewReader(dir).Stream(archive.Filter{SessionID: "s"}) {
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		texts = append(texts, e.Content)
+	}
+	if len(errs) != 1 || !errors.Is(errs[0], archive.ErrParse) {
+		t.Errorf("errors = %v, want one ErrParse", errs)
+	}
+	var syntax *json.SyntaxError
+	if len(errs) == 1 && !errors.As(errs[0], &syntax) {
+		t.Errorf("%v no longer carries the JSON error", errs[0])
+	}
+	if strings.Join(texts, " ") != "one two" {
+		t.Errorf("events = %q, want both around the bad line", texts)
+	}
+}

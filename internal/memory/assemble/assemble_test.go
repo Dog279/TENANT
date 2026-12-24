@@ -698,3 +698,16 @@ func TestRemembered_CountsEachTextOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestCompactionPoint(t *testing.T) {
+	p := mkProfile()
+	if p.WritableBudget() != 13184 {
+		t.Fatalf("writable budget = %d", p.WritableBudget())
+	}
+	if got := assemble.CompactionPoint(p); got != 5141 {
+		t.Errorf("compaction point = %d, want 60%% of 65%% of 13184", got)
+	}
+	if got := assemble.CompactionPoint(model.Profile{}); got != 0 {
+		t.Errorf("a profile with no budget compacts at %d, want 0", got)
+	}
+}

@@ -590,6 +590,16 @@ func (b *Broker) Permissions() []control.PermissionInfo {
 	return out
 }
 
+func (b *Broker) DropSessionGrants() {
+	b.mu.Lock()
+	n := len(b.session)
+	clear(b.session)
+	b.mu.Unlock()
+	if n > 0 {
+		b.logInfo(context.Background(), "session grants dropped", "origin", b.origin, "categories", n)
+	}
+}
+
 func (b *Broker) NewCategories() []string {
 	var out []string
 	for _, in := range b.Permissions() {

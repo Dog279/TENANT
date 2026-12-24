@@ -54,6 +54,8 @@ type ToolResult struct {
 	Labels  []model.InfoFlowLabel `json:"labels,omitempty"`
 }
 
+var ErrParse = errors.New("not a JSON event")
+
 func DefaultDir() (string, error) {
 	switch runtime.GOOS {
 	case "windows":
@@ -310,7 +312,7 @@ func streamFile(path string, filter Filter, yield func(Event, error) bool) bool 
 	for sc.Scan() {
 		var e Event
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil {
-			if !yield(Event{}, fmt.Errorf("archive: parse %s: %w", path, err)) {
+			if !yield(Event{}, fmt.Errorf("archive: parse %s: %w: %w", path, ErrParse, err)) {
 				return false
 			}
 			continue

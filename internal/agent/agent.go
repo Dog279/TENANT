@@ -869,7 +869,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 				nudge, note = a.judgeFinal(ctx, jt, iter, true, result.ToolTrace, resp.Text, asstMsg.Timestamp, span)
 				if nudge != "" {
 					ts := time.Now().UTC()
-					a.cfg.Working.Append(working.Message{Role: "user", Content: "[A check of your answer] " + nudge, Timestamp: ts})
+					a.cfg.Working.Append(working.Message{Role: "user", Content: judgeNudgePrefix + nudge, Timestamp: ts})
 					a.archiveEvent(ctx, archive.Event{
 						Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 						Role: "user", Content: nudge, Metadata: map[string]any{"kind": "judge_nudge"},
@@ -1734,6 +1734,8 @@ func infoFlowMeta(labels []model.InfoFlowLabel) map[string]any {
 }
 
 const toolResultCharsPerToken = 4
+
+const judgeNudgePrefix = "[A check of your answer] "
 
 func (a *Agent) canReadOn(profile model.Profile) bool {
 	if a.cfg.Archive == nil || a.SessionID() == "" {
