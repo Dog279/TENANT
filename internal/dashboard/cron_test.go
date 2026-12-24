@@ -24,6 +24,7 @@ type fakeCronCtl struct {
 	addKind     string
 	addExec     bool
 	addTZ       string
+	added       []CronAddSpec
 	addErr      error
 	removeCalls []string
 	enableCalls []string
@@ -44,7 +45,8 @@ func (f *fakeCronCtl) Add(s CronAddSpec) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.addCalls++
-	f.addName, f.addSpec, f.addPrompt, f.addKind, f.addExec, f.addTZ = s.Name, s.Spec, s.Prompt, s.Kind, s.Exec, s.TZ
+	f.addName, f.addSpec, f.addPrompt, f.addKind, f.addExec, f.addTZ = s.Name, s.Spec, s.Prompt, s.Kind, s.Set[CronKeyChanges] == "allow", s.TZ
+	f.added = append(f.added, s)
 	if f.addErr == nil {
 		f.jobs = append(f.jobs, CronJobView{ID: fmt.Sprintf("new%d", f.addCalls), Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true})
 	}

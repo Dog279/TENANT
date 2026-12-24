@@ -1,6 +1,9 @@
 package dashboard
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+)
 
 type PermSeg struct {
 	Action                string
@@ -9,6 +12,8 @@ type PermSeg struct {
 	Hidden                []HiddenField
 	Unset                 bool
 	UnsetSaid             string
+	UnsetLabel            string
+	NoAsk                 bool
 }
 
 func (p PermSeg) AllowStep() (ConfirmView, error) {
@@ -16,8 +21,10 @@ func (p PermSeg) AllowStep() (ConfirmView, error) {
 	return inlineStep(v), err
 }
 
+func (p PermSeg) UnsetName() string { return cmp.Or(p.UnsetLabel, "From this Tenant") }
+
 func (p PermSeg) UnsetStep() (ConfirmView, error) {
-	v, err := confirmGo(p.Action, "From this Tenant", p.UnsetSaid, append(flat(p.Hidden), "category", p.Category, "mode", "unset")...)
+	v, err := confirmGo(p.Action, p.UnsetName(), p.UnsetSaid, append(flat(p.Hidden), "category", p.Category, "mode", "unset")...)
 	return inlineStep(v), err
 }
 
