@@ -11,7 +11,11 @@ type dashEval struct {
 	ev      evalTUIControl
 	prog    *evalProgress
 	quality qualityModelCtl
+	effects *skillEffects
 }
+
+func (d dashEval) SkillEffects() map[string]dashboard.SkillEffectView { return d.effects.views() }
+func (d dashEval) MeasureSkill(name string) (string, error)           { return d.effects.measure(name) }
 
 func (d dashEval) artifactDir() string { return filepath.Join(d.ev.dataDir, "eval-artifacts") }
 

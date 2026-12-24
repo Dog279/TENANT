@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,7 @@ import (
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/semantic"
+	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
@@ -254,6 +256,9 @@ func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlag
 	h.Concurrency = jOpts.concurrency
 	h.TaskTimeout = jOpts.taskTimeout
 	h.Partial = partialReportWriter(ctx, jOpts.out)
+	if jOpts.only != nil {
+		h.Tasks = slices.DeleteFunc(h.Tasks, func(t *eval.Task) bool { return !jOpts.only[t.ID] })
+	}
 	if sub != eval.SubsetSmoke {
 		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
 			jOpts = applyQualityConfig(jOpts, lc)
@@ -281,6 +286,8 @@ type qualityOpts struct {
 	concurrency int
 	taskTimeout time.Duration
 	out         string
+	skills      *skills.Store
+	only        map[string]bool
 }
 
 func partialReportWriter(ctx context.Context, path string) func(*eval.Report) {
@@ -586,7 +593,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
 		agentID := "eval-" + taskID
 		t, records := tasksByID[taskID], newTLRecords(tasksByID[taskID])
-		tr, err := openEvalTask(fctx, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
+		tr, err := openEvalTaskWith(fctx, jOpts.skills, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
 		if err != nil {
 			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)
 		}
@@ -610,7 +617,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Logger:                 log,
 			Observer:               obs,
 			Runs:                   tr.runs,
-			Skills:                 taskSkills(t),
+			Skills:                 evalSkillSource(t, jOpts.skills),
 			ConfirmSensitiveEgress: fixtures.egress(),
 			LazyTools:              launchLazyTools(c.lc),
 		})

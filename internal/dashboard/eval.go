@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -74,26 +75,116 @@ type EvalTrendPoint struct {
 	HasBase   bool
 }
 
+type SkillEffectControl interface {
+	SkillEffects() map[string]SkillEffectView
+	MeasureSkill(name string) (string, error)
+}
+
+type SkillEffectView struct {
+	Measured bool
+	Running  bool
+	Failed   string
+	Delta    float64
+	Compared int
+	Better   []string
+	Worse    []string
+	When     string
+}
+
+func (v SkillEffectView) Points() string { return fmt.Sprintf("%+.1f", v.Delta) }
+
+func (v SkillEffectView) Direction() string {
+	switch {
+	case v.Delta >= 0.05:
+		return "up"
+	case v.Delta <= -0.05:
+		return "down"
+	}
+	return "steady"
+}
+
+type evalSkillRow struct {
+	SkillView
+	Effect SkillEffectView
+}
+
+func (r evalSkillRow) Proposed() bool { return r.Status == "proposed" }
+
+func (r evalSkillRow) Waiting() bool { return r.Proposed() || r.Untrusted }
+
+func (r evalSkillRow) State() string {
+	switch {
+	case r.Proposed():
+		return "waiting for your OK"
+	case r.Untrusted:
+		return "waiting for your review"
+	case !r.Enabled:
+		return "off"
+	}
+	return "in use"
+}
+
 func (s *Server) SetEval(c EvalControl) { s.eval = c }
 
 func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /eval", s.handleEvalPage)
 	mux.HandleFunc("POST /eval/schedule", s.handleEvalScheduleForm)
 	mux.HandleFunc("POST /eval/run", s.handleEvalRunForm)
+	mux.HandleFunc("POST /eval/skill/measure", s.handleEvalSkillMeasureForm)
 	mux.HandleFunc("POST /eval/quality-model", s.handleEvalQualityModelForm)
 	mux.HandleFunc("POST /eval/quality-model/clear", s.handleEvalQualityModelClearForm)
 }
 
 type evalPageData struct {
 	layoutData
-	Configured   bool
-	Sched        EvalScheduleView
-	Points       []EvalTrendPoint
-	Chart        template.HTML
-	Diff         string
-	QualityModel string
-	Err          string
-	Msg          string
+	Configured    bool
+	Sched         EvalScheduleView
+	Points        []EvalTrendPoint
+	Chart         template.HTML
+	Diff          string
+	QualityModel  string
+	SkillsOn      bool
+	Skills        []evalSkillRow
+	SkillsWaiting int
+	CanMeasure    bool
+	Measuring     bool
+	Err           string
+	Msg           string
+}
+
+func (s *Server) evalSkillRows() (rows []evalSkillRow, waiting int, canMeasure, measuring bool) {
+	if s.skills == nil {
+		return nil, 0, false, false
+	}
+	effects := map[string]SkillEffectView{}
+	if c, ok := s.eval.(SkillEffectControl); ok {
+		if e := c.SkillEffects(); e != nil {
+			effects, canMeasure = e, true
+		}
+	}
+	for _, sk := range s.skills.Skills() {
+		row := evalSkillRow{SkillView: sk, Effect: effects[sk.Name]}
+		show := row.Effect.Measured || row.Effect.Running || row.Effect.Failed != ""
+		if row.Waiting() && sk.Origin != "import" {
+			waiting++
+			show = true
+		}
+		if sk.Status == "tombstoned" || !show {
+			continue
+		}
+		measuring = measuring || row.Effect.Running
+		rows = append(rows, row)
+	}
+	slices.SortStableFunc(rows, func(a, b evalSkillRow) int {
+		switch {
+		case a.Waiting() && !b.Waiting():
+			return -1
+		case b.Waiting() && !a.Waiting():
+			return 1
+		}
+		return 0
+	})
+	return rows, waiting, canMeasure, measuring
 }
 
 func (s *Server) evalData() evalPageData {
@@ -109,7 +200,23 @@ func (s *Server) evalData() evalPageData {
 	if diff, err := s.eval.Diff(); err == nil {
 		d.Diff = diff
 	}
+	d.SkillsOn = s.skills != nil
+	d.Skills, d.SkillsWaiting, d.CanMeasure, d.Measuring = s.evalSkillRows()
 	return d
+}
+
+func (s *Server) handleEvalSkillMeasureForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(SkillEffectControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	msg, err := c.MeasureSkill(strings.TrimSpace(r.FormValue("name")))
+	if err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "skill measure", err, "Couldn't start measuring that skill."))
+		return
+	}
+	s.evalDone(w, r, msg, "")
 }
 
 func (s *Server) handleEvalPage(w http.ResponseWriter, r *http.Request) {

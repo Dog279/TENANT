@@ -1,31 +1,43 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"tenant/internal/improve"
+	"tenant/internal/memory/skills"
 	"tenant/internal/model"
 	"tenant/internal/runtrace"
 )
 
 func cmdImprove(ctx context.Context, args []string) error {
-	if len(args) == 0 || (args[0] != "evidence" && args[0] != "grade") {
-		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N]")
+	if len(args) == 0 || !slices.Contains([]string{"evidence", "grade", "effect"}, args[0]) {
+		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N]")
+	}
+	rest, skill := args[1:], ""
+	if args[0] == "effect" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		skill, rest = rest[0], rest[1:]
 	}
 	fs := flag.NewFlagSet("improve "+args[0], flag.ContinueOnError)
 	c := bindCommon(fs)
-	cases := fs.Int("cases", 12, "how many cases to show")
-	limit := fs.Int("max", 0, "how many turns to grade at most (0: the usual limit)")
-	if err := fs.Parse(args[1:]); err != nil {
+	pf := bindPluginFlags(fs)
+	cases := fs.Int("cases", 12, "evidence: how many cases to show")
+	limit := fs.Int("max", 0, "grade: how many turns at most; effect: how many checks (0: the usual number)")
+	if err := fs.Parse(rest); err != nil {
 		return err
 	}
 	if err := c.resolve(); err != nil {
 		return err
+	}
+	if args[0] == "effect" {
+		return improveEffect(ctx, c, pf, cmp.Or(skill, fs.Arg(0)), cmp.Or(*limit, skillEffectChecks))
 	}
 	st, closeStores, err := openStores(c)
 	if err != nil {
@@ -36,6 +48,26 @@ func cmdImprove(ctx context.Context, args []string) error {
 		return improveGrade(ctx, c, st, *limit)
 	}
 	return improveEvidence(ctx, c, st, *cases)
+}
+
+func improveEffect(ctx context.Context, c *commonFlags, pf *pluginFlags, name string, limit int) error {
+	if name == "" {
+		return fmt.Errorf("usage: tenant improve effect <skill> [--max N]")
+	}
+	st, err := skills.Open(filepath.Join(c.dataDir, "skills.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	e, err := measureSkillEffect(ctx, st, c.agent, name, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil))
+	if err != nil {
+		return err
+	}
+	if err := appendSkillEffect(filepath.Join(c.dataDir, "eval-artifacts"), e); err != nil {
+		return err
+	}
+	fmt.Println(e.Line())
+	return nil
 }
 
 func improveEvidence(ctx context.Context, c *commonFlags, st *stores, n int) error {

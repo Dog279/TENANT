@@ -163,6 +163,26 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (improve.JobResult, error) {
 
 Same shape works for `SkillInductionJob` (factory swaps Skills), `distill.Supersede` upgrade (factory swaps semantic store contents), and future GEPA (factory swaps system prompt).
 
+### What a skill is worth
+
+`tenant improve effect <skill> [--max N]`, and the Measure button in the Quality page's Skills
+card, run the same fitness checks twice: once with the agent's trusted, switched-on skills, once
+with those plus the skill (for a skill already in use: once without it, once with it). The skill
+is the only difference between the two runs. A check run carries its skills in an in-memory
+store (`qualityOpts.skills`), so the real store is never changed, and a skill that waits for
+approval is measured as if it were accepted.
+
+- **Which checks:** 12 by default (`--max`). With an embedder, the ones whose prompt is nearest
+  the skill; without one, the first by id.
+- **The result:** the average score with and without it, their difference in points, and the
+  checks that turned from failing to passing (better) or the other way (worse). A check that was
+  skipped or could not be graded in either run is left out.
+- **Where it is kept:** one line per measurement in `<data>/eval-artifacts/skill-effects.jsonl`.
+  The dashboard shows the newest one for the skill as it is now; a measurement of an earlier
+  version of the skill is not shown.
+- **What it is not:** one pair of runs. A model that answers differently from run to run moves a
+  check or two by itself, so read a small difference as no difference.
+
 ## Interpreting baseline.json
 
 `Baseline.SchemaVersion` MUST equal `eval.BaselineSchemaVersion` or `ReadBaseline` errors. Future schema bumps require explicit migration.

@@ -58,6 +58,15 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **The Quality page lists the skills that wait for you, and what each skill is worth.** A
+  Skills card shows the skills waiting for your OK or your review (not the ones you
+  imported), with Accept, Trust and Dismiss in the row, and every skill that has been
+  measured. Measure runs the same quality checks with the skill and without it, in the
+  background, and the row then shows the difference in points, how many checks were
+  compared, and which ones got better or worse. `tenant improve effect <skill>` does the
+  same from the command line. A skill that waits is measured as if it were accepted;
+  nothing about it changes. A measurement is one pair of runs, so a small difference can
+  be the model answering differently.
 - **Tenant can grade its own turns, and a verdict is kept with each turn.** With
   `improve.grade_every` set (for example `"24h"`; off by default), a self-improvement job
   goes through the turns not graded yet, at most 40 a run, and asks a model the four

@@ -226,6 +226,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /settings/keys/remove":                  always,
 	"POST /eval/schedule":                         noStep,
 	"POST /eval/run":                              noStep,
+	"POST /eval/skill/measure":                    noStep,
 	"POST /eval/quality-model":                    noStep,
 	"POST /eval/quality-model/clear":              noStep,
 	"POST /mcp/connect":                           noStep,
