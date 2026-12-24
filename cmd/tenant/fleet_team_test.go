@@ -17,6 +17,7 @@ import (
 	"tenant/internal/model/testllm"
 	"tenant/internal/orchestra"
 	"tenant/internal/runtrace"
+	"tenant/internal/toolmux"
 )
 
 func helperCtx(starter context.Context, id string) context.Context {
@@ -347,5 +348,68 @@ func TestWhoMaySpawnHasTheFleetTools(t *testing.T) {
 	}
 	if want := []string{"main", "relay", "exec job"}; !slices.Equal(spawners, want) {
 		t.Errorf("%v may spawn, want %v", spawners, want)
+	}
+}
+
+func TestAHandoverThatNamesToolsTheHelperLacksIsRefused(t *testing.T) {
+	newFleetToolRig(t)
+	hub := memoryLogs(t)
+	rt, _ := fleetTeamRig(t)
+	hit := ""
+	rt.cfg.Shared.Add("look", fakePlugin{name: "look", lastHit: &hit})
+	mine, done := rt.agentTools(rt.cfg.OrchID)
+	defer done()
+	own := mine.local
+	own.Add("orchestrator", spawnTool{rt: rt, own: own})
+	own.Add("cron", toolmux.Stub{Specs: []model.ToolSpec{{Name: "cron_add"}, {Name: "cron_remove"}}})
+	own.Add("connectors", toolmux.Stub{Specs: []model.ToolSpec{{Name: "mcp_add"}}})
+	fleetToolSync(own, nil)()
+	turnOff(t, own, "cron_remove")
+	tool := spawnTool{rt: rt, own: own}
+	refusals := func() []string {
+		var out []string
+		entries, _ := hub.Snapshot()
+		for _, e := range entries {
+			if e.Field("event") == "subagents/2003" {
+				out = append(out, e.Field("role")+": "+e.Field("err"))
+			}
+		}
+		return out
+	}
+
+	const why = "the task names tools a sub-agent does not have: cron_add, mcp_add"
+	out, isErr := spawnFor(t, tool, fleetTurnCtx(), "worker", "Call `mcp_add`, then cron_add, then team_await, then cron_add again.")
+	if want := "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself, or hand over a task that does not name them."; !isErr || out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+	if got := held(rt); len(got) != 0 {
+		t.Errorf("a refused handover left %v", got)
+	}
+	if got := refusals(); !slices.Equal(got, []string{"worker: " + why}) {
+		t.Errorf("the log has %q", got)
+	}
+
+	for _, c := range []struct {
+		name string
+		tool spawnTool
+		task string
+	}{
+		{"an orchestration tool", tool, "do not call team_await or spawn_agent"},
+		{"a shared tool", tool, "use look_do"},
+		{"a tool every helper has", tool, "use memory_remember"},
+		{"a fleet tool", tool, "use fleet_exec"},
+		{"a tool the starter has off", tool, "use cron_remove"},
+		{"a word that is no tool", tool, "use foo_bar"},
+		{"no tool", tool, "write a poem"},
+		{"no tool set was given", spawnTool{rt: rt}, "use cron_add"},
+	} {
+		turn := fleetTurnCtx()
+		if out, isErr := spawnFor(t, c.tool, turn, "worker", c.task); isErr || len(held(rt)) != 1 {
+			t.Errorf("%s: %q, helpers held %v", c.name, out, held(rt))
+		}
+		teamAwait(t, rt, turn)
+	}
+	if got := refusals(); len(got) != 1 {
+		t.Errorf("the log has %q", got)
 	}
 }

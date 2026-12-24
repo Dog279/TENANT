@@ -7110,9 +7110,9 @@ Writes the `subagents` log.
 
 **What it means.** The orchestrator asked for a sub-agent, and the team runtime refused. The orchestrator is told why.
 
-**Why it happens.** Too many sub-agents are running at once, or the team run's budget (agents, tokens, cost or wall time) is spent.
+**Why it happens.** Too many sub-agents are running at once, the team run's budget (agents, tokens, cost or wall time) is spent, or the task names tools a sub-agent does not have.
 
-**What to do.** None when the orchestrator waits for the running ones. Raise the limits in config.json (budgets) if they are too tight.
+**What to do.** None when the orchestrator waits for the running ones, or does that part itself. Raise the limits in config.json (budgets) if they are too tight.
 
 ### subagents 2101
 

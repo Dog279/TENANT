@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -650,6 +651,15 @@ func (r *TeamRuntime) agentTools(id string, own ...*toolMux) (composite, func())
 	return composite{shared: r.cfg.Shared, local: local, budget: r.budget, agentID: id}, closeTools
 }
 
+func (r *TeamRuntime) lacks(task string, own *toolMux) []string {
+	if own == nil {
+		return nil
+	}
+	helper, done := r.agentTools(r.cfg.OrchID+"-probe", own)
+	defer done()
+	return slices.DeleteFunc(toolsNotOffered(task, composite{shared: r.cfg.Shared, local: own}, helper), fanOut)
+}
+
 func (r *TeamRuntime) skillRetriever(id string) agent.SkillRetriever {
 	if r.cfg.Skills == nil {
 		return nil
@@ -1094,6 +1104,11 @@ func (t spawnTool) Dispatch(ctx context.Context, call model.ToolCall) (string, b
 		}
 		if err := json.Unmarshal(call.Arguments, &a); err != nil {
 			return "invalid arguments: " + err.Error(), true, nil
+		}
+		if missing := t.rt.lacks(a.Task, t.own); len(missing) > 0 {
+			why := "the task names tools a sub-agent does not have: " + strings.Join(missing, ", ")
+			orchestra.SpawnRefused.Log(ctx, "role", a.Role, "err", why)
+			return "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself, or hand over a task that does not name them.", true, nil
 		}
 		id, err := t.rt.Spawn(ctx, a.Role, a.Task, t.own)
 		if err != nil {
