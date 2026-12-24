@@ -112,3 +112,8 @@ var UsageNotSent = Events.Event(2013, event.Warning, "Usage", "{model} at {endpo
 	Doc("A model server refused a streamed request that asked for the reply's token counts, and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.",
 		"The server takes OpenAI's stream_options for an unknown field. Without it a streamed reply carries no usage.",
 		"None for the turns: they are answered. Their tokens read zero in the run records and in the usage ledger. A newer version of the server may take the field; Tenant asks again after a restart or a model switch.")
+
+var SchemaNotSent = Events.Event(2015, event.Warning, "Structured output", "{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone", "profile", "model", "endpoint", "err").
+	Doc("A model server refused a request that asked for a reply in a JSON shape (response_format with a JSON schema), and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.",
+		"The server, or this model on it, does not take OpenAI's response_format of type json_schema.",
+		"None for the jobs: distillation, consolidation, reflection and the soul nudge ask for JSON in their prompts and read it out of the reply. A reply that is not JSON fails that one step (improve/2001 or the job's failure). A newer version of the server may take the field; Tenant asks again after a restart or a model switch.")

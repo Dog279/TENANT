@@ -43,8 +43,8 @@ func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest)
 		Temperature: req.Temperature,
 		Stop:        req.StopSequences,
 		Stream:      true,
-		GuidedJSON:  req.JSONSchema,
 	}
+	b.applySchema(&body, req.JSONSchema)
 	if len(req.Tools) > 0 {
 		body.Tools = make([]chatTool, len(req.Tools))
 		for i, t := range req.Tools {

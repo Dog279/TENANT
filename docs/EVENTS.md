@@ -3569,6 +3569,7 @@ Writes the `model` log.
 | [2012](#model-2012) | warning | Vision | `Couldn't tell whether {model} at {endpoint} can see images: {err}` |
 | [2013](#model-2013) | warning | Usage | `{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts` |
 | [2014](#model-2014) | warning | Call | `A claudecode call's folder was not removed: {err}` |
+| [2015](#model-2015) | warning | Structured output | `{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone` |
 | [3001](#model-3001) | error | Call | `Model {profile} unavailable ({reason}): {err}` |
 | [3002](#model-3002) | error | Usage | `Token usage for {model} was not recorded: {err}` |
 | [5001](#model-5001) | info | Swap | `Primary model switched to {provider} ({model})` |
@@ -3784,6 +3785,20 @@ Writes the `model` log.
 **Why it happens.** The folder could not be deleted: a file in it was still open, or its permissions changed.
 
 **What to do.** Delete the folder named by path. The operating system also clears its temporary folder in time.
+
+### model 2015
+
+`{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone`
+
+- **Level:** warning · **Channel:** operational · **Task:** Structured output · **Log:** model
+- **Fields:** `profile`, `model`, `endpoint`, `err`
+- **Find it:** `provider:model id:2015`
+
+**What it means.** A model server refused a request that asked for a reply in a JSON shape (response_format with a JSON schema), and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.
+
+**Why it happens.** The server, or this model on it, does not take OpenAI's response_format of type json_schema.
+
+**What to do.** None for the jobs: distillation, consolidation, reflection and the soul nudge ask for JSON in their prompts and read it out of the reply. A reply that is not JSON fails that one step (improve/2001 or the job's failure). A newer version of the server may take the field; Tenant asks again after a restart or a model switch.
 
 ### model 3001
 
