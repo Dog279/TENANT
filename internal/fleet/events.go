@@ -162,6 +162,11 @@ var PictureNotShown = Events.Event(2203, event.Warning, "Call", "A picture from 
 		"The tool that made the picture asks nobody before it runs (an image file read, a page's screenshot: a picture leaves a machine only with a call its master approved), the master or the machine runs a Tenant from before pictures travelled over the link, the picture could not be sized or was too large for one answer, the answer was read again later (a picture goes with a call's first answer only), or what arrived was not a whole png or jpeg of the size a model is given.",
 		"Read why. A tool that asks nobody: none, the picture stays on the machine by design. An older Tenant: update that side (tenant fleet update NAME for a machine). Too large: have the agent look at a smaller part of the screen. Something that is not a picture, from a machine that should send one: the machine runs a different or modified Tenant, as in fleet/2111.")
 
+var ReachedAround = Events.Event(2204, event.Warning, "Call", "A command went around the fleet to {name} by {program}: {outcome}", "host", "name", "program", "what", "origin", "agent", "outcome").
+	Doc("The agent ran, or tried to run, a command on this computer that opens ssh, scp or sftp to one of the fleet's machines. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved. what is the command, scrubbed and cut to 300 bytes. With no host, the fleet's machine list could not be read and name is the destination as the command gave it.",
+		"The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.",
+		"If it was not meant, take the SSH login the command used off this computer. The approval, with the whole command, is in the Security log.")
+
 var CallResult = Events.Event(1202, event.Info, "Call", "The rest of call {call}'s result on {name} was read", "host", "name", "call", "origin", "agent", "audit").
 	Doc("The agent read a further page of a call's result that the machine kept for it. agent is the agent that read it.",
 		"A call returned more than one answer holds, and the turn asked for the rest.",

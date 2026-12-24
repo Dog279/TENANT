@@ -113,6 +113,7 @@ func launchOS(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		Confirm:    e.confirm,
 		Roots:      resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc),
 		OnSecret:   newSecretRefusals().note,
+		Before:     aroundFleet(e.confirm),
 	})
 	closeAll := svc.Close
 	if e.c.dataDir != "" && e.confirm != nil {
