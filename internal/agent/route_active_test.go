@@ -256,6 +256,43 @@ func TestAgentStickyRoutePinsAfterModelEmitsToolCall(t *testing.T) {
 	}
 }
 
+func TestClear_DropsTheRoutePin(t *testing.T) {
+	small, big, embed := testllm.New(), testllm.New(), testllm.New()
+	bigCalls := 0
+	big.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		bigCalls++
+		usage := model.Usage{PromptTokens: 900, CompletionTokens: 5}
+		if bigCalls == 1 {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "1", Name: "echo"}}, FinishReason: "tool_calls", Usage: usage}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop", Usage: usage}, nil
+	}
+	seen := make(chan agent.RouteRequest, 3)
+	hook := func(_ context.Context, req agent.RouteRequest) agent.RouteObservation {
+		seen <- req
+		return agent.RouteObservation{Role: testBigRole, Applied: true, StickySession: true}
+	}
+	a := newRouteTestAgent(t, hook, small, big, embed, []model.ToolSpec{{Name: "echo"}}, nil)
+	turn := func(query string) agent.RouteRequest {
+		t.Helper()
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: query, RouteSurface: agent.RouteSurfaceTUI}); err != nil {
+			t.Fatal(err)
+		}
+		return <-seen
+	}
+	turn("use a tool")
+	if second := turn("again"); second.StickyRole != testBigRole || second.PreviousRole != testBigRole || !second.ContextKnown {
+		t.Fatalf("before the clear: sticky %q, previous %q, context known %v", second.StickyRole, second.PreviousRole, second.ContextKnown)
+	}
+	if _, cleared := a.ClearContext(); !cleared {
+		t.Fatal("not cleared")
+	}
+	third := turn("a new subject")
+	if third.StickyRole != "" || third.PreviousRole != model.RolePlanner || third.ContextKnown {
+		t.Errorf("after the clear: sticky %q, previous %q, context known %v", third.StickyRole, third.PreviousRole, third.ContextKnown)
+	}
+}
+
 func TestParseRoutePrefix(t *testing.T) {
 	for _, tc := range []struct {
 		in       string
