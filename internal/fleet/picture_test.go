@@ -23,6 +23,9 @@ const (
 	whyOldMaster = "this machine's master did not ask for pictures, as a master on an older Tenant never does. Update Tenant on the master"
 	whyNotKept   = "the picture went with this call's first answer, and the machine does not keep it"
 	whyNoFrame   = "the picture does not fit in one frame of the link"
+	whyOlderKid  = "the machine runs an older Tenant, whose link carries text only, so the picture stayed there. Update Tenant on that machine (tenant fleet update)"
+	whyTooMany   = "the machine sent more pictures than this master asked for, so none was taken"
+	olderKidSaid = "[fleet: 1 picture(s) this tool made stayed on this machine: the link to its master carries text only, so the model has not seen them]"
 )
 
 func pictureNotice(why string) string {
@@ -349,5 +352,126 @@ func TestFitDropsPicturesThatCannotFitAFrame(t *testing.T) {
 	want := pictureNotice(whyNotKept) + "\nt"
 	if kept := c.lookup("a"); len(kept.Pictures) != 0 || !kept.IsError || !kept.Unsent || kept.Text != want || c.keptLen != len(want) {
 		t.Errorf("kept %d pictures, %q; the table says %d bytes", len(kept.Pictures), kept.Text, c.keptLen)
+	}
+}
+
+func TestPicturesTravelOverTheLink(t *testing.T) {
+	r := newRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	audit, _ := openAudit(t, k.dir)
+	g := NewGate(k.dir, audit, nil)
+	g.Fit = func(_ context.Context, data []byte, _ int) ([]byte, error) {
+		return append([]byte("sized:"), data...), nil
+	}
+	shot := asksThenAttaches(g, 1)
+	k.c.cfg.Tools = g.Tools(toolFunc(func(ctx context.Context, call model.ToolCall) (string, bool, error) {
+		if call.Name == "stubborn" {
+			g.Confirm(ctx, "os_write", "make a picture")
+			attaches(ctx, 1)
+			return toolSaid, false, nil
+		}
+		return shot(ctx, call)
+	}))
+	k.start()
+	k.await(LinkConnected)
+	r.awaitOnline(t, k.mach.ID, true)
+	call := func(tool string, allow bool) Result {
+		t.Helper()
+		return must(r.mgr.Call(ctxFor(t), k.mach.ID, Call{Tool: tool, Confirm: func(context.Context, string, string) bool { return allow }}))(t)
+	}
+
+	res := call("shots", true)
+	sized := []byte("sized:raw-picture-1")
+	if res.IsError || res.Unsent || res.Text != toolSaid || !reflect.DeepEqual(res.Pictures, []Picture{{Data: sized}}) {
+		t.Fatalf("the first answer: %+v", res)
+	}
+	lines := readLines(t, k.dir)
+	done := lines[len(lines)-1]
+	if rec := must(parseAuditRecord(done))(t); res.Audit != sum256(done) || rec.Call != res.CallID || rec.Outcome != AuditOK || !strings.Contains(rec.Note, sum256(sized)) {
+		t.Errorf("the result carries %q; the record: %+v", res.Audit, rec)
+	}
+	again := must(r.mgr.Result(ctxFor(t), k.mach.ID, res.CallID))(t)
+	if !again.IsError || !again.Unsent || len(again.Pictures) != 0 || again.Text != pictureNotice(whyNotKept)+"\n"+toolSaid {
+		t.Errorf("read again: %+v", again)
+	}
+	denied := call("stubborn", false)
+	if !denied.IsError || !denied.Unsent || len(denied.Pictures) != 0 || denied.Text != pictureNotice(whyUnasked)+"\n"+toolSaid {
+		t.Errorf("denied: %+v", denied)
+	}
+}
+
+func TestOlderChildKept(t *testing.T) {
+	for _, text := range []string{toolSaid + "\n" + olderKidSaid, toolSaid + "\n" + olderKidSaid + "\none more line", olderKidSaid} {
+		res := OlderChildKept(Result{CallID: "c", Text: text})
+		if !res.IsError || !res.Unsent || res.Clipped || res.CallID != "c" || res.Text != pictureNotice(whyOlderKid)+"\n"+text {
+			t.Errorf("%q became %+v", text, res)
+		}
+	}
+	long := OlderChildKept(Result{Text: strings.Repeat("a", maxResultText-len(olderKidSaid)-1) + "\n" + olderKidSaid})
+	if !long.Unsent || !long.Clipped || len(long.Text) > maxResultText {
+		t.Errorf("a full result: unsent %v, clipped %v, %d bytes", long.Unsent, long.Clipped, len(long.Text))
+	}
+	noted := toolSaid + "\n" + olderKidSaid
+	for name, res := range map[string]Result{
+		"empty":            {},
+		"no note":          {Text: toolSaid},
+		"three lines up":   {Text: noted + "\none\ntwo"},
+		"not its own line": {Text: "it said " + olderKidSaid},
+		"already unsent":   {Text: noted, Unsent: true, IsError: true},
+		"has a picture":    {Text: noted, Pictures: []Picture{{Data: []byte("p")}}},
+	} {
+		if got := OlderChildKept(res); !reflect.DeepEqual(got, res) {
+			t.Errorf("%s: %+v became %+v", name, res, got)
+		}
+	}
+
+	r := newRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	k.c.cfg.Tools = toolFunc(func(context.Context, model.ToolCall) (string, bool, error) { return noted, false, nil })
+	k.start()
+	k.await(LinkConnected)
+	r.awaitOnline(t, k.mach.ID, true)
+	if res, err := r.call(t, k.mach.ID, "cat", `{}`); err != nil || res.IsError || res.Unsent || res.Text != noted {
+		t.Errorf("the manager read the note itself: %+v, %v", res, err)
+	}
+}
+
+func TestMasterTakesOnlyThePicturesItAskedFor(t *testing.T) {
+	pics := func(n, size int) []Picture {
+		out := make([]Picture, n)
+		for i := range out {
+			out[i].Data = bytes.Repeat([]byte("p"), size)
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		sent callResult
+		room int
+		text string
+	}{
+		"five pictures":         {callResult{Text: "t", Pictures: pics(5, 1)}, 100, pictureNotice(whyTooMany) + "\nt"},
+		"over the room":         {callResult{Text: "t", Pictures: pics(2, 51)}, 101, pictureNotice(whyTooMany) + "\nt"},
+		"none asked for":        {callResult{Text: "t", Pictures: pics(1, 1)}, 0, pictureNotice(whyTooMany) + "\nt"},
+		"an empty one, no room": {callResult{Text: "t", Pictures: pics(1, 0)}, 0, pictureNotice(whyTooMany) + "\nt"},
+		"unsent with pictures":  {callResult{Text: "its own notice", Pictures: pics(1, 1), Unsent: true}, 100, "its own notice"},
+		"unsent, not an error":  {callResult{Text: "its own notice", Unsent: true}, 100, "its own notice"},
+		"a full text, unasked":  {callResult{Text: strings.Repeat("a", maxResultText), Pictures: pics(1, 1)}, 0, ""},
+		"one over the room":     {callResult{Text: "t", Pictures: pics(1, 101)}, 100, pictureNotice(whyTooMany) + "\nt"},
+	} {
+		res := tc.sent.result("c", tc.room)
+		if !res.IsError || !res.Unsent || len(res.Pictures) != 0 || len(res.Text) > maxResultText {
+			t.Errorf("%s: %d pictures, error %v, unsent %v, %d bytes of text", name, len(res.Pictures), res.IsError, res.Unsent, len(res.Text))
+		}
+		if tc.text == "" {
+			if !res.Clipped || !strings.HasPrefix(res.Text, pictureNotice(whyTooMany)+"\n") {
+				t.Errorf("%s: clipped %v, %.80q", name, res.Clipped, res.Text)
+			}
+		} else if res.Text != tc.text || res.Clipped {
+			t.Errorf("%s: %q, clipped %v", name, res.Text, res.Clipped)
+		}
+	}
+	two := pics(2, 50)
+	if res := (callResult{Text: "t", Pictures: two}).result("c", 100); res.IsError || res.Unsent || res.Clipped || res.Text != "t" || !reflect.DeepEqual(res.Pictures, two) {
+		t.Errorf("two good pictures: %+v", res)
 	}
 }

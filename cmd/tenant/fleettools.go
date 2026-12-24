@@ -337,7 +337,7 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 			t.turn.touch(t.m)
 			fleet.CallResult.Log(ctx, "host", t.m.ID, "name", t.m.Name, "call", a.ID, "origin", t.origin.Name, "audit", res.Audit)
 		}
-		return t.say(ctx, "the result of call "+a.ID, res, err)
+		return t.say(ctx, "the result of call "+a.ID, fleet.OlderChildKept(res), err)
 	case tool == "fleet_call":
 		if strings.HasPrefix(a.Tool, "desktop_") && !operatorTurn(ctx) {
 			return "A fleet machine's screen is worked only when the request comes from the master's terminal app, or from its dashboard in a signed-in browser. " +
@@ -350,7 +350,9 @@ func (p *fleetToolPlugin) onMachine(ctx context.Context, t *fleetTarget, tool st
 	}
 	remote, args, read := fleetForward(tool, a)
 	res, err := t.run(ctx, remote, args, read)
-	if tool != "fleet_call" {
+	if tool == "fleet_call" {
+		res = fleet.OlderChildKept(res)
+	} else {
 		res.Pictures = nil
 	}
 	return t.say(ctx, remote, res, err)

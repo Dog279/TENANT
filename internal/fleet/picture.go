@@ -20,6 +20,10 @@ const (
 	lostNoFit       = "this Tenant has nothing to size a picture with"
 	lostNotKept     = "the picture went with this call's first answer, and the machine does not keep it"
 	lostNoFrame     = "the picture does not fit in one frame of the link"
+	lostOlderChild  = "the machine runs an older Tenant, whose link carries text only, so the picture stayed there. Update Tenant on that machine (tenant fleet update)"
+	lostUnasked     = "the machine sent more pictures than this master asked for, so none was taken"
+
+	olderChildKept = " picture(s) this tool made stayed on this machine: the link to its master carries text only"
 )
 
 func noPicture(why string) string {
@@ -28,6 +32,34 @@ func noPicture(why string) string {
 }
 
 func pictureRoom(frame int) int { return frame / 8 * 3 }
+
+func pictureBytes(pics []Picture) int {
+	total := 0
+	for _, p := range pics {
+		total += len(p.Data)
+	}
+	return total
+}
+
+func keptByOlderChild(text string) bool {
+	for range 2 {
+		at := strings.LastIndexByte(text, '\n')
+		if line := text[at+1:]; strings.HasPrefix(line, "[fleet: ") && strings.Contains(line, olderChildKept) {
+			return true
+		}
+		text = text[:max(at, 0)]
+	}
+	return false
+}
+
+func OlderChildKept(res Result) Result {
+	if res.Unsent || len(res.Pictures) > 0 || !keptByOlderChild(res.Text) {
+		return res
+	}
+	text, clipped := cut(noPicture(lostOlderChild)+"\n"+res.Text, maxResultText)
+	res.Text, res.Clipped, res.Unsent, res.IsError = text, res.Clipped || clipped, true, true
+	return res
+}
 
 func pictureList(pics []Picture) string {
 	each := make([]string, 0, len(pics))

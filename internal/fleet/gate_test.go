@@ -449,7 +449,7 @@ func TestResultAuditIsBounded(t *testing.T) {
 		good + "0":               "",
 		strings.Repeat("x", 1e5): "",
 	} {
-		if got := (callResult{Text: "t", Audit: in}).result("c").Audit; got != want {
+		if got := (callResult{Text: "t", Audit: in}).result("c", 0).Audit; got != want {
 			t.Errorf("audit %.20q arrives as %q", in, got)
 		}
 	}

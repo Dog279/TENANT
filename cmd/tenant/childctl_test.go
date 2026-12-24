@@ -1716,3 +1716,24 @@ func TestChildWipe(t *testing.T) {
 		t.Errorf("a wiped machine still runs a child: %v", err)
 	}
 }
+
+func TestChildKeepsAPictureNobodyApproved(t *testing.T) {
+	m, dir, mach := upChild(t, childInstallOpts{})
+	file := filepath.Join(realTemp(t), "shot.png")
+	if err := os.WriteFile(file, fleetPNG(t, 80, 60, 10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := m.refused(mach.ID, "os_read_image", map[string]any{"path": file}, "")
+	first, rest, _ := strings.Cut(res.Text, "\n")
+	if !strings.HasPrefix(first, "[fleet: NO PICTURE REACHED THE MODEL: nothing in this call was approved by the machine's master") || rest == "" ||
+		!res.Unsent || len(res.Pictures) != 0 || m.askedCount() != 0 {
+		t.Errorf("%d pictures, unsent %v, asked %d times, %q", len(res.Pictures), res.Unsent, m.askedCount(), res.Text)
+	}
+	if _, err := fleet.VerifyAudit(dir); err != nil {
+		t.Error(err)
+	}
+	if rec := lastAuditRecord(t, dir); rec.Tool != "os_read_image" || rec.Outcome != fleet.AuditError ||
+		!strings.HasPrefix(rec.Note, "pictures not in the answer: nothing in this call was approved") {
+		t.Errorf("the record: %+v", rec)
+	}
+}

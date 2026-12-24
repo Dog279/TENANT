@@ -17,6 +17,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	"tenant/internal/attach"
 	"tenant/internal/control"
 	"tenant/internal/fleet"
 	"tenant/internal/memory/working"
@@ -388,7 +389,7 @@ func newScriptedFleetAgent(t *testing.T, tools agent.ToolRegistry, disp agent.To
 	var err error
 	s.ag, err = agent.New(agent.Config{
 		AgentID: "main", SessionID: "fleet", Router: router, Working: working.New(),
-		Tools: tools, Dispatcher: disp, SystemPrompt: "You are the test agent.", RenderAgents: render,
+		Attachments: attach.NewStore(t.TempDir()), Tools: tools, Dispatcher: disp, SystemPrompt: "You are the test agent.", RenderAgents: render,
 		ConfirmSensitiveEgress: func(_ context.Context, _, detail string) bool {
 			s.mu.Lock()
 			defer s.mu.Unlock()
