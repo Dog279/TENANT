@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -234,5 +235,59 @@ func TestKeepSeeds_LastSixteen(t *testing.T) {
 	want := []flowSeed{{secretLabel, "from a script"}, {secretLabel, "shot"}, {secretLabel, "/data/a.png\na.png"}}
 	if len(seeds) != 16 || !reflect.DeepEqual(seeds[13:], want) {
 		t.Errorf("newest seeds = %+v, want %+v", seeds[13:], want)
+	}
+}
+
+func TestLoadSession_ClipsOldest(t *testing.T) {
+	dir := t.TempDir()
+	w := archive.NewWriter(dir)
+	for i := range 6 {
+		ev := archive.Event{Timestamp: restoreTS.Add(time.Duration(i) * time.Second), AgentID: "me", SessionID: "s", Role: "user", Content: fmt.Sprintf("%04d", i)}
+		if err := w.Append(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &Agent{cfg: Config{AgentID: "me", Archive: w}}
+	const each = len("user") + 4
+	for _, tc := range []struct {
+		name        string
+		lim         restoreLimits
+		first       string
+		kept, clips int
+	}{
+		{"under both", restoreLimits{6, 6 * each}, "0000", 6, 0},
+		{"messages", restoreLimits{4, 1 << 20}, "0002", 4, 2},
+		{"bytes", restoreLimits{100, 3*each + 1}, "0003", 3, 3},
+		{"one message over the size", restoreLimits{100, 1}, "0005", 1, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := a.readSession(context.Background(), "s", plainView, tc.lim)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.msgs) != tc.kept || r.clipped != tc.clips || r.msgs[0].Content != tc.first || r.msgs[len(r.msgs)-1].Content != "0005" {
+				t.Errorf("kept %d from %q, clipped %d; want %d from %q, clipped %d", len(r.msgs), r.msgs[0].Content, r.clipped, tc.kept, tc.first, tc.clips)
+			}
+		})
+	}
+}
+
+func TestSwitchSession_Resets(t *testing.T) {
+	a := &Agent{cfg: Config{Working: working.New(), SessionID: "old"}, compaction: newCompactionHysteresis(), stickyTools: []string{"now"},
+		previousRoute: "small", stickyRoute: "big", routeContextKnown: true}
+	a.cfg.Working.Append(working.Message{Role: "user", Content: "old"})
+	a.Interject("queued")
+	if !a.compaction.shouldCompact(1) {
+		t.Fatal("the hysteresis did not arm")
+	}
+	a.switchSession("new", []working.Message{{Role: "user", Content: "first"}, {Role: "assistant", Content: "second"}})
+	if msgs := a.cfg.Working.Messages(); len(msgs) != 2 || msgs[0].Content != "first" {
+		t.Errorf("messages = %+v", msgs)
+	}
+	if a.SessionID() != "new" || a.stickyTools != nil || a.hasInjections() || a.compaction.shouldCompact(0.5) {
+		t.Errorf("session %q, sticky %v, queued %v, or the hysteresis is still armed", a.SessionID(), a.stickyTools, a.hasInjections())
+	}
+	if a.previousRoute != "" || a.stickyRoute != "" || a.routeContextKnown {
+		t.Errorf("route state kept: %q %q %v", a.previousRoute, a.stickyRoute, a.routeContextKnown)
 	}
 }

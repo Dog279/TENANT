@@ -1,7 +1,11 @@
 package agent
 
 import (
+	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -17,12 +21,135 @@ type flowSeed struct {
 	content string
 }
 
-const (
-	restoreMaxImages  = 16
-	restoreMaxPath    = 4096
-	restoreMaxName    = 255
-	interruptedResult = "interrupted: this tool call has no result on record. The task was cut off before it finished, so it may or may not have taken effect. Check before you repeat it."
+type LoadedSession struct {
+	SessionID string
+	Messages  int
+	Skipped   int
+	Repaired  int
+	Dropped   int
+	Clipped   int
+	Compacted bool
+	Current   bool
+}
+
+var (
+	ErrSessionBusy     = errors.New("a task is running")
+	ErrSessionNotFound = errors.New("no such session")
+	ErrNotOperator     = errors.New("only the signed-in operator can reopen a session")
 )
+
+type restoreLimits struct{ messages, bytes int }
+
+type restored struct {
+	msgs             []working.Message
+	seeds            []flowSeed
+	skipped, clipped int
+}
+
+const (
+	restoreMaxMessages = 20000
+	restoreMaxBytes    = 8 << 20
+	restoreMaxImages   = 16
+	restoreMaxPath     = 4096
+	restoreMaxName     = 255
+	interruptedResult  = "interrupted: this tool call has no result on record. The task was cut off before it finished, so it may or may not have taken effect. Check before you repeat it."
+)
+
+func (a *Agent) LoadSession(ctx context.Context, id string) (LoadedSession, error) {
+	if !FromOperator(ctx) {
+		return LoadedSession{}, ErrNotOperator
+	}
+	if a.cfg.Archive == nil || !archive.ValidSessionID(id) {
+		return LoadedSession{}, ErrSessionNotFound
+	}
+	if !a.turnMu.TryLock() {
+		return LoadedSession{}, ErrSessionBusy
+	}
+	defer a.turnMu.Unlock()
+	was := a.SessionID()
+	if id == was {
+		return LoadedSession{SessionID: id, Messages: a.cfg.Working.Len(), Current: true}, nil
+	}
+	profile, _ := a.Router().ForRole(a.plannerRole)
+	r, err := a.readSession(ctx, id, a.resultView(profile), restoreLimits{restoreMaxMessages, restoreMaxBytes})
+	if errors.Is(err, ErrSessionNotFound) {
+		return LoadedSession{}, err
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			SessionReopenFailed.Log(a.ev(ctx), "agent", a.cfg.AgentID, "session", id, "err", err)
+		}
+		return LoadedSession{}, fmt.Errorf("session %s can't be read: %w", id, err)
+	}
+	msgs, repaired, dropped := pairToolCalls(fromFirstUser(r.msgs))
+	if len(msgs) == 0 {
+		return LoadedSession{}, ErrSessionNotFound
+	}
+	a.enterSession(id, msgs, r.seeds)
+	conversation := strings.ToLower(rand.Text()[:8])
+	a.conversationID.Store(&conversation)
+	now := a.cfg.Working.Messages()
+	out := LoadedSession{SessionID: id, Messages: len(now), Skipped: r.skipped, Repaired: repaired, Dropped: dropped, Clipped: r.clipped}
+	SessionReopened.Log(a.ev(ctx), "agent", a.cfg.AgentID, "session", id, "was", was, "messages", out.Messages,
+		"tokens", estimateRouteContext(now, ""), "skipped", out.Skipped, "repaired", out.Repaired,
+		"dropped", out.Dropped, "clipped", out.Clipped, "compacted", out.Compacted)
+	return out, nil
+}
+
+func (a *Agent) enterSession(id string, msgs []working.Message, seeds []flowSeed) {
+	a.switchSession(id, msgs)
+	for _, s := range seeds {
+		a.infoFlow.record(s.labels, s.content)
+	}
+	if a.cfg.OnSessionLoad != nil {
+		a.cfg.OnSessionLoad()
+	}
+}
+
+func (a *Agent) readSession(ctx context.Context, id string, view resultView, lim restoreLimits) (restored, error) {
+	var r restored
+	size := 0
+	for ev, err := range a.cfg.Archive.Reader().Stream(archive.Filter{SessionID: id, AgentID: a.cfg.AgentID}) {
+		if ctx.Err() != nil {
+			return restored{}, ctx.Err()
+		}
+		if errors.Is(err, archive.ErrParse) {
+			r.skipped++
+			continue
+		}
+		if err != nil {
+			return restored{}, err
+		}
+		if ev.Origin != "" && ev.Origin != a.cfg.Origin {
+			return restored{}, ErrSessionNotFound
+		}
+		r.seeds = keepSeeds(r.seeds, ev)
+		m, ok := restoreMessage(ev, view)
+		if !ok {
+			continue
+		}
+		r.msgs = append(r.msgs, m)
+		size += estimateRouteContextBytes(r.msgs[len(r.msgs)-1:])
+		for len(r.msgs) > 1 && (len(r.msgs) > lim.messages || size > lim.bytes) {
+			size -= estimateRouteContextBytes(r.msgs[:1])
+			r.msgs[0] = working.Message{}
+			r.msgs = r.msgs[1:]
+			r.clipped++
+		}
+	}
+	return r, nil
+}
+
+func (a *Agent) resultView(p model.Profile) resultView {
+	readOn, limit := a.canReadOn(p), p.ToolResultCap()
+	return func(content string, labels []model.InfoFlowLabel, callID string) string {
+		if !readOn {
+			callID = ""
+		}
+		body, note := contextView(content, limit, hasSensitiveLabel(labels), callID)
+		return body + note
+	}
+}
 
 func restoreMessage(ev archive.Event, view resultView) (working.Message, bool) {
 	m := working.Message{Role: ev.Role, Timestamp: ev.Timestamp}

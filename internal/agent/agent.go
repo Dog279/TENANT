@@ -120,6 +120,8 @@ type Config struct {
 
 	OnEpisode func(ctx context.Context, ep *episodic.Episode)
 
+	OnSessionLoad func()
+
 	EpisodeVisibility string
 
 	LazyTools *bool

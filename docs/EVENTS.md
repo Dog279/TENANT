@@ -8140,6 +8140,7 @@ Writes the `turns` log.
 | [1006](#turns-1006) | info | Judge | `judge checked an answer` |
 | [1101](#turns-1101) | info | Tool call | `Tool {tool} finished in {duration}` |
 | [1201](#turns-1201) | info | Compaction | `working set compacted` |
+| [1302](#turns-1302) | info | Session | `Session {session} reopened with {messages} messages` |
 | [2001](#turns-2001) | warning | Validation | `tool call rejected {tool}` |
 | [2002](#turns-2002) | warning | Retry | `tool retry {tool}` |
 | [2003](#turns-2003) | warning | Turn | `loop ceiling hit — forced synthesis` |
@@ -8160,6 +8161,7 @@ Writes the `turns` log.
 | [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
 | [2114](#turns-2114) | warning | Turn | `The final-answer request gave no answer; asking once more without the tool list: {err}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
+| [2302](#turns-2302) | warning | Session | `Session {session} could not be reopened: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
 | [3102](#turns-3102) | error | Routing | `Route {hook} panicked; {fallback}` |
@@ -8293,6 +8295,20 @@ Writes the `turns` log.
 **Why it happens.** The working set passed its budget's high-water mark, the context overflowed mid-turn, or the operator ran /compress.
 
 **What to do.** None. Compaction that repeats every turn means the context budget is small for the conversation.
+
+### turns 1302
+
+`Session {session} reopened with {messages} messages`
+
+- **Level:** info · **Channel:** operational · **Task:** Session · **Log:** turns
+- **Fields:** `agent`, `session`, `was`, `messages`, `tokens`, `skipped`, `repaired`, `dropped`, `clipped`, `compacted`
+- **Find it:** `provider:turns id:1302`
+
+**What it means.** A past session was read back from the archive into the agent, and the next message continues it. was is the session the agent left. tokens is a rough size (4 bytes per token). skipped counts archive lines that could not be read, repaired counts tool calls that had no result and were given an interrupted one, dropped counts tool results whose call was missing, clipped counts the oldest messages left out by the size cap, and compacted says the session was summarized as it opened.
+
+**Why it happens.** The operator reopened the session in the dashboard's Chat.
+
+**What to do.** None. Approvals given for the rest of a session were dropped, so those actions ask again.
 
 ### turns 2001
 
@@ -8573,6 +8589,20 @@ Writes the `turns` log.
 **Why it happens.** The queue is full, or this surface has used its share of it: turns are arriving faster than the agent finishes them.
 
 **What to do.** Wait for the running turns to finish. A queue that stays full means a stuck turn (see the dashboard's status) or too many jobs at once.
+
+### turns 2302
+
+`Session {session} could not be reopened: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Session · **Log:** turns
+- **Fields:** `agent`, `session`, `err`
+- **Find it:** `provider:turns id:2302`
+
+**What it means.** A past session could not be read back from the archive. The agent kept the conversation it had.
+
+**Why it happens.** The session's archive file could not be read, or it holds a line longer than 4 MiB.
+
+**What to do.** Check the file under archive/<month>/ in the data directory and the directory's permissions.
 
 ### turns 3001
 
