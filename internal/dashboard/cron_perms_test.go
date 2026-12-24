@@ -10,7 +10,9 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 type fakeCronPerms struct {
@@ -258,7 +260,7 @@ func TestCronPerms_PageShowsStateOnly(t *testing.T) {
 		`<a class="btn sm" href="/cron?job=j1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>`,
 		`<a class="btn sm" href="/cron?job=j2"`, `<button type="button" class="btn sm" disabled>Permissions</button>`, `<div id="jobs-edit"></div>`,
 		`<summary>Permissions</summary>`, `<option value="">Default: Deny</option>`, `<option value="category.exec=allow">Allow</option>`, `<option value="none">No fleet machine</option>`,
-		`<option value="group:web-servers">web-servers (group)</option>`, `Fleet machines <span class="dim">Default: no fleet machine</span>`,
+		`<option id="own-group:web-servers" value="group:web-servers">web-servers (group)</option>`, `Fleet machines <span class="dim">Default: no fleet machine</span>`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page is missing %q", want)
@@ -538,6 +540,37 @@ func TestCronPerms_AChangeDropsWhatLeftTheFleet(t *testing.T) {
 	}
 }
 
+type meetingCron struct {
+	*fakeCronPerms
+	meet chan struct{}
+}
+
+func (m meetingCron) Permissions() CronPermsView {
+	v := m.fakeCronPerms.Permissions()
+	select {
+	case m.meet <- struct{}{}:
+	case <-m.meet:
+	case <-time.After(300 * time.Millisecond):
+	}
+	return v
+}
+
+func TestCronPerms_TwoFleetChangesAtOnceBothHold(t *testing.T) {
+	f := twoJobs()
+	f.view.Fleet.Targets = slices.Clone(f.view.Choices[:3])
+	h := cronPermsServer(meetingCron{f, make(chan struct{})}).Handler()
+	var wg sync.WaitGroup
+	for _, id := range []string{"m00000000000000a1", "m00000000000000b2"} {
+		wg.Go(func() {
+			sendForm(h, http.MethodPost, "/cron/fleet", url.Values{"action": {"remove"}, "target": {id}}, inPlace)
+		})
+	}
+	wg.Wait()
+	if got := f.view.Fleet.Targets; len(got) != 1 || got[0].ID != "group:web-servers" {
+		t.Errorf("two machines taken out at the same moment left %+v, want only the group (calls %q)", got, f.said())
+	}
+}
+
 func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 	c := installCapture(t)
 	f := twoJobs()
@@ -565,11 +598,11 @@ func TestCronPerms_SignedInBrowserOnly(t *testing.T) {
 		return f.added[n]
 	}
 	plain := url.Values{"spec": {"@daily"}, "prompt": {"report"}, "set": {""}}
-	if got := added(url.Values{"spec": {"@daily"}, "prompt": {"report"}, "exec": {"true"}, "kind": {"shell"}}, bearer("s3cret")); got.Set[CronKeyChanges] != "allow" || !got.OwnFleet || got.Fleet != nil {
+	if got := added(url.Values{"spec": {"@daily"}, "prompt": {"report"}, "exec": {"true"}, "kind": {"shell"}}, bearer("s3cret")); got.Set[CronKeyChanges] != "allow" || got.Set[CronKeyIrreversible] != "deny" || !got.OwnFleet || got.Fleet != nil {
 		t.Errorf("the key can still add what it could before this page had settings: %+v", got)
 	}
-	if got := added(plain, bearer("s3cret")); got.Set[CronKeyChanges] != "deny" || !got.OwnFleet || got.Fleet != nil {
-		t.Errorf("a job added with the key alone has its own values, as it always had (no changes, no machine), not the defaults': %+v", got)
+	if got := added(plain, bearer("s3cret")); got.Set[CronKeyChanges] != "deny" || got.Set[CronKeyIrreversible] != "deny" || !got.OwnFleet || got.Fleet != nil {
+		t.Errorf("a job added with the key alone has its own values, as it always had (no changes, nothing irreversible, no machine), not the defaults': %+v", got)
 	}
 	if got := added(plain, from("http://example.com")); len(got.Set) != 0 || got.OwnFleet {
 		t.Errorf("the same form in a signed-in browser follows the defaults: %+v", got)

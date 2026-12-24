@@ -689,6 +689,12 @@ run, and so is one that names a file the machine keeps secret (the child's folde
 stores, its `secret_paths`), as a call of `os_exec` is; the run's output then says which file.
 A job never overlaps itself, and ends at the time limit for jobs (`cron.per_run_minutes`).
 Its schedule is read in the job's time zone, else in `cron.timezone`, else in the machine's own.
+The output also says when the sandbox ended the command at a limit or refused it a write.
+
+No job starts while `child-jobs.json` cannot be saved: the machine then answers `could not save
+its jobs` with the reason, and sends no result until a save works. The trial run of an update
+starts no job either and leaves the schedule as it is, so the process that follows starts what
+came due. `/cron run` during a trial is refused; ask again in a minute.
 
 **What the master does.** Every 30 seconds, and at once after a change, the Tenant that holds
 the fleet's links sends each connected machine its whole list of jobs and takes the results it
@@ -1436,7 +1442,7 @@ Jobs placed on the machine go on without the link; their results come with the n
 | `fleet: OUTCOME UNKNOWN … call <id>` | the link dropped mid-call. The call was not sent again. When the machine is back: `fleet_process {"host":…,"action":"result","id":"<id>"}`. The machine keeps the last 32 results (2 MiB at most) for ten minutes; a pause or a restart of its child drops them. The id of a call is also in the machine's audit log. |
 | `fleet: OUTCOME UNKNOWN. <name> answered call <id> at a moment when this master could not read its fleet.json` | nothing a machine sends is read while `fleet.json` cannot be read, a tool's result included; a machine's ask whether it may take a gated action is answered no. The call ran and was not sent again; the machine still has the result: `fleet_process {"host":…,"action":"result","id":"<id>"}` once `fleet.json` reads again (`tenant fleet list` says why it does not). |
 | a job on Scheduled jobs: `unknown` | nothing can be said about it now: the machine is offline, paused, revoked or gone, or this Tenant does not hold the fleet's links (another process does). The line under it says which. An offline machine still runs it, and the results come when it links again. |
-| a job on Scheduled jobs: `not placed` | the machine did not take the job. `fleet/2501` in the `fleet` log says why: a Tenant from before jobs on machines (update it), a schedule or time zone it cannot read, a file it could not write. It is tried again every 30 seconds. |
+| a job on Scheduled jobs: `not placed` | the machine did not take the job. `fleet/2501` in the `fleet` log says why: a Tenant from before jobs on machines (update it), a schedule or time zone it cannot read, its `child-jobs.json` that it could not save (then none of its jobs starts). It is tried again every 30 seconds. |
 | `fleet/2502`: a machine "started its record of job results over" | its `child-jobs.json` was deleted, damaged or put back from an older copy. Results it had not reported are lost; its jobs are put back at once. Expected after a reinstall; otherwise find out what changed the file. |
 | `fleet/2503`: a machine "dropped … job results" | it was away for longer than 1,024 results. The runs happened; the oldest results are gone. Schedule the job less often, or keep the master reachable. |
 | `fleet/2504`: a job result "was not recorded" | the job was removed here while the machine was away and still ran there: nothing to do. For a job the machine was never given, treat the machine as compromised and revoke it. |

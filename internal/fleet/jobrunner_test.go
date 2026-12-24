@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -494,4 +495,139 @@ func (t jobTool) Dispatch(ctx context.Context, _ model.ToolCall) (string, bool, 
 		return "blocked", true, nil
 	}
 	return "ran", false, nil
+}
+
+func (j *jobsRig) breakSaving() (mend func()) {
+	j.t.Helper()
+	path := ChildJobsPath(j.dir)
+	if err := os.Rename(path, path+".kept"); err != nil {
+		j.t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		j.t.Fatal(err)
+	}
+	return func() {
+		j.t.Helper()
+		if err := os.Remove(path); err != nil {
+			j.t.Fatal(err)
+		}
+		if err := os.Rename(path+".kept", path); err != nil {
+			j.t.Fatal(err)
+		}
+	}
+}
+
+func (j *jobsRig) cannotSave(req JobsRequest) {
+	j.t.Helper()
+	if res, err := j.serve(req); code(err) != codeUnavailable || !strings.Contains(err.Error(), "could not save its jobs") {
+		j.t.Errorf("while nothing can be saved: %+v, %v", res, err)
+	}
+}
+
+func TestNoJobStartsWhileItsMarkCannotBeSaved(t *testing.T) {
+	j := newJobsRig(t)
+	started, release := j.blocking()
+	close(release)
+	set := JobsRequest{Jobs: []JobSpec{hourly()}}
+	j.ask(set)
+	mend := j.breakSaving()
+	now := set
+	now.Run = []string{"backup"}
+	j.cannotSave(now)
+	j.at(5, 1)
+	for range 3 {
+		j.r.tick()
+	}
+	j.cannotSave(set)
+	j.r.work.Wait()
+	if len(started) != 0 || j.r.Running() != 0 {
+		t.Fatalf("%d runs were started, %d are running", len(started), j.r.Running())
+	}
+	if n := strings.Count(strings.Join(j.told, "\n"), "could not be saved"); n != 1 {
+		t.Errorf("the failure was told %d times: %q", n, j.told)
+	}
+	mend()
+	runs := j.tick()
+	if len(started) != 1 || len(runs) != 2 || !isMissed(runs[0], JobMissedDown, 1, clock(4, 0), clock(4, 0)) || !runs[1].Due.Equal(clock(5, 0)) || runs[1].Manual {
+		t.Errorf("once it could be saved: %+v", runs)
+	}
+
+	mend = j.breakSaving()
+	j.at(6, 1)
+	j.r.tick()
+	j.at(6, 6)
+	mend()
+	if runs = j.tick(); len(runs) != 3 || !isMissed(runs[2], JobMissedDown, 1, clock(6, 0), clock(6, 0)) {
+		t.Errorf("a run that could not be saved in time: %+v", runs)
+	}
+}
+
+func TestAResultIsNotSentBeforeItIsSaved(t *testing.T) {
+	j := newJobsRig(t)
+	started, release := j.blocking()
+	set := JobsRequest{Jobs: []JobSpec{hourly()}}
+	epoch := j.ask(set).Epoch
+	j.at(4, 0)
+	j.r.tick()
+	<-started
+	mend := j.breakSaving()
+	close(release)
+	j.r.work.Wait()
+	j.cannotSave(set)
+	mend()
+	j.restart()
+	res := j.ask(set)
+	if len(res.Runs) != 1 || res.Epoch != epoch || res.Runs[0].Seq != 1 || res.Runs[0].End != JobStopped {
+		t.Fatalf("after a restart: %+v", res)
+	}
+	set.Epoch, set.Ack = epoch, 1
+	mend = j.breakSaving()
+	j.cannotSave(set)
+	mend()
+	if res = j.ask(set); len(res.Runs) != 0 || len(j.disk().Runs) != 0 {
+		t.Errorf("after the ack was saved: %+v, %+v", res, j.disk())
+	}
+}
+
+func TestPauseStopsAJobWhileChildJSONDoesNotRead(t *testing.T) {
+	j := newJobsRig(t)
+	started, _ := j.blocking()
+	j.ask(JobsRequest{Jobs: []JobSpec{hourly()}, Run: []string{"backup"}})
+	<-started
+	writeRaw(t, ChildPath(j.dir), []byte("{"))
+	j.r.tick()
+	if j.r.Running() != 1 {
+		t.Fatal("a child.json that does not read ended the job")
+	}
+	if err := SetPaused(j.dir, true); err != nil {
+		t.Fatal(err)
+	}
+	from := time.Now()
+	if runs := j.tick(); len(runs) != 1 || runs[0].End != JobStopped || time.Since(from) > 30*time.Second {
+		t.Errorf("the pause left the running job: %+v", runs)
+	}
+}
+
+func TestATrialAnswersAndStartsNothing(t *testing.T) {
+	j := newJobsRig(t)
+	set := JobsRequest{Jobs: []JobSpec{hourly()}}
+	j.ask(set)
+	was := j.disk().Jobs[0].Cursor
+	j.at(4, 1)
+	j.r.cfg.Trial = true
+	if runs := j.tick(); len(runs) != 0 {
+		t.Errorf("the trial's own clock gave %+v", runs)
+	}
+	if res := j.ask(set); len(res.Runs) != 0 || res.Jobs[0].Running || !res.Jobs[0].Next.Equal(clock(4, 0)) || !j.disk().Jobs[0].Cursor.Equal(was) {
+		t.Errorf("the trial answers %+v", res)
+	}
+	now := set
+	now.Run = []string{"backup"}
+	if _, err := j.serve(now); code(err) != codeUnavailable {
+		t.Errorf("run now in a trial = %v", err)
+	}
+	j.restart()
+	if runs := j.tick(); len(runs) != 1 || runs[0].End != JobEnded || !runs[0].Due.Equal(clock(4, 0)) {
+		t.Errorf("after the trial: %+v", runs)
+	}
 }

@@ -731,7 +731,7 @@ func childServe(ctx context.Context, dir string, log *slog.Logger, hello func() 
 	seeSwitch := func() { screen.look(ctx, gate.Current, audit, mux) }
 	seeSwitch()
 	defer mux.Close()
-	jobs := startChildJobs(ctx, dir, gate, audit, mux, log)
+	jobs := startChildJobs(ctx, dir, gate, audit, mux, upd == nil, log)
 	memory, err := shadow.OpenChildStore(childMemoryDir(dir))
 	if err != nil {
 		log.Warn("fleet child: no copy of this machine's memory can be kept", "err", err)

@@ -228,7 +228,8 @@ write back what the other had changed.
 
 The page takes these settings from a signed-in browser only. The API key alone gets 403 and
 `security/4303`, and a job it adds has its own execute (off
-unless `exec` is sent) and no machines, so it does not gain them when a default changes.
+unless `exec` is sent), its own Deny for irreversible actions and no machines, so it does not
+gain them when a default changes. Its other kinds of action follow the defaults.
 
 ## An older Tenant on the same config
 

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"tenant/internal/fleet"
 	"tenant/internal/plugins/osys"
+	"tenant/internal/sandbox"
 )
 
 func childJobSpec(command string, timeout int64) fleet.JobSpec {
@@ -323,4 +325,93 @@ func TestChildJobsFileIsAManagedSecret(t *testing.T) {
 	if !slices.ContainsFunc(managed, func(m managedSecret) bool { return m.path == want }) {
 		t.Errorf("%s is not a managed secret", want)
 	}
+}
+
+func TestChildJobSaysWhatTheSandboxDid(t *testing.T) {
+	for name, c := range map[string]struct {
+		res  sandbox.Result
+		want string
+	}{
+		"ended at a limit": {sandbox.Result{Output: "partial", ExitCode: 137, Violations: []sandbox.Violation{{Kind: "limit", Detail: "output exceeded the cap"}}},
+			"partial\n[sandbox: limit: output exceeded the cap]"},
+		"denied": {sandbox.Result{Output: "no", ExitCode: 1, Violations: []sandbox.Violation{{Kind: "filesystem", Detail: "wrote outside the writable roots"}}},
+			"no\n[sandbox: filesystem: wrote outside the writable roots]"},
+		"nothing to say": {sandbox.Result{Output: "no", ExitCode: 1}, "no"},
+	} {
+		var o jobOutcome
+		ctx := context.WithValue(context.Background(), jobOutcomeKey{}, &o)
+		text, isErr, err := childJobExec(ctx, fakeBackend{res: c.res}, sandbox.Command{Shell: "x", Surface: "fleet"}, sandbox.Policy{Enforce: true})
+		if text != c.want || !isErr || err != nil || o.exit != c.res.ExitCode || !o.ran {
+			t.Errorf("%s: %q, %v, %v, %+v, want %q", name, text, isErr, err, o, c.want)
+		}
+	}
+	if got := childJobSandboxNote(sandbox.Result{Escalated: true}, false); !strings.Contains(got, "it ran outside the sandbox") {
+		t.Errorf("a run outside the sandbox says %q", got)
+	}
+}
+
+func TestATrialRunStartsNoJob(t *testing.T) {
+	poll := childPoll
+	childPoll = time.Second
+	t.Cleanup(func() { childPoll = poll })
+	m := newFleetMaster(t)
+	dir, digits, _ := enrollChild(t, m, "box", childInstallOpts{})
+	mach := m.confirm("box", digits)
+	stop := startChild(t, dir)
+	m.awaitOnline(mach.ID, true)
+	job := childJobSpec(say("hello-from-the-job"), 60)
+	job.Spec, job.Enabled = "@every 1h", true
+	set := fleet.JobsRequest{Jobs: []fleet.JobSpec{job}}
+	m.jobs(mach.ID, set)
+	stop()
+	m.awaitOnline(mach.ID, false)
+
+	var file map[string]any
+	if err := json.Unmarshal(mustRead(t, fleet.ChildJobsPath(dir)), &file); err != nil {
+		t.Fatal(err)
+	}
+	cursor := time.Now().UTC().Add(-time.Hour - time.Second).Truncate(time.Second)
+	file["jobs"].([]any)[0].(map[string]any)["cursor"] = cursor
+	b, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(fleet.ChildJobsPath(dir), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, end := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := childServe(ctx, dir, quietLog, func() *fleet.UpdateReport { return nil }, nil)
+		done <- err
+	}()
+	t.Cleanup(end)
+	m.awaitOnline(mach.ID, true)
+	due := cursor.Add(time.Hour)
+	if res := m.jobs(mach.ID, set); len(res.Runs) != 0 || len(res.Jobs) != 1 || res.Jobs[0].Running || !res.Jobs[0].Next.Equal(due) {
+		t.Errorf("the trial answers %+v", res)
+	}
+	now := set
+	now.Run = []string{job.ID}
+	if _, err := m.mgr.Jobs(ctx, mach.ID, now); err == nil || !strings.Contains(err.Error(), "trying out an update") {
+		t.Errorf("run now during the trial: %v", err)
+	}
+	end()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(childWait):
+		t.Fatal("the trial did not stop")
+	}
+	m.awaitOnline(mach.ID, false)
+
+	startChild(t, dir)
+	m.awaitOnline(mach.ID, true)
+	if run := m.awaitJobRun(mach.ID, job); run.End != fleet.JobEnded || run.Tail != "hello-from-the-job" || run.Manual || !run.Due.Equal(due) {
+		t.Errorf("after the trial the run is %+v", run)
+	}
+	jobAudit(t, dir)
 }
