@@ -52,6 +52,12 @@ type ToolResult struct {
 	Content string                `json:"content,omitempty"`
 	IsError bool                  `json:"is_error,omitempty"`
 	Labels  []model.InfoFlowLabel `json:"labels,omitempty"`
+	Read    *ToolRead             `json:"read,omitempty"`
+}
+
+type ToolRead struct {
+	Labels []model.InfoFlowLabel `json:"labels,omitempty"`
+	Text   string                `json:"text,omitempty"`
 }
 
 var ErrParse = errors.New("not a JSON event")

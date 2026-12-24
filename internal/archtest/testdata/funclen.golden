@@ -157,8 +157,6 @@ internal/md/goldmark/util/util_cjk.go:EastAsianWidth 239
 internal/memory/archive/archive.go:Writer.Append 65
 internal/memory/archive/archive.go:repairTruncatedTail 70
 internal/memory/assemble/assemble.go:Assembler.Assemble 171
-internal/memory/compress/archive_compact.go:Compressor.CompactWithArchive 84
-internal/memory/compress/microcompact.go:Compressor.Microcompact 65
 internal/memory/distill/distill.go:Distiller.Run 61
 internal/memory/distill/distill.go:Distiller.persistFacts 78
 internal/memory/semantic/insert.go:insertFact 69

@@ -12,6 +12,7 @@ import (
 
 	"tenant/internal/memory/archive"
 	"tenant/internal/memory/assemble"
+	"tenant/internal/memory/compress"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 )
@@ -46,6 +47,8 @@ type restored struct {
 	msgs             []working.Message
 	seeds            []flowSeed
 	skipped, clipped int
+	size, shortened  int
+	question         *working.Message
 }
 
 const (
@@ -54,6 +57,7 @@ const (
 	restoreMaxImages   = 16
 	restoreMaxPath     = 4096
 	restoreMaxName     = 255
+	restoreQuoteBytes  = 800
 	loadCompactWait    = 2 * time.Minute
 	interruptedResult  = "interrupted: this tool call has no result on record. The task was cut off before it finished, so it may or may not have taken effect. Check before you repeat it."
 )
@@ -90,6 +94,9 @@ func (a *Agent) LoadSession(ctx context.Context, id string) (LoadedSession, erro
 	}
 	a.enterSession(id, msgs, r.seeds)
 	compacted := a.compactLoaded(ctx, msgs, r.clipped > 0, profile)
+	if r.clipped > 0 && !compacted {
+		a.noteClipped(r)
+	}
 	conversation := strings.ToLower(rand.Text()[:8])
 	a.conversationID.Store(&conversation)
 	now := a.cfg.Working.Messages()
@@ -123,7 +130,6 @@ func (a *Agent) compactLoaded(ctx context.Context, msgs []working.Message, clipp
 
 func (a *Agent) readSession(ctx context.Context, id string, view resultView, lim restoreLimits) (restored, error) {
 	var r restored
-	size := 0
 	for ev, err := range a.cfg.Archive.Reader().Stream(archive.Filter{SessionID: id, AgentID: a.cfg.AgentID}) {
 		if ctx.Err() != nil {
 			return restored{}, ctx.Err()
@@ -143,16 +149,89 @@ func (a *Agent) readSession(ctx context.Context, id string, view resultView, lim
 		if !ok {
 			continue
 		}
-		r.msgs = append(r.msgs, m)
-		size += estimateRouteContextBytes(r.msgs[len(r.msgs)-1:])
-		for len(r.msgs) > 1 && (len(r.msgs) > lim.messages || size > lim.bytes) {
-			size -= estimateRouteContextBytes(r.msgs[:1])
-			r.msgs[0] = working.Message{}
-			r.msgs = r.msgs[1:]
-			r.clipped++
-		}
+		r.add(m, lim)
 	}
+	r.keepQuestion()
 	return r, nil
+}
+
+func (r *restored) add(m working.Message, lim restoreLimits) {
+	r.msgs = append(r.msgs, m)
+	r.size += estimateRouteContextBytes(r.msgs[len(r.msgs)-1:])
+	for r.size > lim.bytes && r.shortened < len(r.msgs)-1 {
+		r.shorten(r.shortened)
+		r.shortened++
+	}
+	for len(r.msgs) > 1 && (len(r.msgs) > lim.messages || r.size > lim.bytes) {
+		if first := r.msgs[0]; isQuestion(first) {
+			r.question = &first
+		}
+		r.size -= estimateRouteContextBytes(r.msgs[:1])
+		r.msgs[0] = working.Message{}
+		r.msgs = r.msgs[1:]
+		r.shortened = max(0, r.shortened-1)
+		r.clipped++
+	}
+}
+
+func (r *restored) shorten(i int) {
+	m := r.msgs[i]
+	if m.Role != "tool" {
+		return
+	}
+	name := ""
+	for j := i - 1; j >= 0 && name == ""; j-- {
+		if r.msgs[j].Role == "tool" {
+			continue
+		}
+		for _, tc := range r.msgs[j].ToolCalls {
+			if tc.ID == m.ToolCallID {
+				name = tc.Name
+			}
+		}
+		break
+	}
+	short := compress.Elided(m, name, false)
+	if saved := len(m.Content) - len(short.Content); saved > 0 {
+		r.msgs[i] = short
+		r.size -= saved
+	}
+}
+
+func (r *restored) keepQuestion() {
+	if r.clipped == 0 || isQuestion(r.msgs[0]) {
+		return
+	}
+	if r.question != nil {
+		r.msgs = slices.Insert(r.msgs, 0, *r.question)
+		r.question = nil
+		r.clipped--
+		return
+	}
+	kept := fromFirstUser(r.msgs)
+	r.clipped += len(r.msgs) - len(kept)
+	r.msgs = kept
+}
+
+func isQuestion(m working.Message) bool {
+	return m.Role == "user" && m.Meta["kind"] != "judge_nudge"
+}
+
+func (a *Agent) noteClipped(r restored) {
+	msgs := a.cfg.Working.Messages()
+	if len(msgs) == 0 {
+		return
+	}
+	note := fmt.Sprintf("[This conversation was too long to reopen whole: %d of its older messages are left out here.", r.clipped)
+	if r.question != nil {
+		q := r.question.Content
+		if len(q) > restoreQuoteBytes {
+			q = strings.ToValidUTF8(q[:restoreQuoteBytes], "") + "…"
+		}
+		note += " The last request among them: " + q
+	}
+	msgs[0].Content += "\n" + note + "]"
+	a.cfg.Working.Replace(msgs)
 }
 
 func (a *Agent) resultView(p model.Profile) resultView {
@@ -252,15 +331,23 @@ func keepSeeds(seeds []flowSeed, ev archive.Event) []flowSeed {
 	if ev.Role != "tool" || ev.ToolResult == nil {
 		return seeds
 	}
-	if hasSensitiveLabel(ev.ToolResult.Labels) {
-		seeds = append(seeds, flowSeed{ev.ToolResult.Labels, ev.ToolResult.Content})
+	labels, content := ev.ToolResult.Labels, ev.ToolResult.Content
+	if read := ev.ToolResult.Read; read != nil {
+		labels, content = read.Labels, read.Text
 	}
+	seeds = addSeed(seeds, flowSeed{labels, content})
 	for _, img := range restoredImages(ev.Metadata) {
-		if hasSensitiveLabel(img.Labels) {
-			seeds = append(seeds, flowSeed{img.Labels, img.Path + "\n" + img.Name})
-		}
+		seeds = addSeed(seeds, flowSeed{img.Labels, img.Path + "\n" + img.Name})
 	}
 	return seeds[max(0, len(seeds)-infoFlowRecentResults):]
+}
+
+func addSeed(seeds []flowSeed, s flowSeed) []flowSeed {
+	if !hasSensitiveLabel(s.labels) || strings.TrimSpace(s.content) == "" {
+		return seeds
+	}
+	same := func(o flowSeed) bool { return o.content == s.content && slices.Equal(o.labels, s.labels) }
+	return append(slices.DeleteFunc(seeds, same), s)
 }
 
 func fromFirstUser(msgs []working.Message) []working.Message {

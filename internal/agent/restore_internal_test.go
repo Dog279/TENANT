@@ -291,3 +291,72 @@ func TestSwitchSession_Resets(t *testing.T) {
 		t.Errorf("route state kept: %q %q %v", a.previousRoute, a.stickyRoute, a.routeContextKnown)
 	}
 }
+
+func TestKeepSeeds_RepeatsAndBlanksTakeNoSlot(t *testing.T) {
+	seeds := keepSeeds(nil, toolEvent("c", "a private file", secretLabel))
+	for i := range 40 {
+		content := "all systems normal"
+		if i%2 == 1 {
+			content = " \n"
+		}
+		seeds = keepSeeds(seeds, fromDisk(t, toolEvent("c", content, outsideLabel)))
+	}
+	if want := []flowSeed{{secretLabel, "a private file"}, {outsideLabel, "all systems normal"}}; !reflect.DeepEqual(seeds, want) {
+		t.Errorf("seeds = %+v, want %+v", seeds, want)
+	}
+}
+
+func TestKeepSeeds_WhatTheToolSaysItRead(t *testing.T) {
+	seen := toolEvent("c", "the tool's own sentence", secretLabel)
+	seen.ToolResult.Read = &archive.ToolRead{Labels: secretLabel, Text: "a window title"}
+	if got := keepSeeds(nil, fromDisk(t, seen)); !reflect.DeepEqual(got, []flowSeed{{secretLabel, "a window title"}}) {
+		t.Errorf("seeds = %+v, want the title alone", got)
+	}
+	seen.ToolResult.Read = &archive.ToolRead{Labels: secretLabel}
+	if got := keepSeeds(nil, fromDisk(t, seen)); len(got) != 0 {
+		t.Errorf("a call that read nothing left %+v", got)
+	}
+}
+
+func TestRestored_ClipKeepsTheQuestion(t *testing.T) {
+	ask := working.Message{Role: "user", Content: "do it"}
+	nudge := working.Message{Role: "user", Content: "go on", Meta: map[string]any{"kind": "judge_nudge"}}
+	say := func(s string) working.Message { return working.Message{Role: "assistant", Content: s} }
+	for _, tc := range []struct {
+		name    string
+		in      []working.Message
+		want    string
+		clipped int
+		asked   bool
+	}{
+		{"mid-task", []working.Message{ask, say("1"), say("2"), say("3")}, "do it,2,3", 1, false},
+		{"a nudge is not the question", []working.Message{ask, say("1"), nudge, say("2")}, "do it,go on,2", 1, false},
+		{"a whole exchange", []working.Message{ask, say("1"), {Role: "user", Content: "next"}, say("2")}, "next,2", 2, true},
+		{"no question at all", []working.Message{say("1"), say("2"), nudge}, "go on", 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var r restored
+			for _, m := range tc.in {
+				r.add(m, restoreLimits{messages: 2, bytes: 1 << 20})
+			}
+			r.keepQuestion()
+			var got []string
+			for _, m := range r.msgs {
+				got = append(got, m.Content)
+			}
+			if have := strings.Join(got, ","); have != tc.want || r.clipped != tc.clipped || (r.question != nil) != tc.asked {
+				t.Errorf("kept %s, clipped %d, question %v; want %s, %d, %v", have, r.clipped, r.question, tc.want, tc.clipped, tc.asked)
+			}
+		})
+	}
+}
+
+func TestNoteClipped_QuotesTheRequestLeftOut(t *testing.T) {
+	a := &Agent{cfg: Config{Working: working.New()}}
+	a.cfg.Working.Append(working.Message{Role: "user", Content: "next"})
+	a.noteClipped(restored{clipped: 7, question: &working.Message{Content: strings.Repeat("é", 401)}})
+	want := "next\n[This conversation was too long to reopen whole: 7 of its older messages are left out here. The last request among them: " + strings.Repeat("é", 400) + "…]"
+	if got := a.cfg.Working.Messages()[0].Content; got != want {
+		t.Errorf("got %q", got)
+	}
+}

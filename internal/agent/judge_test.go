@@ -197,7 +197,7 @@ func TestJudge_TheNoteIsKeptBesideTheAnswerAndTheModelNeverReadsIt(t *testing.T)
 			t.Errorf("forced %v: %d answers carry their note, want 2", forced, noted)
 		}
 		summarizer := &compress.Compressor{Router: noteSource{fake}, TailTokens: 1, MinMessages: 1}
-		if out, changed, err := summarizer.CompactWithArchive(context.Background(), set.Messages(), arch.Reader(), "test-sess"); err != nil || !changed {
+		if out, changed, err := summarizer.CompactWithArchive(context.Background(), set.Messages(), arch.Reader(), "", "test-sess"); err != nil || !changed {
 			t.Errorf("forced %v: compaction did not run: %d messages, %v, %v", forced, len(out), changed, err)
 		} else {
 			for _, m := range out {

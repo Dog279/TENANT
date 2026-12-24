@@ -291,7 +291,7 @@ func (r *scriptRun) keep(ctx context.Context, br ToolCallResult) {
 		Timestamp: time.Now().UTC(), AgentID: a.cfg.AgentID, SessionID: a.SessionID(), Role: "tool",
 		Metadata: map[string]any{"via": viaScript, "script_of": r.parent, "tool": br.Call.Name, "arguments": string(br.Call.Arguments)},
 		ToolResult: &archive.ToolResult{CallID: br.Call.ID, Content: resultText(br), IsError: br.IsError || br.Err != nil,
-			Labels: append([]model.InfoFlowLabel(nil), br.Labels...)},
+			Labels: append([]model.InfoFlowLabel(nil), br.Labels...), Read: a.archivedRead(br)},
 	})
 	r.host.mu.Lock()
 	r.host.done = append(r.host.done, br)

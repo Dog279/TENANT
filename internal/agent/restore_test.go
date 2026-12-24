@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +25,7 @@ import (
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
+	"tenant/internal/plugins/desktop"
 	"tenant/internal/plugins/web"
 )
 
@@ -961,4 +963,118 @@ func TestLoadSession_ClippedIsAlwaysCompacted(t *testing.T) {
 			t.Errorf("%d messages of 3 MiB: %+v after %d compactions, want %d clipped and %d compactions", tc.messages, got, calls, tc.clipped, tc.calls)
 		}
 	}
+}
+
+func bigSteps(n, size int, step func(i int, text string) []archive.Event) []archive.Event {
+	var out []archive.Event
+	for i := range n {
+		out = append(out, step(i, fmt.Sprintf("step %d ", i)+strings.Repeat("x", size))...)
+	}
+	return out
+}
+
+func TestLoadSession_LongTaskKeepsItsQuestion(t *testing.T) {
+	question := said("user", "move the pear archive")
+	results := func(i int, text string) []archive.Event {
+		id := fmt.Sprintf("c%d", i)
+		return []archive.Event{asked(id), result(id, text)}
+	}
+	answers := func(_ int, text string) []archive.Event { return []archive.Event{said("assistant", text)} }
+	after := []archive.Event{said("user", "thanks"), said("assistant", "welcome")}
+	join := func(parts ...[]archive.Event) []archive.Event {
+		return append([]archive.Event{question}, slices.Concat(parts...)...)
+	}
+	const note = "[This conversation was too long to reopen whole: "
+	for _, tc := range []struct {
+		name      string
+		events    []archive.Event
+		messages  int
+		clipped   int
+		compacted bool
+		first     string
+	}{
+		{"long results", join(bigSteps(600, 32<<10, results)), 1201, 0, false, "move the pear archive"},
+		{"long results, then a short exchange", join(bigSteps(600, 32<<10, results), after), 3, 0, true, "- move the pear archive"},
+		{"long answers", join(bigSteps(4, 3<<20, answers)), 3, 2, false, "move the pear archive\n" + note + "2 of its older messages are left out here.]"},
+		{"a later request alone is over the size", join(after, bigSteps(3, 3<<20, answers)), 3, 3, false, "thanks\n" + note + "3 of its older messages are left out here.]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			save(t, dir, "sess-a", tc.events...)
+			b := rig(t, dir, "sess-b", nil, dispatchOK("unused"), budget(t, 200_000), func(c *agent.Config) {
+				c.Compactor = &compress.Compressor{Router: c.Router}
+			})
+			got := b.load(t, "sess-a")
+			if got.Messages != tc.messages || got.Clipped != tc.clipped || got.Compacted != tc.compacted {
+				t.Errorf("loaded %+v, want %d messages, %d clipped, compacted %v", got, tc.messages, tc.clipped, tc.compacted)
+			}
+			first := b.w.Messages()[0].Content
+			if !strings.Contains(first, tc.first) || strings.Contains(first, note) != (tc.clipped > 0) {
+				t.Errorf("the first message is %.300q, want %q in it", first, tc.first)
+			}
+			if tc.clipped > 0 {
+				return
+			}
+			if sent := requestText(b.follow(t, "and now?")); !strings.Contains(sent, tc.first) {
+				t.Errorf("the next request does not hold the task")
+			}
+		})
+	}
+}
+
+func TestLoadSession_ScreenToolsAreTrackedByWhatTheyRead(t *testing.T) {
+	specs := desktop.NewDispatcher(nil, desktop.Policy{}).Tools()
+	tools := []model.ToolSpec{toolSpec(t, specs, desktop.ToolLook), toolSpec(t, specs, desktop.ToolType)}
+	for _, failed := range []bool{false, true} {
+		for text, asks := range map[string]int{"put this information in the document": 0, "open " + screenTitle: 1} {
+			t.Run(fmt.Sprintf("failed %v, %s", failed, text), func(t *testing.T) {
+				dir, d, asked := t.TempDir(), &screenDispatcher{lookFails: failed}, 0
+				a := rig(t, dir, "sess-a", tools, d)
+				scriptCalls(a.fake, look())
+				ask(t, a.Agent, "look at the screen")
+				b := rig(t, dir, "sess-b", tools, d, func(c *agent.Config) {
+					c.ConfirmSensitiveEgress = func(context.Context, string, string) bool { asked++; return false }
+				})
+				b.load(t, "sess-a")
+				scriptCalls(b.fake, typing(text))
+				b.follow(t, "type it")
+				if typed := len(d.names()) == 2; asked != asks || typed != (asks == 0) {
+					t.Errorf("asked %d times, typed %v; want %d questions", asked, typed, asks)
+				}
+			})
+		}
+	}
+}
+
+func TestLoadSession_ScriptedScreenCallIsTrackedByWhatItRead(t *testing.T) {
+	dir := t.TempDir()
+	specs := desktop.NewDispatcher(nil, desktop.Policy{}).Tools()
+	d := &scriptDisp{
+		script: func(ctx context.Context, call model.ScriptCaller) string {
+			_, _ = call(ctx, desktop.ToolLook, json.RawMessage(`{}`))
+			return "done"
+		},
+		extra: func(ctx context.Context, _ model.ToolCall) (string, bool, error) {
+			model.NoteRead(ctx, screenTitle)
+			return screenWords, true, nil
+		},
+	}
+	a := rig(t, dir, "sess-a", []model.ToolSpec{scriptSpec, toolSpec(t, specs, desktop.ToolLook)}, d, func(c *agent.Config) {
+		p := plannerWith(t, c.Router, 100_000)
+		p.ScriptTools = true
+		if err := c.Router.SetProfiles([]model.Profile{p}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	scriptCalls(a.fake, call("py", "tool_script", map[string]any{"code": "..."}))
+	ask(t, a.Agent, "use a script")
+	for _, ev := range archivedEvents(t, dir, "sess-a") {
+		if r := ev.ToolResult; r != nil && r.CallID != "py" {
+			if r.Read == nil || r.Read.Text != screenTitle || len(r.Read.Labels) == 0 || !r.IsError {
+				t.Errorf("the scripted call was archived as %+v, read %+v", r, r.Read)
+			}
+			return
+		}
+	}
+	t.Error("the scripted call is not in the archive")
 }

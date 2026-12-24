@@ -53,7 +53,7 @@ func (c *Compressor) role() model.Role {
 }
 
 func (c *Compressor) Compact(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
-	return c.CompactWithArchive(ctx, msgs, nil, "")
+	return c.CompactWithArchive(ctx, msgs, nil, "", "")
 }
 
 func (c *Compressor) maxSummaryTokens() int {

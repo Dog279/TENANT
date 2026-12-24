@@ -1002,13 +1002,13 @@ func (a *Agent) microcompact(ctx context.Context, msgs []working.Message) ([]wor
 
 func (a *Agent) runCompact(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
 	if ac, ok := a.cfg.Compactor.(interface {
-		CompactWithArchive(context.Context, []working.Message, *archive.Reader, string) ([]working.Message, bool, error)
+		CompactWithArchive(context.Context, []working.Message, *archive.Reader, string, string) ([]working.Message, bool, error)
 	}); ok {
 		var rdr *archive.Reader
 		if a.cfg.Archive != nil {
 			rdr = a.cfg.Archive.Reader()
 		}
-		return ac.CompactWithArchive(ctx, msgs, rdr, a.SessionID())
+		return ac.CompactWithArchive(ctx, msgs, rdr, a.cfg.AgentID, a.SessionID())
 	}
 	return a.cfg.Compactor.Compact(ctx, msgs)
 }
@@ -1723,9 +1723,21 @@ func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultT
 			Content: content,
 			IsError: r.IsError || r.Err != nil,
 			Labels:  append([]model.InfoFlowLabel(nil), r.Labels...),
+			Read:    a.archivedRead(r),
 		},
 	})
 	return body
+}
+
+func (a *Agent) archivedRead(r ToolCallResult) *archive.ToolRead {
+	if a.cfg.Tools == nil {
+		return nil
+	}
+	spec, ok := a.cfg.Tools.Get(r.Call.Name)
+	if !ok || !spec.ReportsRead {
+		return nil
+	}
+	return &archive.ToolRead{Labels: spec.ResultLabels, Text: strings.Join(r.read, "\n")}
 }
 
 func infoFlowMeta(labels []model.InfoFlowLabel) map[string]any {
