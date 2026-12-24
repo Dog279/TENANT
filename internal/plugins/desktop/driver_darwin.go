@@ -37,7 +37,7 @@ func macSession(euid int, console uint32) (prefix []string, uid int, err error) 
 	case euid != 0:
 		return nil, -1, nil
 	case console == 0:
-		return nil, -1, fmt.Errorf("%w: nobody is logged in at this Mac's screen, and only a logged-in session has one", ErrNoAccess)
+		return nil, -1, ErrNobody
 	}
 	id := strconv.FormatUint(uint64(console), 10)
 	return []string{launchctl, "asuser", id, sudo, "-n", "-u", "#" + id, "--"}, int(console), nil

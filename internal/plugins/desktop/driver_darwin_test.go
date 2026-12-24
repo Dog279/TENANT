@@ -461,6 +461,16 @@ func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 	}
 }
 
+func TestNobodyLoggedInIsItsOwnError(t *testing.T) {
+	_, _, err := macSession(0, 0)
+	if !errors.Is(err, ErrNobody) || !errors.Is(err, ErrNoAccess) {
+		t.Fatalf("a root child with nobody logged in: %v, want ErrNobody, which is an ErrNoAccess", err)
+	}
+	if want := "the operating system has not allowed Tenant: nobody is logged in at this Mac's screen, and only a logged-in session has one"; err.Error() != want {
+		t.Errorf("it reads %q, want %q", err, want)
+	}
+}
+
 func TestLiveDesk(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to take real pictures, move the real pointer, switch to Finder and back, and press Escape in Finder")
