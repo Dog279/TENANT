@@ -327,23 +327,33 @@ func ValidAutoAccept(m string) bool {
 }
 
 type Cron struct {
-	Jobs          []CronJob `json:"jobs,omitempty"`
-	Timezone      string    `json:"timezone,omitempty"`
-	AllowExec     bool      `json:"allow_exec,omitempty"`
-	Catchup       bool      `json:"catchup,omitempty"`
-	PerRunMinutes int       `json:"per_run_minutes,omitempty"`
+	Jobs          []CronJob         `json:"jobs,omitempty"`
+	Timezone      string            `json:"timezone,omitempty"`
+	AllowExec     bool              `json:"allow_exec,omitempty"`
+	Catchup       bool              `json:"catchup,omitempty"`
+	PerRunMinutes int               `json:"per_run_minutes,omitempty"`
+	Defaults      CronDefaults      `json:"defaults,omitzero"`
+	AgentMay      map[string]string `json:"agent_may,omitempty"`
+}
+
+type CronDefaults struct {
+	Exec        bool              `json:"exec,omitempty"`
+	Fleet       []string          `json:"fleet,omitempty"`
+	Permissions map[string]string `json:"permissions,omitempty"`
 }
 
 type CronJob struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name,omitempty"`
-	Spec    string   `json:"spec"`
-	Prompt  string   `json:"prompt"`
-	Enabled bool     `json:"enabled"`
-	Kind    string   `json:"kind,omitempty"`
-	Exec    bool     `json:"exec,omitempty"`
-	TZ      string   `json:"tz,omitempty"`
-	Fleet   []string `json:"fleet,omitempty"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name,omitempty"`
+	Spec        string            `json:"spec"`
+	Prompt      string            `json:"prompt"`
+	Enabled     bool              `json:"enabled"`
+	Kind        string            `json:"kind,omitempty"`
+	Exec        bool              `json:"exec,omitempty"`
+	TZ          string            `json:"tz,omitempty"`
+	Fleet       []string          `json:"fleet,omitempty"`
+	UseDefault  []string          `json:"use_default,omitempty"`
+	Permissions map[string]string `json:"permissions,omitempty"`
 }
 
 type Skill struct {
