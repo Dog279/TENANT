@@ -2654,6 +2654,7 @@ func oneShotOSPolicy(cfgDir, dataDir, logsRoot string, lc *launchConfig, allowEx
 		AllowExec:  allowExec,
 		AllowWrite: allowWrite,
 		Roots:      osys.Roots{Protect: protect, Secret: secret},
+		OnSecret:   newSecretRefusals().note,
 	}
 }
 

@@ -112,6 +112,7 @@ func launchOS(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		AllowWrite: e.gateAllow(f.allowWrite),
 		Confirm:    e.confirm,
 		Roots:      resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc),
+		OnSecret:   newSecretRefusals().note,
 	})
 	closeAll := svc.Close
 	if e.c.dataDir != "" && e.confirm != nil {

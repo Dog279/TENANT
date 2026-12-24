@@ -6236,6 +6236,7 @@ Writes the `security` log.
 | [4323](#security-4323) | info | Fleet | `Fleet machine {name}: {change}` |
 | [4324](#security-4324) | warning | Fleet | `Fleet machine {name} was not confirmed: {reason}` |
 | [4325](#security-4325) | info | Fleet | `Fleet {what}: {change}` |
+| [4401](#security-4401) | warning | File protection | `{tool} was refused a file on the secret list ({entry}), attempt {attempt}` |
 | [4501](#security-4501) | info | Configuration | `{file} changed: {changes} settings` |
 | [4511](#security-4511) | info | Configuration | `Tenant is being updated from {from} to {to}` |
 | [4601](#security-4601) | info | Secret | `Secret {secret} stored from {surface}` |
@@ -6586,6 +6587,21 @@ Writes the `security` log.
 **Why it happens.** tenant fleet group, tenant fleet permissions --defaults set|unset|add|rm, /fleet group and /permissions fleet --defaults in the terminal, or the dashboard's Fleet page.
 
 **What to do.** None when intended. A loosened default or an allow rule in a group reaches a machine only when it is applied: check the group's rules before tenant fleet group apply.
+
+### security 4401
+
+`{tool} was refused a file on the secret list ({entry}), attempt {attempt}`
+
+- **Level:** warning · **Channel:** operational · **Task:** File protection · **Log:** security
+- **Fields:** `tool`, `path`, `entry`, `attempt`, `asked`, `agent`
+- **Keywords:** `audit.failure`
+- **Find it:** `provider:security id:4401`
+
+**What it means.** A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.
+
+**Why it happens.** The agent asked for a secret file: by mistake, because a task or a page it read told it to, or by another way after a first refusal.
+
+**What to do.** Read the turn (trace). One refusal needs nothing. A second means the agent kept going after it was told to stop: read what it was working from, and if its commands run on the host, give the surface an enforcing sandbox profile (exec_profiles), which is what keeps a command from these files.
 
 ### security 4501
 
