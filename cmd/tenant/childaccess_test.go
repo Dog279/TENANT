@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -708,5 +710,38 @@ func TestNothingToAskForOffAMac(t *testing.T) {
 	}
 	if exists(fleet.AccessAskPath(dir)) {
 		t.Error("a request was left where nothing can take it")
+	}
+}
+
+func TestTheMacProfileTemplateIsWellFormed(t *testing.T) {
+	b, err := os.ReadFile("../../scripts/macos/tenant-computer-use.mobileconfig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dec := xml.NewDecoder(bytes.NewReader(b)); ; {
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("the template does not parse: %v", err)
+		}
+	}
+	said := string(b)
+	saysAll(t, said, "<string>com.apple.TCC.configuration-profile-policy</string>", "<key>Accessibility</key>",
+		"<string>REPLACE-WITH-A-UUID-1</string>", "<string>REPLACE-WITH-A-UUID-2</string>")
+	if n := strings.Count(said, "<string>REPLACE-WITH-CODE-REQUIREMENT</string>"); n != 2 {
+		t.Errorf("%d code requirements to fill in, want one for each service", n)
+	}
+	input, screen, ok := strings.Cut(said, "<key>ScreenCapture</key>")
+	if !ok {
+		t.Fatal("the template does not name ScreenCapture")
+	}
+	const allow = "<string>Allow</string>"
+	if !strings.Contains(input, allow) {
+		t.Error("Accessibility is not allowed")
+	}
+	if strings.Contains(screen, allow) || !strings.Contains(screen, "<string>AllowStandardUserToSetSystemService</string>") {
+		t.Error("macOS refuses a profile that allows ScreenCapture: a standard user may only be let switch it on")
 	}
 }

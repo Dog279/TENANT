@@ -570,6 +570,7 @@ until it is switched on, on the machine or from its master:
 tenant child desktop enable      # on the machine: an elevated terminal, for the machine's own child
 tenant child desktop disable
 tenant child desktop             # how it stands; `tenant child status` says so too
+tenant child desktop access      # on a Mac: macOS asks, on its screen, for the two permissions this needs
 
 /computer enable --fleet web1    # on the master, in the terminal app; the machine has to be connected
 /computer disable --fleet web1
@@ -594,7 +595,9 @@ turned over the link, and only the process that holds the fleet has the links.
   log while it runs: a `desktop` record whose `from` and `to` are `on` and `off` (a child that
   starts with the switch on writes one with an empty `from`) and whose `by` says whether a
   command on the machine or the master, over the link, made it. The master's side is event
-  5004 in the fleet log.
+  5004 in the fleet log. On a Mac the same kind of record also carries `macOS asked for access`
+  (with whose request it was, written before macOS is asked) and, when what macOS allows
+  changes, `access: screen on, input off` and the like, `by` macOS.
 - With it on, the master's agent lists the machine's tools with `fleet_tools` and calls one
   with `fleet_call`. The master refuses the call unless the turn was started at its
   terminal app or in a signed-in browser, on the master or elsewhere: not Discord, iMessage, a
@@ -612,11 +615,75 @@ turned over the link, and only the process that holds the fleet has the links.
 A child installed as the machine's own service runs as root, and root has no screen. On a Mac
 it starts `screencapture`, `osascript` and `open` through `launchctl asuser <uid> sudo -u #<uid>`,
 in the session of the user logged in at the console, as that user; with nobody logged in the
-tools answer that there is no screen. macOS then decides, for that user, whether Tenant may
-record the screen and control the computer. **This path has not been run on a real machine's
-service.** Expect to switch Tenant on under Screen & System Audio Recording and under
-Accessibility on that Mac; if macOS will not grant a service, the next step is a small agent
-in the user's session that the child talks to.
+tools answer that there is no screen.
+
+**macOS's two permissions.** To see the screen Tenant needs Screen & System Audio Recording, and
+to click and type it needs Accessibility. macOS takes either only from a person at that Mac, or
+in part from a management profile (below); no command grants them, `sudo` included. macOS gives a
+permission to the program responsible for the process that asks. Under `sudo` in a terminal that
+is the terminal app, so the running child asks, not the install command. **The request has not
+yet been seen on a real Mac's service**: whether macOS shows it for one, names Tenant in it, and
+lists Tenant is still to be tried.
+
+- `tenant child install` ends by asking for both, with computer use still off. At a terminal it
+  waits for the answer; without one it asks, says so and returns.
+- `tenant child desktop access`, in an elevated terminal for the machine's own child, asks again
+  and waits. Run during a wait, it opens the list again.
+- On the master, **Ask on its screen** on the machine's page (Fleet, the machine, Computer use)
+  asks for the same. It takes a signed-in browser, not the API key, and computer use switched on
+  for that machine. Pressed again during a wait it changes nothing. The page shows what macOS
+  allows; reload it to see an answer. With computer use off it shows what the Mac last saw.
+- System Settings opens at the list, macOS shows its request, and the person at the Mac switches
+  Tenant on: first Screen & System Audio Recording, then Accessibility. If Tenant is not in the
+  list, press **+** under it, then Command-Shift-G, and enter the binary's path, which the command
+  prints (`/usr/local/bin/tenant` for the usual install).
+- With nobody logged in at the Mac's screen nothing is asked, and the command and the page say so.
+  Log in there and ask again.
+- A child held with `tenant child run` is the terminal app to macOS: the switches are then the
+  terminal app's, not Tenant's.
+
+The command reaches the child through a marker file in the child's directory, `child-access-ask`,
+which the child takes away as it reads it; one older than two minutes is dropped. The child writes
+what macOS allows to `child-access.json`, which `tenant child status` reads. One wait runs at a
+time, for 5 minutes from the last request made on the machine, with a check every 2 seconds; a
+wait ends early when both are on. Outside a wait the child checks only when its master asks, and
+not at all for its master while computer use is off.
+
+If a switch is on and Tenant still says off, restart the child and ask again:
+
+```sh
+sudo launchctl kickstart -k system/com.tenant.child        # the machine's own child
+launchctl kickstart -k gui/$(id -u)/com.tenant.child       # a child installed with --dir
+```
+
+**After an update** expect both to be off again, until Tenant is signed with a Developer ID: macOS
+ties them to the exact binary, and an update replaces it. The lists may still show Tenant as on.
+Remove its row from both (select it, press **-**), then ask again.
+
+**A managed Mac.** `scripts/macos/tenant-computer-use.mobileconfig` is a template of a privacy
+profile; the comment at its top says what to fill in. macOS takes it only from a device-management
+(MDM) server, not installed by hand. It allows Accessibility with nobody asked. No profile can
+allow Screen & System Audio Recording: this one lets a standard user switch it on without an
+administrator's password. Until Tenant is signed with a Developer ID the profile names the hash of
+one binary, so it differs on every Mac and has to be filled in again after every update. Apple
+marks this kind of profile deprecated from macOS 27.
+
+**What the two permissions reach.** macOS gives Screen & System Audio Recording and Accessibility
+to the Tenant binary, not to the screen tools. Every process the child starts is expected to hold
+them, a command run through `fleet_exec` included: such a command can start `screencapture`, or
+post keys, in the logged-in user's session the way the child itself does. It does not pass the
+computer-use switch, the `computer` approval, the rule about where a turn came from, or the
+terminal guard. It passes what any command passes: the machine's ceiling, and that machine's
+`exec` setting on the master. Since `tenant child install` asks for both while the switch is off,
+this holds on every Mac whose person approved them; before, it held only where someone had added
+Tenant by hand. A `no-exec` or `read-only` ceiling closes it, because no command runs. Of the
+sandboxes other than `host`, `container` runs the command away from the Mac's session;
+`restricted` has not been tried against this. All of this is expected from how macOS assigns the
+permission and has not been tried on a Mac. The marker `child-access-ask` is as protected as the
+child's directory: the file tools refuse it, but a command under a `full` ceiling with the `host`
+sandbox can create it. The child then asks macOS, and the audit record says `a command on this
+machine`, which is where it ran; the `call` record before it in the same log shows the master's
+command. Asking grants nothing.
 
 With both switched on, macOS may still put up a dialog of its own, the first time the screen
 is read and again from time to time: the program "is requesting to bypass the system private

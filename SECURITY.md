@@ -268,6 +268,16 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     The `no-exec` ceiling refuses the pointer and the keyboard. A child that
     runs as root starts the screen programs in the logged-in user's session,
     as that user.
+    `fleet/desktop` also reports what macOS allows Tenant on a fleet Mac, and
+    can have that Mac show macOS's own permission request. The request grants
+    nothing by itself (a person at the Mac does), is refused while the switch
+    is off, and is pressed only from a signed-in browser.
+    **What that person grants is macOS's, and goes to the Tenant binary: a
+    command the master runs on that Mac under a `full` ceiling is expected to
+    reach the screen with the switch off and without the `computer`
+    approval.** `tenant child install` asks for both permissions by default; a
+    `no-exec` or `read-only` ceiling closes this. See "What the two
+    permissions reach" in `docs/fleet-runbook.md`, section 4a.
 - **Offsite surfaces.** A turn from the Discord relay or the iMessage responder
   is approved by that surface's own broker, never the local one. iMessage modes
   default to `deny`; Discord's default to `ask`, a button in the channel. Tool
