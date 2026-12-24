@@ -35,6 +35,7 @@
 {{/* The approval queue (TEN-207): /events fills it, so a message that
      pauses for your OK shows its buttons here, without leaving the page. */}}
 <div class="chat-q"><div id="approval-queue"></div><div id="approval-note"></div></div>
+{{if .Commands}}<div class="cmd-wrap" data-signals__ifmissing="{text:''}"><div id="chat-cmds" class="cmd-menu" style="display:none" data-show="$text.startsWith('/') && !$text.includes(' ')">{{range .Commands}}<button type="button" class="cmd-opt" value="{{.Name}}" data-show="el.value.startsWith($text.toLowerCase())" data-on:click="$text = el.value + ' '; document.getElementById('chat-input').focus()"><span class="nm">{{.Name}}</span> <span class="dim">{{.Summary}}</span></button>{{end}}</div></div>{{end}}
 {{.Wait}}
 {{/* requestCancellation off: a second tap must not throw away the answer
      (bubble, cleared box) of a message that already started. component is
@@ -43,7 +44,7 @@
      not arrive twice. */}}
 <form class="composer" data-on:submit__prevent="$component='';@post('/chat/send', {requestCancellation:'disabled', retryMaxCount:0})">
   <input id="chat-input" class="box" name="text" type="text" autocomplete="off"
-         data-bind:text placeholder="Message tenant… (Enter to send)">
+         data-bind:text placeholder="Message tenant… (Enter to send{{if .Commands}}, / for commands{{end}})">
   {{with .Ctx}}{{template "chat-meter" .}}{{end}}
   <button type="submit" class="btn on">Send</button>
   <button type="button" class="btn" data-on:click="@post('/chat/stop', {retryMaxCount:0})">Stop</button>

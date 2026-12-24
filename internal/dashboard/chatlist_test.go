@@ -3,9 +3,11 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -528,4 +530,38 @@ func TestChatCommandResult_IsNotANoticeOnTheSocket(t *testing.T) {
 	if ev := readClientEvent(t, conn); ev.Kind != "error" {
 		t.Errorf("the socket got %+v after the result", ev)
 	}
+}
+
+func TestChatMenu(t *testing.T) {
+	const hint = `placeholder="Message tenant… (Enter to send, / for commands)"`
+	page := get(t, New(Config{}, &chatRunner{}, &fakeTools{}, nil, nil, nil), "/chat").Body.String()
+	says(t, "the list", page,
+		`<div class="cmd-wrap" data-signals__ifmissing="{text:''}">`,
+		`<div id="chat-cmds" class="cmd-menu" style="display:none" data-show="$text.startsWith('/') && !$text.includes(' ')">`,
+		`data-bind:text`, hint)
+	opts := regexp.MustCompile(`<button type="button" class="cmd-opt" value="([^"]*)" data-show="([^"]*)" data-on:click="([^"]*)"><span class="nm">([^<]*)</span> <span class="dim">([^<]+)</span></button>`).FindAllStringSubmatch(page, -1)
+	if len(opts) != 12 || strings.Count(page, `class="cmd-opt"`) != 12 {
+		t.Fatalf("%d buttons in the list, want 12", len(opts))
+	}
+	name := regexp.MustCompile(`^/[a-z]{1,16}$`)
+	for _, o := range opts {
+		if !name.MatchString(o[1]) || o[4] != o[1] {
+			t.Errorf("a button for %q says %q", o[1], o[4])
+		}
+		if o[2] != `el.value.startsWith($text.toLowerCase())` || o[3] != `$text = el.value + ' '; document.getElementById('chat-input').focus()` {
+			t.Errorf("%s: the expressions are not the constant ones: %q, %q", o[1], o[2], o[3])
+		}
+		c := cmdreg.ChatRegistry().Lookup(o[1])
+		if c == nil || html.UnescapeString(o[5]) != c.Summary {
+			t.Errorf("%s says %q, not what the shared list says", o[1], o[5])
+		}
+		for _, b := range bannedWords {
+			if b.re.MatchString(html.UnescapeString(o[5])) {
+				t.Errorf("%s: %q is not plain (%s)", o[1], o[5], b.word)
+			}
+		}
+	}
+	none := get(t, New(Config{}, nil, &fakeTools{}, nil, nil, nil), "/chat").Body.String()
+	says(t, "no runner", none, `placeholder="Message tenant… (Enter to send)"`)
+	saysNot(t, "no runner", none, "cmd-opt", "chat-cmds", "for commands")
 }

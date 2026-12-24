@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -115,8 +116,9 @@ func TestChatPage_MeterWithLessToSay(t *testing.T) {
 }
 
 func TestChatPage_PopupWordsArePlain(t *testing.T) {
+	listed := regexp.MustCompile(`<span class="nm">/[a-z]{1,16}</span>`)
 	for _, r := range []agent.ContextReport{fullReport(), {}} {
-		words := visibleWords(chatPageWith(t, &clearRunner{}, r), false)
+		words := visibleWords(listed.ReplaceAllString(chatPageWith(t, &clearRunner{}, r), ""), false)
 		if !strings.Contains(words, "Close") {
 			t.Fatal("the popup is not on the page")
 		}

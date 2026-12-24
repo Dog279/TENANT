@@ -31,6 +31,7 @@ type chatPageData struct {
 	CanClear     bool
 	Busy         bool
 	Ctx          *ContextView
+	Commands     []CommandView
 	Msg, Err     string
 }
 
@@ -43,6 +44,7 @@ func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
 	d.Wait = template.HTML(waitRows(s.coord.waiting()))
 	_, d.CanClear = s.agent.(conversationClearer)
 	d.Busy = s.turnRunning()
+	d.Commands = s.commandMenu()
 	if s.chat.Context != nil {
 		d.Ctx = s.contextView(s.chat.Context())
 	}

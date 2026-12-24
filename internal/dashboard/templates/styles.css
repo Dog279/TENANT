@@ -793,8 +793,12 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .ctx-line{margin-top:8px}
 .ctx-actions{margin-top:14px}
 .ctx-idle,.ctx-held{display:contents}
-.cmd-menu{display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;margin-top:8px;padding:6px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
-.cmd-opt{display:flex;gap:10px;align-items:baseline;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+/* The list lies over the conversation: in the flow, a full approval queue would push the message box off a phone's screen. */
+.cmd-wrap{flex:none;position:relative;z-index:5}
+.cmd-menu{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
+.cmd-menu:not(:has(>:not([style*=none]))){display:none}
+.cmd-opt{flex:none;display:flex;justify-content:flex-start;gap:10px;align-items:baseline;height:auto;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;cursor:pointer}
+.cmd-opt .nm{flex:0 0 10ch}
 .cmd-opt:hover,.cmd-opt:focus-visible{background:var(--raised)}
 @media (pointer:coarse){.cmd-opt,.ctx-meter{min-height:44px}}
 /* == end TEN-737 == */

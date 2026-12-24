@@ -5,6 +5,7 @@ import (
 	"errors"
 	"html"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -26,6 +27,25 @@ const (
 	chatPlainFailed                    = "it didn't work. The Logs page has the reason."
 	wsNoCommands                       = "not sent: commands are taken on the Chat page only"
 )
+
+var chatMenuName = regexp.MustCompile(`^/[a-z]{1,16}$`)
+
+type CommandView struct{ Name, Summary string }
+
+func (s *Server) commandMenu() []CommandView {
+	if s.agent == nil {
+		return nil
+	}
+	var menu []CommandView
+	for _, c := range s.cmds.Commands() {
+		for _, name := range c.Names {
+			if chatMenuName.MatchString(name) {
+				menu = append(menu, CommandView{Name: name, Summary: c.Summary})
+			}
+		}
+	}
+	return menu
+}
 
 type chatJob struct {
 	mu     sync.Mutex
