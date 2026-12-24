@@ -329,7 +329,10 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - It does not see an alias from an ssh config, another DNS name, the address
     of a machine that is not connected, rsync, mosh, PuTTY or PowerShell
     remoting, or ssh opened from `os_python`, a script, a skill, a running
-    process or a scheduled shell job, or from one fleet machine to another.
+    process or a scheduled shell job of the operator's own, or from one fleet
+    machine to another. A shell job for this computer whose command does this is
+    refused when the agent adds it, edits it, turns it on or runs it now. That
+    refusal is with the scheduled-job decisions, not `fleet/2204`.
     Nor does it see `Start-Process` arguments written as `@( )`, or a host after
     a quoted path with a space when the line also has an escaped quote.
     An SSH login that the agent should not use has to be taken off the

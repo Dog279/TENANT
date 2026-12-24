@@ -23,7 +23,7 @@ type cronPermChange struct {
 
 var (
 	errCronPermSame = errors.New("nothing changes")
-	errCronShellJob = errors.New("a shell job runs one command on this computer, so it has no execute or fleet setting: deny exec for it, or turn it off")
+	errCronShellJob = errors.New("a shell job runs one command, so it has no execute or fleet setting: deny exec for it, or turn it off")
 )
 
 func (m *cronManager) setPerm(id, setting string, values []string, surface string) error {

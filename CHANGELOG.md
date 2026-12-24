@@ -80,7 +80,8 @@ Releases page.
   replaces the fixed rule that the agent never makes, turns on or runs a job that runs
   commands (TEN-670), but opens nothing until you change it: `host` starts at ask, and
   `host-exec`, `fleet` and `fleet-exec` at deny. From a chat relay, a scheduled job or a
-  script the agent still cannot (TEN-745).
+  script the agent still cannot. A shell job for this computer that opens `ssh`, `scp` or
+  `sftp` to a fleet machine is refused whatever you allow (TEN-745).
 - **The Scheduled jobs page shows and sets all of this.** A **Defaults for jobs** card with
   **Edit**, and **Permissions** on each job, open a popup where every control saves at once.
   The add form has the same settings. They take a signed-in browser; the API key alone gets

@@ -534,7 +534,8 @@ it. Not seen:
 - a machine that is not confirmed yet;
 - rsync, mosh, PuTTY's tools and PowerShell remoting;
 - ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
-  process, or a scheduled shell job;
+  process, or a scheduled shell job of the operator's own (the agent may not add, edit, turn on or
+  run now a shell job for this computer that does it, whatever it may schedule);
 - a command on one fleet machine that opens ssh to another;
 - PowerShell's `Start-Process` with its arguments written as an array, `@('-t','web1')`;
 - a host that comes after a quoted path with a space, on a line that also has an escaped quote

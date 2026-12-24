@@ -23,6 +23,7 @@ import (
 	cronp "tenant/internal/plugins/cron"
 	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/github"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/runtrace"
 )
 
@@ -31,11 +32,11 @@ func cronExecApprover(cfgDir, dataDir string) offsiteConfirm {
 }
 
 func cronExecApproverWith(cfgDir, dataDir string, writeRoots func() []string) offsiteConfirm {
-	return cronApprover(cronExecAllows(cfgDir, dataDir, writeRoots))
+	return cronApprover(cfgDir, dataDir, writeRoots, cronFirstModes)
 }
 
 func cronExecAllows(cfgDir, dataDir string, writeRoots func() []string) func(action, detail string) bool {
-	return cronAllows(cfgDir, dataDir, writeRoots, cronFirstModes)
+	return cronAllows("", cfgDir, dataDir, writeRoots, cronFirstModes)
 }
 
 func cronModesWith(changes map[string]string) map[string]string {
@@ -46,7 +47,7 @@ func cronModesWith(changes map[string]string) map[string]string {
 
 func TestFirstCronDefaultsAreTodaysRule(t *testing.T) {
 	cfg, data, work := t.TempDir(), t.TempDir(), t.TempDir()
-	allows := cronAllows(cfg, data, func() []string { return []string{work} }, cronFirstModes)
+	allows := cronAllows("", cfg, data, func() []string { return []string{work} }, cronFirstModes)
 	covered := map[string]bool{}
 	for _, c := range []struct {
 		cat, action, detail string
@@ -101,7 +102,7 @@ func TestFirstCronDefaultsAreTodaysRule(t *testing.T) {
 func TestCronModesDecide(t *testing.T) {
 	cfg, data := t.TempDir(), t.TempDir()
 	with := func(changes map[string]string) func(action, detail string) bool {
-		return cronAllows(cfg, data, nil, cronModesWith(changes))
+		return cronAllows("", cfg, data, nil, cronModesWith(changes))
 	}
 	actions := map[string][2]string{
 		catExec: {"os_exec", "ls -la"}, catWrite: {"os_write", "write " + filepath.Join(t.TempDir(), "x.md")},
@@ -123,7 +124,7 @@ func TestCronModesDecide(t *testing.T) {
 				t.Errorf("%s is %q, but %s was allowed", cat, mode, a[0])
 			}
 		}
-		if cronAllows(cfg, data, nil, nil)(a[0], a[1]) {
+		if cronAllows("", cfg, data, nil, nil)(a[0], a[1]) {
 			t.Errorf("with no modes at all %s was allowed", a[0])
 		}
 	}
@@ -152,8 +153,8 @@ func TestCronDestructiveMode(t *testing.T) {
 	}
 	t.Cleanup(func() { defaultToolRules.Remove("web_transact") })
 	approval.RequireExplicit(fleetCallAction)
-	allowed := cronAllows(cfg, data, nil, cronModesWith(map[string]string{catDestructive: croneng.ModeAllow}))
-	denied := cronAllows(cfg, data, nil, cronModesWith(map[string]string{catDestructive: croneng.ModeDeny}))
+	allowed := cronAllows("", cfg, data, nil, cronModesWith(map[string]string{catDestructive: croneng.ModeAllow}))
+	denied := cronAllows("", cfg, data, nil, cronModesWith(map[string]string{catDestructive: croneng.ModeDeny}))
 	for _, c := range []struct {
 		action, detail      string
 		whenAllow, whenDeny bool
@@ -208,12 +209,73 @@ func TestCronDestructiveMode(t *testing.T) {
 	}
 }
 
+func TestCronDestructiveReadsPathsFromWhereTheCommandStarts(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	cfg, data := filepath.Join(home, ".config", "tenant"), filepath.Join(home, "share", "tenant")
+	for _, dir := range []string{cfg, data} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allow := cronModesWith(map[string]string{catDestructive: croneng.ModeAllow})
+	approve := cronApprover(cfg, data, nil, allow)
+	t.Chdir(data)
+	at := func(dir string) context.Context { return osys.WithWorkDir(context.Background(), dir) }
+	for _, c := range []struct {
+		name, command string
+		ctx           context.Context
+		want          bool
+	}{
+		{"a folder in the home folder, from home", "rm -rf build .config", context.Background(), false},
+		{"PowerShell, from home", "Remove-Item -Recurse -Force share", context.Background(), false},
+		{"a wildcard that matches it, from home", "rm -rf sha*", context.Background(), false},
+		{"a wildcard that does not", "rm -rf buil*", context.Background(), true},
+		{"the variable for the folder it starts in", "rm -rf $PWD/.config", context.Background(), false},
+		{"another folder, though Tenant runs in its data folder", "rm -rf build/old", context.Background(), true},
+		{"the data folder's name, from the folder above", "rm -rf tenant", at(filepath.Dir(data)), false},
+		{"a folder beside it", "rm -rf other", at(filepath.Dir(data)), true},
+		{"the config folder, by way of the one above", "rm -rf ../.config/tenant/x", at(filepath.Join(home, "share")), false},
+		{"started inside the data folder", "rm -rf logs", at(data), false},
+	} {
+		if got := approve(c.ctx, "os_exec_dangerous", c.command+"  [DANGER: x]"); got != c.want {
+			t.Errorf("%s: %q = %v, want %v", c.name, c.command, got, c.want)
+		}
+	}
+}
+
+func TestCronDestructiveKeepsTheProgramHoweverItIsSpelled(t *testing.T) {
+	home := filepath.Dir(exeDir())
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("CRON_TEST_BIN", exeDir())
+	work := filepath.Join(exeDir(), "work")
+	name := filepath.Base(exeDir())
+	allows := cronAllows(home, t.TempDir(), t.TempDir(), func() []string { return []string{work} },
+		cronModesWith(map[string]string{catDestructive: croneng.ModeAllow}))
+	for command, want := range map[string]bool{
+		"rm -rf ~/" + name + "/tenant.exe":                 false,
+		"rm -rf " + name + "/tenant.exe":                   false,
+		"rm -rf $CRON_TEST_BIN/tenant.exe":                 false,
+		"Remove-Item -Force $env:CRON_TEST_BIN/tenant.exe": false,
+		"rm -rf " + filepath.Join(exeDir(), "tenant.exe"):  false,
+		"rm -rf ~/" + name + "/work/old":                   true,
+		"rm -rf " + filepath.Join(work, "old"):             true,
+		"rm -rf ~/elsewhere/tenant.exe":                    true,
+	} {
+		if got := allows("os_exec_dangerous", command); got != want {
+			t.Errorf("%q = %v, want %v", command, got, want)
+		}
+	}
+}
+
 func TestFixedCronCategoriesStayBlocked(t *testing.T) {
 	modes := map[string]string{}
 	for _, cat := range approval.Categories {
 		modes[cat] = croneng.ModeAllow
 	}
-	allows := cronAllows(t.TempDir(), t.TempDir(), nil, modes)
+	allows := cronAllows("", t.TempDir(), t.TempDir(), nil, modes)
 	if !allows("os_exec", "ls -la") {
 		t.Fatal("with every mode at allow a command runs")
 	}

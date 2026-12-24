@@ -68,8 +68,10 @@ const (
 	cronRefusedOwn      = "refused: %s's own permissions block this command there: for that machine \"Run commands\" is Block, or one of its rules denies the command. " +
 		"Only the operator changes a machine's permissions: /permissions fleet %s in the terminal app, or the dashboard's Fleet page." + cronTellThem
 	cronRefusedDangerous = "refused: the command looks destructive (%s). A scheduled job never runs such a command unattended."
-	cronRefusedRule      = "refused: a permission rule denies %s (/permissions). Only the operator changes it."
-	cronRefusedCategory  = "refused: %q is set to Block on the Permissions page, and this change needs it. Only the operator changes it."
+	cronRefusedAround    = "refused: the command opens %s, and a scheduled job never reaches a fleet machine that way: it goes around the machine's own permissions and audit log. " +
+		"Use runs_on to run the command on the machine, or machines for a prompt job. Do not look for another way onto it."
+	cronRefusedRule     = "refused: a permission rule denies %s (/permissions). Only the operator changes it."
+	cronRefusedCategory = "refused: %q is set to Block on the Permissions page, and this change needs it. Only the operator changes it."
 )
 
 var cronOwnTools = []string{"cron_list", "cron_add", "cron_edit", "cron_set_enabled", "cron_remove", "load_tool", "tool_search"}
@@ -223,6 +225,11 @@ func (g *cronGate) rule(c cronp.Change) (mode permMode, setting, refusal string)
 	case j.Kind == "shell" && j.Machine.ID == "" && g.host.SurfaceMode("os_exec") == modeDeny:
 		title := approval.CategoryPlain[catExec].Title
 		return mode, title, fmt.Sprintf(cronRefusedCategory, title)
+	}
+	if j.Kind == "shell" && j.Machine.ID == "" {
+		if hits := fleetReachedAround(j.Prompt); len(hits) > 0 {
+			return mode, "the check for a way around the fleet", fmt.Sprintf(cronRefusedAround, hits.places(false))
+		}
 	}
 	if c.Action == "cron_add" || c.Action == "cron_edit" {
 		if by, refusal := p.ceiling(j); refusal != "" {

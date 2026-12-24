@@ -45,7 +45,7 @@ const cronJobText = `Job nightly (id j1), a prompt job
   computer     deny    fixed
 /cron job j1 execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · reset`
 
-const cronShellJobText = `Job backup (id s1), a shell job: it runs one command on this computer and has no execute or fleet setting
+const cronShellJobText = `Job backup (id s1), a shell job: it runs one command and has no execute or fleet setting
   exec         allow   default
 /cron job s1 set exec allow|deny|default · reset`
 
@@ -71,6 +71,10 @@ func TestCronPermsCommand(t *testing.T) {
 
 	says("defaults", cronDefaultsText)
 	says("job s1", cronShellJobText)
+	placed := croneng.Job{JobDef: croneng.JobDef{ID: "far", Kind: croneng.KindShell, Machine: "m0000000000000001"}}
+	if got := renderCronJob(cronJobPerms(placed)); !strings.Contains(got, "a shell job") || strings.Contains(got+errCronShellJob.Error(), "this computer") {
+		t.Errorf("a job on a machine is said to run here:\n%s", got)
+	}
 	for _, c := range [][2]string{
 		{"defaults execute on", "cron defaults: execute on — 2 job(s) follow it"},
 		{"Defaults Fleet web1 lab", "cron defaults: fleet group Lab, web1 — 2 job(s) follow it"},
