@@ -260,6 +260,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /fleet/init":                            noStep,
 	"POST /fleet/rename":                          noStep,
 	"POST /fleet/desktop":                         unless("enabled", "", "false"),
+	"POST /fleet/desktop/ask":                     noStep,
 	"POST /fleet/revoke":                          always,
 	"POST /fleet/remove":                          always,
 	"POST /fleet/permission":                      unless("mode", "ask", "deny"),

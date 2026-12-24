@@ -84,6 +84,11 @@ var DesktopSwitched = Events.Event(5004, event.Info, "Setup", "Computer use on {
 		"/fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.",
 		"None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.")
 
+var DesktopAsked = Events.Event(5005, event.Info, "Setup", "macOS on {name} was asked to allow computer use, from the master, {by}", "name", "machine", "by").
+	Doc("The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.",
+		"Ask on its screen, under Computer use on the machine's page of the dashboard.",
+		"None. Reload the machine's page to see when both are on.")
+
 var EnrollRefused = Events.Event(2101, event.Warning, "Setup", "Enrollment from {remote} refused: {reason}", "reason", "remote", "name", "machine").
 	Doc("The fleet's enroll endpoint turned an attempt away, and nothing was added. The audit record is security/4321.",
 		"A code that was mistyped or has expired, a machine enrolled twice, or something on the network probing the fleet port.",

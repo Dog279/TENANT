@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -151,5 +152,87 @@ func TestComputerUseOnAFleetMachinesPage(t *testing.T) {
 	})
 	if body := page(fleetConfirmed); !strings.Contains(body, "older than computer use") || strings.Contains(body, `action="/fleet/desktop"`) {
 		t.Error("a machine that did not answer has a switch, or no word why")
+	}
+}
+
+func TestAFleetMacsAccessOnItsPage(t *testing.T) {
+	const (
+		off      = `<span class="dim">off</span>`
+		on       = `<span class="on-tag">on</span>`
+		enabled  = `action="/fleet/desktop/ask"`
+		disabled = `<button type="button" class="btn" disabled>Ask on its screen</button>`
+		asking   = `asking on its screen`
+		reload   = `>Reload</a>`
+	)
+	state := func(screen, input string) string {
+		return `macOS lets Tenant see the screen:</strong> ` + screen + ` <strong>click and type:</strong> ` + input
+	}
+	for name, c := range map[string]struct {
+		on         bool
+		access     *FleetAccess
+		want, none []string
+	}{
+		"nothing reported":  {on: true, none: []string{`id="fleet-access"`, enabled, disabled}},
+		"both off":          {on: true, access: &FleetAccess{}, want: []string{state(off, off), enabled}, none: []string{disabled, asking}},
+		"one off":           {on: true, access: &FleetAccess{Screen: true}, want: []string{state(on, off), enabled}, none: []string{disabled}},
+		"computer use off":  {access: &FleetAccess{}, want: []string{state(off, off), disabled}, none: []string{enabled}},
+		"both on":           {on: true, access: &FleetAccess{Screen: true, Input: true}, want: []string{state(on, on), disabled}, none: []string{enabled}},
+		"asking":            {on: true, access: &FleetAccess{Input: true, Asking: true}, want: []string{state(off, on), asking, reload, disabled}, none: []string{enabled}},
+		"nobody at the Mac": {on: true, access: &FleetAccess{Problem: "Nobody is there."}, want: []string{"Nobody is there.", disabled}, none: []string{enabled, "macOS lets Tenant"}},
+	} {
+		f := fleetFake(3)
+		f.desktop = map[string]bool{fleetConfirmed: c.on}
+		f.access = map[string]*FleetAccess{fleetConfirmed: c.access}
+		r := httptest.NewRequest("GET", "/fleet/"+fleetConfirmed, nil)
+		here(r)
+		rec := httptest.NewRecorder()
+		fleetServer(f).Handler().ServeHTTP(rec, r)
+		_, card, found := strings.Cut(rec.Body.String(), `id="fleet-computer-use"`)
+		if !found {
+			t.Fatalf("%s: the page has no computer use card", name)
+		}
+		card, _, _ = strings.Cut(card, `<div class="card-head">Update</div>`)
+		for _, w := range c.want {
+			if !strings.Contains(card, w) {
+				t.Errorf("%s: missing %q in:\n%s", name, w, card)
+			}
+		}
+		for _, w := range c.none {
+			if strings.Contains(card, w) {
+				t.Errorf("%s: has %q in:\n%s", name, w, card)
+			}
+		}
+	}
+}
+
+func TestAskingAFleetMacFromTheDashboard(t *testing.T) {
+	script := func(r *http.Request) {
+		r.RemoteAddr, r.Host = "127.0.0.1:50000", "127.0.0.1:9770"
+		bearer("s3cret")(r)
+	}
+	for name, c := range map[string]struct {
+		as      func(*http.Request)
+		machine string
+		err     error
+		reached bool
+		page    string
+		msg     string
+		errMsg  string
+	}{
+		"signed in":       {as: here, machine: fleetConfirmed, reached: true, page: "/fleet/" + fleetConfirmed, msg: "Asked. That Mac opens System Settings at the list to switch Tenant on in. Reload to see when both are on."},
+		"the API key":     {as: script, machine: fleetConfirmed, page: "/fleet/" + fleetConfirmed, errMsg: "macOS on a machine is asked from a signed-in browser or on the machine itself, not with the API key. Nothing was asked."},
+		"unknown machine": {as: here, machine: "m00000000000000ff", page: "/fleet", errMsg: fleetGone},
+		"a plain reason":  {as: here, machine: fleetConfirmed, err: PlainError("Nothing was asked: it is asleep."), reached: true, page: "/fleet/" + fleetConfirmed, errMsg: "Nothing was asked: it is asleep."},
+		"a raw error":     {as: here, machine: fleetConfirmed, err: errors.New("dial: broken pipe"), reached: true, page: "/fleet/" + fleetConfirmed, errMsg: "Couldn't ask that machine. It has to be connected, with computer use on."},
+	} {
+		f := fleetFake(3)
+		f.askErr = c.err
+		rec := sendForm(fleetServer(f).Handler(), http.MethodPost, "/fleet/desktop/ask", url.Values{"machine": {c.machine}}, c.as)
+		if got := slices.Contains(f.called(), "desktop-ask|"+c.machine); got != c.reached {
+			t.Errorf("%s: reached the machine %v, want %v (HTTP %d)", name, got, c.reached, rec.Code)
+		}
+		if page, msg, errMsg := fleetFlash(rec); page != c.page || msg != c.msg || errMsg != c.errMsg {
+			t.Errorf("%s: HTTP %d to %q, said %q, error %q", name, rec.Code, page, msg, errMsg)
+		}
 	}
 }

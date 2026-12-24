@@ -1302,6 +1302,7 @@ Writes the `fleet` log.
 | [5002](#fleet-5002) | info | Setup | `Turns from the {relay} relay may {state} the fleet` |
 | [5003](#fleet-5003) | info | Setup | `Fleet {what}: {change}` |
 | [5004](#fleet-5004) | info | Setup | `Computer use on {name} switched {state} from the master, {by}` |
+| [5005](#fleet-5005) | info | Setup | `macOS on {name} was asked to allow computer use, from the master, {by}` |
 
 ### fleet 1
 
@@ -2218,6 +2219,20 @@ Writes the `fleet` log.
 **Why it happens.** /fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.
 
 **What to do.** None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.
+
+### fleet 5005
+
+`macOS on {name} was asked to allow computer use, from the master, {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Setup · **Log:** fleet
+- **Fields:** `name`, `machine`, `by`
+- **Find it:** `provider:fleet id:5005`
+
+**What it means.** The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.
+
+**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard.
+
+**What to do.** None. Reload the machine's page to see when both are on.
 
 ## imessage
 

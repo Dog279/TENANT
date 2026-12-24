@@ -383,6 +383,21 @@
       {{end}}
     </div>
   </div>
+  {{with $.Desktop.Access}}
+  <div class="row" id="fleet-access">
+    {{if .Problem}}<div class="dim">{{.Problem}}</div>{{else}}
+    <div><strong>macOS lets Tenant see the screen:</strong> {{if .Screen}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}} <strong>click and type:</strong> {{if .Input}}<span class="on-tag">on</span>{{else}}<span class="dim">off</span>{{end}}{{if .Asking}} <span class="risk">asking on its screen</span>{{end}}</div>{{end}}
+    <div class="cronactions">
+      {{if .Asking}}<a class="linkbtn" href="{{$m.Href}}">Reload</a>{{end}}
+      {{if $.Desktop.CanAsk}}
+      <form method="POST" action="/fleet/desktop/ask" class="inline" data-on:submit__prevent__throttle.1s="@post('/fleet/desktop/ask', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="machine" value="{{$m.ID}}">
+        <button type="submit" class="btn">Ask on its screen</button>
+      </form>
+      {{else}}<button type="button" class="btn" disabled>Ask on its screen</button>{{end}}
+    </div>
+  </div>
+  {{end}}
   <div class="dim">The machine keeps this switch itself, and it can be turned there too (tenant child desktop). What its screen may be used for is still limited by the machine's ceiling and by the settings above.</div>
   {{end}}
 </div>
