@@ -30,9 +30,9 @@ var SecretDeleted = Security.Event(4603, event.Info, "Secret", "Secret {secret} 
 		"The operator removed a key or a model, cleared a skill field, or forgot a connected service (tenant privacy forget --connector).",
 		"None when expected. The integration that used it stops working until a new one is stored.")
 
-var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "fleet", "actor", "surface").
+var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "fleet", "permissions", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any.",
+	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults.",
 		"The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.",
 		"None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).")
 

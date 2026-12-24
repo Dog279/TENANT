@@ -639,6 +639,13 @@ func (m *cronManager) addJob(ctx context.Context, s croneng.AddSpec, actor, surf
 		if len(j.Fleet) > 0 {
 			kv = append(kv, "fleet", strings.Join(j.Fleet, ","))
 		}
+		if len(j.Permissions) > 0 {
+			own := make([]string, 0, len(j.Permissions))
+			for _, kind := range slices.Sorted(maps.Keys(j.Permissions)) {
+				own = append(own, kind+"="+j.Permissions[kind])
+			}
+			kv = append(kv, "permissions", strings.Join(own, ","))
+		}
 		_ = catalog.ScheduledJobAdded.Audit(ctx, append(kv, "actor", actor, "surface", surface)...)
 	}
 	return j, err

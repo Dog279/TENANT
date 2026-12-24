@@ -645,3 +645,37 @@ func TestCronPerms_SettingsThatCannotBeRead(t *testing.T) {
 		t.Errorf("a change while the settings can't be read: want the alert and no call, got %q:\n%s", f.said(), body)
 	}
 }
+
+func TestCronPerms_FleetThatCannotBeRead(t *testing.T) {
+	c := installCapture(t)
+	f := twoJobs()
+	f.view.FleetErr, f.view.Choices = errors.New(rawStoreClosed), nil
+	f.jobs[0].Fleet.Targets = []CronTarget{{ID: "group:web-servers", Name: "web-servers", Group: true, Gone: true}}
+	s := cronPermsServer(f)
+	banner := `<div class="banner err" role="alert">` + html.EscapeString(cronFleetBroken) + `</div>`
+	for _, page := range []string{"/cron?defaults=1", "/cron?job=j1"} {
+		body := get(t, s, page).Body.String()
+		_, popup, _ := strings.Cut(body, `id="jobs-edit"`)
+		if !strings.Contains(popup, banner) || !strings.Contains(popup, "<b>Run commands</b>") || strings.Contains(popup, "Take out") || strings.Contains(body, rawStoreClosed) {
+			t.Errorf("%s: want the settings, and the plain banner in place of the list:\n%s", page, body)
+		}
+	}
+	if !c.has("2201 ", "action=cron fleet list") {
+		t.Errorf("the reason isn't logged: %q", c.lines())
+	}
+	post := func(path, form string) string {
+		v, _ := url.ParseQuery(form)
+		return sendForm(s.Handler(), http.MethodPost, path, v, inPlace).Body.String()
+	}
+	alert := `role="alert"><span class="toast-text">` + html.EscapeString(cronFleetBroken)
+	for _, form := range []string{"job=j1&action=remove&target=group:web-servers", "action=add&confirm=yes&target=m00000000000000a1"} {
+		if body := post("/cron/fleet", form); !strings.Contains(body, alert) || f.said() != "" {
+			t.Errorf("%s: want the alert and no call, got %q:\n%s", form, f.said(), body)
+		}
+	}
+	post("/cron/permission", "category="+CronKeyRun+"&mode=deny")
+	post("/cron/permission", "category=agent.host&mode=deny")
+	if got := f.said(); !strings.Contains(got, CronKeyRun+"=deny") || !strings.Contains(got, "agent.host") {
+		t.Errorf("a kind of action and a rule about the agent were not set: %q", got)
+	}
+}

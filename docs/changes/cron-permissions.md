@@ -54,6 +54,14 @@ never resolves a default itself. Only the save reads what is stored. The order f
    `exec` mode.
 3. For each action, `cronAllows` with the job's modes.
 
+Two kinds of call to a remote service do not need `destructive` on allow, as before this change:
+
+- **A tool named as a read** (`get`, `list`, `search`, `fetch`, `read`, `lookup`, `find` or `query`
+  first in its name) is answered yes. Only its name says that it reads.
+- **A call the service's own settings let through without asking** never reaches `cronAllows`: a
+  service set to Don't ask, a tool rule that allows the tool, or `--mcp-allow-write`. A tool whose
+  definition changed is still refused until the operator confirms it.
+
 There is no ask. A job runs with nobody there, so the commands refuse the word and a hand-edited
 `ask` reads as deny.
 
@@ -134,7 +142,8 @@ used: its broker is locked for every action, so it would say no for every machin
 
 `setPerm` and `resetPerms` are the only way in, for the terminal app and the page. No tool reaches
 them. A change is saved first, then applied, and holds from the next run. Each files `security/4706`
-(a default, with the value before) or `security/4702` (a job).
+(a default, with the value before) or `security/4702` (a job). The kinds of action a job is added
+with are in its `security/4701`.
 
 A change to a default is saved as an edit of the file that touches one key, not as this process's
 copy of the settings. The terminal app and `serve` can share one config, and a whole copy would
@@ -174,5 +183,7 @@ machines. It drops the new keys at its next save.
 - **The agent cannot** name a group or set a job's kinds of action. A card records the asker as
   `tenant`. A refusal on a relay's turn is not in the Security log.
 - **`tenant permissions` and `tenant security audit` do not show these settings.**
+- **While the fleet's machines or groups cannot be read**, the page refuses a change to a list of
+  machines, and says why. Every other setting can still be changed.
 - **A hand edit that cannot be read closes without a message.** `/cron defaults` and the page show
   what is in force.

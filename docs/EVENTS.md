@@ -6803,11 +6803,11 @@ Writes the `security` log.
 `Scheduled job {job} added by the {actor} from {surface}`
 
 - **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `fleet`, `actor`, `surface`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `fleet`, `permissions`, `actor`, `surface`
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4701`
 
-**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any.
+**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults.
 
 **Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.
 

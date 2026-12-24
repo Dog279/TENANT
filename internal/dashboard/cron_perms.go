@@ -30,6 +30,7 @@ const (
 
 	cronSignIn       = "Nothing changed: what scheduled jobs and your agent may do is set on the Scheduled jobs page in a signed-in browser."
 	cronPermsBroken  = "The settings for scheduled jobs can't be read right now. The Logs page has the reason."
+	cronFleetBroken  = "The fleet's machines and groups can't be read right now. The Logs page has the reason."
 	cronNoSetting    = "That setting doesn't exist. Nothing changed."
 	cronFixed        = "That setting is fixed for scheduled jobs. Nothing changed."
 	cronPermFailed   = "Couldn't change that setting. Nothing changed."
@@ -70,6 +71,7 @@ type CronPermsView struct {
 	Fleet    CronFleetView
 	Agent    map[string]string
 	Choices  []CronTarget
+	FleetErr error
 	Err      error
 }
 
@@ -313,10 +315,11 @@ type cronFleetEdit struct {
 	Addable    []CronTarget
 	AddSaid    string
 	Default    string
+	Err        string
 }
 
 func (e cronEdit) Fleet() *cronFleetEdit {
-	f := &cronFleetEdit{CronFleetView: e.page.Perms.Fleet, Key: rand.Text(), JobID: e.JobID(), AddSaid: cronAddDefSaid, Default: e.page.DefaultReach()}
+	f := &cronFleetEdit{CronFleetView: e.page.Perms.Fleet, Key: rand.Text(), JobID: e.JobID(), AddSaid: cronAddDefSaid, Default: e.page.DefaultReach(), Err: e.page.FleetErr}
 	if e.Job != nil {
 		if e.Job.Fleet == nil {
 			return nil
@@ -467,6 +470,9 @@ func (s *Server) handleCronFleet(w http.ResponseWriter, r *http.Request) {
 }
 
 func cronFleetChange(d cronPageData, job *CronJobView, action string, targets []string) (list []string, msg, problem string) {
+	if d.FleetErr != "" {
+		return nil, "", d.FleetErr
+	}
 	cur, whose := d.Perms.Fleet.Targets, "the default list"
 	if job != nil {
 		if job.Fleet == nil {
@@ -539,7 +545,7 @@ func cronOwn(f url.Values, d cronPageData) (spec CronAddSpec, fresh bool, proble
 		switch {
 		case id == "none" || slices.Contains(spec.Fleet, id):
 		case !hasTarget(choices, id):
-			return spec, fresh, cronTargetBad
+			return spec, fresh, cmp.Or(d.FleetErr, cronTargetBad)
 		default:
 			spec.Fleet = append(spec.Fleet, id)
 		}

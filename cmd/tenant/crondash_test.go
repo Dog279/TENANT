@@ -103,9 +103,12 @@ func TestDashCronShowsTheSettings(t *testing.T) {
 	}
 
 	defaultFleet.LoadLayers(nil, []byte(`"not groups"`))
-	if v := (dashCron{l.m}).Permissions(); v.Err == nil || v.Settings != nil {
+	v = dashCron{l.m}.Permissions()
+	if v.Err != nil || v.FleetErr == nil || v.Choices != nil {
 		t.Errorf("groups that cannot be read: %+v", v)
 	}
+	wantSame(t, "the defaults while the groups cannot be read", v.Settings, dashCronRows(modes, nil))
+	wantSame(t, "what the agent may do while the groups cannot be read", len(v.Agent), 4)
 }
 
 func TestDashCronSetsWhatThePageSends(t *testing.T) {
@@ -172,20 +175,22 @@ func TestDashCronAddStartsOnTheDefaults(t *testing.T) {
 	a := dashCron{l.m}
 	both := []string{croneng.SettingExec, croneng.SettingFleet}
 	for _, c := range []struct {
-		name string
-		spec dashboard.CronAddSpec
-		want config.CronJob
+		name   string
+		spec   dashboard.CronAddSpec
+		want   config.CronJob
+		record string
 	}{
-		{"nothing own", dashboard.CronAddSpec{}, config.CronJob{Kind: "prompt", UseDefault: both}},
-		{"the key alone", dashboard.CronAddSpec{Set: map[string]string{"execute": "deny"}, OwnFleet: true}, config.CronJob{Kind: "prompt"}},
-		{"one kind denied", dashboard.CronAddSpec{Set: map[string]string{"category.write": "deny"}},
-			config.CronJob{Kind: "prompt", UseDefault: both, Permissions: map[string]string{"write": "deny"}}},
+		{"nothing own", dashboard.CronAddSpec{}, config.CronJob{Kind: "prompt", UseDefault: both}, "kind=prompt exec=false"},
+		{"the key alone", dashboard.CronAddSpec{Set: map[string]string{"execute": "deny"}, OwnFleet: true}, config.CronJob{Kind: "prompt"}, "kind=prompt exec=false"},
+		{"own kinds of action", dashboard.CronAddSpec{Set: map[string]string{"category.write": "deny", "category.destructive": "allow"}},
+			config.CronJob{Kind: "prompt", UseDefault: both, Permissions: map[string]string{"write": "deny", "destructive": "allow"}},
+			"kind=prompt exec=false permissions=destructive=allow,write=deny"},
 		{"own changes and machines", dashboard.CronAddSpec{Kind: "prompt", Set: map[string]string{"execute": "allow"}, OwnFleet: true, Fleet: []string{web.id}},
-			config.CronJob{Kind: "prompt", Exec: true, Fleet: []string{web.id}}},
+			config.CronJob{Kind: "prompt", Exec: true, Fleet: []string{web.id}}, "kind=prompt exec=true fleet=" + web.id},
 		{"a command", dashboard.CronAddSpec{Kind: "shell", OwnFleet: true, Fleet: []string{web.id},
 			Set: map[string]string{"execute": "allow", "category.exec": "deny", "category.write": "deny"}},
-			config.CronJob{Kind: "shell", Permissions: map[string]string{"exec": "deny"}}},
-		{"a plain command", dashboard.CronAddSpec{Kind: "shell"}, config.CronJob{Kind: "shell"}},
+			config.CronJob{Kind: "shell", Permissions: map[string]string{"exec": "deny"}}, "kind=shell exec=false permissions=exec=deny"},
+		{"a plain command", dashboard.CronAddSpec{Kind: "shell"}, config.CronJob{Kind: "shell"}, "kind=shell exec=false"},
 	} {
 		c.spec.Name, c.spec.Spec, c.spec.Prompt = c.name, "@daily", "tidy up"
 		if err := a.Add(c.spec); err != nil {
@@ -196,6 +201,7 @@ func TestDashCronAddStartsOnTheDefaults(t *testing.T) {
 		got := jobs[len(jobs)-1]
 		c.want.ID, c.want.Name, c.want.Spec, c.want.Prompt, c.want.Enabled = got.ID, c.name, "@daily", "tidy up", true
 		wantSame(t, c.name, got, c.want)
+		l.records("security/4701 job=" + c.name + " id=" + got.ID + " spec=@daily " + c.record + " actor=operator surface=dashboard")
 	}
 	n := len(l.file().Jobs)
 	if err := a.Add(dashboard.CronAddSpec{Spec: "@daily", Prompt: "tidy up", OwnFleet: true, Fleet: []string{"m0123456789abcdef"}}); err == nil || len(l.file().Jobs) != n {

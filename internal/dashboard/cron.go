@@ -126,6 +126,7 @@ type cronPageData struct {
 	Msg        string
 	Perms      *CronPermsView
 	PermsErr   string
+	FleetErr   string
 	Edit       *cronEdit
 }
 
@@ -140,6 +141,8 @@ func (s *Server) cronData(ctx context.Context) cronPageData {
 		d.Perms = &v
 		if v.Err != nil {
 			d.PermsErr = s.flashFor(ctx, "cron settings", v.Err, cronPermsBroken)
+		} else if v.FleetErr != nil {
+			d.FleetErr = s.flashFor(ctx, "cron fleet list", v.FleetErr, cronFleetBroken)
 		}
 	}
 	return d

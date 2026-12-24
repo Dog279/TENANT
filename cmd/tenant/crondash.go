@@ -17,10 +17,7 @@ func (a dashCron) Permissions() dashboard.CronPermsView {
 		return dashboard.CronPermsView{Err: err}
 	}
 	choices, err := dashCronChoices()
-	if err != nil {
-		return dashboard.CronPermsView{Err: err}
-	}
-	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices}
+	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err}
 	settings, reach := dashCronSettings(perms.Rows)
 	v.Settings = settings
 	if reach != nil {

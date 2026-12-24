@@ -395,8 +395,11 @@ app or on the dashboard's Scheduled jobs page:
 ```
 /cron fleet <job-id> <machine|group>...        # this job's own list
 /cron job <job-id> fleet default               # back on the default list
-/cron defaults fleet <machine|group>...|none   # what every job without its own list may reach
+/cron defaults fleet <machine|group>...|none   # what every job on the default list may reach
 ```
+
+A job from before the update keeps the list it has, an empty one too: it reaches nothing new
+until `/cron job <job-id> fleet default`. So does a job added with the dashboard's API key.
 
 A group in a list is its members at each run, so a machine you add to the group is reached from
 the next run by every job that names it. The agent may name machines (never a group) for a job it

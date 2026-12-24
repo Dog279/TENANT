@@ -256,6 +256,7 @@
   <div class="cronfact"><span class="dim">Allowed</span> <span>{{.Allowed}}</span></div>
   <div class="cronfact"><span class="dim">Denied</span> <span>{{.Denied}}</span></div>
   <div class="cronfact"><span class="dim">Fleet machines</span> <span>{{.DefaultReach}}</span></div>
+  {{with .FleetErr}}<div class="banner err" role="alert">{{.}}</div>{{end}}
   {{with .AgentRows}}
   <div class="card-head mt">What your agent may schedule</div>
   {{range .}}<div class="cronfact"><span>{{.Title}}</span> {{template "cron-mode" .Mode}}</div>{{end}}
@@ -291,6 +292,7 @@
       <div class="perm-text"><b>Fleet machines</b></div>
       {{if .JobID}}{{if .Own}}{{template "ui-confirm" .DefaultStep}}{{else}}<button type="button" class="btn sm on" disabled aria-pressed="true">Default</button>{{end}}{{end}}
     </div>
+    {{if .Err}}<div class="banner err" role="alert">{{.Err}}</div>{{else}}
     {{$job := .JobID}}
     {{range .Targets}}
     <div class="ghead">
@@ -309,6 +311,7 @@
       <select name="target" multiple size="4" aria-label="Machines and groups to add" required>{{range .Addable}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}</select>
       <details class="confirm-step go"><summary class="btn sm"><span class="c-open">Add</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Add"><p>{{.AddSaid}}</p><button type="submit" class="btn sm">Yes, add</button></div></details>
     </form>
+    {{end}}
     {{end}}
     {{end}}
     {{with .AgentSegs}}
