@@ -952,6 +952,9 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(clearChatBox))
 	case sendAdded:
 		_, _ = w.Write(patchElements("", "", waitRows(s.coord.waiting())))
+		if s.chat.Held != nil && s.chat.Held() > 0 {
+			_, _ = w.Write(patchElements("#chat-log", "append", sysRow(chatImagesHeld)))
+		}
 		_, _ = w.Write([]byte(clearChatBox))
 	case sendRepeat:
 		_, _ = w.Write([]byte(clearChatBox))
@@ -1025,6 +1028,9 @@ func (s *Server) clearChat() string {
 		return "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
 	case !c.ClearIdle():
 		return "Not cleared: your agent is still answering. Try again when it's done."
+	}
+	if s.chat.Drop != nil {
+		s.chat.Drop()
 	}
 	return ""
 }

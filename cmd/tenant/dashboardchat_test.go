@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -61,12 +62,18 @@ func TestDashChat_WiresEachCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer es.Close()
-	if _, err := es.Insert(ctx, &episodic.Episode{AgentID: "main", Prompt: "p", Response: "r", EmbedderID: "x", Embedding: []float32{1, 0}}); err != nil {
-		t.Fatal(err)
-	}
 	c := &commonFlags{backend: "echo", agent: "main", cfgDir: t.TempDir(), dataDir: t.TempDir()}
 	mc := &modelControl{cfgDir: c.cfgDir, dataDir: c.dataDir, agentID: c.agent}
 	chat := dashChat(c, &pluginFlags{}, newEchoAgentForAdd(t), mc, es)
+	for _, press := range []func() (string, error){chat.Commands.Ack, chat.Commands.Undo} {
+		var plain dashboard.PlainError
+		if said, err := press(); said != "" || !errors.As(err, &plain) || plain != "there is no answer to mark yet" {
+			t.Errorf("with nothing to mark: %q, %v", said, err)
+		}
+	}
+	if _, err := es.Insert(ctx, &episodic.Episode{AgentID: "main", Prompt: "p", Response: "r", EmbedderID: "x", Embedding: []float32{1, 0}}); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, mark := range []struct {
 		press func() (string, error)
@@ -110,8 +117,8 @@ func TestDashChat_WiresEachCommand(t *testing.T) {
 	if before, after, busy, err := compact(ctx); before != 0 || after != 0 || busy || err != nil {
 		t.Errorf("Compact on a fresh agent: %d, %d, %v, %v", before, after, busy, err)
 	}
-	if chat.Commands.Image == nil || chat.Next == nil {
-		t.Fatal("Image or Next is not wired")
+	if chat.Commands.Image == nil || chat.Next == nil || chat.Held == nil || chat.Drop == nil {
+		t.Fatal("Image, Next, Held or Drop is not wired")
 	}
 	if said, ran := chat.Commands.Image(ctx, pngFile(t, t.TempDir(), "shot.png")); !ran {
 		t.Errorf("Image: %q", said)
@@ -121,6 +128,13 @@ func TestDashChat_WiresEachCommand(t *testing.T) {
 	}
 	if req := chat.Next(agent.TurnRequest{}); len(req.Images) != 0 {
 		t.Errorf("the task after it carries %+v, want none", req.Images)
+	}
+	if said, ran := chat.Commands.Image(ctx, pngFile(t, t.TempDir(), "wrong.png")); !ran || chat.Held() != 1 {
+		t.Errorf("Image: %q, %d held, want 1", said, chat.Held())
+	}
+	chat.Drop()
+	if req := chat.Next(agent.TurnRequest{}); chat.Held() != 0 || len(req.Images) != 0 {
+		t.Errorf("a dropped image is still held: %+v", req.Images)
 	}
 }
 
@@ -153,7 +167,7 @@ func TestDashChatImage(t *testing.T) {
 	} {
 		p := held()
 		said, ran := p.attach(ctx, tc.arg)
-		if want := "attached " + tc.name + " 12×9: it goes with your next message"; !ran || said != want {
+		if want := "attached " + tc.name + " 12×9"; !ran || said != want {
 			t.Errorf("%q said %q (%v), want %q", tc.arg, said, ran, want)
 		}
 		if req := p.next(agent.TurnRequest{UserQuery: "q"}); req.UserQuery != "q" || len(req.Images) != 1 || req.Images[0].Name != tc.name {

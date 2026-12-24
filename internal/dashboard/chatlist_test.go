@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -584,6 +585,7 @@ func (r *imageRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.T
 func TestChatImagesRideTheNextMessage(t *testing.T) {
 	run := &imageRunner{reqs: make(chan agent.TurnRequest, 4), release: make(chan struct{})}
 	s, _ := listServer(t, run, cmdreg.ChatHost{})
+	const sentWithout = "Sent without the attached images"
 	var mu sync.Mutex
 	held := []model.Image{{Name: "a.png"}}
 	waiting := func() int {
@@ -591,7 +593,7 @@ func TestChatImagesRideTheNextMessage(t *testing.T) {
 		defer mu.Unlock()
 		return len(held)
 	}
-	s.SetChat(ChatControl{Next: func(req agent.TurnRequest) agent.TurnRequest {
+	s.SetChat(ChatControl{Commands: newFakeHost().commands(), Held: waiting, Next: func(req agent.TurnRequest) agent.TurnRequest {
 		mu.Lock()
 		defer mu.Unlock()
 		req.Images, held = append(req.Images, held...), nil
@@ -621,16 +623,41 @@ func TestChatImagesRideTheNextMessage(t *testing.T) {
 		t.Fatal("a script's task took the operator's image")
 	}
 
+	says(t, "/image while idle", typed(t, s, "/image x", here), "attached x: it goes with your next message")
 	typed(t, s, "look", here)
 	carries("look", 1)
+	saysNot(t, "a message added with no image waiting", typed(t, s, "first", here), sentWithout)
+	says(t, "/image during a task", typed(t, s, "/image x", here), "attached x: it waits until this task is done, then goes with your next message")
 	mu.Lock()
 	held = []model.Image{{Name: "b.png"}}
 	mu.Unlock()
-	typed(t, s, "one more thing", here)
+	says(t, "a message added while an image waits", typed(t, s, "one more thing", here), sentWithout)
 	if waiting() != 1 {
 		t.Error("a message added to the running task took the image")
 	}
-	if got := s.coord.waiting(); !slices.Equal(got, []string{"one more thing"}) {
+	if got := s.coord.waiting(); !slices.Equal(got, []string{"first", "one more thing"}) {
 		t.Errorf("waiting for the task: %q", got)
+	}
+}
+
+func TestChatClearDropsWaitingImages(t *testing.T) {
+	c := &clearRunner{idle: true}
+	s := commandServer(c)
+	drops := 0
+	s.SetChat(ChatControl{Drop: func() { drops++ }})
+	press := func() {
+		sendForm(s.Handler(), http.MethodPost, "/chat/clear", url.Values{"confirm": {"yes"}}, here)
+	}
+	typed(t, s, "/clear", here)
+	typed(t, s, "/new", here)
+	press()
+	if drops != 3 || c.cleared != 3 {
+		t.Errorf("cleared %d times and dropped the images %d times, want 3 and 3", c.cleared, drops)
+	}
+	c.idle = false
+	typed(t, s, "/clear", here)
+	press()
+	if drops != 3 {
+		t.Error("a refused clear dropped the images")
 	}
 }

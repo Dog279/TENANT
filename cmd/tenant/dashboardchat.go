@@ -26,11 +26,21 @@ const (
 func dashChat(c *commonFlags, pf *pluginFlags, ag *agent.Agent, mc *modelControl, es *episodic.Store) dashboard.ChatControl {
 	fb := feedbackControl{es: es, agentID: c.agent}
 	imgs := &chatImages{store: ag.Attachments(), refuse: ownerReadGuard(c, pf)}
-	cmds := cmdreg.ChatHost{Expand: ag.ExpandText, Whoami: whoami(c, mc), Ack: fb.Ack, Undo: fb.Undo, Image: imgs.attach}
+	cmds := cmdreg.ChatHost{Expand: ag.ExpandText, Whoami: whoami(c, mc), Ack: markOrNone(fb.Ack), Undo: markOrNone(fb.Undo), Image: imgs.attach}
 	if ag.Compacts() {
 		cmds.Compact = ag.CompactNow
 	}
-	return dashboard.ChatControl{Context: ag.ContextReport, Commands: cmds, Next: imgs.next}
+	return dashboard.ChatControl{Context: ag.ContextReport, Commands: cmds, Next: imgs.next, Held: imgs.waiting, Drop: imgs.drop}
+}
+
+func markOrNone(mark func() (string, error)) func() (string, error) {
+	return func() (string, error) {
+		said, err := mark()
+		if errors.Is(err, episodic.ErrNotFound) {
+			return "", dashboard.PlainError("there is no answer to mark yet")
+		}
+		return said, err
+	}
 }
 
 type chatImages struct {
@@ -69,7 +79,7 @@ func (p *chatImages) attach(ctx context.Context, arg string) (string, bool) {
 	if !p.hold(img) {
 		return not(full)
 	}
-	return "attached " + img.Label() + ": it goes with your next message", true
+	return "attached " + img.Label(), true
 }
 
 func (p *chatImages) guard(ctx context.Context, path string) error {
@@ -102,6 +112,12 @@ func (p *chatImages) next(req agent.TurnRequest) agent.TurnRequest {
 	req.Images = append(req.Images, p.held...)
 	p.held = nil
 	return req
+}
+
+func (p *chatImages) drop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.held = nil
 }
 
 func unquotedPath(arg string) string {
