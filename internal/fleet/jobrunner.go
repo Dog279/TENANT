@@ -61,6 +61,7 @@ type JobRunnerConfig struct {
 	Run    func(ctx context.Context, call string, job JobSpec) JobOutcome
 	Tick   time.Duration
 	Late   time.Duration
+	Trial  bool
 	Now    func() time.Time
 	Tell   func(warn bool, line string, kv ...any)
 }
@@ -75,6 +76,13 @@ type JobRunner struct {
 	st       *childJobs
 	live     map[string]*liveJob
 	answered uint64
+	unsaved  error
+}
+
+type jobStart struct {
+	job  *childJob
+	back time.Time
+	run  func()
 }
 
 type liveJob struct {
@@ -123,8 +131,13 @@ func (r *JobRunner) Running() int {
 func (r *JobRunner) tick() (more bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx.Err() == nil && r.ready() == nil {
+	if r.ctx.Err() != nil {
+		return false
+	}
+	if r.ready() == nil {
 		r.scan(r.wall(), nil)
+	} else if Paused(r.cfg.Dir) {
+		r.stop()
 	}
 	return r.ctx.Err() == nil
 }
@@ -132,27 +145,40 @@ func (r *JobRunner) tick() (more bool) {
 func (r *JobRunner) wall() time.Time { return r.cfg.Now().Round(0).UTC() }
 
 func (r *JobRunner) scan(now time.Time, runNow []string) {
-	if r.ctx.Err() != nil || len(r.st.Jobs)+len(r.live) == 0 {
+	if r.cfg.Trial || r.ctx.Err() != nil || len(r.st.Jobs)+len(r.live) == 0 {
 		return
 	}
 	held, changed := r.hold()
-	var starts []func()
+	var starts []jobStart
 	for i := range r.st.Jobs {
 		j := &r.st.Jobs[i]
 		if !held && r.live[j.ID] == nil && slices.Contains(runNow, j.ID) {
 			starts, changed = append(starts, r.begin(j, now, time.Time{})), true
 		}
 		start, moved := r.due(j, now, held)
-		if start != nil {
+		if start.run != nil {
 			starts = append(starts, start)
 		}
 		changed = changed || moved
 	}
-	if changed {
+	if changed || r.unsaved != nil {
 		r.keep(r.st)
 	}
 	for _, start := range starts {
-		r.work.Go(start)
+		if r.unsaved != nil {
+			r.undo(start)
+			continue
+		}
+		r.work.Go(start.run)
+	}
+}
+
+func (r *JobRunner) undo(s jobStart) {
+	r.live[s.job.ID].cancel()
+	delete(r.live, s.job.ID)
+	s.job.Started, s.job.Due, s.job.Manual = time.Time{}, time.Time{}, false
+	if !s.back.IsZero() {
+		s.job.Cursor = s.back
 	}
 }
 
@@ -190,18 +216,19 @@ func (r *JobRunner) stop() {
 	}
 }
 
-func (r *JobRunner) due(j *childJob, now time.Time, held bool) (start func(), moved bool) {
+func (r *JobRunner) due(j *childJob, now time.Time, held bool) (start jobStart, moved bool) {
 	if !j.Enabled {
-		return nil, false
+		return start, false
 	}
 	if !jobTime(j.Cursor) || j.Cursor.After(now.Add(r.cfg.Late)) {
 		j.Cursor = now
-		return nil, true
+		return start, true
 	}
 	first, before, last, n := j.dueBy(now)
 	if n == 0 {
-		return nil, false
+		return start, false
 	}
+	back := j.Cursor
 	j.Cursor = last
 	switch {
 	case held:
@@ -213,8 +240,10 @@ func (r *JobRunner) due(j *childJob, now time.Time, held bool) (start func(), mo
 	default:
 		if n > 1 {
 			r.miss(j.ID, first, before, n-1, JobMissedDown)
+			back = before
 		}
 		start = r.begin(j, now, last)
+		start.back = back
 	}
 	return start, true
 }
@@ -235,13 +264,13 @@ func (r *JobRunner) miss(job string, first, last time.Time, n int, why string) {
 	r.st.queue(JobRun{Job: job, Due: first, Last: last, Missed: n, Why: why})
 }
 
-func (r *JobRunner) begin(j *childJob, now, due time.Time) (start func()) {
+func (r *JobRunner) begin(j *childJob, now, due time.Time) jobStart {
 	ctx, cancel := context.WithCancel(withJob(r.ctx, r.cfg.Action, j.Command))
 	l := &liveJob{master: r.st.Master, started: now, due: due, manual: due.IsZero(), cancel: cancel}
 	r.live[j.ID] = l
 	j.Started, j.Due, j.Manual = l.started, l.due, l.manual
 	job := j.JobSpec
-	return func() { r.run(ctx, job, l) }
+	return jobStart{job: j, run: func() { r.run(ctx, job, l) }}
 }
 
 func (r *JobRunner) run(ctx context.Context, job JobSpec, l *liveJob) {
@@ -477,13 +506,19 @@ func (r *JobRunner) save(s *childJobs) error {
 	if err != nil {
 		return err
 	}
-	return writePrivate(ChildJobsPath(r.cfg.Dir), append(b, '\n'))
+	if err := writePrivate(ChildJobsPath(r.cfg.Dir), append(b, '\n')); err != nil {
+		return err
+	}
+	r.unsaved = nil
+	return nil
 }
 
 func (r *JobRunner) keep(s *childJobs) {
-	if err := r.save(s); err != nil {
-		r.cfg.Tell(true, "fleet child: the record of scheduled jobs could not be saved", "err", err)
+	err := r.save(s)
+	if err != nil && r.unsaved == nil {
+		r.cfg.Tell(true, "fleet child: the record of scheduled jobs could not be saved; no job is started until it can", "err", err)
 	}
+	r.unsaved = err
 }
 
 func (r *JobRunner) take(next *childJobs, d jobsDiff, jobs []JobSpec, now time.Time) error {
@@ -527,6 +562,9 @@ func (r *JobRunner) serve(params json.RawMessage) (json.RawMessage, error) {
 		return nil, mcp.NewError(mcp.ErrInvalidParams, fmt.Sprintf(
 			"fleet: fleet/jobs needs a list of at most %d jobs, each with an id, a schedule and a command: %v", MaxMachineJobs, err))
 	}
+	if r.cfg.Trial && len(req.Run) > 0 {
+		return nil, mcp.NewError(codeUnavailable, "fleet: this machine is trying out an update and starts no job until that is over; ask again in a minute")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.ready(); err != nil {
@@ -554,6 +592,12 @@ func (r *JobRunner) serve(params json.RawMessage) (json.RawMessage, error) {
 	}
 	r.st = next
 	r.scan(now, req.Run)
+	if r.unsaved != nil {
+		r.keep(r.st)
+	}
+	if r.unsaved != nil {
+		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not save its jobs: "+r.unsaved.Error())
+	}
 	res := r.st.answer()
 	if n := len(res.Runs); n > 0 {
 		r.answered = max(r.answered, res.Runs[n-1].Seq)

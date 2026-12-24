@@ -68,17 +68,31 @@ func (t childJobTool) Dispatch(ctx context.Context, call model.ToolCall) (string
 	if pol.WorkDir, err = commandWorkDir(ctx, be, surface, pol.WorkDir); err != nil {
 		return "", true, err
 	}
+	return childJobExec(ctx, be, sandbox.Command{Shell: a.Command, Surface: surface}, pol)
+}
+
+func childJobExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol sandbox.Policy) (string, bool, error) {
 	out, _ := ctx.Value(jobOutcomeKey{}).(*jobOutcome)
 	if out == nil {
 		out = &jobOutcome{}
 	}
 	*out = jobOutcome{ran: true, unstarted: true}
-	res, err := execute(ctx, be, sandbox.Command{Shell: a.Command, Surface: surface}, pol, nil)
+	res, err := execute(ctx, be, cmd, pol, nil)
 	if err != nil {
 		return fmt.Sprintf("%s\nsandbox: the %s backend could not start the command: %v", res.Output, be.Name(), err), true, nil
 	}
 	*out = jobOutcome{ran: true, timedOut: res.TimedOut, exit: res.ExitCode}
-	return res.Output + runNotes(res), res.TimedOut || res.ExitCode != 0, nil
+	return res.Output + runNotes(res) + childJobSandboxNote(res, pol.Enforce), res.TimedOut || res.ExitCode != 0, nil
+}
+
+func childJobSandboxNote(res sandbox.Result, enforce bool) string {
+	switch {
+	case res.Escalated:
+		return "\n[" + escalationNote(res, enforce) + "]"
+	case len(res.Violations) > 0:
+		return "\n[sandbox: " + describeViolations(res) + "]"
+	}
+	return ""
 }
 
 func childJobOutputLimit(backend string) int {
@@ -137,9 +151,11 @@ func childJobsConfig(dir string, gate *fleet.Gate, audit *fleet.AuditLog, log *s
 	}
 }
 
-func startChildJobs(ctx context.Context, dir string, gate *fleet.Gate, audit *fleet.AuditLog, mux *toolMux, log *slog.Logger) *fleet.JobRunner {
+func startChildJobs(ctx context.Context, dir string, gate *fleet.Gate, audit *fleet.AuditLog, mux *toolMux, trial bool, log *slog.Logger) *fleet.JobRunner {
 	ctx, stop := context.WithCancel(ctx)
-	jobs := fleet.StartJobs(ctx, childJobsConfig(dir, gate, audit, log))
+	cfg := childJobsConfig(dir, gate, audit, log)
+	cfg.Trial = trial
+	jobs := fleet.StartJobs(ctx, cfg)
 	mux.AddCleanup(func() {
 		stop()
 		jobs.Wait()
