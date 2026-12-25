@@ -45,7 +45,11 @@ Releases page.
   program it can do what that program can. The sandbox closes Tenant's own files and
   browser, the credential stores, the ssh agent's variable, `screen` and tmux sockets and the
   container engine sockets it knows; `"network": "none"` for a surface closes the rest, at
-  the cost of every command that needs the network. **A sandboxed command can also read the
+  the cost of every command that needs the network. The network stays on by default.
+  `tenant sandbox probe`, `tenant doctor` and `tenant security audit`
+  (`execution.network-on`, a note that changes no count and no exit code) name the surfaces
+  that have it and give the settings line that turns it off, for one that does not need it.
+  **A sandboxed command can also read the
   starting environment and arguments of your other processes**, which no macOS sandbox rule
   stops: the 1Password service account token while `op` runs, the `env_set` and `env_pass`
   values of a local MCP server, and a key Tenant was started with. For 1Password

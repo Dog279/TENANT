@@ -68,6 +68,140 @@ func TestSandboxProbe_ListsEverySurfaceAndHonestHost(t *testing.T) {
 	}
 }
 
+func TestNetworkSuggestion(t *testing.T) {
+	probes := func(change func(*surfaceProbe)) []surfaceProbe {
+		var ps []surfaceProbe
+		for _, s := range execSurfaces {
+			p := surfaceProbe{Surface: s, Backend: "restricted", Mode: "enforce", Network: "inherit"}
+			change(&p)
+			ps = append(ps, p)
+		}
+		return ps
+	}
+	for _, tc := range []struct {
+		name, surfaces, example string
+		change                  func(*surfaceProbe)
+	}{
+		{"every surface open", "local, discord, telegram, imessage, cron-exec, cron-shell", "cron-shell", func(*surfaceProbe) {}},
+		{"cron-shell closed", "local, discord, telegram, imessage, cron-exec", "cron-exec", func(p *surfaceProbe) {
+			if p.Surface == surfaceCronShell {
+				p.Network = "none"
+			}
+		}},
+		{"none", "", "", func(p *surfaceProbe) { p.Network = "none" }},
+		{"full", "", "", func(p *surfaceProbe) { p.Network = "full" }},
+		{"container", "", "", func(p *surfaceProbe) { p.Backend = "container" }},
+		{"host", "", "", func(p *surfaceProbe) { p.Backend = "host" }},
+		{"dry run", "", "", func(p *surfaceProbe) { p.Mode = "dry-run" }},
+		{"down", "", "", func(p *surfaceProbe) { p.Error = "the sandbox could not start" }},
+	} {
+		wantOn, wantOff := "", ""
+		if tc.surfaces != "" {
+			wantOn = "the network is on for commands on " + tc.surfaces + ", which is the default: they can send out what they can read, " +
+				"and reach whatever listens on this computer without a login. If a surface never needs the network, turn it off: " +
+				`"exec_profiles": {"` + tc.example + `": {"network": "none"}}`
+			wantOff = networkOffText
+		}
+		if on, off := networkSuggestion(probes(tc.change)); on != wantOn || off != wantOff {
+			t.Errorf("%s:\n got %q, %q\nwant %q, %q", tc.name, on, off, wantOn, wantOff)
+		}
+	}
+	if on, off := networkSuggestion(nil); on != "" || off != "" {
+		t.Errorf("no surface: %q, %q", on, off)
+	}
+}
+
+func TestNetworkSuggestionIsNoWarning(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	ctx := context.Background()
+	const words = "the network is on for commands"
+	cfg, data := t.TempDir(), t.TempDir()
+	dirs := []string{"--config", cfg, "--data", data}
+	e := &doctorEnv{c: &commonFlags{cfgDir: cfg, dataDir: data, agent: "main"}}
+	reports := func() (checkResult, string, []securityFinding, int) {
+		t.Helper()
+		doctor := checkExecSandbox(ctx, e)
+		if doctor.Status != statusOK || doctor.Fix != "" {
+			t.Errorf("doctor: %s, fix %q\n%s", doctor.Status.tag(), doctor.Fix, doctor.Detail)
+		}
+		var probe bytes.Buffer
+		if err := sandboxProbe(ctx, dirs, &probe); err != nil {
+			t.Errorf("probe: %v", err)
+		}
+		audit, err := runSecurityAuditJSON(t, append([]string{"--os", "--os-allow-exec"}, dirs...)...)
+		if err != nil {
+			t.Errorf("audit: %v", err)
+		}
+		if !audit.Execution.Enabled {
+			t.Fatal("the audit did not look at the execution findings")
+		}
+		var notes []securityFinding
+		for _, f := range audit.Findings {
+			if f.ID == "execution.network-on" {
+				notes = append(notes, f)
+			}
+		}
+		return doctor, probe.String(), notes, audit.Warnings
+	}
+
+	on, off := networkSuggestion(probeExecSurfaces(ctx, cfg, data))
+	if on == "" || off == "" {
+		t.Fatalf("no suggestion on the built-in profile: %q, %q", on, off)
+	}
+	doctor, probe, notes, warnings := reports()
+	for name, report := range map[string]string{"doctor": doctor.Detail, "probe": probe} {
+		if !strings.Contains(report, on) || !strings.Contains(report, off) {
+			t.Errorf("%s does not carry the suggestion:\n%s", name, report)
+		}
+	}
+	if len(notes) != 1 || notes[0].Severity != auditInfo || !strings.HasPrefix(notes[0].Summary, on) || notes[0].Remedy != off {
+		t.Errorf("audit: %+v", notes)
+	}
+
+	closed := map[string]execProfileSetting{}
+	for _, s := range execSurfaces {
+		closed[s] = execProfileSetting{Network: "none"}
+	}
+	if err := (&settings{ExecProfiles: closed}).Save(cfg, "main"); err != nil {
+		t.Fatal(err)
+	}
+	doctor, probe, notes, closedWarnings := reports()
+	if strings.Contains(doctor.Detail, words) || strings.Contains(probe, words) || len(notes) != 0 {
+		t.Errorf("still suggested with the network off:\n%s\n%s\n%+v", doctor.Detail, probe, notes)
+	}
+	if warnings != closedWarnings {
+		t.Errorf("warnings = %d with the network on, %d with it off", warnings, closedWarnings)
+	}
+}
+
+func TestTheSuggestedLineWorks(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	c := &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), agent: "main"}
+	on, _ := networkSuggestion(probeExecSurfaces(context.Background(), c.cfgDir, c.dataDir))
+	at := strings.Index(on, `"exec_profiles"`)
+	if at < 0 {
+		t.Fatalf("no settings line in %q", on)
+	}
+	if err := os.WriteFile(settingsPath(c.cfgDir, "main"), []byte("{"+on[at:]+"}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, skipped, err := loadExecProfilesFromSettings(c, &pluginFlags{})
+	if err != nil || n != 1 || len(skipped) != 0 {
+		t.Fatalf("loaded %d, skipped %q, %v", n, skipped, err)
+	}
+	shell := resolveExecProfile(surfaceCronShell, "", c.dataDir, "")
+	if shell.Policy.Network != sandbox.NetNone || !shell.Policy.Enforce || shell.Backend != "restricted" || !slices.Equal(shell.Policy.WriteRoots, builtinWriteRoots()) {
+		t.Errorf("cron-shell: %+v", shell)
+	}
+	if local := resolveExecProfile(surfaceLocal, "", c.dataDir, ""); local.Policy.Network != sandbox.NetInherit || !local.Policy.Enforce {
+		t.Errorf("local: %+v", local)
+	}
+}
+
 func TestSandboxSelftestDecision(t *testing.T) {
 	full := sandbox.Capabilities{Backend: "seatbelt", Isolation: sandbox.IsolationProcess,
 		Filesystem: sandbox.EnforceFull, Network: sandbox.EnforceFull, Limits: sandbox.EnforcePartial, Env: sandbox.EnforceFull}

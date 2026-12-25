@@ -555,6 +555,11 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   a denied folder. `"network": "none"` for a surface closes the rest, at the
   cost of every command that needs the network. It does not close a program that
   takes orders through a file or a pipe in a folder the command may write.
+  Tenant suggests `"network": "none"`, and does not set it: `tenant sandbox
+  probe`, `tenant doctor` and `tenant security audit` name the surfaces whose
+  network is on. In a chat, a command that then misses the network may ask to
+  run outside the sandbox, where it has no file boundary either, so `none` suits
+  a surface whose commands do not need the network, scheduled shell jobs first.
   - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
     `$env:APPDATA` and the like; a relative path, read from the folder the
     command starts in, from the last four folders named earlier in the command,

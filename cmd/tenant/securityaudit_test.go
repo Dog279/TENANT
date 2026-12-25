@@ -166,6 +166,15 @@ func TestEvaluateSecurityAudit(t *testing.T) {
 			wantCritical: 0,
 		},
 		{
+			name: "the network on in an enforcing sandbox is only a note",
+			report: securityAuditReport{
+				Permissions: effectivePermissions{Categories: map[string]effectiveCategory{catExec: {Mode: "allow"}}},
+				Execution: executionAudit{Enabled: true, Isolation: "process", Surfaces: []surfaceProbe{
+					{Surface: surfaceLocal, Backend: "restricted", Mode: "enforce", Network: "inherit", Isolation: "process", Caps: &sbxCaps{Isolation: "process"}}}},
+			},
+			wantFindingID: "execution.network-on",
+		},
+		{
 			name: "an enforcing profile whose backend is missing runs nothing",
 			report: securityAuditReport{
 				Execution: executionAudit{Enabled: true, Isolation: "unavailable", Surfaces: []surfaceProbe{

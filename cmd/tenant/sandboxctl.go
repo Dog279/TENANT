@@ -315,6 +315,34 @@ func execProfileState(s surfaceProbe) string {
 		ln, mode, s.Network, s.Caps.Filesystem, s.Caps.Network, s.Caps.Limits, s.Caps.Env)
 }
 
+const (
+	networkOnText    = `the network is on for commands on %s, which is the default: they can send out what they can read, and reach whatever listens on this computer without a login. If a surface never needs the network, turn it off: "exec_profiles": {"%s": {"network": "none"}}`
+	networkOffText   = `that goes in settings.<agent>.json; the terminal app and tenant serve read it within seconds. If the surface has an entry, add the key there. A new entry is used instead of "default", so copy the keys of "default" into it. With the network off, downloads, git remotes, package installs, name lookups and servers on this computer do not work: a scheduled job then fails, and a command in a chat fails or asks to run outside the sandbox`
+	networkAuditMore = " (`tenant sandbox probe` says what to check first)"
+)
+
+func networkSuggestion(ps []surfaceProbe) (on, off string) {
+	var open []string
+	for _, p := range ps {
+		if p.Backend == "restricted" && p.Error == "" && p.Mode == refusalMode(true) && p.Network == sandbox.NetInherit.String() {
+			open = append(open, p.Surface)
+		}
+	}
+	if len(open) == 0 {
+		return "", ""
+	}
+	return fmt.Sprintf(networkOnText, strings.Join(open, ", "), open[len(open)-1]), networkOffText
+}
+
+func renderProbeNotes(w io.Writer, ps []surfaceProbe) {
+	for _, ln := range envSecretLines(ps) {
+		fmt.Fprintf(w, "  ! %s\n", ln)
+	}
+	if on, off := networkSuggestion(ps); on != "" {
+		fmt.Fprintf(w, "  note: %s\n        %s\n", on, off)
+	}
+}
+
 func renderProbe(w io.Writer, r probeReport) {
 	fmt.Fprintf(w, "Execution sandbox on %s/%s (agent %s)\n", r.OS, r.Arch, r.Agent)
 	fmt.Fprintf(w, "  config  %s\n  data    %s\n", r.ConfigDir, r.DataDir)
@@ -357,9 +385,7 @@ func renderProbe(w io.Writer, r probeReport) {
 	if len(fellBack) > 0 {
 		fmt.Fprintf(w, "  ! %s: on the host, unconfined, because %s\n", strings.Join(fellBack, ", "), fallback)
 	}
-	for _, ln := range envSecretLines(r.Surfaces) {
-		fmt.Fprintf(w, "  ! %s\n", ln)
-	}
+	renderProbeNotes(w, r.Surfaces)
 
 	fmt.Fprintln(w, "\nROOTS")
 	for _, g := range groupByRoots(r.Surfaces) {

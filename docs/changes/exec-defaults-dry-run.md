@@ -122,6 +122,9 @@ site does. They then ask its backend what it enforces on this machine, instead o
   run;
 - `execution.sandbox-down`: the macOS sandbox could not start, so commands ask or fail.
 
+`execution.network-on` is a note (severity `info`), not a warning: it names the surfaces whose
+enforcing macOS sandbox has the network on by default. It counts as neither critical nor warning.
+
 **8. Unattended violations.** Cron surfaces still never escalate. With enforcement on, a refusal
 fails the job. In a dry run it is logged. The built-in `sandbox-unattended` alert rule already
 puts a banner in the feed. Now every cron prompt job's summary, including the daily brief, also
@@ -184,6 +187,23 @@ by deleting its line:
 ```json
 "exec_profiles": { "cron-shell": { "write_roots": ["~/reports"] } }
 ```
+
+**Turn the network off** for a surface whose commands do not need it. Scheduled shell jobs are the
+first to look at, if none of them fetches anything:
+```json
+"exec_profiles": { "cron-shell": { "network": "none" } }
+```
+A surface's own entry is used instead of `default`, not with it: copy the keys of `default` into it,
+`deny_roots` above all. What stops working: HTTP and HTTPS, `git` with a remote, package installs,
+name lookups, an ssh agent, and any server on this computer, one the command starts itself included.
+Local files, pipes and local `git` go on working, and so do Tenant's own web tools, which do not run
+in the sandbox. A scheduled job that needs the network then fails. In a chat the command asks to run
+outside the sandbox, with no file boundary either, or fails when its message does not say that the
+network was missing (`pip` can be one). It is per surface, not per job. In a dry run it blocks
+nothing. Check the result with `tenant sandbox probe`: NET POLICY must say `none` for the surface.
+An entry with a wrong value (`"off"`) is skipped whole and leaves the network on, and a running
+Tenant may not say so. On macOS `"network": "full"` leaves the network on, as `inherit` does, and
+ends the suggestion for that surface; on `container` it opens the network.
 
 **Turn the sandbox off** everywhere, or for one surface only. A surface with an entry of its own
 needs the key there too:
