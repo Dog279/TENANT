@@ -560,6 +560,15 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 		now = s.usageNow()
 	}
 	d := overviewData{layoutData: layoutData{Title: "Overview", Page: "dashboard"}, Days: days}
+	if s.usageRuns != nil {
+		d.HasUsage = true
+		s.ovFigures(ctx, &d, now)
+	}
+	w.Header().Set("Vary", "Datastar-Request")
+	if r.Header.Get("Datastar-Request") != "" {
+		s.ovRanged(w, r, d)
+		return
+	}
 	for _, o := range []struct {
 		n     int
 		label string
@@ -597,11 +606,19 @@ func (s *Server) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 	d.Needs = s.ovNeeds(&d, skillsWaiting)
 	d.Fleet = s.ovFleetOf()
 	d.ActTools = actTools(s.toolList())
-	if s.usageRuns != nil {
-		d.HasUsage = true
-		s.ovFigures(ctx, &d, now)
-	}
 	s.render(w, s.tmpl.dashboard, d)
+}
+
+func (s *Server) ovRanged(w http.ResponseWriter, r *http.Request, d overviewData) {
+	html, err := part(s.tmpl.dashboard, "range-all", d)
+	if err != nil {
+		RenderFailed.Log(r.Context(), "page", "dashboard", "err", err)
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if err := writeDatastarPatch(w, html); err != nil {
+		s.log.Debug("dashboard: overview figures not sent", "err", err)
+	}
 }
 
 func (s *Server) ovFigures(ctx context.Context, d *overviewData, now time.Time) {
