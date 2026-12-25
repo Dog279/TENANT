@@ -195,7 +195,8 @@ first to look at, if none of them fetches anything:
 "exec_profiles": { "cron-shell": { "network": "none" } }
 ```
 A surface's own entry is used instead of `default`, not with it: copy the keys of `default` into it,
-`deny_roots` above all. What stops working: HTTP and HTTPS, `git` with a remote, package installs,
+`deny_roots` above all. Only `git_logins`, and `enforce` unless the entry names a `backend`, still come
+from `default` when the entry leaves them out. What stops working: HTTP and HTTPS, `git` with a remote, package installs,
 name lookups, an ssh agent, and any server on this computer, one the command starts itself included.
 Local files, pipes and local `git` go on working, and so do Tenant's own web tools, which do not run
 in the sandbox. A scheduled job that needs the network then fails. In a chat the command asks to run
@@ -211,8 +212,9 @@ ends the suggestion for that surface; on `container` it opens the network.
 "exec_profiles": { "default": { "git_logins": false } }
 ```
 They then ask each time, as `aws` does. For one surface, put `git_logins` in that surface's entry; an
-entry of its own replaces the `default` one, so repeat the `deny_roots`, `write_roots`, `env_pass`
-and `network` you have there.
+entry of its own replaces the `default` one, so repeat the `deny_roots`, `write_roots`, `env_pass`,
+`network` and other keys you have there. Only `git_logins`, and `enforce` unless the entry names a
+`backend`, carry over from `default` by themselves.
 
 **Turn the sandbox off** everywhere, or for one surface only. A surface with an entry of its own
 needs the key there too:
@@ -307,7 +309,9 @@ refused in a dry run too.
   `-r`) count too. It is quoted as a whole, with no `$`, backtick or backslash inside double quotes and
   no tab or other control character. `--title="two words"`, `--label "two words"` and `--search "two words"` keep asking.
   `2>&1` is accepted at the end of a call. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
-  fails, and signed commits ask. When `SSH_AUTH_SOCK` is a link in a folder commands may write, or
+  fails. A signed commit asks when no call of the command reaches a remote or GitHub (`git commit` alone).
+  In `git commit -m x && git push` the commit gets the ssh agent too and can be signed with an ssh key in it,
+  not with GnuPG. `-S` is not listed: set `commit.gpgsign`. When `SSH_AUTH_SOCK` is a link in a folder commands may write, or
   leads through one, git and gh do not get the agent: name the socket itself, or keep the link elsewhere.
 - **In every `restricted` profile a failed ssh login of git and a failed signature count as refused**,
   also when the cause is the remote: a chat asks, a scheduled job reports a refusal, and a dry run
