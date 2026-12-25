@@ -73,6 +73,14 @@ Releases page.
   reports `permissions.host-exec-allow` as critical when `exec` is on Allow and any surface
   runs on the host, not only the terminal's, and names the surfaces; the dashboard's safety
   page names them too (TEN-748).
+- **The agent uses a fleet machine only when the task needs it.** It is now told to do
+  everything else on the computer Tenant runs on, where on a Mac commands run in the
+  sandbox, and never to move work to a machine because this computer refused it. Helpers,
+  relays and scheduled jobs that reach a machine are told the same. This is guidance to the
+  model, not a check: each machine's permissions decide as before, and jobs already placed
+  stay where they are. **A command that does run on a fleet machine is still not sandboxed,
+  on a Mac either,** unless the `sandbox` key of that machine's `child.json` says so. Name
+  the machine in the task when you want something run there (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter

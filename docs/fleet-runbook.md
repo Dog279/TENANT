@@ -380,6 +380,17 @@ you turn on later is not offered to a helper that is already running. Research r
 tool your agent has and the helper would not have is refused before anything starts, with the
 names.
 
+**Where a command runs.** The agent is told to use a machine only when the task is about it or
+needs something only it has, and to do everything else on the master. On a Mac, commands on the
+master run in the sandbox by default; on Linux and Windows they run on the master's own host,
+with no sandbox, unless a profile names `container`. This is guidance to the model and not a
+check. What decides a call on a machine is still that machine's scheme, its ceiling and its
+pause. To be sure where something runs, say it in the task. A job you place yourself runs where
+you put it.
+
+**A command that does run on a machine is not sandboxed, on a Mac either**, unless that
+machine's own `sandbox` setting says so (section 4).
+
 Every shell command on a machine asks, on the master, until you answer **always**: that
 saves a rule for that machine alone. It does not carry to another machine or to the master.
 A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the dashboard's
@@ -813,6 +824,29 @@ operator on the master is not asked.
 
 `no-exec` and `read-only` are limits the master cannot lift. `full` with the host sandbox is
 advisory: a command runs as the account that owns `child.json`.
+
+`"sandbox"` is what the machine's commands, and the jobs placed on it, run in. It is `host`
+unless `tenant child install --sandbox` said otherwise, and `host` confines nothing. To change
+it, edit the key in `child.json` on the machine, as the account that owns the file (root or an
+administrator for the machine's own child): `restricted` (macOS only) or `container` (needs
+Docker). The next call uses it, with no restart and no new enrollment. `tenant child status`
+shows it at once; the master's Fleet page shows it after the machine's next connection. A
+backend the machine does not have runs nothing, and while the file is not valid the machine
+serves nothing.
+
+Know what `restricted` costs on a machine you manage. A command there has no folder it may
+write to, the temp folders included, so many ordinary scripts fail. When a refused write shows
+in the output, the machine asks to run the command again outside the sandbox, each time:
+**always** saves nothing for a fleet machine. A command that hides the error just fails. A
+scheduled job placed there, and a background command, are refused the write with nobody asked,
+and a command still running at its timeout is ended. The network stays open, and files that are
+not on the secret lists can still be read. Look at the machine's `sandbox` category too: on
+Allow, which a new machine copies from the master, the second run happens outside the sandbox
+and asks nobody. It suits a machine the agent mostly looks at. For one it may only read, the
+`read-only` ceiling is firmer.
+
+With `container`, a command runs in a container with no network and none of the machine's
+folders, so it cannot manage the machine.
 
 Every call is in the machine's audit log (`<child dir>/audit/audit.jsonl`, hash-chained, and a
 line in the system log) before it runs. The master's own record of the call (`fleet` log,

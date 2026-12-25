@@ -120,6 +120,28 @@ func TestToolSchemasAreJSON(t *testing.T) {
 	}
 }
 
+func TestRunsOnIsForACommandThatHasToRunThere(t *testing.T) {
+	const want = "the fleet machine a shell job runs on, by name, only when the command has to run there; leave out to run on this computer"
+	for _, sp := range NewDispatcher(&fakeManager{}, approve).Tools() {
+		if sp.Name != "cron_add" {
+			continue
+		}
+		var schema struct {
+			Properties map[string]struct {
+				Description string `json:"description"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(sp.Parameters, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if got := schema.Properties["runs_on"].Description; got != want {
+			t.Errorf("runs_on is described as %q, want %q", got, want)
+		}
+		return
+	}
+	t.Fatal("there is no cron_add")
+}
+
 func TestDispatchAddValidation(t *testing.T) {
 	f := &fakeManager{}
 	d := NewDispatcher(f, approve)
