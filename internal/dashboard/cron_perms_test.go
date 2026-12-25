@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -81,8 +83,34 @@ func (f *fakeCronPerms) Jobs() []CronJobView {
 		if out[i].Fleet != nil {
 			out[i].Fleet = &CronFleetView{Own: out[i].Fleet.Own, Targets: slices.Clone(out[i].Fleet.Targets)}
 		}
+		out[i].Seen = seenOf(out[i])
 	}
 	return out
+}
+
+func seenOf(j CronJobView) string {
+	j.Enabled, j.Runs, j.Seen = false, "", ""
+	b, err := json.Marshal(j)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (f *fakeCronPerms) moved(job, seen string) error {
+	if i := slices.IndexFunc(f.jobs, func(j CronJobView) bool { return j.ID == job }); i >= 0 && seenOf(f.jobs[i]) != seen {
+		return ErrCronMoved
+	}
+	return nil
+}
+
+func (f *fakeCronPerms) asShown(v url.Values) url.Values {
+	for _, j := range f.Jobs() {
+		if j.ID == v.Get("job") && !v.Has("seen") {
+			return withField(v, "seen", j.Seen)
+		}
+	}
+	return v
 }
 
 func (f *fakeCronPerms) call(format string, args ...any) error {
@@ -116,9 +144,12 @@ func (f *fakeCronPerms) targets(ids []string) []CronTarget {
 	return out
 }
 
-func (f *fakeCronPerms) SetPermission(job, key, mode string) error {
+func (f *fakeCronPerms) SetPermission(job, key, mode, seen string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.moved(job, seen); err != nil && mode != "deny" {
+		return err
+	}
 	if err := f.call("set %q %s=%s", job, key, mode); err != nil {
 		return err
 	}
@@ -132,9 +163,12 @@ func (f *fakeCronPerms) SetPermission(job, key, mode string) error {
 	return nil
 }
 
-func (f *fakeCronPerms) UseDefault(job, key string) error {
+func (f *fakeCronPerms) UseDefault(job, key, seen string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.moved(job, seen); err != nil {
+		return err
+	}
 	if err := f.call("default %q %s", job, key); err != nil {
 		return err
 	}
@@ -153,9 +187,15 @@ func (f *fakeCronPerms) UseDefault(job, key string) error {
 	return nil
 }
 
-func (f *fakeCronPerms) SetFleet(job string, ids []string) error {
+func (f *fakeCronPerms) SetFleet(job string, ids []string, seen string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, j := range f.jobs {
+		adds := slices.ContainsFunc(ids, func(id string) bool { return j.Fleet == nil || !hasTarget(j.Fleet.Targets, id) })
+		if err := f.moved(job, seen); err != nil && j.ID == job && adds {
+			return err
+		}
+	}
 	if err := f.call("fleet %q %s", job, strings.Join(ids, ",")); err != nil {
 		return err
 	}
@@ -377,7 +417,7 @@ func TestCronPerms_SetOneAtATime(t *testing.T) {
 	s := cronPermsServer(f)
 	post := func(form string, set func(*http.Request)) (int, string) {
 		v, _ := url.ParseQuery(form)
-		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", v, set)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", f.asShown(v), set)
 		return rec.Code, rec.Body.String()
 	}
 	for _, loosens := range []string{"category=category.destructive&mode=allow", "job=j1&category=execute&mode=allow", "job=j1&category=category.exec&mode=unset",
@@ -454,7 +494,7 @@ func TestCronPerms_FleetMachines(t *testing.T) {
 	s := cronPermsServer(f)
 	post := func(form string) (int, string) {
 		v, _ := url.ParseQuery(form)
-		rec := sendForm(s.Handler(), http.MethodPost, "/cron/fleet", v, inPlace)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/fleet", f.asShown(v), inPlace)
 		return rec.Code, rec.Body.String()
 	}
 	if code, _ := post("action=add&target=m00000000000000a1"); code != http.StatusPreconditionRequired || f.said() != "" {

@@ -242,7 +242,7 @@
 {{define "job-form"}}<form method="POST" action="/cron/edit" class="cronadd" id="job-text-{{.Job.TextKey}}" data-on:submit__prevent__throttle.1s="@post('/cron/edit', {contentType:'form', retryMaxCount:0})">
     {{if .Job.NeedsSwitch}}<button type="submit" disabled hidden></button>{{end}}
     <input type="hidden" name="job" value="{{.Job.ID}}">
-    <input type="hidden" name="seen" value="{{.Job.TextKey}}">
+    <input type="hidden" name="seen" value="{{.Job.Seen}}">
     <label>{{if eq .Job.Kind "shell"}}The command to run{{else}}What to ask your agent{{end}}
       {{if .Job.OneLine}}<input type="text" name="prompt" class="cinput wide job-line" value="{{.Job.Prompt}}" autocapitalize="off" autocomplete="off" spellcheck="false">
       {{else}}<textarea name="prompt" class="cinput wide job-text{{if eq .Job.Kind "shell"}} job-line{{end}}" rows="4">{{.Job.Prompt}}</textarea>{{end}}
@@ -297,6 +297,7 @@
     {{if .Addable}}
     <form method="POST" action="/cron/fleet" class="cronactions mt" id="jobs-fleet-add-{{.Key}}" data-on:submit__prevent__throttle.1s="@post('/cron/fleet', {contentType:'form', retryMaxCount:0})">
       <input type="hidden" name="job" value="{{$job}}">
+      <input type="hidden" name="seen" value="{{.Seen}}">
       <input type="hidden" name="action" value="add">
       <input type="hidden" name="confirm" value="yes">
       <select name="target" multiple size="4" aria-label="Machines and groups to add" required>{{range .Addable}}<option value="{{.ID}}">{{visibleText .Name}}{{if .Group}} (group){{end}}</option>{{end}}</select>

@@ -58,6 +58,15 @@ func (l *cronSetLab) set(id, setting string, values ...string) {
 	}
 }
 
+func (l *cronSetLab) shown(id string) string {
+	for _, j := range (dashCron{l.m}).Jobs() {
+		if j.ID == id {
+			return j.Seen
+		}
+	}
+	return ""
+}
+
 func (l *cronSetLab) refused(id, setting, want string, values ...string) {
 	l.t.Helper()
 	if err := l.m.setPerm(id, setting, values, surfaceTUI); err == nil || err.Error() != want {

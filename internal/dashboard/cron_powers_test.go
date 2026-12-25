@@ -69,7 +69,7 @@ func TestCronPowers_OneJobAtATime(t *testing.T) {
 	}
 	post := func(form string) (int, string) {
 		v, _ := url.ParseQuery(form)
-		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", v, inPlace)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", f.asShown(v), inPlace)
 		return rec.Code, rec.Body.String()
 	}
 	for _, key := range []string{CronKeyComputer, CronKeyStarts} {

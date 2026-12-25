@@ -764,16 +764,21 @@ func cronFmtTime(t time.Time) string {
 	return t.Format("2006-01-02 15:04")
 }
 
-func (m *cronManager) runAsync(id string) error {
+func (m *cronManager) runAsync(id string, checks ...func(croneng.Job) error) error {
 	j, err := m.job(id)
 	if err != nil {
 		return err
 	}
+	for _, check := range checks {
+		if err := check(j); err != nil {
+			return err
+		}
+	}
 	if j.Machine != "" {
-		_, err := m.jobs.runNow(m.base, j)
+		_, err := m.jobs.runNow(m.base, j, checks...)
 		return err
 	}
-	go func() { _, _ = m.engine.RunNow(m.base, id) }()
+	go func() { _, _ = m.engine.RunNow(m.base, id, checks...) }()
 	return nil
 }
 
@@ -783,6 +788,8 @@ func (m *cronManager) runAsyncWith(id, payload string) error {
 	switch {
 	case i < 0:
 		return fmt.Errorf("no job with id %q", id)
+	case cronForAnyone(jobs[i]) != nil:
+		return cronForAnyone(jobs[i])
 	case !jobs[i].Enabled:
 		return errors.New("this job is turned off: turn it on to let its webhook start it")
 	case payload != "" && (jobs[i].KindOf() != croneng.KindPrompt || jobs[i].Exec):
@@ -793,12 +800,12 @@ func (m *cronManager) runAsyncWith(id, payload string) error {
 	}
 	if jobs[i].Machine != "" {
 		defer m.hooked.Delete(id)
-		_, err := m.jobs.runNow(m.base, jobs[i])
+		_, err := m.jobs.runNow(m.base, jobs[i], cronForAnyone)
 		return err
 	}
 	go func() {
 		defer m.hooked.Delete(id)
-		_, _ = m.engine.RunNow(croneng.WithPayload(m.base, payload), id)
+		_, _ = m.engine.RunNow(croneng.WithPayload(m.base, payload), id, cronForAnyone)
 	}()
 	return nil
 }
@@ -1063,7 +1070,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
-			Settings: settings, Fleet: reach,
+			Settings: settings, Fleet: reach, Seen: cronSeenKey(j),
 		}
 		if j.Machine != "" {
 			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)
@@ -1089,11 +1096,21 @@ func (a dashCron) Remove(id string) error {
 
 func (a dashCron) ExecEnabled() bool     { return a.m.ExecEnabled() }
 func (a dashCron) SetExec(on bool) error { return a.m.SetExec(on, surfaceDashboard) }
-func (a dashCron) SetEnabled(id string, on bool) error {
-	_, _, err := a.m.setJobEnabled(context.Background(), id, on, actorOperator, surfaceDashboard)
+func (a dashCron) SetEnabled(id string, on, inPerson bool) error {
+	checks := cronStartChecks(inPerson || !on)
+	if j, err := a.m.job(id); err == nil {
+		for _, check := range checks {
+			if err := check(j); err != nil {
+				return err
+			}
+		}
+	}
+	_, _, err := a.m.setJobEnabled(context.Background(), id, on, actorOperator, surfaceDashboard, checks...)
 	return err
 }
-func (a dashCron) RunNow(id string) error { return dashPlaceError(a.m.runAsync(id)) }
+func (a dashCron) RunNow(id string, inPerson bool) error {
+	return dashPlaceError(a.m.runAsync(id, cronStartChecks(inPerson)...))
+}
 
 func dashPlaceError(err error) error {
 	var place jobPlaceError

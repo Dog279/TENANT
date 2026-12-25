@@ -55,7 +55,7 @@ func editable() *fakeCronPerms {
 }
 
 func editForm(j CronJobView, kv ...string) url.Values {
-	return withField(url.Values{"job": {j.ID}, "seen": {j.TextKey()}, "prompt": {strings.ReplaceAll(j.Prompt, "\n", "\r\n")}, "preset": {j.Spec}, "spec": {""}, "tz": {j.TZ}, "name": {j.Name}}, kv...)
+	return withField(url.Values{"job": {j.ID}, "seen": {seenOf(j)}, "prompt": {strings.ReplaceAll(j.Prompt, "\n", "\r\n")}, "preset": {j.Spec}, "spec": {""}, "tz": {j.TZ}, "name": {j.Name}}, kv...)
 }
 
 func jobForm(body string) string {
@@ -107,7 +107,7 @@ func TestCronEdit_SavesOnlyWhatChanged(t *testing.T) {
 		{"the name", editForm(j[0], "name", " mail "), CronJobEdit{Name: str("mail")}, "Saved mail."},
 		{"a command job's name takes no step on the server", editForm(j[1], "name", "disk"), CronJobEdit{Name: str("disk")}, "Saved disk."},
 		{"a command", editForm(j[1], "prompt", "df -a", "confirm", "yes"), CronJobEdit{Prompt: str("df -a")}, "Saved sweep."},
-		{"one field alone", url.Values{"job": {"j1"}, "name": {"mail"}}, CronJobEdit{Name: str("mail")}, "Saved mail."},
+		{"one field alone", url.Values{"job": {"j1"}, "seen": {seenOf(j[0])}, "name": {"mail"}}, CronJobEdit{Name: str("mail")}, "Saved mail."},
 	} {
 		f := editable()
 		body := sendForm(cronPermsServer(f).Handler(), http.MethodPost, "/cron/edit", c.form, inPlace).Body.String()
@@ -140,6 +140,8 @@ func TestCronEdit_Refuses(t *testing.T) {
 		{name: "a schedule the control refuses", form: editForm(j[0], "spec", "every tuesday"), says: cronEditFailed, set: func(f *fakeCronPerms) { f.editErr = errors.New("cron: bad spec xyzzy") }},
 		{name: "a job changed since it was opened", form: editForm(j[0], "name", "mail"), says: cronEditStale, set: func(f *fakeCronPerms) { f.jobs[0].Prompt = "new" }},
 		{name: "a job that is gone", form: withField(editForm(j[0]), "job", "gone"), says: cronGone},
+		{name: "a form that does not say what it showed", form: editForm(j[0], "name", "mail", "seen", ""), says: cronEditStale},
+		{name: "a job whose machines changed since it was opened", form: editForm(j[0], "name", "mail"), says: cronEditStale, set: func(f *fakeCronPerms) { f.jobs[0].Fleet = &CronFleetView{Own: true, Targets: f.view.Choices[:1]} }},
 		{name: "no job", form: url.Values{"prompt": {"x"}}, says: cronGone},
 		{name: "a script with the API key", form: editForm(j[0], "name", "mail"), code: http.StatusForbidden, says: cronSignIn, as: datastar},
 	} {

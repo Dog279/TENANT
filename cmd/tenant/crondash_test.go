@@ -142,22 +142,22 @@ func TestDashCronSetsWhatThePageSends(t *testing.T) {
 		value       string
 		own         bool
 	}{
-		{"changes allowed by default", func() error { return a.SetPermission("", "execute", "allow") }, "security/4706 setting=execute value=on was=off" + by, "", "execute", "on", false},
-		{"changes denied by default", func() error { return a.SetPermission("", "execute", "deny") }, "security/4706 setting=execute value=off was=on" + by, "", "execute", "off", false},
-		{"a default denied", func() error { return a.SetPermission("", "category.send", "deny") }, "security/4706 setting=send value=deny was=allow" + by, "", "category.send", "deny", false},
-		{"a job's changes allowed", func() error { return a.SetPermission("j1", "execute", "allow") }, job + "execute on" + by, "j1", "execute", "on", true},
-		{"a job's own value", func() error { return a.SetPermission("j1", "category.write", "deny") }, job + "write deny" + by, "j1", "category.write", "deny", true},
-		{"a power given to one job", func() error { return a.SetPermission("j1", "category.sandbox", "allow") }, job + "sandbox allow" + by, "j1", "category.sandbox", "allow", true},
-		{"and taken back", func() error { return a.SetPermission("j1", "category.sandbox", "deny") }, job + "sandbox deny" + by, "j1", "category.sandbox", "deny", false},
-		{"a job started outside", func() error { return a.SetPermission("j1", "starts", "allow") }, job + "starts outside" + by, "j1", "starts", "outside", true},
-		{"and inside again", func() error { return a.SetPermission("j1", "starts", "deny") }, job + "starts inside" + by, "j1", "starts", "inside", false},
-		{"one setting back", func() error { return a.UseDefault("j1", "execute") }, job + "execute follows the default" + by, "j1", "execute", "off", false},
-		{"a default list", func() error { return a.SetFleet("", []string{web.id}) }, "security/4706 setting=fleet value=" + web.id + " was=none" + by, "", "fleet", "web1", false},
-		{"an own empty list", func() error { return a.SetFleet("j1", nil) }, job + "fleet machines: " + by, "j1", "fleet", "none", true},
-		{"an own list", func() error { return a.SetFleet("j1", []string{"group:lab"}) }, job + "fleet machines: group:lab" + by, "j1", "fleet", "group lab", true},
-		{"the list back", func() error { return a.UseDefault("j1", "fleet") }, job + "fleet machines follow the default" + by, "j1", "fleet", "web1", false},
-		{"everything back", func() error { return a.UseDefault("j1", "") }, job + "back on the defaults" + by, "j1", "category.write", "allow", false},
-		{"the default list emptied", func() error { return a.SetFleet("", nil) }, "security/4706 setting=fleet value=none was=" + web.id + by, "", "fleet", "none", false},
+		{"changes allowed by default", func() error { return a.SetPermission("", "execute", "allow", "") }, "security/4706 setting=execute value=on was=off" + by, "", "execute", "on", false},
+		{"changes denied by default", func() error { return a.SetPermission("", "execute", "deny", "") }, "security/4706 setting=execute value=off was=on" + by, "", "execute", "off", false},
+		{"a default denied", func() error { return a.SetPermission("", "category.send", "deny", "") }, "security/4706 setting=send value=deny was=allow" + by, "", "category.send", "deny", false},
+		{"a job's changes allowed", func() error { return a.SetPermission("j1", "execute", "allow", l.shown("j1")) }, job + "execute on" + by, "j1", "execute", "on", true},
+		{"a job's own value", func() error { return a.SetPermission("j1", "category.write", "deny", l.shown("j1")) }, job + "write deny" + by, "j1", "category.write", "deny", true},
+		{"a power given to one job", func() error { return a.SetPermission("j1", "category.sandbox", "allow", l.shown("j1")) }, job + "sandbox allow" + by, "j1", "category.sandbox", "allow", true},
+		{"and taken back", func() error { return a.SetPermission("j1", "category.sandbox", "deny", l.shown("j1")) }, job + "sandbox deny" + by, "j1", "category.sandbox", "deny", false},
+		{"a job started outside", func() error { return a.SetPermission("j1", "starts", "allow", l.shown("j1")) }, job + "starts outside" + by, "j1", "starts", "outside", true},
+		{"and inside again", func() error { return a.SetPermission("j1", "starts", "deny", l.shown("j1")) }, job + "starts inside" + by, "j1", "starts", "inside", false},
+		{"one setting back", func() error { return a.UseDefault("j1", "execute", l.shown("j1")) }, job + "execute follows the default" + by, "j1", "execute", "off", false},
+		{"a default list", func() error { return a.SetFleet("", []string{web.id}, l.shown("")) }, "security/4706 setting=fleet value=" + web.id + " was=none" + by, "", "fleet", "web1", false},
+		{"an own empty list", func() error { return a.SetFleet("j1", nil, l.shown("j1")) }, job + "fleet machines: " + by, "j1", "fleet", "none", true},
+		{"an own list", func() error { return a.SetFleet("j1", []string{"group:lab"}, l.shown("j1")) }, job + "fleet machines: group:lab" + by, "j1", "fleet", "group lab", true},
+		{"the list back", func() error { return a.UseDefault("j1", "fleet", l.shown("j1")) }, job + "fleet machines follow the default" + by, "j1", "fleet", "web1", false},
+		{"everything back", func() error { return a.UseDefault("j1", "", l.shown("j1")) }, job + "back on the defaults" + by, "j1", "category.write", "allow", false},
+		{"the default list emptied", func() error { return a.SetFleet("", nil, l.shown("")) }, "security/4706 setting=fleet value=none was=" + web.id + by, "", "fleet", "none", false},
 		{"a rule about the agent", func() error { return a.SetAgentRule("agent.fleet_exec", "ask") }, "security/4706 setting=agent.fleet_exec value=ask was=deny" + by, "", "agent.fleet_exec", "ask", false},
 	} {
 		if err := c.do(); err != nil {
@@ -170,13 +170,13 @@ func TestDashCronSetsWhatThePageSends(t *testing.T) {
 	}
 	before := l.file()
 	for name, do := range map[string]func() error{
-		"changes set to ask":   func() error { return a.SetPermission("", "execute", "ask") },
-		"a fixed kind":         func() error { return a.SetPermission("j1", "category.mcp", "allow") },
-		"a job that is gone":   func() error { return a.UseDefault("gone", "") },
-		"every job outside":    func() error { return a.SetPermission("", "starts", "allow") },
-		"an unknown machine":   func() error { return a.SetFleet("j1", []string{"m0123456789abcdef"}) },
+		"changes set to ask":   func() error { return a.SetPermission("", "execute", "ask", "") },
+		"a fixed kind":         func() error { return a.SetPermission("j1", "category.mcp", "allow", l.shown("j1")) },
+		"a job that is gone":   func() error { return a.UseDefault("gone", "", l.shown("gone")) },
+		"every job outside":    func() error { return a.SetPermission("", "starts", "allow", "") },
+		"an unknown machine":   func() error { return a.SetFleet("j1", []string{"m0123456789abcdef"}, l.shown("j1")) },
 		"a rule nobody has":    func() error { return a.SetAgentRule("agent.moon", "allow") },
-		"a default of default": func() error { return a.UseDefault("", "execute") },
+		"a default of default": func() error { return a.UseDefault("", "execute", l.shown("")) },
 	} {
 		if err := do(); err == nil {
 			t.Errorf("%s was not refused", name)

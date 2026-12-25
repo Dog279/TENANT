@@ -27,7 +27,7 @@ var (
 	errCronShellJob = errors.New("a shell job runs one command, so it has no execute or fleet setting: deny exec for it, or turn it off")
 )
 
-func (m *cronManager) setPerm(id, setting string, values []string, surface string) error {
+func (m *cronManager) setPerm(id, setting string, values []string, surface string, checks ...func(croneng.Job) error) error {
 	if len(values) > maxCronPermValues {
 		return fmt.Errorf("at most %d machines and groups", maxCronPermValues)
 	}
@@ -49,19 +49,19 @@ func (m *cronManager) setPerm(id, setting string, values []string, surface strin
 	if err != nil {
 		return err
 	}
-	return m.editJob(id, c.state(), surface, c.onJob)
+	return m.editJob(id, c.state(), surface, c.onJob, checks...)
 }
 
-func (m *cronManager) resetPerms(id, surface string) error {
+func (m *cronManager) resetPerms(id, surface string, checks ...func(croneng.Job) error) error {
 	return m.editJob(id, "back on the defaults", surface, func(d *croneng.JobDef) {
 		d.Exec, d.Outside, d.Fleet, d.UseDefault, d.Permissions = false, false, nil, nil, nil
 		if d.KindOf() != croneng.KindShell {
 			d.UseDefault = []string{croneng.SettingExec, croneng.SettingFleet}
 		}
-	})
+	}, checks...)
 }
 
-func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobDef)) error {
+func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobDef), checks ...func(croneng.Job) error) error {
 	if _, err := m.job(id); err != nil {
 		return err
 	}
@@ -73,7 +73,7 @@ func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobD
 			return errCronPermSame
 		}
 		return nil
-	})
+	}, checks...)
 	if errors.Is(err, errCronPermSame) {
 		return nil
 	}

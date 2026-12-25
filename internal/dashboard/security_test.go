@@ -416,25 +416,25 @@ func TestRouteInventory(t *testing.T) {
 		}
 		seen[route] = true
 		for _, f := range g.confirms {
-			if rec := sendForm(s.Handler(), method, path, f, nil); rec.Code != http.StatusPreconditionRequired || !strings.Contains(rec.Body.String(), notConfirmed) {
+			if rec := sendForm(s.Handler(), method, path, f, here); rec.Code != http.StatusPreconditionRequired || !strings.Contains(rec.Body.String(), notConfirmed) {
 				t.Errorf("%s %v without confirm = %d, want 428", route, f, rec.Code)
 			}
-			if rec := sendForm(s.Handler(), method, path, withField(f, "confirm", "yes"), nil); rec.Code == http.StatusPreconditionRequired {
+			if rec := sendForm(s.Handler(), method, path, withField(f, "confirm", "yes"), here); rec.Code == http.StatusPreconditionRequired {
 				t.Errorf("%s %v with confirm=yes still asks", route, f)
 			}
 		}
 		for _, f := range g.passes {
-			if rec := sendForm(s.Handler(), method, path, f, nil); rec.Code == http.StatusPreconditionRequired {
+			if rec := sendForm(s.Handler(), method, path, f, here); rec.Code == http.StatusPreconditionRequired {
 				t.Errorf("%s %v asks for a confirm step it shouldn't", route, f)
 			}
 		}
 		if g.arm != nil {
 			armed := inventoryServer(Config{})
 			f := g.arm(armed)
-			if rec := sendForm(armed.Handler(), method, path, f, nil); rec.Code != http.StatusPreconditionRequired {
+			if rec := sendForm(armed.Handler(), method, path, f, here); rec.Code != http.StatusPreconditionRequired {
 				t.Errorf("%s %v, armed, without confirm = %d, want 428", route, f, rec.Code)
 			}
-			if rec := sendForm(armed.Handler(), method, path, withField(f, "confirm", "yes"), nil); rec.Code == http.StatusPreconditionRequired {
+			if rec := sendForm(armed.Handler(), method, path, withField(f, "confirm", "yes"), here); rec.Code == http.StatusPreconditionRequired {
 				t.Errorf("%s %v, armed, with confirm=yes still asks", route, f)
 			}
 		}

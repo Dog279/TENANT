@@ -73,6 +73,8 @@ func TestCronPermsCommand(t *testing.T) {
 	}
 	const reach = " and no other fleet machine; each call is still checked by that machine's scheme, and unattended, ask means no"
 
+	const got = "\n  the job: write the report"
+
 	says("defaults", cronDefaultsText)
 	says("job s1", cronShellJobText)
 	placed := croneng.Job{JobDef: croneng.JobDef{ID: "far", Kind: croneng.KindShell, Machine: "m0000000000000001"}}
@@ -98,12 +100,14 @@ func TestCronPermsCommand(t *testing.T) {
 		{"job j2 set web deny", "cron: j2 web deny (its own)"},
 		{"job j2 reset", "cron: j2 is back on the defaults"},
 		{"job s1 set exec deny", "cron: s1 exec deny (its own)"},
-		{"job s1 set sandbox allow", "cron: s1 sandbox allow (its own)"},
-		{"job s1 starts outside", "cron: s1 starts outside the sandbox"},
+		{"job s1 set sandbox allow", "cron: s1 sandbox allow (its own)" + got},
+		{"job s1 starts outside", "cron: s1 starts outside the sandbox" + got},
 		{"job s1 starts inside", "cron: s1 starts inside the sandbox"},
-		{"job j2 starts Outside", "cron: j2 starts outside the sandbox"},
+		{"job j2 starts Outside", "cron: j2 starts outside the sandbox" + got},
 		{"job s1 set sandbox deny", "cron: s1 sandbox follows the default (now deny)"},
-		{"job j2 set computer allow", "cron: j2 computer allow (its own)"},
+		{"job j2 set computer allow", "cron: j2 computer allow (its own)" + got},
+		{"job j2 execute on", "cron: j2 execute on (its own)" + got},
+		{"job j2 set destructive allow", "cron: j2 destructive allow (its own)" + got},
 		{"job j2 reset", "cron: j2 is back on the defaults"},
 		{"job s1 reset", "cron: s1 is back on the defaults"},
 		{"job j1 fleet web1 lab", "cron: j1 may reach group Lab, web1" + reach},

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -18,9 +19,12 @@ const (
 	cronAddNeeds   = "A job needs a schedule and something to do."
 	cronWhenFailed = "Check the schedule (for example 0 9 * * 1-5, or @every 30m) and the time zone."
 	cronEditFailed = "Couldn't save that job. " + cronWhenFailed + " Nothing changed."
+	cronMoved      = "That job changed after you opened it. It is shown here as it is now. Nothing changed."
 	cronEditStale  = "That job changed after you opened it. Close this and open it again to see it as it is now. Nothing changed."
 	cronSaveSaid   = "From its next run this job does what is written here, with nobody watching."
 )
+
+const ErrCronMoved = PlainError(cronMoved)
 
 var (
 	anyLineEnd = strings.NewReplacer("\r\n", "\n", "\r", "\n")
@@ -181,7 +185,10 @@ func (s *Server) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 		s.cronEdited(w, r, job.ID, "Nothing changed: "+job.Label()+" already says that.", "")
 		return
 	default:
-		if err := s.cron.Edit(job.ID, e); err != nil {
+		switch err := s.cron.Edit(job.ID, r.FormValue("seen"), e); {
+		case errors.Is(err, ErrCronMoved):
+			problem = cronEditStale
+		case err != nil:
 			problem = s.flashFor(r.Context(), "cron edit", err, cronEditFailed)
 		}
 	}
@@ -196,7 +203,7 @@ func (s *Server) handleCronEdit(w http.ResponseWriter, r *http.Request) {
 }
 
 func cronEditOf(f url.Values, job CronJobView) (e CronJobEdit, problem string) {
-	if seen := f.Get("seen"); seen != "" && seen != job.TextKey() {
+	if f.Get("seen") != job.Seen {
 		return e, cronEditStale
 	}
 	if f.Has("prompt") {

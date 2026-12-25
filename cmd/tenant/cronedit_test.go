@@ -42,12 +42,12 @@ func TestThePersonEditsAJobTheAgentMayNot(t *testing.T) {
 		{dashboard.CronJobEdit{Spec: words("@every 1h"), TZ: words("Europe/Oslo")}, "security/4702 job=nightly id=j1 state=edited (schedule, timezone)" + by},
 		{dashboard.CronJobEdit{Name: words("mail")}, "security/4702 job=mail id=j1 state=edited (name)" + by},
 	} {
-		if err := a.Edit("j1", c.edit); err != nil {
+		if err := a.Edit("j1", l.shown("j1"), c.edit); err != nil {
 			t.Fatal(err)
 		}
 		l.records(c.want)
 	}
-	if err := a.Edit("j1", dashboard.CronJobEdit{Name: words("mail")}); err != nil {
+	if err := a.Edit("j1", l.shown("j1"), dashboard.CronJobEdit{Name: words("mail")}); err != nil {
 		t.Errorf("the same name again: %v", err)
 	}
 	l.records()
@@ -91,7 +91,7 @@ func TestAnEditThatDoesNotReadChangesNothing(t *testing.T) {
 		{"a text over the limit", "j1", dashboard.CronJobEdit{Prompt: words(strings.Repeat("x", 8193))}, "The job's prompt is 8193 bytes; at most 8192."},
 		{"a destructive command on a machine", far, dashboard.CronJobEdit{Prompt: words("rm -rf /")}, "The command looks destructive"},
 	} {
-		err := a.Edit(c.id, c.edit)
+		err := a.Edit(c.id, l.shown(c.id), c.edit)
 		var plain dashboard.PlainError
 		if err == nil || errors.As(err, &plain) != (c.plain != "") || !strings.HasPrefix(string(plain), c.plain) {
 			t.Errorf("%s: %T %v, want the page's words %q", c.name, err, err, c.plain)
@@ -102,7 +102,7 @@ func TestAnEditThatDoesNotReadChangesNothing(t *testing.T) {
 	if err := a.Add(dashboard.CronAddSpec{Spec: "@daily", Prompt: strings.Repeat("x", 8193), Kind: "prompt"}); err != dashboard.PlainError("The job's prompt is 8193 bytes; at most 8192.") {
 		t.Errorf("a new job over the limit: %v", err)
 	}
-	if err := a.Edit(far, dashboard.CronJobEdit{Prompt: words("df -a")}); err != nil {
+	if err := a.Edit(far, l.shown(far), dashboard.CronJobEdit{Prompt: words("df -a")}); err != nil {
 		t.Errorf("a command on a machine: %v", err)
 	}
 	if j, _ := l.m.job(far); j.Prompt != "df -a" || j.Machine != web.id {
@@ -114,7 +114,8 @@ func TestAnEditedJobKeepsItsRunsAndItsSwitch(t *testing.T) {
 	l := newCronRunLab(t, croneng.JobDef{ID: "s1", Kind: croneng.KindShell, Prompt: "echo one"})
 	m := newCronManager(context.Background(), l.engine, l.gate, nil)
 	l.run("s1")
-	if err := (dashCron{m}).Edit("s1", dashboard.CronJobEdit{Prompt: words("echo two")}); err != nil {
+	was, _ := m.job("s1")
+	if err := (dashCron{m}).Edit("s1", cronSeenKey(was), dashboard.CronJobEdit{Prompt: words("echo two")}); err != nil {
 		t.Fatal(err)
 	}
 	j, err := m.job("s1")

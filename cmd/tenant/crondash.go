@@ -3,6 +3,9 @@ package main
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -79,12 +82,46 @@ func dashCronChoices() ([]dashboard.CronTarget, error) {
 	return out, nil
 }
 
-func (a dashCron) Edit(id string, e dashboard.CronJobEdit) error {
-	_, _, err := a.m.changeJob(context.Background(), id, cronp.Edit{Name: e.Name, Spec: e.Spec, Prompt: e.Prompt, TZ: e.TZ}, surfaceDashboard)
+func cronSeenKey(j croneng.Job) string {
+	d := j.JobDef
+	d.Enabled = false
+	sum := sha256.Sum256(fmt.Appendf(nil, "%#v %#v", d, j.Modes))
+	return hex.EncodeToString(sum[:])
+}
+
+func cronAsShown(seen string) func(croneng.Job) error {
+	return func(now croneng.Job) error {
+		if cronSeenKey(now) != seen {
+			return dashboard.ErrCronMoved
+		}
+		return nil
+	}
+}
+
+func cronForAnyone(j croneng.Job) error {
+	if len(j.Held()) > 0 {
+		return dashboard.ErrCronInPerson
+	}
+	return nil
+}
+
+func cronStartChecks(inPerson bool) []func(croneng.Job) error {
+	if inPerson {
+		return nil
+	}
+	return []func(croneng.Job) error{cronForAnyone}
+}
+
+func (a dashCron) Edit(id, seen string, e dashboard.CronJobEdit) error {
+	_, _, err := a.m.changeJob(context.Background(), id, cronp.Edit{Name: e.Name, Spec: e.Spec, Prompt: e.Prompt, TZ: e.TZ}, surfaceDashboard, cronAsShown(seen))
 	return dashPlaceError(err)
 }
 
-func (a dashCron) SetPermission(job, key, mode string) error {
+func (a dashCron) SetPermission(job, key, mode, seen string) error {
+	var checks []func(croneng.Job) error
+	if mode != croneng.ModeDeny {
+		checks = append(checks, cronAsShown(seen))
+	}
 	if key == dashboard.CronKeyChanges {
 		switch mode {
 		case croneng.ModeAllow:
@@ -101,21 +138,27 @@ func (a dashCron) SetPermission(job, key, mode string) error {
 			mode = cronInside
 		}
 	}
-	return a.m.setPerm(job, key, []string{mode}, surfaceDashboard)
+	return a.m.setPerm(job, key, []string{mode}, surfaceDashboard, checks...)
 }
 
-func (a dashCron) UseDefault(job, key string) error {
+func (a dashCron) UseDefault(job, key, seen string) error {
 	if key == "" {
-		return a.m.resetPerms(job, surfaceDashboard)
+		return a.m.resetPerms(job, surfaceDashboard, cronAsShown(seen))
 	}
-	return a.m.setPerm(job, key, []string{cronPermDefault}, surfaceDashboard)
+	return a.m.setPerm(job, key, []string{cronPermDefault}, surfaceDashboard, cronAsShown(seen))
 }
 
-func (a dashCron) SetFleet(job string, targets []string) error {
+func (a dashCron) SetFleet(job string, targets []string, seen string) error {
+	adds := func(now croneng.Job) error {
+		if slices.ContainsFunc(targets, func(id string) bool { return id != cronPermNone && !slices.Contains(now.Fleet, id) }) {
+			return cronAsShown(seen)(now)
+		}
+		return nil
+	}
 	if len(targets) == 0 {
 		targets = []string{cronPermNone}
 	}
-	return a.m.setPerm(job, cronPermFleet, targets, surfaceDashboard)
+	return a.m.setPerm(job, cronPermFleet, targets, surfaceDashboard, adds)
 }
 
 func (a dashCron) SetAgentRule(key, mode string) error {

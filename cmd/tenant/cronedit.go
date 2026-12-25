@@ -20,7 +20,7 @@ func cronTextFits(tooLong string) error {
 	return jobPlaceError("the job's " + tooLong)
 }
 
-func (m *cronManager) changeJob(ctx context.Context, id string, e cronp.Edit, surface string) (j croneng.Job, what []string, err error) {
+func (m *cronManager) changeJob(ctx context.Context, id string, e cronp.Edit, surface string, checks ...func(croneng.Job) error) (j croneng.Job, what []string, err error) {
 	e.Exec, e.Fleet = nil, nil
 	was, err := m.job(id)
 	if err != nil {
@@ -40,7 +40,7 @@ func (m *cronManager) changeJob(ctx context.Context, id string, e cronp.Edit, su
 			return errCronPermSame
 		}
 		return nil
-	})
+	}, checks...)
 	if errors.Is(err, errCronPermSame) {
 		return was, nil, nil
 	}

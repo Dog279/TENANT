@@ -342,7 +342,8 @@ links again and takes the jobs off. Results from that time are logged as `fleet/
 - **The goal-loop rule knows the terminal app's `/goal` only.** Anything else that starts tasks on
   the operator's context must be given to `cronInLoop`.
 - **An edit by the agent costs a job its own allows** even when only the schedule moved.
-- **The API key can still turn the switch on and add a command job**, as before.
+- **The API key can still add a command job and turn the switch off**, as before. Turning the
+  switch on takes the operator: `/cron exec on`, or the page in a signed-in browser.
 - **The agent cannot** name a group or set a job's kinds of action. A card records the asker as
   `tenant`. A refusal on a relay's turn is not in the Security log.
 - **`tenant permissions` does not show these settings.** `tenant security audit` lists every job that
