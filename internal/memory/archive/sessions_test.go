@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -59,19 +60,6 @@ func appendRaw(t *testing.T, path, text string) {
 	if err := os.WriteFile(path, append(old, text...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func lineBytes(t *testing.T, events ...Event) int64 {
-	t.Helper()
-	var n int64
-	for _, e := range events {
-		b, err := json.Marshal(e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n += int64(len(b)) + 1
-	}
-	return n
 }
 
 func listed(t *testing.T, ix *SessionIndex, limit int) []SessionInfo {
@@ -186,8 +174,9 @@ func TestSessions_OneEntryForASessionInSeveralMonths(t *testing.T) {
 	}
 	put(t, dir, events...)
 	got := only(t, dir)
-	want := SessionInfo{ID: "s", Title: "the first", LastUsed: last, Messages: 3, Tokens: int(lineBytes(t, events...) / 4), TitleDue: true}
-	if got != want {
+	want := SessionInfo{ID: "s", Title: "the first", LastUsed: last, Messages: 3, TitleDue: true,
+		Replay: Replay{Bytes: 37, Since: 37, Newest: []Replayed{{"user", 13}, {"assistant", 12}, {"user", 12}}}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -237,17 +226,6 @@ func TestSessions_CountsWhatTheChatShows(t *testing.T) {
 	}
 }
 
-func TestSessions_SizeCountsAToolResultOnceUpToTheCap(t *testing.T) {
-	big := strings.Repeat("x", 200<<10)
-	dir := t.TempDir()
-	user, small := said("s", "user", big, sessionT0), toolLine("s", "noon", sessionT0)
-	put(t, dir, user, toolLine("s", big, sessionT0), small)
-	want := int((lineBytes(t, user, small) + sessionResultCap) / 4)
-	if got := only(t, dir).Tokens; got != want {
-		t.Errorf("tokens = %d, want %d", got, want)
-	}
-}
-
 func TestSessions_LongAndTornLastLines(t *testing.T) {
 	last := sessionT0.Add(time.Hour)
 	for name, size := range map[string]int{"second window": 20 << 10, "third window": 200 << 10} {
@@ -294,8 +272,8 @@ func TestSessions_ALineOverTheLimitDoesNotEndTheFile(t *testing.T) {
 	first, after := said("s", "user", "hi", sessionT0), said("s", "user", "still here", sessionT0)
 	put(t, dir, first, toolLine("s", strings.Repeat("x", sessionLineMax+1), sessionT0), after)
 	got := only(t, dir)
-	if want := int((lineBytes(t, first, after) + sessionResultCap) / 4); got.Messages != 2 || got.Tokens != want {
-		t.Errorf("got %+v, want 2 messages and %d tokens", got, want)
+	if want := 4 + 2 + 4 + sessionLineMax + 4 + 10; got.Messages != 2 || got.Replay.Bytes > want || got.Replay.Bytes < want-1024 {
+		t.Errorf("%d messages and %d bytes, want 2 messages and about %d bytes", got.Messages, got.Replay.Bytes, want)
 	}
 	put(t, dir, said("s", "user", strings.Repeat("y", sessionLineMax+1), sessionT0), after)
 	if got := only(t, dir).Messages; got != 3 {
@@ -313,8 +291,9 @@ func TestSessions_OtherAgentsLinesInTheSameFile(t *testing.T) {
 	theirs.AgentID, theirs.Origin = "tenant-discord", ""
 	mine := said("s", "user", "from me", sessionT0.Add(time.Minute))
 	put(t, dir, theirs, mine)
-	want := SessionInfo{ID: "s", Title: "from me", LastUsed: mine.Timestamp, Messages: 1, Tokens: int(lineBytes(t, mine) / 4), TitleDue: true}
-	if got := only(t, dir); got != want {
+	want := SessionInfo{ID: "s", Title: "from me", LastUsed: mine.Timestamp, Messages: 1, TitleDue: true,
+		Replay: Replay{Bytes: 11, Since: 11, Newest: []Replayed{{"user", 11}}}}
+	if got := only(t, dir); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -405,7 +384,7 @@ func TestScanSession_ReturnsAReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := io.MultiReader(bytes.NewReader(append(line, '\n')), brokenReader{})
-	if err := scanSession(r, "main", &sessionScan{}); err == nil {
+	if err := scanSession(r, "main", 0, &sessionScan{}); err == nil {
 		t.Error("a read error was taken for the end of the file")
 	}
 }

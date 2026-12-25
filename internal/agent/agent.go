@@ -249,6 +249,7 @@ type Agent struct {
 	compaction *hysteresis
 	infoFlow   *infoFlowTracker
 	titles     titleCalls
+	fixed      atomic.Pointer[fixedPart]
 
 	routeMu            sync.Mutex
 	previousRoute      model.Role
@@ -833,7 +834,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		br := assembled.BudgetReport
 		contextUpper := estimateAssembledContextUpper(assembled.Messages, iterTools)
 		a.noteRouteContext(max(br.Total, contextUpper), estimateRouteContextBytes(a.cfg.Working.Messages()))
-		sent := a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
+		sent := a.noteBudget(iter, br, result.SkillsTokens, profile)
 
 		iterCtx, iterCancel := context.WithCancel(ctx)
 		a.setIterCancel(req.Inbox, iterCancel)
@@ -1885,7 +1886,7 @@ func (a *Agent) archiveAssistant(ctx context.Context, resp *model.GenerateRespon
 	now := time.Now().UTC()
 	ev := archive.Event{
 		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
-		Role: "assistant", Content: resp.Text,
+		Role: "assistant", Content: resp.Text, PromptTokens: a.promptOnRecord(resp.Usage),
 	}
 	if len(resp.ToolCalls) > 0 {
 		ev.ToolCalls = make([]archive.ToolCall, len(resp.ToolCalls))

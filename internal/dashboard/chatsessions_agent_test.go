@@ -90,10 +90,12 @@ type archivedChats struct {
 }
 
 func (c archivedChats) Sessions() ([]ChatSession, error) {
+	c.ix.SetResultCap(c.ag.ResultBytes())
 	list, err := c.ix.List(chatSessionsShown)
+	size := c.ag.Continuation(context.Background())
 	rows := make([]ChatSession, 0, len(list))
 	for _, i := range list {
-		rows = append(rows, ChatSession{ID: i.ID, Title: i.Title, Used: i.LastUsed, Messages: i.Messages, Tokens: i.Tokens, Current: i.ID == c.ag.SessionID()})
+		rows = append(rows, ChatSession{ID: i.ID, Title: i.Title, Used: i.LastUsed, Messages: i.Messages, Tokens: size(i), Current: i.ID == c.ag.SessionID()})
 	}
 	return rows, err
 }

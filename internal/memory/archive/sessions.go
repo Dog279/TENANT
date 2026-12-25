@@ -33,14 +33,13 @@ var (
 )
 
 const (
-	sessionPeek      = 512
-	sessionBuf       = 64 << 10
-	sessionLineMax   = 4 << 20
-	sessionScanMax   = 1 << 30
-	sessionFilesMax  = 50000
-	sessionHeadKeys  = 8
-	sessionResultCap = 32 << 10
-	sessionSettled   = 5 * time.Second
+	sessionPeek     = 512
+	sessionBuf      = 64 << 10
+	sessionLineMax  = 4 << 20
+	sessionScanMax  = 1 << 30
+	sessionFilesMax = 50000
+	sessionHeadKeys = 8
+	sessionSettled  = 5 * time.Second
 )
 
 type SessionInfo struct {
@@ -48,8 +47,8 @@ type SessionInfo struct {
 	Title    string
 	LastUsed time.Time
 	Messages int
-	Tokens   int
 	TitleDue bool
+	Replay   Replay
 }
 
 type SessionIndex struct {
@@ -58,6 +57,8 @@ type SessionIndex struct {
 	writer *Writer
 	mu     sync.Mutex
 	files  map[string]*sessionFile
+
+	resultCap int
 }
 
 func NewSessionIndex(w *Writer, agentID string) *SessionIndex {
@@ -85,7 +86,7 @@ type sessionScan struct {
 	autoAt   int
 	asked    bool
 	messages int
-	bytes    int64
+	replay   Replay
 }
 
 type sessionFile struct {
@@ -109,6 +110,9 @@ type sessionLine struct {
 	Role    string    `json:"role"`
 	Content string    `json:"content"`
 	Meta    titleMeta `json:"meta"`
+
+	ToolCalls    []ToolCall `json:"tool_calls"`
+	PromptTokens int        `json:"prompt_tokens"`
 }
 
 type titleMeta struct {
@@ -270,11 +274,10 @@ func (ix *SessionIndex) session(c sessionCand, older []string, live map[string]b
 	}
 	out := SessionInfo{ID: c.id, LastUsed: c.tail.ts}
 	asked, title, auto, autoAt := false, "", "", 0
-	var size int64
 	for _, s := range slices.Backward(scans) {
 		asked = asked || s.asked
 		out.Messages += s.messages
-		size += s.bytes
+		out.Replay.join(s.replay)
 		out.Title = cmp.Or(out.Title, s.first)
 		if s.titled {
 			title = s.title
@@ -286,7 +289,6 @@ func (ix *SessionIndex) session(c sessionCand, older []string, live map[string]b
 	added := out.Messages - autoAt
 	out.TitleDue = title == "" && (auto == "" || added < 0 || added >= titleEvery)
 	out.Title = cmp.Or(title, auto, out.Title)
-	out.Tokens = int(size / 4)
 	return out, asked
 }
 
@@ -300,7 +302,7 @@ func (ix *SessionIndex) scanOf(path string, f *sessionFile) (*sessionScan, error
 	}
 	defer file.Close()
 	s := &sessionScan{}
-	if err := scanSession(io.LimitReader(file, sessionScanMax), ix.agent, s); err != nil {
+	if err := scanSession(io.LimitReader(file, sessionScanMax), ix.agent, ix.resultCap, s); err != nil {
 		return nil, err
 	}
 	f.scan = s
@@ -339,7 +341,7 @@ func peekLine(head []byte) (lineHead, bool) {
 		}
 		if h.role != "" {
 			switch k {
-			case "content", "tool_calls", "tool_result", "meta", json.Delim('}'):
+			case "content", "tool_calls", "tool_result", "meta", "prompt_tokens", json.Delim('}'):
 				return h, h.agentID != "" && !h.ts.IsZero()
 			}
 			return h, false
@@ -366,11 +368,11 @@ func peekLine(head []byte) (lineHead, bool) {
 	return h, false
 }
 
-func scanSession(r io.Reader, agent string, s *sessionScan) error {
+func scanSession(r io.Reader, agent string, resultCap int, s *sessionScan) error {
 	br := bufio.NewReaderSize(r, sessionBuf)
+	keep := resultBytesKept(resultCap)
 	var line []byte
-	var n int64
-	fresh, skip, own, tool := true, false, false, false
+	fresh, skip, tool := true, false, false
 	for {
 		part, err := br.ReadSlice('\n')
 		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
@@ -381,36 +383,34 @@ func scanSession(r io.Reader, agent string, s *sessionScan) error {
 		}
 		if fresh {
 			h, ok := peekLine(part[:min(len(part), sessionPeek)])
-			own, tool = ok && h.agentID == agent, ok && h.role == "tool"
-			skip = ok && (tool || !own)
+			skip = ok && h.agentID != agent
+			tool = ok && !skip && h.role == "tool"
 			fresh = false
 		}
-		n += int64(len(part))
-		if !skip && len(line)+len(part) > sessionLineMax {
+		switch {
+		case tool:
+			line = append(line, part[:min(len(part), keep-len(line))]...)
+		case !skip && len(line)+len(part) > sessionLineMax:
 			skip, line = true, line[:0]
-		}
-		if !skip {
+		case !skip:
 			line = append(line, part...)
 		}
 		if err == nil {
-			if !skip {
-				own, tool = s.add(line, agent)
-			}
 			switch {
-			case own && tool:
-				s.bytes += min(n, sessionResultCap)
-			case own:
-				s.bytes += n
+			case tool:
+				s.replay.addResult(line, resultCap)
+			case !skip:
+				s.add(line, agent, resultCap)
 			}
-			line, n, fresh, skip = line[:0], 0, true, false
+			line, fresh, skip, tool = line[:0], true, false, false
 		}
 	}
 }
 
-func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
+func (s *sessionScan) add(line []byte, agent string, resultCap int) {
 	var l sessionLine
 	if json.Unmarshal(line, &l) != nil || l.AgentID != agent {
-		return false, false
+		return
 	}
 	switch {
 	case l.Role == "system" && l.Meta.Kind == SessionTitleKind && l.Meta.By == titleByAgent:
@@ -426,7 +426,11 @@ func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
 	case l.Role == "assistant" && strings.TrimSpace(l.Content) != "":
 		s.messages++
 	}
-	return true, l.Role == "tool"
+	if l.Role == "tool" {
+		s.replay.addResult(line, resultCap)
+		return
+	}
+	s.replay.addMessage(l)
 }
 
 func headOf(line []byte) (lineHead, bool) {

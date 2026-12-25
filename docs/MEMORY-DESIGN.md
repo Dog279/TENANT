@@ -234,6 +234,7 @@ A reopened session keeps its id and writes to the current month's folder.
 A file can also hold `system` records, which are not messages; `meta.kind` says which:
 `turn_interrupted` (the task was stopped) and `session_title` (the name the operator gave the
 session or, with `meta.by` `agent`, the title the model wrote for it).
+An `assistant` record can hold `prompt_tokens`, the size of its request as the provider counted it.
 
 **Lifecycle:** Append-only. Not read to build a prompt. Used for audit, replay, training data
 collection, compaction, the `recall` tool, and rebuilding a session the operator reopens.

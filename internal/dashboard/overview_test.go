@@ -76,7 +76,7 @@ func TestTokenCountsGoUpToBillions(t *testing.T) {
 	if body := get(t, overviewServer(func(context.Context, time.Time) ([]UsageRun, error) { return runs, nil }, 0, 0), "/").Body.String(); !strings.Contains(body, `<div class="stat-value">1.38B</div>`) || !strings.Contains(body, `<span style="top:24px">2B</span>`) || strings.Contains(body, "1383.38M") {
 		t.Error("the Overview does not count 1,383,380,000 tokens as 1.38B")
 	}
-	if got := (ChatSession{Tokens: 1_383_380_000}).Size(); got != "about 1.38B tokens" {
+	if got := (ChatSession{Tokens: 1_383_380_000}).Size(); got != "about 1.38B tokens to continue" {
 		t.Errorf("a conversation's size is %q", got)
 	}
 }

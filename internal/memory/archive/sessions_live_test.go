@@ -49,7 +49,7 @@ func checkAgainstPlainReader(t *testing.T, dir, agent string) int {
 	t.Logf("first list %v, second %v, %d sessions", first, time.Since(start), len(rows))
 	compared := 0
 	for _, got := range rows {
-		t.Logf("%s  %s  %4d messages  ~%d tokens  %q", got.ID, got.LastUsed.Format(time.RFC3339), got.Messages, got.Tokens, got.Title)
+		t.Logf("%s  %s  %4d messages  %d bytes  %q", got.ID, got.LastUsed.Format(time.RFC3339), got.Messages, got.Replay.Bytes, got.Title)
 		want, err := readPlainly(dir, agent, got.ID)
 		if err != nil {
 			t.Logf("%s: not compared: %v", got.ID, err)

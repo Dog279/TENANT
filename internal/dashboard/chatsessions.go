@@ -80,7 +80,9 @@ func (c ChatSession) Count() string {
 	return ovCount(c.Messages) + " messages"
 }
 
-func (c ChatSession) Size() string { return "about " + control.Tokens(c.Tokens) + " tokens" }
+func (c ChatSession) Size() string {
+	return "about " + control.Tokens(c.Tokens) + " tokens to continue"
+}
 
 func (s *Server) chatOperator(r *http.Request) bool { return s.chats != nil && s.validCookie(r) }
 

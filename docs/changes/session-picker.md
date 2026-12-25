@@ -84,16 +84,44 @@ finished turn and can show one whose file is gone.
   most 80 characters.
 - **Messages:** the operator's messages and the answers with text. Tool calls and a judge's nudges are not
   counted.
-- **Size:** the bytes of its lines divided by 4, each tool result counted up to 32 KiB.
+- **Size:** the tokens that continuing it would send. See below.
 - **Left out:** a session with no message of the operator's left, because a load starts at the first one
   and would refuse it.
 - **More than one month:** a session in several months' folders is one entry.
 
-A line is judged by its first 512 bytes, where the writer puts the time, the agent, the origin and the role,
-so a large tool result is not decoded. On a 24 MB archive that took 23 ms against 177 ms for decoding every
-line. If those keys are elsewhere the whole line is decoded: slower, never wrong. What was read of a file is
+A line is judged by its first 512 bytes, where the writer puts the time, the agent, the origin and the role.
+A tool result is not decoded: its text is measured in place, up to the model's limit for one (reading 24 MB of
+results takes about 14 ms for plain text and 50 ms for text full of escapes, once per file). If those keys are elsewhere the whole line is decoded: slower, never wrong. What was read of a file is
 kept in memory until its size or time changes. A file that could not be read is left out of that call and
 tried again at the next.
+
+### Tokens to continue (TEN-764)
+
+The figure is the next request if the conversation were opened and continued: the history as `LoadSession`
+puts it back, plus the part that is the same for every conversation. `Agent.Continuation`
+(`internal/agent/continuation.go`) measures that fixed part once for a list and sizes each row from what the
+index recorded of its files (`archive.Replay`). It never calls a model.
+
+- **A count on record.** An assistant line holds the prompt tokens the provider counted for the request that
+  made it (`prompt_tokens`). The figure is the newest such count plus the text that came after it, 4 bytes a
+  token. The answer is measured by its text, not by the provider's completion tokens, because those include
+  reasoning that is not sent again. Two kinds of request leave no count: a sum of several requests (`claude -p`
+  with inner steps), and a request made from a summary or shortened results, because a reopened conversation
+  starts from the whole record again.
+- **No count.** The fixed part plus the text of the messages, the names and arguments of tool calls, and each
+  tool result up to the current model's limit, 4 bytes a token. A script's own calls are left out, as they are
+  when the conversation is reopened.
+- **One that is summarised as it opens** (its size reaches `assemble.CompactionPoint`): the fixed part plus
+  what a compaction leaves, the newest exchanges and a summary (`compress.Reopened`), whatever is on record.
+- **The open conversation** is not read again, so its figure comes from what the agent holds when that was
+  summarised or has no count.
+- **The fixed part** is what the last request of this process had besides its messages, while the model and the
+  number of tools are the same. Before the first request it is measured from the same prompt pieces, with the
+  core tools where tools load on demand, three skills, and as many remembered facts and episodes as a request
+  takes.
+
+`TestContinuation_IsWhatTheNextRequestSends` holds the claim: it reads the figure, opens the conversation, runs
+a task, and compares with the request the model got.
 
 ### A name
 
@@ -229,7 +257,10 @@ The list:
 - A session with a line over 4 MiB is listed, but does not open. The page points to Logs.
 - A session whose own messages were all forgotten is not offered. Its answers stay on disk, for `recall` and
   `tenant privacy`.
-- The size is an estimate, and does not know the current model's limit for a tool result.
+- The size is an estimate. It leaves out the next message itself. Which tools, skills and memories a message
+  brings is known only when it is sent, so before the first task after a start the fixed part is a typical one.
+  A count on record keeps the tools and the tokenizer of its day. In a conversation of more than 2,048 messages
+  only the newest are looked at for what a summary would leave.
 - A name is lost while its session stays when a forget or retention removes the message it was given after.
 - The fact inspector can show an empty `system` row for a name at the end of a session's last turn.
 - `tenant privacy sessions` lists by episode and shows no names.
