@@ -755,7 +755,7 @@ func TestAJobThatReachesAMachineIsToldWhenToUseIt(t *testing.T) {
 	r := newFleetToolRig(t)
 	k := r.child("web1", &kidTools{})
 	got, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p", Fleet: []string{k.id}}})
-	if strings.Count(got, "Do everything else here") != 1 {
+	if strings.Count(got, "this job was given it, or only it has what the work needs. Do the rest on this computer.") != 1 {
 		t.Errorf("a job with a machine is not told once when to use it: %q", got)
 	}
 	if got, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p"}}); got != "p" {

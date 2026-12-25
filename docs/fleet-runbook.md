@@ -380,19 +380,23 @@ you turn on later is not offered to a helper that is already running. Research r
 tool your agent has and the helper would not have is refused before anything starts, with the
 names.
 
-**Where a command runs.** The agent is told to use a machine only when the task is about it or
-needs something only it has, and to do everything else on the master. On a Mac, commands on the
-master run in the sandbox by default; on Linux and Windows they run on the master's own host,
+**Where a command runs.** The agent is told to use a machine only when the task or you name it,
+when the job was given it, or when only it has what the work needs, and to do the rest on the
+master. On a Mac, commands on the master run in the sandbox by default; on Linux and Windows
+they run on the master's own host,
 with no sandbox, unless a profile names `container`. This is guidance to the model and not a
 check. What decides a call on a machine is still that machine's scheme, its ceiling and its
-pause. To be sure where something runs, say it in the task. A job you place yourself runs where
-you put it.
+pause. To be sure where something runs, name the machine in the task, and in the prompt of a
+scheduled prompt job too: the job's list of machines says what it may reach, not where each step
+runs. A shell job you place on a machine runs there.
 
 **A command that does run on a machine is not sandboxed, on a Mac either**, unless that
 machine's own `sandbox` setting says so (section 4).
 
-Every shell command on a machine asks, on the master, until you answer **always**: that
-saves a rule for that machine alone. It does not carry to another machine or to the master.
+A shell command on a machine follows that machine's own scheme, which starts as a copy of the
+master's: with `exec` on Allow there it runs unasked. On Ask it asks, on the master, until you
+answer **always**: that saves a rule for that machine alone. It does not carry
+to another machine or to the master.
 A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the dashboard's
 headline says "on your fleet machine <name>".
 

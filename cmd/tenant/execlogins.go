@@ -121,7 +121,7 @@ const ghAsksText = "gh: its login is not in ~/.config/gh/hosts.yml, so gh asks e
 
 func ghLoginLines(ps []surfaceProbe) []string {
 	home, err := os.UserHomeDir()
-	if err != nil || !slices.ContainsFunc(ps, func(p surfaceProbe) bool { return p.GitLogins }) {
+	if err != nil || !slices.ContainsFunc(ps, func(p surfaceProbe) bool { return p.GitLogins && p.Mode == refusalMode(true) }) {
 		return nil
 	}
 	if exists, token := ghLogin(filepath.Join(home, ".config", "gh")); !exists || token {

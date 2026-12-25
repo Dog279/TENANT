@@ -121,7 +121,7 @@ func TestToolSchemasAreJSON(t *testing.T) {
 }
 
 func TestRunsOnIsForACommandThatHasToRunThere(t *testing.T) {
-	const want = "the fleet machine a shell job runs on, by name, only when the command has to run there; leave out to run on this computer"
+	const want = "the fleet machine a shell job runs on, by name, only when the operator names it or the command has to run there; leave out to run on this computer"
 	for _, sp := range NewDispatcher(&fakeManager{}, approve).Tools() {
 		if sp.Name != "cron_add" {
 			continue

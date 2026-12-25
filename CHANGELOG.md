@@ -87,7 +87,9 @@ Releases page.
   the cost of every command that needs the network. The network stays on by default.
   `tenant sandbox probe`, `tenant doctor` and `tenant security audit`
   (`execution.network-on`, a note that changes no count and no exit code) name the surfaces
-  that have it and give the settings line that turns it off, for one that does not need it.
+  whose enforcing sandbox has it on by default (not one set to `full`; the audit only while the
+  agent can run commands) and give the settings line that turns it off, for one that does not
+  need it. The probe's NET POLICY column shows every surface.
   **A sandboxed command can also read the
   starting environment and arguments of your other processes**, which no macOS sandbox rule
   stops: the 1Password service account token while `op` runs, the `env_set` and `env_pass`
@@ -116,14 +118,16 @@ Releases page.
   reports `permissions.host-exec-allow` as critical when `exec` is on Allow and any surface
   runs on the host, not only the terminal's, and names the surfaces; the dashboard's safety
   page names them too (TEN-748).
-- **The agent uses a fleet machine only when the task needs it.** It is now told to do
-  everything else on the computer Tenant runs on, where on a Mac commands run in the
+- **The agent uses a fleet machine only when the task needs it.** It is now told to use
+  one when the task or you name it, when the job was given it, or when only it has what the work
+  needs, and to do the rest on the computer Tenant runs on, where on a Mac commands run in the
   sandbox, and never to move work to a machine because this computer refused it. Helpers,
   relays and scheduled jobs that reach a machine are told the same. This is guidance to the
   model, not a check: each machine's permissions decide as before, and jobs already placed
   stay where they are. **A command that does run on a fleet machine is still not sandboxed,
   on a Mac either,** unless the `sandbox` key of that machine's `child.json` says so. Name
-  the machine in the task when you want something run there (TEN-748).
+  the machine in the task when you want something run there, and in the prompt of a scheduled
+  prompt job (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter

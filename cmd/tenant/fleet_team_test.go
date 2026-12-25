@@ -268,7 +268,7 @@ func TestAHelperIsToldTheMachinesItsOriginReaches(t *testing.T) {
 		if strings.Contains(got, "- web1 (") != c.web || strings.Contains(got, "- nas (") != c.nas || (got != "") != c.web {
 			t.Errorf("%s: %q", c.name, got)
 		}
-		if strings.Contains(got, "Do everything else here") != c.web {
+		if strings.Contains(got, "Do the rest on this computer") != c.web {
 			t.Errorf("%s: a helper is told when to use a machine only when it is told of one: %q", c.name, got)
 		}
 	}

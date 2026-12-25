@@ -290,6 +290,33 @@ func TestGitLoginsOffIsLive(t *testing.T) {
 	}
 }
 
+func TestDoctorSaysGhAsksOnlyWhereTheSandboxEnforces(t *testing.T) {
+	restrictedOrSkip(t)
+	home := loginHome(t)
+	if err := os.WriteFile(filepath.Join(home, ".config", "gh", "hosts.yml"), []byte("example.com:\n    user: op\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	for name, c := range map[string]struct {
+		profiles map[string]execProfileSetting
+		want     bool
+	}{
+		"built-in":            {nil, true},
+		"dry run":             {map[string]execProfileSetting{"default": {Enforce: &off}}, false},
+		"dry run on one only": {map[string]execProfileSetting{"local": {Enforce: &off}}, true},
+	} {
+		cfg := t.TempDir()
+		if err := (&settings{ExecProfiles: c.profiles}).Save(cfg, "main"); err != nil {
+			t.Fatal(err)
+		}
+		r := checkExecSandbox(context.Background(), &doctorEnv{c: &commonFlags{cfgDir: cfg, dataDir: t.TempDir(), agent: "main"}})
+		if got := strings.Contains(r.Detail, ghAsksText); got != c.want {
+			t.Errorf("%s: doctor says gh asks each time: %v, want %v\n%s", name, got, c.want, r.Detail)
+		}
+	}
+	defaultExecProfiles.Load(nil)
+}
+
 func TestProbeNamesTheLogins(t *testing.T) {
 	restrictedOrSkip(t)
 	home := loginHome(t)
@@ -335,7 +362,7 @@ func TestProbeNamesTheLogins(t *testing.T) {
 	if err := os.Remove(filepath.Join(home, ".config", "gh", "hosts.yml")); err != nil {
 		t.Fatal(err)
 	}
-	if lines := ghLoginLines([]surfaceProbe{{GitLogins: true}}); len(lines) != 0 {
+	if lines := ghLoginLines([]surfaceProbe{{GitLogins: true, Mode: refusalMode(true)}}); len(lines) != 0 {
 		t.Errorf("gh is not logged in at all: %v", lines)
 	}
 }

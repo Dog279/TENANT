@@ -557,7 +557,11 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   takes orders through a file or a pipe in a folder the command may write.
   Tenant suggests `"network": "none"`, and does not set it: `tenant sandbox
   probe`, `tenant doctor` and `tenant security audit` name the surfaces whose
-  network is on. In a chat, a command that then misses the network may ask to
+  enforcing macOS sandbox has the network on by default. They do not name one
+  set to `"network": "full"`, or one with no enforcing sandbox, and the audit
+  names none while the agent cannot run commands: the NET POLICY column of
+  `tenant sandbox probe` shows every surface. In a chat, a command that
+  then misses the network may ask to
   run outside the sandbox, where it has no file boundary either, so `none` suits
   a surface whose commands do not need the network, scheduled shell jobs first.
   **On macOS a command made only of `git` and `gh` calls gets the operator's
