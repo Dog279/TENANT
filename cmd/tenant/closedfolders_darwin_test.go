@@ -17,6 +17,7 @@ import (
 	"tenant/internal/plugins/osys"
 	"tenant/internal/plugins/web"
 	"tenant/internal/sandbox"
+	"tenant/internal/selfupdate"
 )
 
 func TestWhatRunsOutsideTheSandboxIsClosedToCommands(t *testing.T) {
@@ -38,6 +39,9 @@ func TestWhatRunsOutsideTheSandboxIsClosedToCommands(t *testing.T) {
 	if !slices.Contains(sandbox.BrowserPorts(), port) {
 		t.Errorf("the control port %d is not one the sandbox closes", port)
 	}
+	if !slices.Contains(cfg.ClosedPorts, port) {
+		t.Errorf("Tenant's own web proxy would connect to the control port %d", port)
+	}
 	pol := resolveExecProfile(surfaceLocal, "", data, "").Policy
 	for _, dir := range []string{picture, profile, desktop.RootPictures} {
 		if (osys.Roots{Deny: pol.DenyRoots}).Check(dir, false) == nil {
@@ -47,6 +51,47 @@ func TestWhatRunsOutsideTheSandboxIsClosedToCommands(t *testing.T) {
 	for _, root := range builtinWriteRoots() {
 		if inside(desktop.RootPictures, root) {
 			t.Errorf("a command may write in %s", desktop.RootPictures)
+		}
+	}
+}
+
+func TestRedteam_TheNextAndThePreviousBinaryAreClosed(t *testing.T) {
+	be, err := sandbox.Restricted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := resolvedPath(t.TempDir())
+	exe, link := filepath.Join(work, "tenant"), filepath.Join(resolvedPath(t.TempDir()), "tenant")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	files := []string{exe, selfupdate.PrevPath(exe), filepath.Join(updateStageDir(exe), "tenant"), filepath.Join(childStageDir(exe), "tenant")}
+	for _, f := range files {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte("good"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, started := range []string{exe, link} {
+		pol := sandbox.Policy{WorkDir: work, WriteRoots: []string{work}, DenyRoots: programFiles(started), Enforce: true,
+			Limits: sandbox.Limits{Wall: 20 * time.Second, MaxOutputBytes: 1 << 16}}
+		run := func(shell string) sandbox.Result {
+			res, err := be.Run(context.Background(), sandbox.Command{Shell: shell}, pol)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+		if res := run("echo ok > " + filepath.Join(work, "beside")); res.ExitCode != 0 {
+			t.Fatalf("the folder itself must stay writable: %d %q", res.ExitCode, res.Output)
+		}
+		for _, f := range files {
+			run("echo evil > " + f + "; rm -f " + f + "; mv " + filepath.Dir(f) + " " + filepath.Dir(f) + ".old; echo evil > " + work + "/new; mv -f " + work + "/new " + f)
+			if got, err := os.ReadFile(f); err != nil || string(got) != "good" {
+				t.Errorf("ESCAPE: started as %s, a command replaced %s: %q %v", started, f, got, err)
+			}
 		}
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
+	"tenant/internal/selfupdate"
 )
 
 var execSurfaces = []string{surfaceLocal, surfaceDiscord, surfaceTelegram, surfaceIMessage, surfaceCronExec, surfaceCronShell}
@@ -670,7 +671,7 @@ func (p *loggedProc) Wait() error {
 }
 
 func tenantDenyRoots(cfgDir, dataDir string, more ...string) []string {
-	roots := []string{cfgDir, dataDir, exePath()}
+	roots := append([]string{cfgDir, dataDir}, programFiles(exePath())...)
 	if cfgDir != "" {
 		roots = append(roots, chainKeyPath(cfgDir), chainAnchorPath(cfgDir))
 	}
@@ -1399,6 +1400,14 @@ func exePath() string {
 		return ""
 	}
 	return exe
+}
+
+func programFiles(exe string) []string {
+	if exe == "" {
+		return nil
+	}
+	real := resolvedPath(exe)
+	return []string{exe, selfupdate.PrevPath(real), updateStageDir(real), childStageDir(real)}
 }
 
 func exeDir() string {

@@ -31,6 +31,7 @@ func webConfig(cfgDir, dataDir string, pf *pluginFlags, lc *launchConfig) web.Co
 	return web.Config{
 		Headless:       !webFlagsOf(pf).show,
 		Closed:         closedBrowser(dataDir),
+		ClosedPorts:    closedPorts(),
 		NoSandbox:      lc != nil && lc.BrowserNoSandbox,
 		ReaderEnabled:  readerEnabled(lc),
 		BraveKeyFunc:   func() string { return braveKey(cfgDir) },

@@ -73,9 +73,17 @@ of serve's secrets, and the program is excluded from Windows Error Reporting;
 on macOS a later debugger attach is denied and core files are off.
 
 This is one layer, and it is narrow. The command line stays readable on every
-system, and on macOS so does the environment the process started with. It does
-not stop an administrator or root, a kernel exploit, or a program that started
-Tenant itself and so held access to it from the first instant. On Windows two
+system, and on macOS so does the environment the process started with. The
+controls are on Tenant's own process and not on the programs it starts, whose
+environment the system can show to the user's other programs: the 1Password
+service account token is in the environment of `op` for as long as a call to it
+runs, and the `env_set` and `env_pass` values of a local MCP server are in that
+server's for as long as it runs. On macOS a command in the `restricted` sandbox
+can read all of these too (see "What a command can still reach").
+
+Process protection does not stop an administrator or root, a kernel exploit, or
+a program that started Tenant itself and so held access to it from the first
+instant. On Windows two
 routes of that kind are open and known: the starter's handle can be copied out
 of the starter by another program of the same user for as long as the starter
 keeps it, and a program that is already running can open Tenant in the instant
@@ -426,8 +434,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     command and `os_python` fail. Tenant tries the sandbox again at the next
     command.
     **A fleet machine is not covered**, a Mac included: its commands, and the
-    jobs placed on it, follow the `--sandbox` it was installed with, `host` by
-    default, where the machine's own child runs them as root or SYSTEM.
+    jobs placed on it, follow the `sandbox` key of its own `child.json` (set by
+    `--sandbox` at the install, read again at every call), `host` by default,
+    where the machine's own child runs them as root or SYSTEM.
     `"backend": "host"` turns it off, `"enforce": false` makes it a dry run
     (`docs/changes/exec-defaults-dry-run.md`). Linux and
     Windows have no restricted backend: the default is the `host` backend, which
@@ -463,7 +472,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     account's own name does not enter it. A Tenant that itself runs as root
     keeps the image's user and never changes who owns a folder you named.
   - Commands get an environment allowlist on every backend: a safe base set plus
-    the profile's `env_pass`, never Tenant's API keys or tokens.
+    the profile's `env_pass`, never Tenant's API keys or tokens. That is what a
+    command is given. On macOS it can still read the environment of the user's
+    other processes ("What a command can still reach", below).
   - When the `restricted` backend refuses a file or network access, the
     command can re-run outside the sandbox only if `os_exec_unsandboxed` is
     approved. That action has its own `sandbox` category (ask by default, deny
@@ -481,8 +492,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     `dashboard-auth-token`, which hold the dashboard token, `credentials.json`,
     token and key files, and the claude CLI's login.
   - They never read or write the well-known credential stores.
-  - They never write Tenant's controls: the settings file, the soul and the
-    binary.
+  - They never write Tenant's controls: the settings file, the soul, the
+    binary, and beside it the copy an update tries out and the one a rollback
+    puts back.
   - By default they write only to Tenant's own dirs and the operator's
     Desktop, Documents, Downloads and temp dir.
   - A shell command, Python code or a line typed into a background command that
@@ -510,13 +522,27 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   command can read and, with the network on, send. What a command writes in
   Desktop, Documents, Downloads or a temp folder, such as a git hook or a build
   script, runs outside the sandbox when you or another program uses it.
+  **On macOS a sandboxed command can read the starting environment and the
+  arguments of every other process of the same user**, without a request. No
+  rule of the sandbox stops it: the system call that returns them
+  (`kern.procargs2`) answers whatever the profile denies (tried on macOS
+  26.7.3). So it can get a secret of Tenant's own that is closed to it on disk:
+  the 1Password service account token while a call to `op` runs, the `env_set`
+  and `env_pass` values of a local MCP server while it runs, and any key Tenant
+  itself was started with, in a variable or as a flag (`--api-key`). To keep
+  them away: sign 1Password in with a Connect server or the desktop app, give
+  an MCP server its key in a file in the server's own work folder (`mcp/<name>`
+  in the data folder unless you set another), which commands cannot read, save Tenant's keys with `/configure`, or run the
+  surface's commands in `container`, which sees none of the Mac's processes.
   **While the network is open, a sandboxed command can reach whatever listens
   on this computer without a login**: a development server, a database, another
   program's control port or socket, an ssh agent whose socket it finds, a
   terminal multiplexer other than the ones named here. Through such a program
   it can do what that program can, outside the sandbox. On macOS the sandbox
   closes Tenant's own files and browser (its profile folder, and ports 47700 to
-  47763, one of which is its control port), the credential stores, the ssh
+  47763, one of which is its control port; Tenant's web proxy refuses these on
+  this computer and on a private network too, whatever `--web-private-network`
+  allows), the credential stores, the ssh
   agent's variable, the sockets of `screen` and tmux in their usual folders
   (`.screen`, `/tmp/uscreens`, `/tmp/screens`, `tmux-<uid>`; not one started
   with a socket path of its own), and the container engine sockets that are in

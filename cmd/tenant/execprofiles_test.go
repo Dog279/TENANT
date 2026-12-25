@@ -156,7 +156,7 @@ func TestResolveExecProfileDenyRootsAlwaysPinned(t *testing.T) {
 	if err != nil {
 		t.Fatalf("os.Executable: %v", err)
 	}
-	for _, want := range []string{cfg, data, exe} {
+	for _, want := range append([]string{cfg, data}, programFiles(exe)...) {
 		if !slices.Contains(p.Policy.DenyRoots, want) {
 			t.Errorf("DenyRoots %v is missing %q", p.Policy.DenyRoots, want)
 		}

@@ -10,10 +10,11 @@ Releases page.
   Desktop, Documents, Downloads and the temp folders, and cannot read Tenant's own folders,
   the credential stores or any other file the file tools call secret. **A fleet machine is
   not covered:** its commands, and the jobs placed on it, follow the `--sandbox` it was
-  installed with, `host` by default, which confines nothing. To change it, `tenant child
-  uninstall` on the machine and enroll it again with `tenant child install --sandbox
-  restricted`. Before, interactive commands ran without a sandbox and scheduled jobs in a
-  dry run that blocked nothing. When the sandbox stops a command, Tenant asks whether to run
+  installed with, `host` by default, which confines nothing. To change it, set the `sandbox`
+  key of the machine's `child.json` to `restricted` (it is read again at every call), or
+  `tenant child uninstall` on the machine and enroll it again with `tenant child install
+  --sandbox restricted`. Before, interactive commands ran without a sandbox and scheduled
+  jobs in a dry run that blocked nothing. When the sandbox stops a command, Tenant asks whether to run
   it outside; **always** saves the one folder. A scheduled job has nobody to ask, so it
   fails and raises an alert. These fail without a request too: a background command,
   `os_python`, and every command of `tenant os`, `mcp-memory --tools`, `orchestrate`,
@@ -44,10 +45,16 @@ Releases page.
   program it can do what that program can. The sandbox closes Tenant's own files and
   browser, the credential stores, the ssh agent's variable, `screen` and tmux sockets and the
   container engine sockets it knows; `"network": "none"` for a surface closes the rest, at
-  the cost of every command that needs the network. On macOS Tenant's browser now keeps its
-  profile in `browser/` in the data folder and is controlled on a port from 47700 to 47763,
-  which commands cannot connect to; put a server of your own on another port. Pictures of the
-  screen and pasted pictures no longer go through the temp folder. `rsync -a` into Documents
+  the cost of every command that needs the network. **A sandboxed command can also read the
+  starting environment and arguments of your other processes**, which no macOS sandbox rule
+  stops: the 1Password service account token while `op` runs, the `env_set` and `env_pass`
+  values of a local MCP server, and a key Tenant was started with. Prefer 1Password Connect or
+  the desktop sign-in, and for an MCP server a key file in its work folder in the data
+  folder. On macOS Tenant's browser now keeps its profile in `browser/` in the data folder and is controlled on a port from 47700 to 47763,
+  which commands cannot connect to, through Tenant's web proxy either, whatever
+  `--web-private-network` allows; put a server of your own on another port. Commands and the
+  file tools cannot replace the binary an update tries out or the previous one kept beside it.
+  Pictures of the screen and pasted pictures no longer go through the temp folder. `rsync -a` into Documents
   itself copies the files and then fails: copy into a subfolder, or use `rsync -rlt`. The
   card that asks to leave the sandbox always says that the command then has no file and no
   network boundary. With the claude CLI as the model, the files of a call (system prompt,

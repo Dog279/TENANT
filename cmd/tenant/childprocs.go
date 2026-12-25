@@ -37,6 +37,13 @@ func closedBrowser(dataDir string) func() (string, int, error) {
 	}
 }
 
+func closedPorts() []int {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return sandbox.BrowserPorts()
+}
+
 func freeBrowserPort(ports []int) (int, error) {
 	for _, i := range rand.Perm(len(ports)) {
 		ln, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(ports[i])))

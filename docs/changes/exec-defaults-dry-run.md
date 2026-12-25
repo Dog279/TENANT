@@ -15,7 +15,8 @@ macOS-only, and Linux and Windows run commands on the host until the container b
 > `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
 > names a backend keeps the stricter profile it had: no added write folders, and no network for
 > `cron-shell` unless it names a backend. Linux and Windows still run on the host.
-> So does a fleet machine, a Mac included, unless it was installed with another `--sandbox`: these
+> So does a fleet machine, a Mac included, unless the `sandbox` key of its `child.json` names another
+> backend (`tenant child install --sandbox` sets it, and it is read again at every call): these
 > profiles do not reach it.
 >
 > When the sandbox cannot start, no command moves to the host by itself. Where someone can answer,
@@ -227,8 +228,25 @@ refused in a dry run too.
   credential stores, the ssh agent's variable, the sockets of `screen` and tmux in their usual
   folders, and the container engine sockets it knows (those in a denied folder). `"network": "none"`
   for a surface closes the rest, at the cost of every command that needs the network.
+- **On macOS a sandboxed command can read the starting environment and the arguments of the user's
+  other processes.** Among them are the 1Password service account token while a call to `op` runs, the
+  `env_set` and `env_pass` values of a local MCP server while it runs, and a key Tenant was started
+  with. No profile rule closes it. On macOS 26.7.3 `sysctl` with `KERN_PROCARGS2` still answered under
+  a deny of `sysctl-read` by name, by prefix and as a whole, of `process-info*`, and of the system
+  call by number. Prefer a 1Password Connect server or the desktop sign-in, and give an MCP server its
+  key in a file in its own work folder (`mcp/<name>` in the data folder), which commands cannot read.
+  `SECURITY.md` has the full list.
+  - *Follow-up, not done here.* Neither secret can move to a file descriptor or to standard input at
+    no cost: `op` takes a service account token from its environment only, and what an MCP server
+    reads is the server's own choice. What Tenant can do is warn. `system/5020` and the audit name
+    the secrets in Tenant's own environment; they do not name a service account token it hands to
+    `op`, a credential-like name in a server's `env_set` or `env_pass`, or a key given as a flag.
+- **The files an update leaves beside the Tenant binary are closed** (`.tenant-update/`,
+  `.tenant-child-update/` and `tenant.prev`), so a command cannot replace the next or the previous
+  version when the binary is kept in a folder commands may write.
 - **Ports 47700 to 47763 are kept for Tenant's browser on macOS.** No sandboxed command can connect
-  to them on any host, so put a server of your own on another port.
+  to them on any host, and Tenant's own web proxy refuses them on this computer and on a private
+  network, for a name `--web-private-network` allows too. So put a server of your own on another port.
 - **`screen` and tmux do not work inside a sandboxed command**, not even a session of its own in
   the usual folder.
 - **An idle `os_python` runner notices a changed profile only at its next call.** A thread the

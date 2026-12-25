@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"net"
@@ -8,9 +9,11 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type staticResolver map[string][]netip.Addr
@@ -256,4 +259,68 @@ func TestChromeEgressProxyUsesGuardedDialer(t *testing.T) {
 	if resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("redirect-to-private status = %d, want 502", resp.StatusCode)
 	}
+}
+
+func TestTheBrowsersPortsStayClosedToAnAllowedName(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("control")) }))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		closed []int
+		plain  int
+		tunnel string
+	}{
+		{"another port", []int{port + 1}, http.StatusOK, " 200 "},
+		{"the browser's port", []int{port}, http.StatusBadGateway, " 502 "},
+	} {
+		proxy, err := startEgressProxy(newEgressGuard(Config{
+			PrivateNetwork: []string{"localhost"},
+			ClosedPorts:    tc.closed,
+			resolver:       staticResolver{"localhost": {netip.MustParseAddr("127.0.0.1")}},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxyURL, _ := url.Parse("http://" + proxy.Address())
+		client := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL), DisableKeepAlives: true}}
+		resp, err := client.Get("http://localhost.:" + u.Port() + "/json/version")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != tc.plain {
+			t.Errorf("%s: a plain request got %d, want %d", tc.name, resp.StatusCode, tc.plain)
+		}
+		for _, spelled := range []string{u.Port(), "0" + u.Port()} {
+			if got := tunnelAnswer(t, proxy.Address(), "localhost:"+spelled); !strings.Contains(got, tc.tunnel) {
+				t.Errorf("%s: CONNECT to port %q got %q, want%s", tc.name, spelled, got, tc.tunnel)
+			}
+		}
+		_ = proxy.Close()
+	}
+}
+
+func tunnelAnswer(t *testing.T, proxy, target string) string {
+	t.Helper()
+	conn, err := net.Dial("tcp", proxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write([]byte("CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\n\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(conn).ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(line)
 }

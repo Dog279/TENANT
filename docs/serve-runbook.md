@@ -567,7 +567,9 @@ What an operator meets:
 - **macOS: keep keys out of environment variables.** macOS shows a user's programs each
   other's starting environment. A key that arrives that way is reported in the system log at
   start (system 5020) and by the audit. Save it with `/configure <plugin>` or the dashboard's
-  keys page instead.
+  keys page instead. The programs Tenant starts show theirs too, to a sandboxed command as well: the
+  1Password service account token while `op` runs, and an MCP server's `env_set` and `env_pass`
+  values. Neither is reported.
 - **Commands the agent runs are ordinary processes.** They are not protected, they see none of
   Tenant's secret variables unless an exec profile passes one by name, and on Linux they inherit
   a core-file limit of 0, which they may raise (`ulimit -c`).

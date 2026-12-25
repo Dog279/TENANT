@@ -1149,7 +1149,8 @@ covers system dirs only, and the write roots, which by default are
 Tenant's config and data dirs and the operator's Desktop, Documents,
 Downloads and temp dir. The two lists:
 - `Roots.Protect`: files never written, such as `settings.<agent>.json`,
-  the soul, the spend ledger and the binary;
+  the soul, the spend ledger, the binary and what an update keeps beside it
+  (`programFiles`);
 - `Roots.Secret`: files never read or written, such as `config.json`,
   `credentials.json`, the token and key files, the claude CLI's login
   and the credential stores.
@@ -1326,7 +1327,9 @@ background processes.
   `closedBrowser`). `seatbeltHostPrograms` denies all of them in every
   profile, so no Tenant has to know another one's port, and also the
   sockets of `screen` and tmux in their usual folders and the socket Chrome
-  opens in the temp folder.
+  opens in the temp folder. The web plugin's egress guard refuses the same
+  ports (`web.Config.ClosedPorts`), because its proxy listens on loopback
+  without a login and is outside the sandbox.
 - `sandboxRunner` / `profileRunner` run `os_exec`, injected as
   `osys.Config.Runner`. `runSandboxShell` runs cron shell jobs (`cmd /C`
   on Windows).

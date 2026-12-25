@@ -275,7 +275,7 @@ func childRoots(dir string, lc *launchConfig, more []string) osys.Roots {
 	return osys.Roots{
 		Deny:    childDenyRoots(runtime.GOOS),
 		Secret:  append(secret, more...),
-		Protect: dedupeNonEmpty(append([]string{exePath()}, childUnitFiles(dir)...)...),
+		Protect: dedupeNonEmpty(append(programFiles(exePath()), childUnitFiles(dir)...)...),
 	}
 }
 

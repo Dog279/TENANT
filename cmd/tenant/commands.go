@@ -841,6 +841,7 @@ func cmdWeb(ctx context.Context, args []string) error {
 		Headless:       !*show,
 		BraveKey:       braveKey(c.cfgDir),
 		Closed:         closedBrowser(c.dataDir),
+		ClosedPorts:    closedPorts(),
 		PrivateNetwork: privateNetwork,
 		NoSandbox:      c.lc != nil && c.lc.BrowserNoSandbox,
 	})

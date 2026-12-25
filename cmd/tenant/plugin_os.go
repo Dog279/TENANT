@@ -227,7 +227,8 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	for _, m := range managed {
 		add(&secret, m.path)
 	}
-	add(&protect, claudecode.LedgerPath(), exePath())
+	add(&protect, claudecode.LedgerPath())
+	add(&protect, programFiles(exePath())...)
 	home, homeErr := os.UserHomeDir()
 	if homeErr == nil && runtime.GOOS == "windows" {
 		add(&protect, filepath.Join(home, "Documents", "WindowsPowerShell"), filepath.Join(home, "Documents", "PowerShell"))

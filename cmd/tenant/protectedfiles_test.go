@@ -23,6 +23,7 @@ import (
 	"tenant/internal/plugins/imessage"
 	"tenant/internal/plugins/osys"
 	xp "tenant/internal/plugins/x"
+	"tenant/internal/selfupdate"
 	"tenant/internal/tui"
 )
 
@@ -174,6 +175,8 @@ func TestControlFilesProtectedWhateverTheRoots(t *testing.T) {
 		{"the peer cert", oneShot, peerCert},
 		{"the spend ledger", oneShot, claudecode.LedgerPath()},
 		{"the Tenant binary", oneShot, exePath()},
+		{"the binary an update tries out", oneShot, filepath.Join(updateStageDir(resolvedPath(exePath())), exeName())},
+		{"the binary a rollback puts back", oneShot, selfupdate.PrevPath(resolvedPath(exePath()))},
 		{"config.json", oneShot, launchConfigPath(cfgDir)},
 		{"the merge rules", resolveOSRoots(&pluginFlags{}, cfgDir, dataDir, "", nil), githubp.MergeConfigPath(cfgDir)},
 		{"the merge rules temp file", oneShot, githubp.MergeConfigPath(cfgDir) + ".456.tmp"},

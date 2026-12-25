@@ -170,7 +170,8 @@ type Config struct {
 	TavilyKeyFunc func() string `yaml:"-"`
 	JinaKeyFunc   func() string `yaml:"-"`
 
-	Closed func() (profileDir string, controlPort int, err error) `yaml:"-"`
+	Closed      func() (profileDir string, controlPort int, err error) `yaml:"-"`
+	ClosedPorts []int                                                  `yaml:"-"`
 
 	resolver    ipResolver
 	dialContext func(context.Context, string, string) (net.Conn, error)
