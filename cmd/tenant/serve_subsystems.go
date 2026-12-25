@@ -369,6 +369,7 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		},
 		TrustMinAcks: improveCfg.TrustMinAcks,
 		TrustWindow:  improveCfg.TrustWindow,
+		HoldForCheck: candidatesOn(improveCfg),
 	}, d.distillEvery)
 	sched.Register(&improve.ConsolidationJob{
 		Semantic: d.stores.semantic, Router: d.router, SummarizerRouter: proposerRouter,
@@ -388,7 +389,7 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		d.log.Info("nightly eval armed", "schedule", evalDesc, "clock_seed", seed.Format(time.RFC3339))
 	}
 
-	soulCadence := evidenceJobs{c: c, pf: d.pf, stores: d.stores, meta: d.distillJob.Meta, router: d.router, proposer: proposerRouter, cfg: improveCfg, log: d.log}.register(sched)
+	soulCadence := evidenceJobs{c: c, pf: d.pf, stores: d.stores, skills: d.skills, meta: d.distillJob.Meta, router: d.router, proposer: proposerRouter, cfg: improveCfg, log: d.log}.register(sched)
 
 	reflectCadence := resolveEvalCadence(false, 0, improveCfg.ReflectEvery, d.log)
 	if reflectCadence > 0 && d.sme != nil {

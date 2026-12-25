@@ -185,3 +185,21 @@ func TestAutoAccept_NilDefaultsOff(t *testing.T) {
 		t.Fatalf("nil AutoAccept must default to proposed; got proposed=%d", got)
 	}
 }
+
+func TestAutoAccept_ANewSkillWaitsWhenCandidatesAreCheckedFirst(t *testing.T) {
+	es, sk, _ := seedInduction(t)
+	defer es.Close()
+	defer sk.Close()
+	job := &improve.SkillInductionJob{Episodic: es, Skills: sk, Embedder: testllm.New(), AgentID: "a", MinOccur: 3,
+		AutoAccept: func() string { return "on" }, HoldForCheck: true}
+	if _, err := job.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if live, proposed := countStatus(t, sk, skills.StatusLive), countStatus(t, sk, skills.StatusProposed); live != 0 || proposed != 1 {
+		t.Fatalf("live=%d proposed=%d, want the new skill to wait for its check", live, proposed)
+	}
+	policy := &improve.SkillInductionJob{Episodic: es, AgentID: "a", AutoAccept: func() string { return "on" }}
+	if !policy.AutoAcceptOK(context.Background()) {
+		t.Fatal("the same setting should still say a checked skill may be accepted")
+	}
+}

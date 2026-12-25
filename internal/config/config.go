@@ -309,6 +309,7 @@ type Improve struct {
 	SoulNudgeEvery       string `json:"soul_nudge_every,omitempty"`
 	ReflectEvery         string `json:"reflect_every,omitempty"`
 	GradeEvery           string `json:"grade_every,omitempty"`
+	CandidateEvery       string `json:"candidate_every,omitempty"`
 	QualityModel         string `json:"quality_model,omitempty"`
 	QualityModelKind     string `json:"quality_model_kind,omitempty"`
 	QualityModelEndpoint string `json:"quality_model_endpoint,omitempty"`

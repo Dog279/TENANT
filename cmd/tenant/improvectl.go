@@ -60,11 +60,12 @@ func improveEffect(ctx context.Context, c *commonFlags, pf *pluginFlags, name st
 		return err
 	}
 	defer st.Close()
-	e, err := measureSkillEffect(ctx, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil))
+	dir := filepath.Join(c.dataDir, "eval-artifacts")
+	e, err := measureSkillEffect(ctx, dir, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil))
 	if err != nil {
 		return err
 	}
-	if err := appendSkillEffect(filepath.Join(c.dataDir, "eval-artifacts"), e); err != nil {
+	if err := appendSkillEffect(dir, e); err != nil {
 		return err
 	}
 	fmt.Println(e.Line())
@@ -124,6 +125,7 @@ type evidenceJobs struct {
 	c        *commonFlags
 	pf       *pluginFlags
 	stores   *stores
+	skills   *skills.Store
 	meta     *improve.Meta
 	router   *model.Router
 	proposer *model.Router
@@ -138,6 +140,9 @@ func (e evidenceJobs) register(sched *improve.Scheduler) time.Duration {
 			Episodic: e.stores.episodic, Runs: e.stores.runs, Meta: e.meta, AgentID: e.c.agent,
 			Model: func() (*model.Router, model.Role, string) { return gradeModel(e.c, e.router, e.log) },
 		}, grade)
+	}
+	if every := resolveEvalCadence(false, 0, e.cfg.CandidateEvery, e.log); every > 0 && e.skills != nil {
+		sched.Register(e.candidates(), every)
 	}
 	soul := resolveEvalCadence(false, 0, e.cfg.SoulNudgeEvery, e.log)
 	if soul > 0 {

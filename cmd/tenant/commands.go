@@ -2364,6 +2364,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			},
 			TrustMinAcks: improveCfg.TrustMinAcks,
 			TrustWindow:  improveCfg.TrustWindow,
+			HoldForCheck: candidatesOn(improveCfg),
 		}, *distillEvery)
 		sched.Register(&improve.ConsolidationJob{
 			Semantic: st.semantic, Router: router, SummarizerRouter: proposerRouter,
@@ -2387,7 +2388,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		if evalDue != nil {
 			log.Info("nightly eval armed", "schedule", evalDesc, "clock_seed", seed.Format(time.RFC3339))
 		}
-		soulCadence := evidenceJobs{c: c, pf: pf, stores: st, meta: meta, router: router, proposer: proposerRouter, cfg: improveCfg, log: log}.register(sched)
+		soulCadence := evidenceJobs{c: c, pf: pf, stores: st, skills: skillStore, meta: meta, router: router, proposer: proposerRouter, cfg: improveCfg, log: log}.register(sched)
 		reflectCadence := resolveEvalCadence(false, 0, improveCfg.ReflectEvery, log)
 		if reflectCadence > 0 && smeStore != nil {
 			sched.Register(&improve.ReflectionJob{

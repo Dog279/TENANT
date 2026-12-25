@@ -180,6 +180,24 @@ approval is measured as if it were accepted.
   of the runs on one side than on the other, so one that fails now and then on both sides is not
   a change. A check that was skipped or could not be graded on a side is left out.
 - **Where it is kept:** one line per measurement in `<data>/eval-artifacts/skill-effects.jsonl`.
+- **It survives a crash:** each finished run is written to
+  `<data>/eval-artifacts/skill-effect-runs.jsonl` as it ends. Measuring the same version of
+  the skill again repeats only the runs that are missing. A run that fails is tried once
+  more before the measurement stops.
+
+### Checking a proposed skill before it goes live
+
+With `improve.candidate_every` set (for example `"24h"`; off by default), a job named
+`candidate-check` takes one proposed skill a pass and measures it as above.
+
+- **Nothing goes live unchecked.** While this is on, a skill the improvement job proposes
+  stays proposed even when `improve.auto_accept` is `on` or `trusted`.
+- **After the check:** a skill that made the checks worse (a lower score, and more checks
+  worse than better) stays off, with its measurement on the Quality page. Any other skill
+  is accepted if `auto_accept` allows it, and is left for your review if not.
+- **A skill that names a quality check is not measured or accepted.** A proposed skill
+  whose text holds a check's id or its prompt could pass the checks by rote, so it is
+  refused and the Quality page says why.
   The dashboard shows the newest one for the skill as it is now; a measurement of an earlier
   version of the skill is not shown.
 - **How to read it:** a model that answers differently from run to run moves the average by a few

@@ -23,9 +23,18 @@ type SkillInductionJob struct {
 	AutoAccept   func() string
 	TrustMinAcks int
 	TrustWindow  int
+	HoldForCheck bool
+}
+
+func (j *SkillInductionJob) AutoAcceptOK(ctx context.Context) bool {
+	ok, _ := j.autoAcceptOK(ctx)
+	return ok
 }
 
 func (j *SkillInductionJob) autoAcceptOK(ctx context.Context) (bool, string) {
+	if j.HoldForCheck {
+		return false, "checked first"
+	}
 	mode := "off"
 	if j.AutoAccept != nil {
 		mode = strings.ToLower(strings.TrimSpace(j.AutoAccept()))

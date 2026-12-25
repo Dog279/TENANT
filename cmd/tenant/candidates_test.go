@@ -1,0 +1,144 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"tenant/internal/eval"
+	"tenant/internal/memory/skills"
+)
+
+func candidateRun(calls *int, failAt map[int]bool, withScore float64) skillEffectRun {
+	return func(ctx context.Context, set *skills.Store, only map[string]bool) (*eval.Report, error) {
+		*calls++
+		if failAt[*calls] {
+			return nil, errors.New("endpoint down")
+		}
+		if has, _ := set.GetByName(ctx, evalSkillAgent, "candidate"); has != nil {
+			return effectReport(eval.TaskResult{TaskID: "t1", Passed: withScore >= 100, Score: withScore}), nil
+		}
+		return effectReport(eval.TaskResult{TaskID: "t1", Passed: false, Score: 50}), nil
+	}
+}
+
+func TestMeasureSkillEffect_PicksUpWhereACrashStoppedIt(t *testing.T) {
+	ctx, dir, st := context.Background(), t.TempDir(), effectStore(t)
+	pick := func(*skills.Skill) []string { return []string{"t1"} }
+	calls := 0
+	_, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 3, pick, candidateRun(&calls, map[int]bool{4: true, 5: true}, 100))
+	if err == nil || calls != 5 {
+		t.Fatalf("a run that fails twice in a row should stop the measurement: err=%v after %d calls", err, calls)
+	}
+	calls = 0
+	e, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 3, pick, candidateRun(&calls, nil, 100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 3 {
+		t.Errorf("the second attempt made %d runs, want only the 3 that were missing", calls)
+	}
+	if e.Runs != 3 || e.Delta != 50 || fmt.Sprint(e.Better) != "[t1]" {
+		t.Errorf("effect = %+v", e)
+	}
+}
+
+func TestMeasureSkillEffect_OneFailedRunIsTriedAgain(t *testing.T) {
+	calls := 0
+	e, err := measureSkillEffect(context.Background(), "", effectStore(t), "main", "candidate", 1,
+		func(*skills.Skill) []string { return []string{"t1"} }, candidateRun(&calls, map[int]bool{1: true}, 100))
+	if err != nil || calls != 3 || e.Delta != 50 {
+		t.Fatalf("err=%v calls=%d effect=%+v, want the failed run repeated once and the measurement finished", err, calls, e)
+	}
+}
+
+func candidateJobFor(t *testing.T, st *skills.Store, dir string, calls *int, withScore float64, accept bool) *candidateJob {
+	t.Helper()
+	return &candidateJob{
+		st: st, agentID: "main", dir: dir, runs: 1,
+		pick:   func(*skills.Skill) []string { return []string{"t1"} },
+		run:    candidateRun(calls, nil, withScore),
+		accept: func(context.Context) bool { return accept },
+	}
+}
+
+func TestCandidateJob_ChecksAProposedSkillBeforeItCanGoLive(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name      string
+		withScore float64
+		accept    bool
+		status    string
+		says      string
+	}{
+		{"better and auto-accept on", 100, true, skills.StatusLive, "accepted, live now"},
+		{"better, auto-accept off", 100, false, skills.StatusProposed, "left for review"},
+		{"no worse, auto-accept on", 50, true, skills.StatusLive, "accepted, live now"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			st, dir, calls := effectStore(t), t.TempDir(), 0
+			res, err := candidateJobFor(t, st, dir, &calls, c.withScore, c.accept).Run(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sk, _ := st.GetByName(ctx, "main", "candidate")
+			if sk.Status != c.status || !strings.Contains(res.Summary, c.says) || calls != 2 {
+				t.Errorf("status=%s calls=%d summary=%q", sk.Status, calls, res.Summary)
+			}
+			if readSkillEffects(dir)["candidate"].Digest != skillDigest(sk) {
+				t.Error("the measurement was not stored for the skill")
+			}
+			again, err := candidateJobFor(t, st, dir, &calls, c.withScore, c.accept).Run(ctx)
+			if err != nil || again.Changed || calls != 2 {
+				t.Errorf("a checked skill was checked again: changed=%v calls=%d err=%v", again.Changed, calls, err)
+			}
+		})
+	}
+}
+
+func TestCandidateJob_ASkillThatMakesChecksWorseStaysOff(t *testing.T) {
+	ctx, st, dir, calls := context.Background(), effectStore(t), t.TempDir(), 0
+	job := candidateJobFor(t, st, dir, &calls, 0, true)
+	job.run = func(ctx context.Context, set *skills.Store, only map[string]bool) (*eval.Report, error) {
+		if has, _ := set.GetByName(ctx, evalSkillAgent, "candidate"); has != nil {
+			return effectReport(eval.TaskResult{TaskID: "t1", Score: 0}), nil
+		}
+		return effectReport(eval.TaskResult{TaskID: "t1", Passed: true, Score: 100}), nil
+	}
+	res, err := job.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk, _ := st.GetByName(ctx, "main", "candidate")
+	if sk.Status != skills.StatusProposed || sk.Enabled || !strings.Contains(res.Summary, "stays off") {
+		t.Errorf("status=%s enabled=%v summary=%q", sk.Status, sk.Enabled, res.Summary)
+	}
+}
+
+func TestCandidateJob_RefusesASkillThatNamesAQualityCheck(t *testing.T) {
+	ctx, st, dir, calls := context.Background(), memSkills(t), t.TempDir(), 0
+	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := h.FilterSubset(eval.SubsetFitness)[0].ID
+	if _, err := st.UpsertWithSource(ctx, &skills.Skill{
+		AgentID: "main", Name: "candidate", Description: "pass " + id, Recipe: "Answer what " + strings.ToUpper(id) + " expects.",
+		Status: skills.StatusProposed, Trust: skills.TrustTrusted,
+	}, skills.OriginOperator); err != nil {
+		t.Fatal(err)
+	}
+	res, err := candidateJobFor(t, st, dir, &calls, 100, true).Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk, _ := st.GetByName(ctx, "main", "candidate")
+	if calls != 0 || sk.Status != skills.StatusProposed || !strings.Contains(res.Summary, "names the quality check "+id) {
+		t.Errorf("calls=%d status=%s summary=%q", calls, sk.Status, res.Summary)
+	}
+	if e := readSkillEffects(dir)["candidate"]; e.Refused == "" {
+		t.Errorf("the refusal was not recorded: %+v", e)
+	}
+}

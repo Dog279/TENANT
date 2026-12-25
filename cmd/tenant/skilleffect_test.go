@@ -156,7 +156,7 @@ func TestMeasureSkillEffect_RunsTheSameChecksWithAndWithoutTheSkill(t *testing.T
 	}
 	pick := func(*skills.Skill) []string { return []string{"t1", "t2"} }
 
-	e, err := measureSkillEffect(ctx, st, "main", "candidate", 1, pick, run)
+	e, err := measureSkillEffect(ctx, "", st, "main", "candidate", 1, pick, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestMeasureSkillEffect_RunsTheSameChecksWithAndWithoutTheSkill(t *testing.T
 	}
 
 	runs = nil
-	e, err = measureSkillEffect(ctx, st, "main", "candidate", 3, pick, run)
+	e, err = measureSkillEffect(ctx, "", st, "main", "candidate", 3, pick, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,16 +181,16 @@ func TestMeasureSkillEffect_RunsTheSameChecksWithAndWithoutTheSkill(t *testing.T
 	}
 
 	down := errors.New("endpoint down")
-	if _, err := measureSkillEffect(ctx, st, "main", "candidate", 1, pick, func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) { return nil, down }); !errors.Is(err, down) {
+	if _, err := measureSkillEffect(ctx, "", st, "main", "candidate", 1, pick, func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) { return nil, down }); !errors.Is(err, down) {
 		t.Fatalf("a failed run: %v", err)
 	}
-	if _, err := measureSkillEffect(ctx, st, "main", "candidate", 1, func(*skills.Skill) []string { return nil }, run); err == nil {
+	if _, err := measureSkillEffect(ctx, "", st, "main", "candidate", 1, func(*skills.Skill) []string { return nil }, run); err == nil {
 		t.Fatal("measuring with no checks should be refused")
 	}
 	ungraded := func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) {
 		return effectReport(eval.TaskResult{TaskID: "t1", Ungraded: true}), nil
 	}
-	if _, err := measureSkillEffect(ctx, st, "main", "candidate", 1, pick, ungraded); err == nil {
+	if _, err := measureSkillEffect(ctx, "", st, "main", "candidate", 1, pick, ungraded); err == nil {
 		t.Fatal("two runs with nothing graded cannot be compared")
 	}
 }
