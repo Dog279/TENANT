@@ -23,15 +23,17 @@ Releases page.
   **Only you give them, and only to the job you were looking at:** a change in the popup that
   gives a job more is refused if the job changed after you opened it. Your agent's own job
   tools cannot set them, cannot change or turn on a job that has one, and can run such a job
-  only from a conversation you started, after asking you. A script with the dashboard's API
-  key alone cannot give one either, and cannot start or turn on a job that has one; the
-  webhook route never starts such a job. A job with one runs in a conversation of its own,
-  emptied before each run, so nothing another job read is in front of it. The job's card,
-  `/cron` and `tenant security audit` name every job that has one, and the record of each run
-  that runs commands says where they were set to start (`starts`, on `cron/1001`). A sub-agent
-  that such a job starts has what the job has. The proven rule for the screen tools now reads:
-  your own task at this computer, or a scheduled job whose own setting allows it; never a
-  script, and never any other surface (TEN-759, TEN-760).
+  only from a conversation you started, after a request that is approved each time. A script
+  with the dashboard's API key alone cannot give one either, and cannot start or turn on a job
+  that has one; the webhook route never starts such a job. The key still answers a waiting
+  approval, as before, that request of your agent's included; a script cannot make your agent
+  ask. A job with one runs in a conversation of its own, emptied before each run, so nothing
+  another job read is in front of it. The job's card, `/cron` and `tenant security audit` name
+  every job that has one, and the record of each run that runs commands says where they were set
+  to start (`starts`, on `cron/1001`). A sub-agent that such a job starts has what the job has.
+  The proven rule for the screen tools now reads: your own task at this computer, or a scheduled
+  job whose own setting allows it; never a script, and never any other surface (TEN-759,
+  TEN-760).
 - **Security: a task in the sandbox cannot use a background process that runs outside it.** A
   task whose own commands run in the sandbox can no longer list, read, write to, stop or wait
   on a background process that another conversation started outside the sandbox, nor read its

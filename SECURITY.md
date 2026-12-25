@@ -424,7 +424,24 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - None of the three reaches a fleet machine, and a job placed on one takes none.
   - The agent cannot give any of them. A job that has one is not edited or turned on
     by the agent, only turned off or removed; and the agent runs one now only
-    when the operator, asked every time, approves.
+    on the operator's own turn, after a request that is approved, every time.
+  - **Giving one, turning such a job on and starting it by hand take the
+    operator in person**: the terminal app, or a signed-in browser. A change
+    on the page that gives a job more (a setting moved to Allow, to Outside the
+    sandbox or back to the default, a fleet machine added, the job's text,
+    schedule, time zone or name) carries what the page showed of that job. It
+    is compared with the job under the scheduler's lock, and a job that
+    changed since is left as it is. A script with only the dashboard's API key
+    is refused each of these with 403 and a record in the Security log, and so
+    is its turning on of the switch for jobs that make changes. The webhook
+    route never starts such a job. The key can still turn any job off, remove
+    it, and turn that switch off.
+  - **Limits of that.** A script that signs in with the key holds a session,
+    and with an `Origin` header it counts as a browser, here as everywhere in
+    the dashboard. And the key answers a waiting approval, as it always could
+    (`POST /api/approvals/{id}`): the agent's request to run such a job is
+    one. A script cannot make the agent ask, because off the operator's own
+    turn the agent is refused that tool for such a job.
   - The job's card, `/cron` and `tenant security audit` name each such job.
 - **Scheduled jobs on a fleet machine.** A command placed on a machine keeps
   running there on its schedule, as the account the machine's Tenant runs as
