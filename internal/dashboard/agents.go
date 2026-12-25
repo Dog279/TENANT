@@ -22,6 +22,7 @@ type AgentControl interface {
 	RestartNote() string
 	SendsTo(kind string) string
 	Limits() ([]orchestra.LimitRow, error)
+	SetLimit(key, value string) (orchestra.LimitRow, error)
 }
 
 type AgentProfileView struct {
@@ -39,6 +40,7 @@ func (s *Server) mountAgentsSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /agents", s.handleAgentsPage)
 	mux.HandleFunc("POST /agents/add", s.handleAgentAdd)
 	mux.HandleFunc("POST /agents/edit", s.handleAgentEdit)
+	mux.HandleFunc("POST /agents/limit", s.handleAgentLimit)
 	mux.HandleFunc("POST /agents/soul", needConfirm(func(r *http.Request) bool {
 		return strings.TrimSpace(r.FormValue("soul")) == ""
 	}, s.handleAgentSoul))
@@ -145,6 +147,21 @@ func tooLongModel(model string) bool { return utf8.RuneCountInString(model) > 20
 func (s *Server) isCustomized(name string) (bool, error) {
 	rows, err := s.agents.Agents()
 	return slices.ContainsFunc(rows, func(a AgentProfileView) bool { return a.Name == name && a.Customized }), err
+}
+
+func (s *Server) handleAgentLimit(w http.ResponseWriter, r *http.Request) {
+	if s.agents == nil {
+		s.agentsDone(w, r, "", "", "")
+		return
+	}
+	row, err := s.agents.SetLimit(r.FormValue("key"), r.FormValue("value"))
+	if err != nil {
+		s.agentsDone(w, r, "", "", s.flashFor(r.Context(), "run limit", err, "Couldn't save that limit. Nothing changed."))
+		return
+	}
+	s.formDone(w, r, "/agents", row.Name+": "+row.Value+", from the next run.", "", func() (string, error) {
+		return part(s.tmpl.agents, "agents-limits", s.agentsData(r.Context(), ""))
+	})
 }
 
 func (s *Server) handleAgentAdd(w http.ResponseWriter, r *http.Request) {

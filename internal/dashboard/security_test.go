@@ -213,6 +213,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /access/deliver":                        noStep,
 	"POST /agents/add":                            noStep,
 	"POST /agents/edit":                           noStep,
+	"POST /agents/limit":                          noStep,
 	"POST /agents/soul":                           {confirms: []url.Values{{}, {"soul": {"  "}}}, passes: []url.Values{{"soul": {"Be terse."}}}},
 	"POST /agents/remove":                         always,
 	"POST /agents/reset":                          always,

@@ -60,25 +60,35 @@
   {{else}}{{template "agents-no-models"}}{{end}}
 </div>
 
-{{if .Limits}}
-<div class="card" id="limits">
-  <div class="card-head">Run limits</div>
-  <div class="dim mb">Set in config.json, under <code>"budgets"</code>.</div>
-  {{range .Limits}}
-  <div class="row">
-    <div class="agent-info">
-      <div class="nm">{{.Name}} <span class="tag">{{.Value}}</span></div>
-      <div class="dim"><code>{{.Key}}</code> · {{.Note}}</div>
-    </div>
-  </div>
-  {{end}}
-</div>
-{{end}}
+{{template "agents-limits" .}}
 </div>
 </div>
 {{template "agent-edit" .}}
 {{end}}
 </div>{{end}}
+
+{{/* agents-limits is the Run limits card, and what a saved limit's answer
+     redraws (POST /agents/limit), so half-typed text elsewhere on the page
+     stays. A row is edited in place, like a conversation's Rename; its value
+     goes to config.json and applies from the next run. */}}
+{{define "agents-limits"}}{{if .Limits}}<div class="card" id="limits">
+  <div class="card-head">Run limits</div>
+  {{range .Limits}}
+  <div class="row sess-row" id="limit-{{.Key}}">
+    <div class="agent-info">
+      <div class="nm">{{.Name}} <span class="tag">{{.Value}}</span></div>
+      <div class="dim"><code>{{.Key}}</code> · {{.Note}}</div>
+    </div>
+    <details class="sess-rename"><summary class="btn sm" aria-label="Edit {{.Name}}">Edit</summary>
+      <form method="POST" action="/agents/limit" class="cronactions" data-on:submit__prevent__throttle.1s="@post('/agents/limit', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="key" value="{{.Key}}">
+        <input type="text" name="value" class="cinput" maxlength="32" autocomplete="off" {{if eq .Key "max_wall_time"}}placeholder="30m"{{else}}inputmode="decimal"{{end}} value="{{.Input}}" aria-label="{{.Name}}">
+        <button type="submit" class="btn sm on">Save</button>
+      </form>
+    </details>
+  </div>
+  {{end}}
+</div>{{end}}{{end}}
 
 {{/* agent-edit is the popup that edits one sub-agent: one form, whose OK
      saves what was changed in it (POST /agents/edit) and closes it, and a
