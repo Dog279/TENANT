@@ -227,7 +227,8 @@ Releases page.
   The add form has the same settings. They take a signed-in browser; the API key alone gets
   403. Fixed: with **Scheduled jobs may make changes** off, the page said that a job which
   makes changes still runs and can only look things up. It fails, and its card now says so
-  and greys **Run now** (TEN-746).
+  and greys **Run now**. Fixed: a long last-run error on a job's card, or the missing-user-ID
+  line on the access page, pushed the page sideways on a phone; it now wraps (TEN-746).
 - **A scheduled job can run on a fleet machine.** Place a command with
   `/cron add on=<machine> <schedule> | <command>`, with **Where** on the Scheduled jobs page,
   or let your agent do it. The machine runs it by its own clock, link or no link, under its

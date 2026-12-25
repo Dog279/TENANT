@@ -600,6 +600,7 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .trow .btn{min-width:48px}
 @media (min-width:641px){.menu-btn{display:none}}
 .risk,.tag,.on-tag,.tag-new,.act-errtag,.pill{white-space:nowrap}
+div.risk{white-space:normal;overflow-wrap:anywhere}
 /* The page has its own light and dark. "only" tells a browser set to darken
    every site (Chromium's forced dark mode, Auto Dark Theme) to leave it
    alone: darkened again, the light scheme came out as dark grey with black
