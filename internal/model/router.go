@@ -355,6 +355,7 @@ func (m metered) Generate(ctx context.Context, req GenerateRequest) (resp *Gener
 	resp, err = m.LLM.Generate(ctx, req)
 	if err == nil {
 		m.usage(ctx, resp.Usage)
+		noteAnswered(ctx, m, m.p)
 	}
 	return resp, err
 }
@@ -378,6 +379,9 @@ func (m metered) GenerateStream(ctx context.Context, req GenerateRequest) (<-cha
 				m.usage(ctx, *c.Usage)
 			}
 			out <- c
+		}
+		if err == nil {
+			noteAnswered(ctx, m, m.p)
 		}
 		m.end(ctx, act, err)
 	}()

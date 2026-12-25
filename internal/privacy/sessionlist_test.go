@@ -126,3 +126,29 @@ func TestForgetBeforeTakesANameWithItsSession(t *testing.T) {
 		})
 	}
 }
+
+func TestForgetTakesATitleTheAgentWroteFromWhatIsForgotten(t *testing.T) {
+	for name, c := range map[string]struct {
+		sel   Selector
+		title string
+	}{
+		"a turn before the title":  {Selector{Match: "noted"}, "what's the weather"},
+		"nothing of this session":  {Selector{Match: "I like Go"}, "Where the user lives"},
+		"the turn it was given in": {Selector{Match: "what's the weather"}, homeMessage},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fx := newFixture(t)
+			ix := archive.NewSessionIndex(archive.NewWriter(fx.d.DataDir), "main")
+			if err := ix.SetAgentTitle(homeSession, "Where the user lives", 4); err != nil {
+				t.Fatal(err)
+			}
+			forget(t, fx, c.sel)
+			if got := fx.sessions(t)[homeSession].Title; got != c.title {
+				t.Errorf("title = %q, want %q", got, c.title)
+			}
+			if strings.Contains(fx.archiveText(t), "Where the user lives") != (c.title == "Where the user lives") {
+				t.Error("the title on disk does not follow the list")
+			}
+		})
+	}
+}

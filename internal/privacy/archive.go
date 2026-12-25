@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -174,7 +175,20 @@ func dropMask(lines [][]byte, s *selection, all bool, turns []episodeRef) []bool
 			}
 		}
 	}
+	dropDerivedTitles(events, drop, mine)
 	return drop
+}
+
+func dropDerivedTitles(events []archiveEvent, drop []bool, mine func(int) bool) {
+	first := slices.Index(drop, true)
+	if first < 0 {
+		return
+	}
+	for i := first; i < len(events); i++ {
+		if mine(i) && archive.IsAgentTitle(events[i].Role, events[i].Meta) {
+			drop[i] = true
+		}
+	}
 }
 
 func mentions(line []byte, match string) bool {

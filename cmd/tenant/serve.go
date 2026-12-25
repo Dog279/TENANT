@@ -476,6 +476,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		SystemPrompt:           mainPrompt,
 		RenderAgents:           func() string { return renderAgentsForOrchestrator(rt.AgentProfiles()) + fleetRoster() },
 		OnEpisode:              fleetOnEpisode,
+		TitlesUntil:            ctx,
 		OnSessionLoad:          broker.DropSessionGrants,
 		Compactor:              compressor,
 		UserProfile:            prof,

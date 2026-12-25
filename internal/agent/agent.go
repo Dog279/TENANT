@@ -122,6 +122,8 @@ type Config struct {
 
 	OnSessionLoad func()
 
+	TitlesUntil context.Context
+
 	EpisodeVisibility string
 
 	LazyTools *bool
@@ -246,6 +248,7 @@ type Agent struct {
 
 	compaction *hysteresis
 	infoFlow   *infoFlowTracker
+	titles     titleCalls
 
 	routeMu            sync.Mutex
 	previousRoute      model.Role
@@ -523,11 +526,14 @@ func FromOperator(ctx context.Context) bool {
 	return v
 }
 
-func (a *Agent) Turn(ctx context.Context, req TurnRequest) (*TurnResult, error) {
+func (a *Agent) Turn(ctx context.Context, req TurnRequest) (res *TurnResult, err error) {
 	if err := a.awaitCompaction(ctx); err != nil {
 		return nil, err
 	}
 	defer a.turnMu.RUnlock()
+	session := a.SessionID()
+	a.taskStarted(session)
+	defer func() { a.taskEnded(ctx, session, res, err) }()
 	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
 }
 
@@ -1310,6 +1316,7 @@ const finalAnswerRule = "== FINAL ANSWER MODE: NO MORE TOOLS ==\n" +
 
 func (a *Agent) finalReply(ctx context.Context, planner model.LLM, asm *assemble.Assembler, req assemble.Request) (*model.GenerateResponse, error) {
 	req.UserQuery = finalAnswerRule
+	ctx = a.noteAnswerer(ctx)
 	ask := func() (*model.GenerateResponse, error) {
 		final, err := asm.Assemble(ctx, req)
 		if err != nil {
@@ -1646,7 +1653,7 @@ func (a *Agent) innerToolEvents(iter int) model.InnerToolFunc {
 }
 
 func (a *Agent) planOnce(ctx context.Context, planner model.LLM, format string, iter int, req model.GenerateRequest) (*model.GenerateResponse, error) {
-	ctx = model.WithInnerTools(ctx, a.innerToolEvents(iter))
+	ctx = a.noteAnswerer(model.WithInnerTools(ctx, a.innerToolEvents(iter)))
 	if !a.cfg.Stream {
 		return planner.Generate(ctx, req)
 	}

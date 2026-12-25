@@ -108,6 +108,22 @@ func TestSessionLoad_ServeDropsSessionGrants(t *testing.T) {
 	}
 }
 
+func TestSessionTitles_OnlyWhereTheOperatorTalks(t *testing.T) {
+	wired := map[string]int{}
+	for _, lit := range packageLiterals(t, "agent.Config") {
+		if _, ok := lit.keys["TitlesUntil"]; !ok {
+			continue
+		}
+		wired[lit.file]++
+		if _, ok := lit.keys["RenderAgents"]; !ok || lit.keys["Origin"] != "archive.OriginOperator" {
+			t.Errorf("%s: this agent asks its model for titles; only the main agent of tenant serve and of the terminal app may", lit.pos)
+		}
+	}
+	if len(wired) != 2 || wired["serve.go"] != 1 || wired["commands.go"] != 1 {
+		t.Errorf("agents that write titles, by file: %v; want one in serve.go and one in commands.go", wired)
+	}
+}
+
 func TestChatSessions_WiredInServeOnly(t *testing.T) {
 	dropsGrants := map[string]bool{}
 	for _, lit := range packageLiterals(t, "agent.Config") {

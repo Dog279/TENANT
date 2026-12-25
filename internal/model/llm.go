@@ -118,6 +118,20 @@ type Usage struct {
 	Summed           bool `json:"summed,omitempty"`
 }
 
+type AnsweredFunc func(llm LLM, p Profile)
+
+type answeredKey struct{}
+
+func WithAnswered(ctx context.Context, f AnsweredFunc) context.Context {
+	return context.WithValue(ctx, answeredKey{}, f)
+}
+
+func noteAnswered(ctx context.Context, llm LLM, p Profile) {
+	if f, _ := ctx.Value(answeredKey{}).(AnsweredFunc); f != nil {
+		f(llm, p)
+	}
+}
+
 type InnerToolFunc func(id, name, args string, done bool, result string, isErr bool)
 
 type innerToolKey struct{}

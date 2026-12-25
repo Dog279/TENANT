@@ -186,7 +186,7 @@ func TestSessions_OneEntryForASessionInSeveralMonths(t *testing.T) {
 	}
 	put(t, dir, events...)
 	got := only(t, dir)
-	want := SessionInfo{ID: "s", Title: "the first", LastUsed: last, Messages: 3, Tokens: int(lineBytes(t, events...) / 4)}
+	want := SessionInfo{ID: "s", Title: "the first", LastUsed: last, Messages: 3, Tokens: int(lineBytes(t, events...) / 4), TitleDue: true}
 	if got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -313,7 +313,7 @@ func TestSessions_OtherAgentsLinesInTheSameFile(t *testing.T) {
 	theirs.AgentID, theirs.Origin = "tenant-discord", ""
 	mine := said("s", "user", "from me", sessionT0.Add(time.Minute))
 	put(t, dir, theirs, mine)
-	want := SessionInfo{ID: "s", Title: "from me", LastUsed: mine.Timestamp, Messages: 1, Tokens: int(lineBytes(t, mine) / 4)}
+	want := SessionInfo{ID: "s", Title: "from me", LastUsed: mine.Timestamp, Messages: 1, Tokens: int(lineBytes(t, mine) / 4), TitleDue: true}
 	if got := only(t, dir); got != want {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
@@ -834,5 +834,75 @@ func TestSessionRename_IsNotAMessage(t *testing.T) {
 	last := lines[len(lines)-1]
 	if len(lines) != 3 || last.Role != "system" || last.Content != "" || last.Metadata["kind"] != SessionTitleKind {
 		t.Errorf("%d lines, the last %+v", len(lines), last)
+	}
+}
+
+func TestSessionTitle_RenameThenAgentThenFirstMessage(t *testing.T) {
+	type step func(t *testing.T, dir string)
+	person := func(title string) step { return func(t *testing.T, dir string) { named(t, dir, "s", title) } }
+	model := func(title string) step {
+		return func(t *testing.T, dir string) {
+			if err := NewSessionIndex(NewWriter(dir), "main").SetAgentTitle("s", title, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	june := func(t *testing.T, dir string) { put(t, dir, said("s", "user", "in june", sessionT0.AddDate(0, 1, 0))) }
+	for name, c := range map[string]struct {
+		steps []step
+		want  string
+		due   bool
+	}{
+		"nothing written":              {nil, "in may", true},
+		"agent":                        {[]step{model("A")}, "A", false},
+		"newest agent":                 {[]step{model("A"), model("B")}, "B", false},
+		"person, agent":                {[]step{person("P"), model("A")}, "P", false},
+		"agent, person":                {[]step{model("A"), person("P")}, "P", false},
+		"agent, person, agent":         {[]step{model("A"), person("P"), model("B")}, "P", false},
+		"person, person, agent":        {[]step{person("P"), person("Q"), model("A")}, "Q", false},
+		"person in may, agent in june": {[]step{person("P"), june, model("A")}, "P", false},
+		"agent in may, person in june": {[]step{model("A"), june, person("P")}, "P", false},
+		"agent in may, more in june":   {[]step{model("A"), june}, "A", false},
+		"a name taken off again":       {[]step{model("A"), person("P"), person("")}, "A", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, said("s", "user", "in may", sessionT0))
+			for _, s := range c.steps {
+				s(t, dir)
+			}
+			if got := only(t, dir); got.Title != c.want || got.TitleDue != c.due {
+				t.Errorf("title %q, due %v; want %q, %v", got.Title, got.TitleDue, c.want, c.due)
+			}
+		})
+	}
+}
+
+func TestSessionTitle_DueAfterTenMoreMessages(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0), said("s", "assistant", "yes", sessionT0))
+	ix := NewSessionIndex(NewWriter(dir), "main")
+	if err := ix.SetAgentTitle("s", "A", 2); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		if got, err := ix.Session("s"); err != nil || got.TitleDue || got.Messages != 2+i {
+			t.Errorf("%d messages later: %+v, %v", i, got, err)
+		}
+		put(t, dir, said("s", "user", "more", sessionT0))
+	}
+	if got, err := ix.Session("s"); err != nil || !got.TitleDue || got.Title != "A" {
+		t.Errorf("10 messages later: %+v, %v", got, err)
+	}
+	if err := ix.SetAgentTitle("s", "B", 99); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ix.Session("s"); err != nil || !got.TitleDue {
+		t.Errorf("messages were removed since the title: %+v, %v", got, err)
+	}
+	for _, id := range []string{"none", "../x"} {
+		if _, err := ix.Session(id); !errors.Is(err, ErrNoSession) {
+			t.Errorf("Session(%q) = %v", id, err)
+		}
 	}
 }

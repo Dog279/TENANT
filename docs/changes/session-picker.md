@@ -80,7 +80,8 @@ finished turn and can show one whose file is gone.
 - **Whose:** the last line of the session's newest file is this agent's, and its origin is `operator` or
   absent.
 - **Order and "last used":** that line's own time. A privacy rewrite or a restore changes a file's time.
-- **Title:** the name it was given, else the start of its first message, at most 80 characters.
+- **Title:** the name it was given, else the title the agent wrote, else the start of its first message, at
+  most 80 characters.
 - **Messages:** the operator's messages and the answers with text. Tool calls and a judge's nudges are not
   counted.
 - **Size:** the bytes of its lines divided by 4, each tool result counted up to 32 KiB.
@@ -105,8 +106,34 @@ A name is one more line in the session's newest file:
 The archive stays append-only, and `tenant privacy` needs no change: the name leaves the disk with the
 session. `ts` is copied from the last line so that the name lands in the right month, the order of the list
 does not move, and a forget by date takes the name with the message it was given after. `meta.at` is the real
-time. The newest name wins. In the archive an empty one puts the first message back; the page does not
-accept an empty one.
+time. The newest name wins. In the archive an empty one takes the name off again; the page does not accept
+an empty one.
+
+### A title the agent writes (TEN-763)
+
+After an operator's task has its answer, the main agent of `tenant serve` and of the terminal app asks the
+model for a short title (`internal/agent/titles.go`). The line is the one a name uses, with
+`"by":"agent"` and `"messages"`, the number of messages the conversation had. A name always wins over it,
+whatever the order of the lines; without a name the newest title is shown.
+
+- **When:** after the first answer, and after 10 more messages than the last title says. `SessionInfo.TitleDue`
+  decides. A conversation that lost messages since its title (a forget) is due too. A conversation with a name
+  is never due, and an old conversation keeps its first message until it is continued.
+- **Opt-in:** `agent.Config.TitlesUntil`, a context whose end stops the calls. Without it no agent asks:
+  evals, scheduled jobs, relays, helpers and one-shot commands do not set it
+  (`TestSessionTitles_OnlyWhereTheOperatorTalks`). The task must also carry the operator's mark
+  (`agent.FromOperator`), so a message sent with the API key gets no title.
+- **Which model:** the one that gave the last answer, by itself (`model.WithAnswered`). A fallback chain is not
+  used: a title that fails must not move the next message to another provider, or send the text to one that
+  has not had it. The built-in `echo` stand-in is not asked.
+- **What it reads:** the first message (or the summary, once the conversation was compacted) and the newest
+  five messages, each clipped, about 4 KB. No tool results.
+- **Beside a task:** never. The next task of the conversation cancels the call, and the title is asked for again
+  after it. A call has 30 seconds.
+- **The reply** is one line of at most 80 characters: quotes, markdown marks, control and direction characters
+  are taken out, and a tool call or nothing at all is no title. A failure is a debug line in the log.
+- **Forgetting:** `tenant privacy` drops the titles that come after a line it removes in the same file, because
+  they may retell it. A name stays, as before.
 
 ## Reopening
 
@@ -228,6 +255,8 @@ The page:
 - Chat shows the last 20 exchanges of the conversation. The popup has 30 rows and no search.
 - A popup open on another page keeps its `open` mark and an old name until it is opened again.
 - A name cannot be taken off from the page.
+- A forget in an older month's file leaves a title that a later month's file holds, until the next title.
+- The tokens a title costs are in the log (`model/9002`), not in the usage figures, like a summary's.
 - The open conversation is not in the list until it has a message.
 - The API key is also the sign-in key, so whoever holds it can sign in and is then the operator.
 - `serveOnce` cannot be built in a test, so its two lines (`chats`, `OnSessionLoad`) are held by a scan of the
