@@ -142,7 +142,10 @@ func TestSeatbeltProfile_Services(t *testing.T) {
 	for network, want := range map[NetworkMode][]string{
 		NetInherit: {users, trust}, NetFull: {users, trust}, NetNone: {users}, NetAllowlist: {users},
 	} {
-		profile := seatbeltProfile(Policy{Network: network, DenyRoots: []string{"/srv/secret"}}, "/srv/scratch")
+		_, profile, err := confine(Policy{Network: network, DenyRoots: []string{"/srv/secret"}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		var got []string
 		for _, line := range strings.Split(profile, "\n") {
 			if strings.Contains(line, "mach-lookup") {

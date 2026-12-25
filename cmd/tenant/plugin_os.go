@@ -178,7 +178,8 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launc
 		}
 		add(cfgDir)
 		add(dataDir)
-		for _, p := range userWriteRoots() {
+		home, _ := os.UserHomeDir()
+		for _, p := range userWriteRoots(home) {
 			add(p)
 		}
 	}
@@ -186,9 +187,9 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launc
 	return osys.Roots{Deny: deny, Write: write, Protect: protect, Secret: secret}
 }
 
-func userWriteRoots() []string {
+func userWriteRoots(home string) []string {
 	var out []string
-	if home, err := os.UserHomeDir(); err == nil {
+	if home != "" {
 		for _, sub := range []string{"Desktop", "Documents", "Downloads"} {
 			out = append(out, filepath.Join(home, sub))
 		}

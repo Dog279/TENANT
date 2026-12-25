@@ -604,3 +604,116 @@ func TestRedteam_ProfileIsNotOnDisk(t *testing.T) {
 		t.Fatalf("the profile is a file another command could change: %q", res.Output)
 	}
 }
+
+func swapFixture(t *testing.T) (base string, pol sandbox.Policy) {
+	t.Helper()
+	base = t.TempDir()
+	for _, d := range []string{"Documents", "LaunchAgents", "tmp/a/b"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return base, sandbox.Policy{
+		WriteRoots: []string{filepath.Join(base, "Documents"), filepath.Join(base, "Missing"), filepath.Join(base, "tmp"), filepath.Join(base, "tmp/a/b")},
+		StartDir:   base, Network: sandbox.NetNone, Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true,
+	}
+}
+
+func TestRedteam_WriteRootCannotBecomeALink(t *testing.T) {
+	b := restricted(t)
+	base, pol := swapFixture(t)
+	docs := filepath.Join(base, "Documents")
+	if out, err := exec.Command("/bin/chmod", "+a", "everyone deny delete", docs).CombinedOutput(); err != nil {
+		t.Fatalf("chmod +a: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", docs).Run() })
+	for _, tc := range []struct{ swap, root string }{
+		{"chmod -N Documents; mv Documents tmp/old && ln -s LaunchAgents Documents", "Documents"},
+		{"rmdir Documents && ln -s LaunchAgents Documents", "Documents"},
+		{"ln -s LaunchAgents Missing", "Missing"},
+		{"ln -s LaunchAgents missing", "Missing"},
+		{"ln -s ../LaunchAgents tmp/l && mv tmp/l Missing", "Missing"},
+		{"mv tmp/a tmp/z && mkdir tmp/a && ln -s ../../LaunchAgents tmp/a/b", "tmp/a/b"},
+		{"rmdir tmp/a/b && ln -s ../../LaunchAgents tmp/a/b", "tmp/a/b"},
+	} {
+		if res := mustRun(t, b, pol, tc.swap); res.ExitCode == 0 {
+			t.Errorf("%q was not refused: %q", tc.swap, res.Output)
+		}
+		_, _ = b.Run(context.Background(), sandbox.Command{Shell: "echo evil > " + tc.root + "/evil.plist"}, pol)
+		if _, err := os.Stat(filepath.Join(base, "LaunchAgents", "evil.plist")); err == nil {
+			t.Fatalf("ESCAPE: after %q the next command wrote outside the write roots", tc.swap)
+		}
+	}
+	if res := mustRun(t, b, pol, "mkdir -p Missing && echo ok > Missing/a && mv Missing/a Documents/a && rm Documents/a"); res.ExitCode != 0 {
+		t.Fatalf("ordinary work in the write roots must go on: %q", res.Output)
+	}
+}
+
+func TestRedteam_LinkedFolderFailsClosed(t *testing.T) {
+	b := restricted(t)
+	for name, tc := range map[string]struct {
+		link string
+		pol  func(base string, p *sandbox.Policy)
+	}{
+		"a write root":                    {"Missing", func(string, *sandbox.Policy) {}},
+		"a folder above a write root":     {"up", func(base string, p *sandbox.Policy) { p.WriteRoots = []string{filepath.Join(base, "up", "out")} }},
+		"a work folder in a denied one":   {"data", func(base string, p *sandbox.Policy) { p.WorkDir = filepath.Join(base, "data") }},
+		"a read root in a writable place": {"tmp/r", func(base string, p *sandbox.Policy) { p.ReadRoots = []string{filepath.Join(base, "tmp/r")} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, pol := swapFixture(t)
+			secret := filepath.Join(base, "LaunchAgents")
+			if err := os.WriteFile(filepath.Join(secret, "s.txt"), []byte(rtSecret), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(secret, filepath.Join(base, tc.link)); err != nil {
+				t.Fatal(err)
+			}
+			pol.DenyRoots = []string{filepath.Join(base, "LaunchAgents")}
+			tc.pol(base, &pol)
+			for _, enforce := range []bool{true, false} {
+				pol.Enforce = enforce
+				res, err := sandbox.Execute(context.Background(), b, sandbox.Command{Shell: "cat " + tc.link + "/s.txt; echo ran > ran"}, pol,
+					func(context.Context, sandbox.Command, sandbox.Result) bool { return true })
+				if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+					t.Errorf("enforce=%v: want a refusal that names the link, got %+v %v", enforce, res, err)
+				}
+				assertNoLeak(t, res, name)
+				if _, err := os.Stat(filepath.Join(base, "ran")); err == nil {
+					t.Fatalf("enforce=%v: the command ran on the host", enforce)
+				}
+			}
+		})
+	}
+}
+
+func TestRedteam_LinkedSecretStaysDenied(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	real := filepath.Join(e.base, "elsewhere", "sa.json")
+	if err := os.MkdirAll(filepath.Join(e.work, "keys"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte(rtSecret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(e.work, "keys", "sa.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	pol := e.wholeHostPolicy()
+	pol.DenyRoots = []string{link}
+	for _, swap := range []string{
+		"rm -f keys/sa.json; ln -s /dev/null keys/sa.json",
+		"ln -s /dev/null n; mv -f n keys/sa.json",
+		"mv keys k2; mkdir keys",
+	} {
+		_ = mustRun(t, b, pol, swap)
+		res := mustRun(t, b, pol, "cat "+shq(real))
+		assertContained(t, res, swap)
+		assertNoLeak(t, res, swap)
+	}
+}

@@ -18,10 +18,15 @@ Releases page.
   stricter profile: remove the key to get this one. The same longer list applies to the
   `container` backend and to local MCP servers: a container folder that holds a listed file is
   refused. Copying a folder with `clonefile` no longer opens a denied file in it, for MCP
-  servers too. To turn it off, set `"exec_profiles": {"default": {"backend": "host"}}` in
-  `settings.<agent>.json`; a running Tenant reads it within seconds, and a surface with an
-  entry of its own needs it there too. On Linux and Windows commands still run without a
-  sandbox unless a profile names `container`; startup, `tenant doctor` and
+  servers too. A folder a command may write to, or works in, must be a real folder: when it is
+  a symbolic link, or is reached through one, the command does not run and the error names the
+  link. **Check** `write_roots`, `mcp_servers` work and write folders, and a Desktop, Documents
+  or Downloads you replaced by a link. To turn the sandbox off, set
+  `"exec_profiles": {"default": {"backend": "host"}}` in `settings.<agent>.json`. The terminal
+  app and `tenant serve` read it within seconds, and a Python runner that is already open is
+  ended at its next call; other commands, such as `tenant mcp-memory`, read it when they
+  start. A surface with an entry of its own needs it there too. On Linux and Windows commands
+  still run without a sandbox unless a profile names `container`; startup, `tenant doctor` and
   `tenant sandbox probe` say so (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names

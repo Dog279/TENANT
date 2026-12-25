@@ -151,8 +151,11 @@ The dashboard's **sandbox** tab, or `tenant logs query "log:sandbox"`:
 `tenant sandbox probe` shows each surface's profile, roots and exceptions.
 
 ## Operator how-to
-All of this goes in `<config-dir>/settings.<agent>.json`. The running hub re-reads the file within
-about 3 s, with no restart.
+All of this goes in `<config-dir>/settings.<agent>.json`. The terminal app and `tenant serve`
+re-read the file within about 3 s, with no restart. An `os_python` runner that is already open is
+ended at its next call when the profile it runs under changed, and the result says its variables
+are gone. Every other command (`tenant mcp-memory`, `orchestrate`, `research`) reads the file once,
+at its start: restart it.
 
 **Give commands an environment variable** (here to every surface; use a surface key for one):
 ```json
@@ -185,6 +188,16 @@ A background command and `os_python` have no re-run, so what the sandbox refuses
 refused in a dry run too.
 
 ## Known limits
+- **A writable folder must be a real folder.** On macOS a write root, a work folder or a local MCP
+  server's folder that is a symbolic link, or is reached through one, stops the command with an
+  error that names the link; it does not run on the host instead, in a dry run either. A sandboxed
+  command could have put the link there to make its target writable. Links directly in `/` (`/tmp`,
+  `/var`) are the system's and are followed, and so is a link that leads to the home folder or to
+  Tenant's data folder. Write the real path in `write_roots`. For a Desktop, Documents or Downloads
+  that is a link, put a real folder back, or set `"enforce": true` and list the real folders.
+- **An idle `os_python` runner notices a changed profile only at its next call.** A thread the
+  code left running goes on under the old profile until then, or until the runner's 30 idle
+  minutes are over.
 - **A dry run can still repeat side effects.** A refused command runs twice. Whatever it did
   before the refusal (a network call, an append) happens again outside the sandbox.
 - **A dry run misses refusals it can't recognise, and those commands fail instead of re-running:**

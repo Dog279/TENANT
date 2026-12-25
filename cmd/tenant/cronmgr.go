@@ -424,7 +424,11 @@ func runCronShell(ctx context.Context, command, cfgDir, dataDir string) (string,
 	if dangerous, reason := osys.Classify(command); dangerous {
 		return "", fmt.Errorf("refused: command looks destructive (%s) — cron won't run catastrophic shell commands unattended", reason)
 	}
-	p := resolveExecProfile(surfaceCronShell, cfgDir, dataDir, cronSandboxDir(dataDir))
+	dir, err := cronSandboxDir(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("the job was not run: %w", err)
+	}
+	p := resolveExecProfile(surfaceCronShell, cfgDir, dataDir, dir)
 	return runSandboxShell(ctx, command, p)
 }
 
@@ -447,12 +451,12 @@ func scrubbedEnv() []string {
 	return out
 }
 
-func cronSandboxDir(dataDir string) string {
-	dir := filepath.Join(dataDir, "cron-work")
-	if err := fsperm.MkdirAll(dir); err != nil {
-		return dataDir
+func cronSandboxDir(dataDir string) (string, error) {
+	dir := filepath.Join(resolvedPath(dataDir), "cron-work")
+	if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
+		return dir, fmt.Errorf("%s is a link or a file, not the folder Tenant made for scheduled jobs; remove it, and Tenant makes the folder again", dir)
 	}
-	return dir
+	return dir, fsperm.MkdirAll(dir)
 }
 
 func cronHistoryPath(dataDir string) string {

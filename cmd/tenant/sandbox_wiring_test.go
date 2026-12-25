@@ -700,3 +700,138 @@ func TestSandboxOffIsLive(t *testing.T) {
 		}
 	}
 }
+
+func swappedHome(t *testing.T) (home, agents string) {
+	t.Helper()
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	outsideTheWriteRoots(t)
+	home, _ = os.UserHomeDir()
+	agents = filepath.Join(home, "Agents")
+	if err := os.Mkdir(agents, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return home, agents
+}
+
+func TestAWriteRootSwappedForALinkOpensNothing(t *testing.T) {
+	home, agents := swappedHome(t)
+	run := sandboxRunner("", "", func(context.Context, string, string) bool { return false })
+	evil := func(why string) error {
+		_, err := run(context.Background(), "echo evil > '"+home+"/Documents/evil.plist'", 30*time.Second)
+		if exists(filepath.Join(agents, "evil.plist")) {
+			t.Fatalf("ESCAPE: %s: a command wrote into the link's target", why)
+		}
+		return err
+	}
+	if _, err := run(context.Background(), "ln -s '"+agents+"' '"+home+"/Documents'", 30*time.Second); err == nil {
+		t.Error("a missing write root was made a link")
+	}
+	_ = evil("made by a command")
+	_ = os.RemoveAll(filepath.Join(home, "Documents"))
+	if err := os.Symlink(agents, filepath.Join(home, "Documents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := evil("planted earlier"); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		t.Errorf("a linked write root must fail the command and say why: %v", err)
+	}
+}
+
+func TestAHomeBehindALinkStillRuns(t *testing.T) {
+	home, _ := swappedHome(t)
+	link := filepath.Join(filepath.Dir(home), "home-link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", link)
+	if out, err := sandboxRunner("", "", nil)(context.Background(), "mkdir -p ~/Documents && echo ok > ~/Documents/a && cat ~/Documents/a", 30*time.Second); err != nil || !strings.Contains(out, "ok") {
+		t.Fatalf("%v %q", err, out)
+	}
+}
+
+func TestASwappedCronFolderOpensNoSecret(t *testing.T) {
+	home, _ := swappedHome(t)
+	sub := filepath.Join(home, "Library", "Keychains", "sub")
+	plantSecret(t, filepath.Join(sub, "k.txt"))
+	real := t.TempDir()
+	data := filepath.Join(filepath.Dir(real), "data-link")
+	if err := os.Symlink(real, data); err != nil {
+		t.Fatal(err)
+	}
+	job := func(command string) (string, error) { return runCronShell(context.Background(), command, "", data) }
+	if out, err := job("echo ok > made && cat made"); err != nil || !strings.Contains(out, "ok") {
+		t.Fatalf("a job with its data folder behind a link: %v %q", err, out)
+	}
+	tmp := os.Getenv("TMPDIR")
+	if _, err := job("cd /; mv '" + real + "/cron-work' '" + tmp + "/w' && ln -s '" + sub + "' '" + real + "/cron-work'"); err == nil {
+		t.Error("a job replaced its work folder")
+	}
+	if out, _ := job("cat '" + sub + "/k.txt'"); strings.Contains(out, "S3CRET") {
+		t.Fatalf("ESCAPE: %q", out)
+	}
+	work := filepath.Join(real, "cron-work")
+	_ = os.RemoveAll(work)
+	if err := os.Symlink(sub, work); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := job("cat '" + sub + "/k.txt'"); err == nil || !strings.Contains(err.Error(), "is a link") || strings.Contains(out, "S3CRET") {
+		t.Fatalf("a linked work folder must fail the job: %v %q", err, out)
+	}
+}
+
+func TestAnMCPServerWithALinkedFolderDoesNotStart(t *testing.T) {
+	home, _ := swappedHome(t)
+	sub := filepath.Join(home, "Library", "Keychains", "sub")
+	secret := plantSecret(t, filepath.Join(sub, "k.txt"))
+	data := t.TempDir()
+	plan, err := planMCPServer(config.MCPServer{Name: "files", Command: []string{"/bin/cat", secret}}, "", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(plan.Policy.WorkDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(sub, plan.Policy.WorkDir); err != nil {
+		t.Fatal(err)
+	}
+	b, err := sandbox.For(plan.Backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, err := sandbox.Start(context.Background(), b, plan.Server.Command, plan.Policy); err == nil || !strings.Contains(err.Error(), "symbolic link") {
+		if p != nil {
+			_ = p.Close(time.Second)
+		}
+		t.Fatalf("the server started in a linked folder: %v", err)
+	}
+}
+
+func TestPythonProfileFollowsTheSettings(t *testing.T) {
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	data := t.TempDir()
+	defaultExecProfiles.SetSecrets([]string{filepath.Join(data, "*.db")})
+	key := func() string { return pythonProfile("", data)(context.Background()) }
+	first := key()
+	if err := os.WriteFile(filepath.Join(data, "new.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if key() != first {
+		t.Error("a new database file must not end a Python runner")
+	}
+	off := false
+	for name, p := range map[string]execProfileSetting{
+		"backend": {Backend: "host"}, "enforce": {Enforce: &off}, "network": {Network: "none"},
+		"write roots": {WriteRoots: []string{filepath.Join(data, "out")}}, "deny roots": {DenyRoots: []string{filepath.Join(data, "keys")}},
+	} {
+		defaultExecProfiles.Load(map[string]execProfileSetting{"default": p})
+		if key() == first {
+			t.Errorf("a change of %s does not reach a running Python runner", name)
+		}
+	}
+	defaultExecProfiles.Load(nil)
+	if key() != first {
+		t.Error("the same settings must give the same profile")
+	}
+}

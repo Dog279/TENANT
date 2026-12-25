@@ -1246,7 +1246,8 @@ boundary. Operator guide and change record:
   - A per-run SBPL profile generated from the Policy under
     `(deny default)` and passed to `/usr/bin/sandbox-exec` as an argument
     (`-p`), so no other command can rewrite it on disk.
-  - Every path is symlink-resolved. Deny rules (read, write and
+  - Every path is symlink-resolved, and a writable or work folder reached
+    through a link is refused. Deny rules (read, write and
     metadata) are emitted after every grant. The carve-out re-grants
     the work-dir subtree, plus metadata on just the ancestor directory
     nodes that lead to it.
@@ -1795,11 +1796,25 @@ SQL plugin.
 - Seatbelt canonicalizes `..` before it matches, so `<workdir>/../secret`
   is contained like a direct read. It also matches the symlink-resolved
   path, and macOS temp folders sit behind `/var` -> `/private/var`. So every
-  path goes through `resolvePath` before it is written into the profile:
-  absolute, cleaned and symlink-resolved (for a path that does not exist
-  yet, its deepest existing ancestor is resolved and the rest re-joined).
+  path goes through `followLinks` before it is written into the profile:
+  absolute, cleaned and symlink-resolved (what does not exist yet is taken
+  as written). It also returns the links it followed, except those directly
+  in `/`, which only the system can make.
   A path written as given matches nothing, and access under a work dir
   silently fails.
+- A command can write to a root, so it could replace the root by a link and
+  have the next command's profile open the link's target. Two things stop
+  it. `resolveFolders` refuses a write root, work folder or scratch folder
+  with any link on its path, and a read root with a link that lies in a
+  write root; the run then fails with an error, never on the host. And
+  `seatbeltHoldRoots` denies `file-write-unlink`, and `file-write-create` of
+  a symbolic link, on every write root and on the folders above it that lie
+  in another one. Callers resolve the folders a command cannot touch (the
+  home folder, the data folder) before they add a name to them. The
+  work-dir carve-out inside a deny root is safe only because of this check.
+- A deny root configured as a link is denied at its target, and no command
+  may write to the link itself: replaced, it would take the real file off
+  the next command's list.
 - A deny rule names a path, so renaming or cloning a folder above it would
   open the file under a new name. Every folder above a deny root is
   therefore refused `file-clone`, and `file-write-unlink` when it lies in a

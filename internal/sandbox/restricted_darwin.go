@@ -5,6 +5,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,12 +46,12 @@ func (seatbelt) Probe(context.Context) Capabilities {
 }
 
 func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process, error) {
-	scratch, err := os.MkdirTemp("", "tenant-sbx-")
+	scratch, profile, err := confine(pol)
 	if err != nil {
 		return nil, err
 	}
 	argv = posixLimitArgv(argv, pol.Limits)
-	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", seatbeltProfile(pol, scratch)}, argv...)...)
+	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", profile}, argv...)...)
 	c.Dir = pol.startDir()
 	env := pol.Env.materialize(os.Environ())
 	if envScoped(pol.Env) && pol.WorkDir != "" {
@@ -93,14 +94,14 @@ func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error
 		defer cancel()
 	}
 
-	scratch, err := os.MkdirTemp("", "tenant-sbx-")
+	scratch, profile, err := confine(pol)
 	if err != nil {
 		return Result{}, err
 	}
 	defer os.RemoveAll(scratch)
 
 	shell, sargs := shellArgs(cmd)
-	argv := append([]string{"-p", seatbeltProfile(pol, scratch), shell}, sargs...)
+	argv := append([]string{"-p", profile, shell}, sargs...)
 	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", argv...)
 	if strings.TrimSpace(cmd.Stdin) != "" {
 		c.Stdin = strings.NewReader(cmd.Stdin)
@@ -174,7 +175,20 @@ var systemReadRoots = []string{
 	"/etc",
 }
 
-func seatbeltProfile(pol Policy, scratch string) string {
+func confine(pol Policy) (scratch, profile string, err error) {
+	tmp, _ := followLinks(os.TempDir())
+	if scratch, err = os.MkdirTemp(tmp, "tenant-sbx-"); err != nil {
+		return "", "", err
+	}
+	f, err := resolveFolders(pol, scratch)
+	if err != nil {
+		_ = os.RemoveAll(scratch)
+		return "", "", err
+	}
+	return scratch, seatbeltProfile(pol, f), nil
+}
+
+func seatbeltProfile(pol Policy, f seatbeltFolders) string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s); b.WriteByte('\n') }
 
@@ -204,32 +218,27 @@ func seatbeltProfile(pol Policy, scratch string) string {
 	w(`(allow file-read* file-write* (literal "/dev/tty"))`)
 	w(`(allow file-write* (subpath "/dev/fd"))`)
 
-	reads := resolveAll(pol.ReadRoots)
-	if len(reads) == 0 {
+	if len(f.reads) == 0 {
 		w(`(allow file-read* (subpath "/"))`)
 	} else {
-		for _, p := range reads {
+		for _, p := range f.reads {
 			w("(allow file-read* (subpath " + sbplStr(p) + "))")
 		}
 	}
 
-	writes := resolveAll(pol.WriteRoots)
-	rw := dedupPaths([]string{resolvePath(pol.WorkDir), resolvePath(scratch)})
-	writes = append(writes, rw...)
-	for _, p := range dedupPaths(writes) {
+	for _, p := range f.writes {
 		w("(allow file-write* (subpath " + sbplStr(p) + "))")
 	}
-	for _, p := range rw {
+	for _, p := range f.own {
 		w("(allow file-read* (subpath " + sbplStr(p) + "))")
 	}
 
-	denies := resolveAll(append(MachineSecretRoots(), pol.DenyRoots...))
-	for _, p := range denies {
+	for _, p := range f.denies {
 		w("(deny file-read* file-read-metadata file-write* (subpath " + sbplStr(p) + "))")
 	}
-	for _, p := range rw {
-		for _, d := range denies {
-			if p != "" && p != d && within(p, d) {
+	for _, p := range f.own {
+		for _, d := range f.denies {
+			if p != d && within(p, d) {
 				for _, a := range ancestorsBetween(d, p) {
 					w("(allow file-read-metadata (literal " + sbplStr(a) + "))")
 				}
@@ -239,9 +248,9 @@ func seatbeltProfile(pol Policy, scratch string) string {
 			}
 		}
 	}
-	for _, d := range denies {
-		for _, p := range rw {
-			if p != "" && within(d, p) {
+	for _, d := range f.denies {
+		for _, p := range f.own {
+			if within(d, p) {
 				w("(deny file-read* file-write* (subpath " + sbplStr(d) + "))")
 				w("(deny file-read-metadata (subpath " + sbplStr(d) + "))")
 				break
@@ -250,8 +259,9 @@ func seatbeltProfile(pol Policy, scratch string) string {
 	}
 
 	seatbeltOwnProcess(w)
-	seatbeltNetwork(w, pol.Network, denies)
-	seatbeltHoldFolders(w, denies, dedupPaths(writes))
+	seatbeltNetwork(w, pol.Network, f.denies)
+	seatbeltHoldFolders(w, slices.Concat(f.denies, f.links), f.writes)
+	seatbeltHoldRoots(w, f)
 
 	return b.String()
 }
@@ -282,9 +292,26 @@ func seatbeltHoldFolders(w func(string), denies, writes []string) {
 			}
 			held[a] = true
 			w("(when (defined? 'file-clone) (deny file-clone (literal " + sbplStr(a) + ")))")
-			if slices.ContainsFunc(writes, func(root string) bool { return within(a, root) }) {
+			if withinAny(a, writes) {
 				w("(deny file-write-unlink (literal " + sbplStr(a) + "))")
 			}
+		}
+	}
+}
+
+func seatbeltHoldRoots(w func(string), f seatbeltFolders) {
+	for _, l := range f.links {
+		w("(deny file-write* (literal " + sbplStr(l) + "))")
+	}
+	held := map[string]bool{}
+	for _, root := range f.writes {
+		for _, a := range append(ancestorsBetween("/", root), root) {
+			if held[a] || !withinAny(a, f.writes) {
+				continue
+			}
+			held[a] = true
+			w("(deny file-write-unlink (literal " + sbplStr(a) + "))")
+			w("(deny file-write-create (require-all (literal " + sbplStr(a) + ") (vnode-type SYMLINK)))")
 		}
 	}
 }
@@ -350,41 +377,89 @@ func sbplStr(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
-func resolvePath(p string) string {
-	if p == "" {
-		return ""
-	}
+const maxLinks = 255
+
+func followLinks(p string) (real string, links []string) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		abs = p
+		abs = filepath.Clean(p)
 	}
-	abs = filepath.Clean(abs)
-	if r, err := filepath.EvalSymlinks(abs); err == nil {
-		return r
-	}
-	var tail []string
-	cur := abs
-	for {
-		parent := filepath.Dir(cur)
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		if parent == cur {
-			return abs
+	at, rest, followed := "/", strings.Split(abs, "/"), 0
+	for len(rest) > 0 {
+		next := filepath.Join(at, rest[0])
+		rest = rest[1:]
+		target, err := os.Readlink(next)
+		if err != nil || followed == maxLinks {
+			at = next
+			continue
 		}
-		if r, err := filepath.EvalSymlinks(parent); err == nil {
-			return filepath.Join(append([]string{r}, tail...)...)
+		followed++
+		if at != "/" {
+			links = append(links, next)
 		}
-		cur = parent
+		if filepath.IsAbs(target) {
+			at = "/"
+		}
+		rest = append(strings.Split(target, "/"), rest...)
 	}
+	return at, links
 }
 
-func resolveAll(ps []string) []string {
-	out := make([]string, 0, len(ps))
-	for _, p := range ps {
-		if r := resolvePath(p); r != "" {
-			out = append(out, r)
+type seatbeltFolders struct {
+	reads, writes, own, denies, links []string
+}
+
+func resolveFolders(pol Policy, scratch string) (seatbeltFolders, error) {
+	var f seatbeltFolders
+	own := []string{pol.WorkDir, scratch}
+	for _, p := range slices.Concat(pol.WriteRoots, own) {
+		if p == "" {
+			continue
+		}
+		real, links := followLinks(p)
+		if len(links) > 0 {
+			return f, linkedFolderError(p, links[0])
+		}
+		f.writes = append(f.writes, real)
+		if slices.Contains(own, p) {
+			f.own = append(f.own, real)
 		}
 	}
-	return out
+	f.writes, f.own = dedupPaths(f.writes), dedupPaths(f.own)
+	for _, p := range pol.ReadRoots {
+		if p == "" {
+			continue
+		}
+		real, links := followLinks(p)
+		for _, l := range links {
+			if withinAny(l, f.writes) {
+				return f, linkedFolderError(p, l)
+			}
+		}
+		f.reads = append(f.reads, real)
+	}
+	for _, p := range slices.Concat(MachineSecretRoots(), pol.DenyRoots) {
+		if p == "" {
+			continue
+		}
+		real, links := followLinks(p)
+		f.denies, f.links = append(f.denies, real), append(f.links, links...)
+	}
+	f.links = dedupPaths(f.links)
+	return f, nil
+}
+
+func linkedFolderError(folder, link string) error {
+	at := "it is a symbolic link"
+	if link != folder {
+		at = "it is reached through the symbolic link " + link
+	}
+	return fmt.Errorf("the sandbox does not open %s: %s, which a sandboxed command could have put there, so nothing was run; "+
+		"put a real folder in its place, or name the real folder in the settings", folder, at)
+}
+
+func withinAny(p string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool { return within(p, root) })
 }
 
 func dedupPaths(ps []string) []string {

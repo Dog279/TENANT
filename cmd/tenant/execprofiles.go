@@ -339,7 +339,13 @@ func applyBuiltinProfile(p *execProfile, surface string, enforce bool, set map[s
 	return out
 }
 
-func builtinWriteRoots() []string { return append(userWriteRoots(), "/tmp") }
+func builtinWriteRoots() []string {
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		home = resolvedPath(home)
+	}
+	return append(userWriteRoots(home), "/tmp")
+}
 
 var builtinExec = sync.OnceValues(func() (backend, why string) {
 	return chooseBuiltinExec(sandbox.Restricted)
@@ -365,7 +371,7 @@ func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why
 func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
 		ProcDir: filepath.Join(dataDir, "proc"),
-		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey,
+		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey, PythonProfile: pythonProfile(cfgDir, dataDir),
 		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir)}
 }
 
@@ -375,7 +381,7 @@ func surfaceRunDir(cfgDir, dataDir string) func(context.Context) (string, error)
 		if err != nil || be.Isolation() == sandbox.IsolationNone {
 			return "", nil
 		}
-		return newRunDir(filepath.Join(dataDir, "skill-runs"), be.Name() == "container")
+		return newRunDir(filepath.Join(resolvedPath(dataDir), "skill-runs"), be.Name() == "container")
 	}
 }
 
@@ -468,6 +474,16 @@ func surfaceProfile(cfgDir, dataDir string) func(ctx context.Context) (execProfi
 
 func pythonRunnerKey(ctx context.Context) string {
 	return execSurfaceFrom(ctx) + "\x00" + agent.Conversation(ctx)
+}
+
+func pythonProfile(cfgDir, dataDir string) func(context.Context) string {
+	return func(ctx context.Context) string {
+		surface := execSurfaceFrom(ctx)
+		p := resolveExecProfile(surface, cfgDir, dataDir, "")
+		o, _ := defaultExecProfiles.lookup(surface)
+		p.Policy.DenyRoots = slices.Concat(o.DenyRoots, defaultExecProfiles.secretRoots())
+		return fmt.Sprintf("%+v", p)
+	}
 }
 
 func profilePython(resolve func(ctx context.Context) (execProfile, string, error)) func(ctx context.Context, stderr io.Writer) (osys.Proc, error) {

@@ -36,7 +36,8 @@ func (m *cronManager) agentPreset() cronAgentPreset {
 func cronSecretNames(c *commonFlags, pf *pluginFlags) func(command string) error {
 	_, secret := fileToolGuards(c.cfgDir, c.dataDir, c.logsRoot(), pf, c.lc)
 	return func(command string) error {
-		return osys.Roots{Secret: secret}.Named(command, cronSandboxDir(c.dataDir), "this command names it")
+		dir, _ := cronSandboxDir(c.dataDir)
+		return osys.Roots{Secret: secret}.Named(command, dir, "this command names it")
 	}
 }
 

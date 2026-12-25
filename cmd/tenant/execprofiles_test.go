@@ -431,7 +431,11 @@ func TestBuiltinDryRunBlocksNothing(t *testing.T) {
 	}
 
 	data := t.TempDir()
-	p := resolveExecProfile(surfaceCronShell, "", data, cronSandboxDir(data))
+	dir, err := cronSandboxDir(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := resolveExecProfile(surfaceCronShell, "", data, dir)
 	if p.Policy.Network != sandbox.NetNone {
 		t.Fatalf("cron-shell network = %s, want none", p.Policy.Network)
 	}

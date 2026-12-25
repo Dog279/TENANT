@@ -487,9 +487,12 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   `container`. Still reachable in the sandbox: a hard link to a secret file
   made before the command ran, a file added to the list since Tenant started,
   and what is no secret to Tenant, such as the operator's documents, which a
-  command can read and, with the network on, send. With the network on a
-  command also reaches what listens on this computer: an ssh agent whose socket
-  it finds, and a container engine whose socket is outside the denied folders.
+  command can read and, with the network on, send. What a command writes in
+  Desktop, Documents, Downloads or a temp folder, such as a git hook or a build
+  script, runs outside the sandbox when you or another program uses it. With
+  the network on a command also reaches what listens on this computer: an ssh
+  agent whose socket it finds, and a container engine whose socket is outside
+  the denied folders.
   - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
     `$env:APPDATA` and the like; a relative path, read from the folder the
     command starts in, from the last four folders named earlier in the command,
@@ -861,7 +864,9 @@ What a proof does not cover:
 - 2026-12-24 (TEN-748): commands on macOS are confined by default, and the sandbox
   denies the file tools' whole secret list. Renaming or cloning a folder above a
   denied file no longer opens it, a socket inside a denied folder cannot be
-  reached, and the profile is no longer a file another command could change.
+  reached, and the profile is no longer a file another command could change. A
+  writable folder or a work folder that is a symbolic link stops the command, and
+  a command cannot replace such a folder by a link.
 - 2026-12-24 (TEN-748): added to the Permission model the check that refuses a
   command, code or a typed line that names a secret file, its Security record
   and alert, and what a command can still reach. The Sandbox gaps row points
