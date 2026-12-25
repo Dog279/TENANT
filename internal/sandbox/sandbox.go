@@ -176,12 +176,22 @@ func BrowserPorts() []int {
 	return ports
 }
 
+type LoginAccess int
+
+const (
+	LoginsOff LoginAccess = iota
+	LoginsOffered
+	LoginsGiven
+)
+
 type Policy struct {
 	WorkDir    string
 	StartDir   string
 	ReadRoots  []string
 	WriteRoots []string
 	DenyRoots  []string
+	Opens      []string
+	Logins     LoginAccess
 	Network    NetworkMode
 	Allow      []string
 	Env        EnvPolicy

@@ -56,6 +56,7 @@ func (s *Settings) Acknowledge(control, reason, version string, at time.Time) {
 type ExecProfile struct {
 	Backend    string            `json:"backend,omitempty"`
 	Enforce    *bool             `json:"enforce,omitempty"`
+	GitLogins  *bool             `json:"git_logins,omitempty"`
 	Network    string            `json:"network,omitempty"`
 	Allow      []string          `json:"allow,omitempty"`
 	ReadRoots  []string          `json:"read_roots,omitempty"`

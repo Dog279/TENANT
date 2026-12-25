@@ -5,6 +5,49 @@ Releases page.
 
 ## Unreleased
 
+- **On macOS, `git` and `gh` use your logins in the sandbox without asking.** A command made
+  only of `git` and `gh` calls (`cd <folder>` may stand between them) can use the ssh agent
+  and read `~/.ssh/config`, `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and
+  gh's login when gh keeps it in a file. Scheduled jobs too. It applies only to what
+  is on a list: the git commands that reach a remote (`push`, `fetch`, `pull`, `clone`,
+  `ls-remote`, `submodule update`), with everyday local ones beside them (`add`, `commit`,
+  `merge` and the like), gh's everyday ones, and for each of them the options known not to name
+  a program, write a file the text names or read one outside the repository. Any other command
+  or option, `git lfs` and `gh release download` among them, runs in the sandbox without the
+  logins, as before. Private key files stay closed, and so does the keychain. **Still asks:** a
+  login in the keychain, which is where
+  both Apple's git and `gh auth login` keep it. For GitHub, `gh auth login
+  --insecure-storage` and then `gh auth setup-git` make both work; the token is then in a
+  file your other programs can read. Also a key that is not in the agent (`ssh-add` it), and
+  a command with anything else in it: a pipe (`gh pr list | head`), a wildcard, a variable, or a
+  quoted text with a space or a sign, except where a message, a title or a body belongs:
+  `git commit -m "fix: two words" && git push` and `gh pr create --title "Add it" --body "Closes
+  #12."` get the logins. Such a text is quoted as a whole and stands apart from its option (not
+  `--title="Add it"`), and in double quotes it holds no `$`, backtick or
+  backslash. `2>&1` may end a call. A `gh` call that is told to go to an `http://` address (`gh api
+  http://...`, `-R http://...`) asks too, because gh would send its token there unencrypted; a title, a
+  body or a comment that is such a link does not. **The price:** whatever git
+  or gh run from the repository or its remote has the same reach, not only what an earlier
+  command wrote. A hook, a filter or a setting in a repository, one that the same command just
+  cloned included, can log in as you to any host that accepts your keys, sign with them, and can read gh's login and
+  `~/.git-credentials` and send them away. It stays in the sandbox otherwise. A process that a
+  hook leaves behind keeps this reach until it ends, also after `git_logins` is turned off, and
+  can pass the agent on to other commands. To turn it off:
+  `"exec_profiles": {"default": {"git_logins": false}}`; a running Tenant reads it within
+  seconds. A profile with `"enforce": true` or a named backend does not have it. When
+  `SSH_AUTH_SOCK` is a symbolic link, it is followed to the socket, unless the link, or one on the
+  way, is in a folder commands may write: then git and gh do not get the agent. **New in every
+  `restricted` profile on a Mac, those with `"enforce": true` or a named backend and a fleet
+  machine's included:** a failed ssh login of `git` and a failed signature now count as refused by
+  the sandbox, also when the cause is the remote (a wrong address, a host that is down). A chat
+  asks to run the command outside, a scheduled job reports a refusal, which the
+  `sandbox-unattended` alert matches, and a dry run runs the command a second time, on the host. No sandboxed
+  command can connect to this Mac's own ssh port, 22, any more, and no other command of the
+  built-in profile can connect to the ssh agent that Tenant was started with: before, one that found
+  its socket could. `"env_pass": ["SSH_AUTH_SOCK"]` on a surface gives it to all of them; an
+  `env_set` that names another agent does not. `tenant sandbox run --backend container` no longer
+  mounts Desktop, Documents, Downloads and the temp folders, as a profile that names `container`
+  does not (TEN-748).
 - **Security: on macOS, commands run in an enforcing sandbox by default.** Every command the
   agent runs on the Mac Tenant runs on, scheduled jobs included, can now write only to
   Desktop, Documents, Downloads and the temp folders, and cannot read Tenant's own folders,
@@ -21,9 +64,9 @@ Releases page.
   `research` and the evals, which have nobody to ask. **A command still running at its
   timeout is now ended**, not moved to the background: that is 120 seconds unless the call
   says more, and 600 at most, so a long build or install has to be started in the
-  background. **Check these after the update:** `git` over ssh, private `git` over HTTPS,
-  and tools that keep a login in a credential store (`gh`, `aws`, `kubectl`, `docker`) ask
-  each time, and fail in a scheduled job; a scheduled job that writes elsewhere needs its
+  background. **Check these after the update:** `git` and `gh` with
+  a login in the keychain, and tools that keep one in a credential store (`aws`, `kubectl`,
+  `docker`), ask each time, and fail in a scheduled job; a scheduled job that writes elsewhere needs its
   folder in `write_roots`. A setup with `"enforce": true` keeps its stricter profile: remove
   the key to get this one. The same longer list applies to the `container` backend and to
   local MCP servers: a container folder that holds a listed file is refused. Copying a
@@ -43,9 +86,16 @@ Releases page.
   on this computer without a login** (a development server, a database, another program's
   control port or socket, a terminal multiplexer other than those two), and through such a
   program it can do what that program can. The sandbox closes Tenant's own files and
-  browser, the credential stores, the ssh agent's variable, `screen` and tmux sockets and the
+  browser, the credential stores, the ssh agent (but not to git and gh, above), `screen` and
+  tmux sockets and the
   container engine sockets it knows; `"network": "none"` for a surface closes the rest, at
-  the cost of every command that needs the network. **A sandboxed command can also read the
+  the cost of every command that needs the network. The network stays on by default.
+  `tenant sandbox probe`, `tenant doctor` and `tenant security audit`
+  (`execution.network-on`, a note that changes no count and no exit code) name the surfaces
+  whose enforcing sandbox has it on by default (not one set to `full`; the audit only while the
+  agent can run commands) and give the settings line that turns it off, for one that does not
+  need it. The probe's NET POLICY column shows every surface.
+  **A sandboxed command can also read the
   starting environment and arguments of your other processes**, which no macOS sandbox rule
   stops: the 1Password service account token while `op` runs, the `env_set` and `env_pass`
   values of a local MCP server, and a key Tenant was started with. For 1Password
@@ -73,6 +123,16 @@ Releases page.
   reports `permissions.host-exec-allow` as critical when `exec` is on Allow and any surface
   runs on the host, not only the terminal's, and names the surfaces; the dashboard's safety
   page names them too (TEN-748).
+- **The agent uses a fleet machine only when the task needs it.** It is now told to use
+  one when the task or you name it, when the job was given it, or when only it has what the work
+  needs, and to do the rest on the computer Tenant runs on, where on a Mac commands run in the
+  sandbox, and never to move work to a machine because this computer refused it. Helpers,
+  relays and scheduled jobs that reach a machine are told the same. This is guidance to the
+  model, not a check: each machine's permissions decide as before, and jobs already placed
+  stay where they are. **A command that does run on a fleet machine is still not sandboxed,
+  on a Mac either,** unless the `sandbox` key of that machine's `child.json` says so. Name
+  the machine in the task when you want something run there, and in the prompt of a scheduled
+  prompt job (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter

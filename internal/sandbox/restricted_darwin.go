@@ -176,7 +176,36 @@ func confine(pol Policy) (profile string, err error) {
 	if err != nil {
 		return "", err
 	}
-	return seatbeltProfile(pol, f), nil
+	opens, err := seatbeltOpens(pol, f.writes)
+	return seatbeltProfile(pol, f) + opens, err
+}
+
+func seatbeltOpens(pol Policy, writes []string) (string, error) {
+	if pol.Network == NetNone || pol.Network == NetAllowlist {
+		return "", nil
+	}
+	var b strings.Builder
+	for _, p := range pol.Opens {
+		if fi, err := os.Stat(p); err == nil && fi.Mode()&os.ModeSocket != 0 {
+			real, links, err := followLinks(p)
+			if err != nil {
+				return "", err
+			}
+			if slices.ContainsFunc(links, func(l string) bool { return withinAny(l, writes) }) {
+				continue
+			}
+			for _, l := range links {
+				b.WriteString("(allow file-read-metadata (literal " + sbplStr(l) + "))\n")
+			}
+			p = real
+		}
+		dir, _, err := followLinks(filepath.Dir(p))
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("(allow file-read* file-read-metadata network-outbound (literal " + sbplStr(filepath.Join(dir, filepath.Base(p))) + "))\n")
+	}
+	return b.String(), nil
 }
 
 func seatbeltProfile(pol Policy, f seatbeltFolders) string {
@@ -277,6 +306,7 @@ func seatbeltNetwork(w func(string), n NetworkMode, denies []string) {
 
 func seatbeltHostPrograms(w func(string)) {
 	w("(deny network-outbound")
+	w(`  (remote tcp "localhost:22")`)
 	for _, port := range BrowserPorts() {
 		w(`  (remote tcp "*:` + strconv.Itoa(port) + `")`)
 	}
@@ -339,13 +369,24 @@ func attributeDenial(output string, pol Policy) []Violation {
 	files := Violation{Kind: "filesystem", Detail: "sandbox blocked access outside the policy's read/write roots"}
 	netRefused, fileRefused := cut && containsAny(low, netCutSignatures), false
 	for line := range strings.Lines(low) {
-		if !strings.Contains(line, "operation not permitted") {
+		if !strings.Contains(line, "operation not permitted") || containsAny(line, notSaved) {
 			continue
+		}
+		if strings.Contains(line, ".config/gh/") {
+			files.Detail = ghLoginClosed.detail(pol.Logins)
 		}
 		if cut && containsAny(line, []string{"/dev/tcp", "connect", "network", "socket"}) {
 			netRefused = true
 		} else {
 			fileRefused = true
+		}
+	}
+	if !netRefused {
+		for _, g := range loginRefusals {
+			if strings.Contains(low, g.said) {
+				files.Detail, fileRefused = g.text.detail(pol.Logins), true
+				break
+			}
 		}
 	}
 	switch {
@@ -355,8 +396,6 @@ func attributeDenial(output string, pol Policy) []Violation {
 		return []Violation{files}
 	case netRefused:
 		return []Violation{network}
-	case containsAny(low, []string{"could not read username for", "could not read password for"}):
-		return []Violation{{Kind: "filesystem", Detail: "git could not reach a saved login (the keychain and the credential files are closed in the sandbox)"}}
 	}
 	return nil
 }
@@ -369,6 +408,45 @@ var netCutSignatures = []string{
 	"could not resolve host", "could not resolve hostname", "nodename nor servname provided",
 	"couldn't connect to server", "failed to connect to", "unable to resolve host",
 	"cannot resolve", "no such host", "network is unreachable", "no route to host",
+}
+
+var notSaved = []string{"update_known_hosts: known hosts file", "unable to get credential storage lock", "unable to write credential store"}
+
+type loginText struct{ closed, offered, given string }
+
+func (t loginText) detail(a LoginAccess) string {
+	switch a {
+	case LoginsOffered:
+		return t.closed + t.offered
+	case LoginsGiven:
+		return t.closed + t.given
+	}
+	return t.closed
+}
+
+var (
+	ghLoginClosed = loginText{"gh's login is closed in the sandbox",
+		". A command of only gh and git can use it when gh keeps it in a file, not in the keychain (gh auth login --insecure-storage)",
+		". This command can use one that gh keeps in a file, not in the keychain (gh auth login --insecure-storage), and that deny_roots does not close"}
+	gitLoginClosed = loginText{"git could not reach a saved login: the keychain is closed in the sandbox",
+		". A command of only git and gh can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git)",
+		". This command can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git) that deny_roots does not close"}
+	gitSSHClosed = loginText{"git could not log in to the remote, or could not reach it: key files are closed in the sandbox",
+		". A command of only git and gh can use the ssh agent, once the key is in it (ssh-add)",
+		". This command can use a key only through the ssh agent, once the key is in it (ssh-add) and when SSH_AUTH_SOCK " +
+			"does not lead through a link in a folder commands may write"}
+	gitSigningClosed = loginText{closed: "git could not sign: signing keys are closed in the sandbox"}
+)
+
+var loginRefusals = []struct {
+	said string
+	text loginText
+}{
+	{"could not read from remote repository", gitSSHClosed},
+	{"could not read username for", gitLoginClosed},
+	{"could not read password for", gitLoginClosed},
+	{"failed to write commit object", gitSigningClosed},
+	{"unable to sign the tag", gitSigningClosed},
 }
 
 func ancestorsBetween(root, p string) []string {

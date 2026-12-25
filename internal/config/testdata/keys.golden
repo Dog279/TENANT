@@ -291,6 +291,7 @@ settings.json: exec_profiles.*.deny_roots
 settings.json: exec_profiles.*.enforce
 settings.json: exec_profiles.*.env_pass
 settings.json: exec_profiles.*.env_set
+settings.json: exec_profiles.*.git_logins
 settings.json: exec_profiles.*.max_pids
 settings.json: exec_profiles.*.memory_mb
 settings.json: exec_profiles.*.network

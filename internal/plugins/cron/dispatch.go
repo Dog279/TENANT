@@ -214,7 +214,7 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 				`"enabled":{"type":"boolean","description":"start enabled (default true)"},`+
 				`"tz":{"type":"string","description":"optional IANA timezone, e.g. America/New_York (default: the configured time zone, else the clock of the computer the job runs on)"},`+
 				`"kind":{"type":"string","enum":["prompt","shell"],"description":"default prompt"},`+more+
-				`,"runs_on":{"type":"string","description":"the fleet machine a shell job runs on, by name; leave out to run on this computer"}`, "spec", "prompt"),
+				`,"runs_on":{"type":"string","description":"the fleet machine a shell job runs on, by name, only when the operator names it or the command has to run there; leave out to run on this computer"}`, "spec", "prompt"),
 			Gated: true},
 		{Name: "cron_edit",
 			Description: "Change a scheduled job that runs on this computer, by id: any of its schedule, prompt, name, timezone, exec or machines; what is left out stays as it is." + decided,

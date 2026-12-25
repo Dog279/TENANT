@@ -70,7 +70,7 @@ cmd/tenant/routewire.go:routeRuntime.Hook 97
 cmd/tenant/routewire.go:routeRuntime.SetMode 77
 cmd/tenant/routewire.go:routeRuntime.Status 94
 cmd/tenant/sandboxctl.go:decideSelftest 85
-cmd/tenant/sandboxctl.go:renderProbe 95
+cmd/tenant/sandboxctl.go:renderProbe 71
 cmd/tenant/sandboxctl.go:sandboxRun 105
 cmd/tenant/sandboxredteam.go:sandboxRedteam 83
 cmd/tenant/securityaudit.go:evaluateSecurityAudit 107

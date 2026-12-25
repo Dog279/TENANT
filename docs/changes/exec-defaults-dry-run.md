@@ -10,8 +10,9 @@ macOS-only, and Linux and Windows run commands on the host until the container b
 > Desktop, Documents, Downloads, the temp folder and `/tmp`, keeps the network on (for
 > `cron-shell` too), keeps the real `HOME`, and denies everything on the file tools' secret list.
 > A command starts in its `workdir`, or in the home folder, without being allowed to write there.
-> A refusal asks (`os_exec_unsandboxed`); an unattended job fails. `SSH_AUTH_SOCK` is not passed
-> to a sandboxed command; the approved re-run of an interactive one gets it.
+> A refusal asks (`os_exec_unsandboxed`); an unattended job fails. `SSH_AUTH_SOCK` is passed
+> only to a command made of git and gh calls (`git_logins`); the approved re-run of an interactive
+> command gets it too.
 > `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
 > names a backend keeps the stricter profile it had: no added write folders, and no network for
 > `cron-shell` unless it names a backend. Linux and Windows still run on the host.
@@ -122,6 +123,9 @@ site does. They then ask its backend what it enforces on this machine, instead o
   run;
 - `execution.sandbox-down`: the macOS sandbox could not start, so commands ask or fail.
 
+`execution.network-on` is a note (severity `info`), not a warning: it names the surfaces whose
+enforcing macOS sandbox has the network on by default. It counts as neither critical nor warning.
+
 **8. Unattended violations.** Cron surfaces still never escalate. With enforcement on, a refusal
 fails the job. In a dry run it is logged. The built-in `sandbox-unattended` alert rule already
 puts a banner in the feed. Now every cron prompt job's summary, including the daily brief, also
@@ -185,6 +189,31 @@ by deleting its line:
 "exec_profiles": { "cron-shell": { "write_roots": ["~/reports"] } }
 ```
 
+**Turn the network off** for a surface whose commands do not need it. Scheduled shell jobs are the
+first to look at, if none of them fetches anything:
+```json
+"exec_profiles": { "cron-shell": { "network": "none" } }
+```
+A surface's own entry is used instead of `default`, not with it: copy the keys of `default` into it,
+`deny_roots` above all. What stops working: HTTP and HTTPS, `git` with a remote, package installs,
+name lookups, an ssh agent, and any server on this computer, one the command starts itself included.
+Local files, pipes and local `git` go on working, and so do Tenant's own web tools, which do not run
+in the sandbox. A scheduled job that needs the network then fails. In a chat the command asks to run
+outside the sandbox, with no file boundary either, or fails when its message does not say that the
+network was missing (`pip` can be one). It is per surface, not per job. In a dry run it blocks
+nothing. Check the result with `tenant sandbox probe`: NET POLICY must say `none` for the surface.
+An entry with a wrong value (`"off"`) is skipped whole and leaves the network on, and a running
+Tenant may not say so. On macOS `"network": "full"` leaves the network on, as `inherit` does, and
+ends the suggestion for that surface; on `container` it opens the network.
+
+**Keep git and gh away from your logins**, for every surface or one:
+```json
+"exec_profiles": { "default": { "git_logins": false } }
+```
+They then ask each time, as `aws` does. For one surface, put `git_logins` in that surface's entry; an
+entry of its own replaces the `default` one, so repeat the `deny_roots`, `write_roots`, `env_pass`
+and `network` you have there.
+
 **Turn the sandbox off** everywhere, or for one surface only. A surface with an entry of its own
 needs the key there too:
 ```json
@@ -225,7 +254,8 @@ refused in a dry run too.
   without a login**: a development server, a database, another program's control port or socket, a
   terminal multiplexer other than the ones named here. Through such a program it can do what that
   program can, outside the sandbox. The sandbox closes Tenant's own files and browser, the
-  credential stores, the ssh agent's variable, the sockets of `screen` and tmux in their usual
+  credential stores, the ssh agent Tenant was started with (git and gh get it), port 22 of this Mac,
+  the sockets of `screen` and tmux in their usual
   folders, and the container engine sockets it knows (those in a denied folder). `"network": "none"`
   for a surface closes the rest, at the cost of every command that needs the network.
 - **On macOS a sandboxed command can read the starting environment and the arguments of the user's
@@ -265,6 +295,25 @@ refused in a dry run too.
 - **A background command and `os_python` cannot ask to leave the sandbox.** A refusal there is an
   error of the command. The same goes for every command of `tenant os`, `mcp-memory --tools`,
   `orchestrate`, `research` and the evals, which have nobody to ask.
+- **git and gh keep asking when the login is in the keychain**, and so does a command with
+  anything in it that is not on the list in `internal/plugins/osys/logins.go`: a pipe, a
+  variable, `$(...)`, a heredoc, a wildcard, `git config`, `git lfs`, `git -c`, an `http://` address for
+  gh to go to (not one in a title, body or comment), an option that is not listed, or another program. A
+  quoted text with a space or a sign such as `(` or `#` is accepted only as the separate value of `-m` or
+  `--message` in `git commit` (`-am` too), `git tag` and `git merge`; of `-m` in `git stash push`; of `--title` and `--body` in `gh pr create`, `gh pr edit`,
+  `gh issue create` and `gh issue edit`; of `--body` in `gh pr comment`, `gh pr review` and
+  `gh issue comment`; of `--subject` and `--body` in `gh pr merge`; of `--comment` in `close` and `reopen`
+  of `gh pr` and `gh issue`; and of `--reason` in `gh issue close`; gh's short forms (`-t`, `-b`, `-c`,
+  `-r`) count too. It is quoted as a whole, with no `$`, backtick or backslash inside double quotes and
+  no tab or other control character. `--title="two words"`, `--label "two words"` and `--search "two words"` keep asking.
+  `2>&1` is accepted at the end of a call. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
+  fails, and signed commits ask. When `SSH_AUTH_SOCK` is a link in a folder commands may write, or
+  leads through one, git and gh do not get the agent: name the socket itself, or keep the link elsewhere.
+- **In every `restricted` profile a failed ssh login of git and a failed signature count as refused**,
+  also when the cause is the remote: a chat asks, a scheduled job reports a refusal, and a dry run
+  runs the command again on the host.
+- **Turning `git_logins` off does not reach a process that a hook left behind.** It keeps the logins
+  until it ends.
 - **A program other than `git` that needs the keychain** fails, usually without a request.
 - **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many
   accounts: the profile lists the credential stores of every account, system accounts included,

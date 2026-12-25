@@ -1307,13 +1307,37 @@ background processes.
   Downloads, the temp folder, `/tmp`), the network on and the real `HOME`;
   `"enforce": false` is a dry run of the same profile. An entry that
   enforces or names a backend gets no added write folders. `SSH_AUTH_SOCK`
-  passes on `host`, and through `HostPass` to an approved re-run of an
-  interactive surface. The built-in deny set is the config dir, the data
+  passes on `host`, through `HostPass` to an approved re-run of an
+  interactive surface, and from `withLogins`. In the built-in profile
+  `applyConfinedDefaults` denies the agent's socket, unless `env_pass` names
+  the variable or `env_set` gives it that same socket (`givesAgent`; a link in
+  `env_set` is not followed, since a command could have pointed it at the
+  agent). A forced container (`tenant sandbox run --backend container`) drops
+  the added write folders, like a profile that names it. The built-in deny set is the config dir, the data
   dir and the Tenant binary; confining profiles add `confinedDenyRoots`:
   the credential stores and the file tools' secret list
   (`fileToolGuards`), its `*` entries expanded at each command
   (`osys.NamedPaths`). Every profile gets the env allowlist
   (`envAllowlist`).
+- `withLogins` (`cmd/tenant/execlogins.go`) widens the built-in macOS profile
+  for one command when `osys.UsesLogins` reads it as `git` and `gh` calls and
+  nothing else, and `git_logins` is not off. The reader accepts only what is
+  in its table (the command, its options, how many words) and refuses the
+  rest, so a new option is added there only once git's or gh's manual shows
+  that it names no program and no file outside the repository. `freeText`
+  lists the options whose separate, wholly quoted value may be any printable
+  text; an option goes there only when git or gh uses the value as text. It passes `SSH_AUTH_SOCK` and
+  fills `Policy.Opens`: single files, and the agent's socket, that open
+  although a deny root covers them. `seatbeltOpens` writes them last, for
+  reading and connecting only; no other backend reads the field. A file that is
+  a link is judged by its target, which stays denied; a socket is followed to
+  the real one, as the deny rule is, and is not opened when a link on the way is
+  in a write root. `Policy.Logins` says whether the allowance is off, offered to
+  other commands of the surface or given to this one, and `attributeDenial`
+  words the request by it. Only the
+  built-in credential stores open this way: a path the operator, a plugin or
+  Tenant itself closed stays closed. A hook that git runs has the same reach
+  (`SECURITY.md`), so the reader of the text is not the boundary.
 - The profiles and the secret list are loaded by the surfaces at start and,
   for any other command that builds the tools, by `ensureExecProfiles` in
   `launchPlugins`. The list is set before the settings are read, so a
@@ -1335,7 +1359,8 @@ background processes.
 - On macOS Tenant's Chrome has its profile in `<data>/browser` and its
   control port among `sandbox.BrowserPorts()` (47700 to 47763,
   `closedBrowser`). `seatbeltHostPrograms` denies all of them in every
-  profile, so no Tenant has to know another one's port, and also the
+  profile, so no Tenant has to know another one's port, and also this Mac's
+  ssh port (22), which an ssh agent would make a way out, the
   sockets of `screen` and tmux in their usual folders and the socket Chrome
   opens in the temp folder. The web plugin's egress guard refuses the same
   ports (`web.Config.ClosedPorts`), because its proxy listens on loopback

@@ -20,6 +20,7 @@ import (
 type auditSeverity string
 
 const (
+	auditInfo     auditSeverity = "info"
 	auditWarning  auditSeverity = "warning"
 	auditCritical auditSeverity = "critical"
 )
@@ -483,6 +484,9 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 		add("execution.unavailable", "execution", auditWarning,
 			"commands do not run on "+strings.Join(closed, "; ")+": the backend is unavailable and the profile enforces",
 			"install what the error names (`tenant sandbox probe`), or set another backend for the surface in exec_profiles")
+	}
+	if on, off := networkSuggestion(surfaces); on != "" {
+		add("execution.network-on", "execution", auditInfo, on+networkAuditMore, off)
 	}
 }
 

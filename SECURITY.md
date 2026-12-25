@@ -437,6 +437,10 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     jobs placed on it, follow the `sandbox` key of its own `child.json` (set by
     `--sandbox` at the install, read again at every call), `host` by default,
     where the machine's own child runs them as root or SYSTEM.
+    The agent is told to use a machine only for what needs it and to do the
+    rest on the master. That is guidance to the model, not a check: what
+    stands before a command there is the machine's permissions, its ceiling
+    and its pause.
     `"backend": "host"` turns it off, `"enforce": false` makes it a dry run
     (`docs/changes/exec-defaults-dry-run.md`). Linux and
     Windows have no restricted backend: the default is the `host` backend, which
@@ -538,19 +542,68 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   surface's commands in `container`, which sees none of the Mac's processes.
   **While the network is open, a sandboxed command can reach whatever listens
   on this computer without a login**: a development server, a database, another
-  program's control port or socket, an ssh agent whose socket it finds, a
-  terminal multiplexer other than the ones named here. Through such a program
+  program's control port or socket, an ssh agent other than the one Tenant was
+  started with, a terminal multiplexer other than the ones named here. Through such a program
   it can do what that program can, outside the sandbox. On macOS the sandbox
   closes Tenant's own files and browser (its profile folder, and ports 47700 to
   47763, one of which is its control port; Tenant's web proxy refuses these on
   this computer and on a private network too, whatever `--web-private-network`
-  allows), the credential stores, the ssh
-  agent's variable, the sockets of `screen` and tmux in their usual folders
+  allows), the credential stores, the ssh agent Tenant was started
+  with (except as below), port 22 of this Mac, the sockets of `screen` and tmux in their usual folders
   (`.screen`, `/tmp/uscreens`, `/tmp/screens`, `tmux-<uid>`; not one started
   with a socket path of its own), and the container engine sockets that are in
   a denied folder. `"network": "none"` for a surface closes the rest, at the
   cost of every command that needs the network. It does not close a program that
   takes orders through a file or a pipe in a folder the command may write.
+  Tenant suggests `"network": "none"`, and does not set it: `tenant sandbox
+  probe`, `tenant doctor` and `tenant security audit` name the surfaces whose
+  enforcing macOS sandbox has the network on by default. They do not name one
+  set to `"network": "full"`, or one with no enforcing sandbox, and the audit
+  names none while the agent cannot run commands: the NET POLICY column of
+  `tenant sandbox probe` shows every surface. In a chat, a command that
+  then misses the network may ask to
+  run outside the sandbox, where it has no file boundary either, so `none` suits
+  a surface whose commands do not need the network, scheduled shell jobs first.
+  **On macOS a command made only of `git` and `gh` calls gets the operator's
+  logins** (the built-in profile, scheduled jobs included; `"git_logins":
+  false` turns it off). It can use the ssh agent and read `~/.ssh/config`,
+  `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and gh's
+  `hosts.yml` when a token is in it. Private key files, the keychain, GnuPG and
+  every other credential store stay closed. This is given to the whole command,
+  so **anything git or gh starts has it too**: whatever git or gh run from the
+  repository or its remote, not only what an earlier command wrote. A hook, a
+  filter or a setting, one in a repository that the same command just cloned
+  included, can authenticate as the operator to every host that accepts his
+  keys, run commands there, sign with the keys, and read and send away the
+  logins in those files. git and gh themselves can read the files too. The rule
+  about the command's text is a list of what is allowed
+  (`internal/plugins/osys/logins.go`): the git and gh commands, the options of
+  each, and the plain characters a word is made of. Only the separate value of
+  a message, title or body option (`freeText` in that file: `git commit -m`,
+  `gh pr create --title` and the like) may hold other printable characters,
+  spaces and newlines, when it is quoted as a whole: in single quotes, or in
+  double quotes with no `$`, backtick or backslash inside. The shell passes
+  such a text on unchanged. An option that names a
+  program, writes a file the text names or reads one outside the repository is
+  not on it, nor is a wildcard, a variable, a pipe, an `http://` address for gh
+  to go to (its token would travel unencrypted; in a title, body or comment it
+  is only text) or a redirection other than to
+  `/dev/null` or `2>&1` at the end of a call; what is not on it gets the
+  sandbox without the logins. The
+  rule is not a boundary against a hostile repository. A process that a hook leaves
+  behind keeps this reach until it ends, also after `git_logins` is turned
+  off, and can pass the agent on to other commands through a socket of its
+  own. Apart from that, other commands cannot connect to the agent named in
+  Tenant's own `SSH_AUTH_SOCK`, or replace its socket, unless `env_pass` gives
+  it to them or `env_set` names that same socket; an `env_set` that names
+  another agent leaves Tenant's closed. A symbolic link in `SSH_AUTH_SOCK` is
+  followed, and the real socket is what is closed and opened. When the link, or
+  one on the way, is in a folder the command may write, git and gh do not get
+  the agent, because a command could have put the link there. An agent Tenant does not know of stays open to
+  any command that finds its socket. The sandbox closes port 22 of this Mac, so
+  the agent is no direct way out of it; another machine that accepts the key,
+  or an ssh server on another port, is not closed. A fleet machine reached this
+  way is not seen by the check that asks before `ssh` to it.
   - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
     `$env:APPDATA` and the like; a relative path, read from the folder the
     command starts in, from the last four folders named earlier in the command,
@@ -885,7 +938,7 @@ What a proof does not cover:
 | **Single-user model** | Tenant assumes one operator. It does not authenticate users or separate sessions. Anyone with access to the running process can issue commands as the operator. |
 | **Local secrets** | Credentials are on disk, protected by verified owner-only POSIX modes or a protected current-user-only Windows DACL. On a compromised account, this is insufficient. Use a dedicated user account and full-disk encryption. |
 | **LLM output** | The agent processes and acts on LLM-generated text. Prompt injection is a recognized risk. The read-by-default permission model limits blast radius, but a sufficiently crafted input could trick the agent into requesting an action. Gated actions ask unless the operator already granted an allow mode/flag; network reads do not prompt per request. |
-| **Execution sandbox** | **macOS** (Seatbelt): on by default and enforcing on every surface; a fleet machine's own commands follow its `sandbox` setting, `host` by default. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
+| **Execution sandbox** | **macOS** (Seatbelt): on by default and enforcing on every surface; a fleet machine's own commands follow its `sandbox` setting, `host` by default, and only guidance to the model keeps other work off it. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
 | **Sandbox gaps** | The macOS sandbox lets a command reach three system services by exact name: user lookup and, only with a network, the two certificate trust services. It may signal only processes in its own sandbox, and can open no terminal device. There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read; the control port of Tenant's browser is closed to them. For other programs' listeners see "What a command can still reach". A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
 | **Supply chain** | Go dependencies are pinned in `go.sum`. Run `go vet ./...` and review `go.mod` before building from source. |
 | **Eval harness** | Tenant ships an evaluation harness with adversarial test fixtures. These are designed to probe the agent's safety boundaries. They do not contain real exploits. |
@@ -919,6 +972,10 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-24 (TEN-748): on macOS a command of only git and gh may use the ssh
+  agent and the logins kept in files; what a hook gains by it is written down.
+  The agent is closed to every other command of that profile, and this Mac's
+  ssh port to every sandboxed command.
 - 2026-12-24 (TEN-748): commands on macOS are confined by default, and the sandbox
   denies the file tools' whole secret list. Renaming or cloning a folder above a
   denied file no longer opens it, a socket inside a denied folder cannot be
