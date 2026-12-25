@@ -32,18 +32,18 @@ a{color:inherit;text-decoration:none}
 .hdr h1{font-size:15px;margin:0;font-weight:650}
 .page{flex:1;min-height:0;overflow:auto;padding:20px;display:flex;flex-direction:column}
 /* Content blocks keep their intrinsic height; the page scrolls. Chat/Activity
-   opt back into filling via flex:1 below (later rules win the tie). */
+   opt back into filling via flex:1 below (later rules win the tie). The gap
+   between two cards is the column's: "one gap" near the end of this file. */
 .page>*{flex-shrink:0}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px;margin-bottom:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:16px 18px;margin-bottom:14px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--gap)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:13px;padding:16px 18px}
 .card-head{font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--label);font-weight:700;margin-bottom:12px}
-.stat{margin-bottom:0}
 .stat-label{font-size:10.5px;letter-spacing:.7px;text-transform:uppercase;color:var(--label);font-weight:700;margin-bottom:9px}
 .stat-value{font-size:23px;font-weight:700}
 .chips{display:flex;flex-wrap:wrap;gap:8px}
 .chip{font-family:ui-monospace,monospace;font-size:12.5px;color:var(--fg);background:var(--raised);border:1px solid var(--line2);border-radius:9px;padding:5px 11px}
 .postbar{display:flex;align-items:center;gap:10px;margin-bottom:16px}
-.tgroup{background:var(--card);border:1px solid var(--line);border-radius:13px;overflow:hidden;margin-bottom:14px}
+.tgroup{background:var(--card);border:1px solid var(--line);border-radius:13px;overflow:hidden}
 .ghead{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--line);background:var(--card2)}
 .gname{font-family:ui-monospace,monospace;font-size:13px;color:var(--fg);font-weight:600}
 .trow{display:flex;align-items:center;gap:9px;padding:10px 16px;border-bottom:1px solid var(--line3)}
@@ -68,8 +68,8 @@ details.tgroup[open]>summary.ghead{border-bottom:1px solid var(--line)}
 .btn.on{color:var(--on-brand);background:linear-gradient(135deg,var(--cyan),var(--violet));border-color:transparent;font-weight:700}
 code{font-family:ui-monospace,monospace;color:var(--fg)}
 /* Chat + Activity live views (TEN-109) */
-.chat{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding:4px 2px}
-.composer{flex:none;display:flex;gap:10px;align-items:center;padding-top:12px;margin-top:8px;border-top:1px solid var(--line)}
+.chat{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:var(--gap);padding:0 2px}
+.composer{flex:none;display:flex;gap:10px;align-items:center;padding-top:12px;border-top:1px solid var(--line)}
 .box{flex:1;border:1px solid var(--line2);border-radius:11px;padding:10px 13px;color:var(--fg);background:var(--input-bg);font:inherit;outline:none}
 .box:focus{border-color:var(--cyan)}
 .msg{display:flex;gap:10px;max-width:86%}
@@ -80,7 +80,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .msg.user .bubble{background:var(--brand-quiet);border-color:var(--wa-color-brand-border-quiet)}
 .tool{font-family:ui-monospace,monospace;font-size:12.5px;color:var(--fg);background:var(--card2);border:1px solid var(--line2);border-radius:11px;padding:8px 12px;overflow-wrap:anywhere}
 /* Memory curator (TEN-111) */
-.memtabs{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:16px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.memtabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);padding-bottom:10px}
 .memtabs a{padding:6px 12px;border-radius:9px;color:var(--dim);font-weight:600}
 .memtabs a:hover{color:var(--fg);background:var(--raised)}
 .memtabs a.on{color:var(--fg);background:linear-gradient(90deg,color-mix(in srgb,var(--cyan) 14%,transparent),color-mix(in srgb,var(--violet) 10%,transparent))}
@@ -106,7 +106,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .soul-edit{display:flex;flex-direction:column;gap:8px;padding:10px 0;border-bottom:1px solid var(--line3)}
 .soul-edit textarea{resize:vertical;min-height:42px}
 .soul-edit-actions{display:flex;gap:8px;align-items:center}
-.searchbar{display:flex;gap:8px;align-items:center;margin-bottom:14px}
+.searchbar{display:flex;gap:8px;align-items:center}
 .factlist{display:flex;flex-direction:column;gap:10px}
 .fact{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .fact.pinned{border-color:var(--cyan)}
@@ -120,8 +120,8 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .ep{background:var(--card2);border:1px solid var(--line2);border-radius:10px;padding:8px 11px;font-size:12.5px}
 .ep-line{overflow-wrap:anywhere;margin-top:3px}
 .ep-when{font-size:11px;margin-bottom:2px}
-.morewrap{margin-top:14px;display:flex;justify-content:center}
-.resolve-card{background:var(--card);border:1px solid var(--line2);border-radius:13px;padding:14px 16px;margin-bottom:14px}
+.morewrap{display:flex;justify-content:center}
+.resolve-card{background:var(--card);border:1px solid var(--line2);border-radius:13px;padding:14px 16px}
 .resolve-pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}
 .resolve-opt{display:flex;flex-direction:column;gap:8px;border:1px solid var(--line);border-radius:11px;padding:12px}
 .legend{display:flex;gap:14px;margin-bottom:10px}
@@ -164,7 +164,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 /* a red pill: blocked, failed, needs signing in again */
 .act-errtag{font-size:10px;font-weight:700;color:var(--red);background:color-mix(in srgb,var(--red) 12%,transparent);border:1px solid color-mix(in srgb,var(--red) 35%,transparent);border-radius:11px;padding:2px 8px}
 /* Logs page (TEN-379): tree | grid over detail | actions */
-.lgv{flex:1;min-height:0;display:grid;grid-template-columns:210px minmax(0,1fr) 230px;grid-template-rows:minmax(0,1fr);gap:14px}
+.lgv{flex:1;min-height:0;display:grid;grid-template-columns:210px minmax(0,1fr) 230px;grid-template-rows:minmax(0,1fr);gap:var(--gap)}
 .lg-tree,.lg-act{overflow:auto;min-height:0;font-size:12.5px}
 .lg-tree{display:flex;flex-direction:column;gap:1px}.lg-tree>*{flex-shrink:0}
 .lg-leaf{display:block;padding:3px 8px;border-radius:7px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -177,7 +177,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .lg-n.bad,.lg-bad{color:var(--red);font-weight:700}
 .lg-warn{color:var(--amber);font-weight:700}
 .lg-ok{font-size:10px;font-weight:700;color:var(--green);background:color-mix(in srgb,var(--green) 10%,transparent);border:1px solid color-mix(in srgb,var(--green) 30%,transparent);border-radius:11px;padding:1px 7px}
-.lg-main{display:flex;flex-direction:column;gap:10px;min-height:0;min-width:0}
+.lg-main{min-height:0;min-width:0}
 .lg-scroll{overflow:auto}
 .lg-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .lg-title{font-weight:650}
@@ -291,7 +291,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .menu-btn{display:none}
 .nav[popover]{position:static;inset:auto;margin:0;padding:10px;border:0;background:none;color:inherit;width:auto;height:auto;overflow:visible;display:flex}
 /* page classes (TEN-207, TEN-210, TEN-343) */
-.q-item{background:var(--card);border:1px solid var(--line2);border-radius:13px;padding:14px 16px;margin-bottom:12px;overflow-wrap:anywhere}
+.q-item{background:var(--card);border:1px solid var(--line2);border-radius:13px;padding:14px 16px;overflow-wrap:anywhere}
 .q-actions{display:flex;justify-content:space-between;gap:12px;margin-top:10px}
 .q-actions .btn{min-height:44px;min-width:44px}
 .q-detail{white-space:pre-wrap;overflow-wrap:anywhere;max-height:14em;overflow:auto;margin:8px 0;padding:10px 12px;background:var(--raised);border:1px solid var(--line);border-radius:9px;font-family:ui-monospace,monospace;font-size:12px}
@@ -309,7 +309,6 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .cite{color:var(--cyan);font-size:11px;vertical-align:super}
 .rh{display:block;font-size:14px;margin:12px 0 4px}
 .refs a{color:var(--cyan);overflow-wrap:anywhere}
-.live-off{margin-top:8px}
 /* Long names, URLs and IDs break anywhere rather than widen the page; only
    the inner scrollers (.table-wrap, .lg-grid, pre, .diff, .q-detail) may be
    wider than their box, and they scroll inside it. */
@@ -353,7 +352,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .q-actions{flex-wrap:wrap}
 .q-session{margin-top:10px}
 .chat-q{flex:none;max-height:45vh;overflow:auto}
-.chat-q #approval-queue:not(:empty){margin-top:10px}
+.chat-q:not(:has(.q-item,.banner)){display:none}
 .perm-text{flex:1 1 240px;min-width:0}
 .perm-new ul{margin:8px 0;padding-left:20px}
 .perm-new .actions{margin-top:10px}
@@ -378,7 +377,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 .research-qs{margin:8px 0 12px;padding-left:22px}
 .research-run .actions,.research-row .actions{margin-top:10px}
 .research-as-typed{margin-top:8px}
-.research-lines,.research-found{margin:10px 0}
+.research-found{margin:10px 0}
 .research-lines>summary,.research-found>summary{cursor:pointer;color:var(--dim);font-weight:600}
 .research-lines pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
 .refs{list-style:none;padding-left:0}
@@ -409,13 +408,8 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
 #mem-soul-body .confirm-box .soul-edit{padding:0;border:0}
 /* Facts: the Undo after a Remove comes last and stays in view at the
    bottom of the screen while the list scrolls */
-#mem-facts-body>.banner.undo{position:sticky;bottom:0;z-index:5;margin:14px 0 0;background:linear-gradient(color-mix(in srgb,var(--green) 7%,transparent),color-mix(in srgb,var(--green) 7%,transparent)),var(--card2);box-shadow:0 -8px 24px rgba(0,0,0,.45)}
+#mem-facts-body>.banner.undo{position:sticky;bottom:0;z-index:5;background:linear-gradient(color-mix(in srgb,var(--green) 7%,transparent),color-mix(in srgb,var(--green) 7%,transparent)),var(--card2);box-shadow:0 -8px 24px rgba(0,0,0,.45)}
 /* == end WP-inline-memory == */
-/* == WP-inline-v2pages == */
-/* #safety-modes lays out its h2, notes and cards as .page did before it was
-   a region, so their margins still add up rather than collapse */
-#safety-modes{display:flex;flex-direction:column}
-/* == end WP-inline-v2pages == */
 /* == WP-model-servers == */
 /* the server form stacks each label over its box: an address is long, and a
    label beside a full-width box would be squeezed to a letter a line */
@@ -482,11 +476,11 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .comp-form button{align-self:flex-start}
 .msg.user .via{font-size:10.5px;margin-top:2px;text-align:right}
 /* The activity rail beside the chat (TEN-520). */
-.chat-new{flex:none;display:flex;justify-content:flex-end;margin-bottom:6px}
+.chat-new{flex:none;display:flex;justify-content:flex-end}
 .chat-new:empty{display:none}
-.chat-wait{flex:none;display:flex;flex-direction:column;gap:6px;max-height:25vh;overflow:auto;margin-top:8px}
+.chat-wait{flex:none;display:flex;flex-direction:column;gap:6px;max-height:25vh;overflow:auto}
 .chat-wait:empty{display:none}
-.chat-row{flex:1;min-height:0;display:flex;gap:12px;align-items:stretch}
+.chat-row{flex:1;min-height:0;display:flex;gap:var(--gap);align-items:stretch}
 .chat-row .chat{flex:1}
 .activity{flex:none;display:flex;flex-direction:column;min-height:0;max-width:40%;overflow:auto}
 /* The rail is a child of the details' content box, not of the details: that
@@ -647,22 +641,35 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
    on the other, each scrolling on its own so the page stays one screen
    tall. .swap shows the first column on the right (it is first in the page
    so a phone shows it first). Under 1000px the columns stack and the page
-   scrolls as before. A region that holds columns (#agents-body and the
-   like) fills the page so they can. */
-.cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:20px;align-items:start}
-.cols.even{grid-template-columns:repeat(2,minmax(0,1fr))}
-.cols.swap>.col:first-child{order:2}
-.col{min-width:0}
-.col>h2:first-child,.col>div>h2:first-child{margin-top:0}
+   scrolls as before. */
 @media (min-width:1000px){
-  .page>:has(>.cols,>.factlist){flex:1 1 0;min-height:0;display:flex;flex-direction:column}
-  .page>:has(>.cols,>.factlist)>*{flex-shrink:0}
-  .page>.cols,.page>*>.cols{flex:1 1 0;min-height:min(420px,60vh);grid-template-rows:minmax(0,1fr);align-items:stretch}
-  .col{min-height:0;overflow:auto;padding:2px 8px 2px 2px;scrollbar-width:thin}
+  .cols{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:var(--gap)}
+  .cols.even{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cols.swap>.col:first-child{order:2}
+  .page>.cols,.page>*>.cols{flex:1 1 0;min-height:min(420px,60vh);grid-template-rows:minmax(0,1fr)}
+  /* the padding is room for a card's shadow and the scrollbar; the margin
+     takes it back, so the gaps are still counted from the cards */
+  .col{min-height:0;overflow:auto;margin:-2px -8px -2px -2px;padding:2px 8px 2px 2px;scrollbar-width:thin}
   /* a long list on a page of its own scrolls inside the page too */
   .page>*>.factlist{flex:1 1 0;min-height:240px;overflow:auto;padding-right:8px;scrollbar-width:thin}
 }
-@media (max-width:999px){.cols{display:block}}
+@media (max-width:999px){.cols{display:flex;flex-direction:column;gap:var(--gap)}}
+/* One gap (TEN-767): --gap is the space between two cards, and between a card
+   and whatever is above or below it on the page. The column sets it, and what
+   stands in a column has no top or bottom margin, so cards can't touch and
+   margins can't add up. A region that a form or a stream draws again (in a
+   column, a <div> with no class) is no box: its cards stand in the column
+   itself, and an empty one takes no room. */
+:root{--gap:16px}
+.page,.col,.ov-side,.lg-main,.chat-q{display:flex;flex-direction:column;gap:var(--gap)}
+.col{min-width:0}
+.page>*>.factlist{gap:var(--gap)}
+.queue-wrap,.research-wrap,.q-empty,.ov-part,#upd-run,
+:is(.page,.col,.chat-q,.queue-wrap,.research-wrap)>div:not([class]){display:contents}
+:is(.page,.col,.ov-side,.lg-main,.chat-q,.queue-wrap,.research-wrap,.q-empty,.ov-part)>:not([popover]),#upd-run>*,
+:is(.page,.col,.chat-q,.queue-wrap,.research-wrap)>div:not([class])>*{margin-block:0}
+:is(.col,.chat-q,.queue-wrap,.research-wrap,.q-empty)>*,#upd-run>*,
+:is(.page,.col,.chat-q,.queue-wrap,.research-wrap)>div:not([class])>*{flex-shrink:0}
 /* Sub-agents: the whole row opens that sub-agent's card */
 .agent-row{position:relative;padding:10px 8px;border-radius:8px}
 .agent-row:hover{background:var(--raised)}
@@ -675,8 +682,7 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
   #access-body .perm>div:first-child{flex:1;min-width:0}
 }
 /* Integrations: what you add in a grid at the top, what you have in a list */
-.int-add{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;align-items:start;margin-bottom:8px}
-.int-add>.card{margin:0}
+.int-add{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:var(--gap);align-items:start}
 .int-card>summary{cursor:pointer;font-weight:600}
 .int-card>summary::after,.int-set>summary::after{margin-left:auto}
 .int-card[open]>summary{margin-bottom:12px}
@@ -733,8 +739,8 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
    a chart of tokens and what happened. The chart is bars sized on the
    server; the two series colours pass the palette checks on both surfaces. */
 :root{--ov-in:var(--cyan);--ov-out:#00a888}
-.ov-top{display:flex;flex-wrap:wrap;gap:12px 14px;align-items:center;margin-bottom:14px}
-.ov-needs{flex:1 1 420px;min-width:0;margin-bottom:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px}
+.ov-top{display:flex;flex-wrap:wrap;gap:var(--gap);align-items:center}
+.ov-needs{flex:1 1 420px;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:8px 22px}
 .ov-needs .card-head{margin:0}
 .ov-need{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;min-width:0}
 .ov-need a,.ov-sub a,.ov-note a{color:var(--cyan);font-weight:600}
@@ -757,7 +763,6 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
 .ov-range input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
 @media (pointer:coarse){.ov-range label{min-height:44px}}
 @media (prefers-reduced-motion:reduce){.ov-thumb,.ov-range label{transition:none}}
-.ov-part{display:contents}
 .ov-part>*{min-width:0}
 .ov-sub{font-size:12.5px;margin-top:2px}
 .ov-tile{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px 12px}
@@ -790,8 +795,8 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
 .ov-x span:first-child{justify-content:flex-start}
 .ov-x span:last-child{justify-content:flex-end}
 .ov-table{margin:12px 0 0}
-.ov-row{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
-.ov-feed{flex:2 1 520px;min-width:0;margin-bottom:0}
+.ov-row{display:flex;flex-wrap:wrap;gap:var(--gap);align-items:flex-start}
+.ov-feed{flex:2 1 520px;min-width:0}
 .ov-side{flex:1 1 280px;min-width:0}
 .ov-ev{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;padding:9px 6px;border-bottom:1px solid var(--line);border-radius:6px}
 .ov-ev:hover{background:var(--raised)}
@@ -824,7 +829,7 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
 .ctx-actions{margin-top:14px}
 .ctx-idle,.ctx-held{display:contents}
 /* The list lies over the conversation: in the flow, a full approval queue would push the message box off a phone's screen. */
-.cmd-wrap{flex:none;position:relative;z-index:5}
+.page>.cmd-wrap{flex:none;position:relative;z-index:5;margin-block:calc(var(--gap)/-2)} /* halfway down the gap over the message box, and no gap of its own */
 .cmd-menu{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
 .cmd-menu:not(:has(>:not([style*=none]))){display:none}
 .cmd-opt{flex:none;display:flex;justify-content:flex-start;gap:10px;align-items:baseline;height:auto;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;cursor:pointer}
@@ -834,11 +839,10 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
 /* == end TEN-737 == */
 
 /* == TEN-742 chat conversations == */
-.chat-bar{flex:none;display:flex;justify-content:flex-end;gap:8px;margin-bottom:6px}
+.chat-bar{flex:none;display:flex;justify-content:flex-end;gap:8px}
 .chat-bar:not(:has(.btn)){display:none}
-.chat-bar .chat-new{margin:0}
 /* Chat's toast starts under the bar and Show activity, so it covers no button. */
-@media (min-width:641px){.app:has(.chat-bar)~.toast-wrap{top:162px}}
+@media (min-width:641px){.app:has(.chat-bar)~.toast-wrap{top:172px}}
 #chat-sessions:empty{display:none}
 .sess-head{position:sticky;top:-18px;z-index:1;display:flex;align-items:center;gap:10px;margin-top:-18px;padding:18px 0 6px;background:var(--card)}
 .sess-head .card-head{flex:1;margin:0}
