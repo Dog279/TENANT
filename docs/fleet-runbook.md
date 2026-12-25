@@ -894,7 +894,11 @@ lists Tenant is still to be tried.
   waits for the answer; without one it asks, says so and returns. It asks only for what is off;
   with both on it says so and ends.
 - Turning computer use on, on the Mac or from its master, checks both once and asks for what is
-  off. With both on nothing is asked. A child that starts with the switch already on asks nothing.
+  off. With both on nothing is asked. `tenant child desktop enable` at a terminal then waits for
+  the answer, up to about five minutes, as `access` does. Ctrl-C ends the wait and not the
+  requests, and the command exits 0 whatever the answer. A switch turned on from the master
+  still asks if the master stops waiting for the check. A child that starts with the switch
+  already on asks nothing.
   Turning the switch off does not end a request that is open.
 - `tenant child desktop access`, in an elevated terminal for the machine's own child, asks again
   and waits. Run during a wait, it opens the list again.

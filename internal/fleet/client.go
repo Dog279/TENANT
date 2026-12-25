@@ -595,7 +595,9 @@ func (c *Client) desktop(ctx context.Context, params json.RawMessage) (json.RawM
 			return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not save the switch: "+err.Error())
 		}
 		cur.Desktop = *p.Set
-		ask = ask || cur.Desktop
+		if cur.Desktop {
+			ask, ctx = true, context.WithoutCancel(ctx)
+		}
 	}
 	if p.Ask && !cur.Desktop {
 		return nil, mcp.NewError(codeUnavailable, "fleet: computer use is switched off on this machine, so its system is not asked to allow it: switch it on first")

@@ -392,6 +392,19 @@ func TestAStoppedAccessWatchWritesNothing(t *testing.T) {
 	}
 }
 
+func TestAWatchStoppedDuringItsCheckWritesNothing(t *testing.T) {
+	f := &fakeScreen{}
+	r := newAccessRig(t, f)
+	f.onState = r.w.stop
+	r.markAndLook()
+	if f.stateCalls() != 1 {
+		t.Fatalf("%d checks, want 1", f.stateCalls())
+	}
+	if records := desktopRecords(t, r.dir); len(records) != 0 || len(f.requests()) != 0 || exists(fleet.AccessPath(r.dir)) {
+		t.Errorf("a watch stopped during its check left records %q, requests %v, a state file %v", records, f.requests(), exists(fleet.AccessPath(r.dir)))
+	}
+}
+
 func TestAStartedWatchClearsAStaleAsking(t *testing.T) {
 	(&fakeScreen{}).install(t)
 	dir := t.TempDir()

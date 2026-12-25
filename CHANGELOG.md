@@ -82,7 +82,9 @@ Releases page.
   `tenant child install` ends by having macOS ask for both, one list after the other, with
   computer use still off, and at a terminal it waits for the answer. Turning computer use on
   for a Mac, there or from its master, checks both and has macOS ask for what is off; with
-  both on nothing is asked. `tenant child desktop access` asks again. A Mac's page on the
+  both on nothing is asked. `tenant child desktop enable`, which used to return at once, now
+  waits for the answer at a terminal when a permission is off: Ctrl-C ends the wait and not
+  the requests, and it exits 0 either way. `tenant child desktop access` asks again. A Mac's page on the
   master shows what macOS allows and has **Ask on its screen** (a signed-in browser, computer
   use on), and a screen tool refused there tells the model that no command grants it. A
   profile template for managed Macs is in `scripts/macos/`. macOS gives the two permissions to

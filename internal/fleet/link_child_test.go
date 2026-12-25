@@ -444,6 +444,32 @@ func TestDesktopAnswersWithAccessOnlyWhenAsked(t *testing.T) {
 	}
 }
 
+func TestASwitchOnStillAsksWhenTheMasterHangsUp(t *testing.T) {
+	_, k, _ := desktopKid(t)
+	for _, step := range []struct {
+		params string
+		ended  bool
+	}{
+		{`{"set":true}`, false},
+		{`{"access":true}`, true},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := 0
+		k.c.cfg.DesktopAccess = func(ctx context.Context, _, _ bool) *DesktopAccess {
+			calls++
+			cancel()
+			if ended := ctx.Err() != nil; ended != step.ended {
+				t.Errorf("%s: the check ended with the master's request: %v, want %v", step.params, ended, step.ended)
+			}
+			return nil
+		}
+		if _, err := (&childLink{c: k.c}).HandleRequest(ctx, methodDesktop, json.RawMessage(step.params)); err != nil || calls != 1 {
+			t.Errorf("%s: %d checks, %v", step.params, calls, err)
+		}
+	}
+}
+
 func TestSwitchingOnAsksForAccessOnce(t *testing.T) {
 	ask, k, calls := desktopKid(t)
 	for i, step := range []struct {
