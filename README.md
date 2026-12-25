@@ -142,7 +142,7 @@ printf 'remember I prefer Go\nwhat do I prefer?\n' | tenant chat
   rules (`/permissions add delete_* deny`) and command rules
   (`/permissions add "os_exec(brew install *)" allow`) for tools nobody
   pre-programmed. An execution sandbox with a profile per surface: Seatbelt on
-  macOS, and a fresh, hardened container per command on any system with Docker.
+  macOS, on by default, and a fresh, hardened container per command on any system with Docker.
   A Security log that cannot be cleared.
   `tenant security audit` reports the whole posture.
 - **Helpers and teams.** Five specialists ship in the binary (Programmer,

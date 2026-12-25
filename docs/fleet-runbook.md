@@ -503,8 +503,9 @@ writes (`web1: picture 1 of 1`).
 `ssh`, `scp` or `sftp` run on the master to one of its machines is not a fleet call: the
 machine's audit log has no record of it, and its pause, ceiling and approval settings do not
 apply. So a command of the agent's that opens one of the three to a machine's fleet name (with or
-without a domain: `web1`, `web1.example.com`), or to the address its link comes from, asks first,
-every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
+without a domain: `web1`, `web1.example.com`), or to the address its link comes from, or to an
+alias of either in the ssh configuration (Tenant asks `ssh -G`, which opens no connection to it),
+asks first, every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
 session answer, an **always** answer or a rule for the ssh command does not answer it; `exec` on
 deny, or a rule that denies `os_exec` or the command (`os_exec(ssh *)`), refuses it without a card,
 and a tool rule with that exact name allows it for good. After a yes the command goes through the
@@ -516,11 +517,39 @@ The card shows the command, and after it one of these:
 - `[AROUND THE FLEET: ssh to web1 (m…), one of your fleet machines. Sent this way the command is
   not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
   approval settings do not apply.]`
+- `[AROUND THE FLEET: ssh to web1 (m…, "build" in the ssh configuration), one of your fleet
+  machines. Sent this way …]`, the rest as above: `build` is what the command says, and the ssh
+  configuration leads from it to web1, as its host or as a jump host.
+- `[AROUND THE FLEET: ssh to "nas". The command brings ssh settings of its own (-F or
+  ProxyCommand), which Tenant does not read, so Tenant cannot tell whether this is one of your
+  fleet machines. If it is, the command is not a fleet call: …]` Any destination asks, once the
+  fleet has a machine. The way out for a scheduled job's agent, which is refused: put the host in
+  the default ssh configuration.
+- `[AROUND THE FLEET: ssh to "nas". Tenant could not find out from ssh (ssh -G) where this goes, so
+  Tenant cannot tell whether this is one of your fleet machines. If it is, the command is not a
+  fleet call: …]` ssh failed (an error in the configuration, or a `${VARIABLE}` in it that Tenant
+  does not pass on), gave no answer in 2 seconds, or the command has more than 8 destinations to
+  look up.
+- `[AROUND THE FLEET: ssh to a destination Tenant cannot read. The command works it out only when it
+  runs, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
+  not a fleet call: …]` The destination is written by a `$(...)` or a backtick. A name in a variable
+  (`ssh $h` in a loop) does not ask. With `-F` as well, the reason given is the one about settings.
 - `[AROUND THE FLEET: ssh to "web1". The fleet's machine list (fleet.json) cannot be read right
   now, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
   not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
   approval settings do not apply.]` While the list cannot be read, every `ssh`, `scp` and `sftp`
   with a destination asks.
+
+To see what Tenant sees: `ssh -G <alias>`, the lines `hostname` and `proxyjump`. The lookup runs
+before the card, and before a rule refuses the command. It reads the ssh configuration of the
+account Tenant runs as, and runs the `Match exec` lines in it. The command supplies one word, the
+host name, and only letters, digits and `. _ : -`. On macOS the lookup and what `Match exec` starts
+run in the command sandbox, whatever the sandbox settings say, with no network and nothing to write
+to; when that sandbox cannot start there is no lookup, and the command asks. On Linux and Windows they
+run as Tenant's account outside any sandbox, also when the command itself would be confined. Keep the
+configuration, and every file it includes or runs, out of the folders the agent may write to. With no
+ssh on Tenant's PATH the word is compared as written, and a command that names ssh, scp or sftp by
+its path asks.
 
 A command that opens several machines asks once: the one card names them all (at most 16, then how
 many more). `fleet/2204` records each named machine with the answer to this request. Approved there
@@ -529,9 +558,15 @@ does not mean the command ran: the usual approval of a command comes after it.
 It catches an agent looking for another way in. It does not stop a command written to get past
 it. Not seen:
 
-- an alias from an ssh config, a DNS name that is not the machine's fleet name, the address of a
-  machine that is not connected to this process (a paused one is not), an IPv6 address without
-  brackets, and any `-o` option but `HostName` and `ProxyJump`;
+- a DNS name that is not the machine's fleet name, also as the `HostName` of an alias, the address
+  of a machine that is not connected to this process (a paused one is not), also as the `HostName`
+  of an alias, an IPv6 address without brackets, and any `-o` option but `HostName`, `ProxyJump`
+  and `ProxyCommand`;
+- a name written with a variable, what only `Match user` or `Match tagged` would change, on macOS a
+  `Match exec` line that needs the network or writes a file (it counts as not matching), a
+  `ProxyCommand` in the configuration, and `scp -S`;
+- a `$(...)` or a backtick as the destination of an ssh that another program starts (`setsid`;
+  `sshpass` is seen) or that runs on the far side, or as the program itself (`$(which ssh) web1`);
 - a machine that is not confirmed yet;
 - rsync, mosh, PuTTY's tools and PowerShell remoting;
 - ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
@@ -856,7 +891,15 @@ yet been seen on a real Mac's service**: whether macOS shows it for one, names T
 lists Tenant is still to be tried.
 
 - `tenant child install` ends by asking for both, with computer use still off. At a terminal it
-  waits for the answer; without one it asks, says so and returns.
+  waits for the answer; without one it asks, says so and returns. It asks only for what is off;
+  with both on it says so and ends.
+- Turning computer use on, on the Mac or from its master, checks both once and asks for what is
+  off. With both on nothing is asked. `tenant child desktop enable` at a terminal then waits for
+  the answer, up to about five minutes, as `access` does. Ctrl-C ends the wait and not the
+  requests, and the command exits 0 whatever the answer. A switch turned on from the master
+  still asks if the master stops waiting for the check. A child that starts with the switch
+  already on asks nothing.
+  Turning the switch off does not end a request that is open.
 - `tenant child desktop access`, in an elevated terminal for the machine's own child, asks again
   and waits. Run during a wait, it opens the list again.
 - On the master, **Ask on its screen** on the machine's page (Fleet, the machine, Computer use)
@@ -876,11 +919,13 @@ The command reaches the child through a marker file in the child's directory, `c
 which the child takes away as it reads it; one older than two minutes is dropped. The child may
 take it the moment it is there, so its protection is checked before it is put in place
 (`secrets.HandOver`) and a marker that is gone again is not a failure. The trial run
-of an update leaves the marker for the process that follows, and asks for nothing. The child writes
-what macOS allows to `child-access.json`, which `tenant child status` reads. One wait runs at a
-time, for 5 minutes from the last request made on the machine, with a check every 2 seconds; a
-wait ends early when both are on. Outside a wait the child checks only when its master asks, and
-not at all for its master while computer use is off.
+of an update leaves the marker for the process that follows, and asks for nothing. The child reads
+what macOS allows first: with both on it asks nothing and leaves no `macOS asked for access`
+record. It writes what macOS allows to `child-access.json`, which `tenant child status` reads. One
+wait runs at a time, for 5 minutes from the last request made on the machine, with a check every
+2 seconds; a wait ends early when both are on. Outside a wait the child checks only when a request
+is left on the machine, when its master asks, and when its master turns computer use on; not at all
+for its master while computer use is off.
 
 If a switch is on and Tenant still says off, restart the child and ask again:
 
@@ -914,9 +959,9 @@ sandboxes other than `host`, `container` runs the command away from the Mac's se
 `restricted` has not been tried against this. All of this is expected from how macOS assigns the
 permission and has not been tried on a Mac. The marker `child-access-ask` is as protected as the
 child's directory: the file tools refuse it, but a command under a `full` ceiling with the `host`
-sandbox can create it. The child then asks macOS, and the audit record says `a command on this
-machine`, which is where it ran; the `call` record before it in the same log shows the master's
-command. Asking grants nothing.
+sandbox can create it. The child then asks macOS for what is off, and the audit record says
+`a command on this machine`, which is where it ran; the `call` record before it in the same log
+shows the master's command. Asking grants nothing.
 
 With both switched on, macOS may still put up a dialog of its own, the first time the screen
 is read and again from time to time: the program "is requesting to bypass the system private

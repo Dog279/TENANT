@@ -159,3 +159,28 @@ func TestPythonIsGatedAndOptional(t *testing.T) {
 		t.Fatalf("no starter: %q", out)
 	}
 }
+
+func TestPythonRunnerEndsWhenItsProfileChanges(t *testing.T) {
+	svc := pythonService(t)
+	profile := "host"
+	svc.pyProfile = func(context.Context) string { return profile }
+	d := NewDispatcher(svc, Policy{AllowExec: true})
+	pyCall(t, d, "a", map[string]any{"code": "x = 1"})
+	for _, next := range []string{"restricted", "host"} {
+		old := svc.pys["a"]
+		if out, _ := pyCall(t, d, "a", map[string]any{"code": "x"}); out != "1" {
+			t.Fatalf("an unchanged profile must keep the runner: %q", out)
+		}
+		profile = next
+		out, isErr := pyCall(t, d, "a", map[string]any{"code": "x"})
+		if !isErr || !strings.Contains(out, "NameError") || !strings.Contains(out, "sandbox settings changed") {
+			t.Fatalf("to %s: the old runner still answers: %q", next, out)
+		}
+		if !old.ended() {
+			t.Fatalf("to %s: the old runner is alive", next)
+		}
+		if out, _ := pyCall(t, d, "a", map[string]any{"code": "x = 1\nx"}); out != "1" {
+			t.Fatalf("the note must show once: %q", out)
+		}
+	}
+}

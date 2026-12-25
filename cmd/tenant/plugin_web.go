@@ -91,7 +91,7 @@ func launchWeb(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	if !f.on {
 		return nil, nil, nil
 	}
-	cfg := webConfig(e.c.cfgDir, e.pf, e.c.lc)
+	cfg := webConfig(e.c.cfgDir, e.c.dataDir, e.pf, e.c.lc)
 	cfg.ReaderObserver = func(a web.ReaderActivity) {
 		if e.log != nil {
 			e.log.Info("web reader remote request", "provider", a.Provider, "target_host", a.TargetHost)

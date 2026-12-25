@@ -66,7 +66,7 @@ func TestChatClear_GivesTwoSessionsInTwoFiles(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() { ended <- ask("about apples") }()
 	<-started
-	if body := press(); !strings.Contains(body, "Not cleared") || ag.SessionID() != first || len(files()) != 1 {
+	if body := press(); !strings.Contains(body, "Not started") || ag.SessionID() != first || len(files()) != 1 {
 		t.Errorf("a clear during a turn: session %q (was %q), files %v\n%s", ag.SessionID(), first, files(), body)
 	}
 	close(release)

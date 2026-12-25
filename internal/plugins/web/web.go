@@ -170,6 +170,9 @@ type Config struct {
 	TavilyKeyFunc func() string `yaml:"-"`
 	JinaKeyFunc   func() string `yaml:"-"`
 
+	Closed      func() (profileDir string, controlPort int, err error) `yaml:"-"`
+	ClosedPorts []int                                                  `yaml:"-"`
+
 	resolver    ipResolver
 	dialContext func(context.Context, string, string) (net.Conn, error)
 	guard       *egressGuard
@@ -322,6 +325,25 @@ func execAllocatorOptions(chromePath string, cfg Config, proxyAddr string) []chr
 	return append(opts, chromedp.Flag("headless", false))
 }
 
+func closedOptions(cfg Config) ([]chromedp.ExecAllocatorOption, func(), error) {
+	if cfg.Closed == nil {
+		return nil, func() {}, nil
+	}
+	dir, port, err := cfg.Closed()
+	if err != nil {
+		return nil, nil, fmt.Errorf("web: %w", err)
+	}
+	remove := func() {
+		for try := 0; try < 5 && os.RemoveAll(dir) != nil; try++ {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	return []chromedp.ExecAllocatorOption{
+		chromedp.UserDataDir(dir),
+		chromedp.Flag("remote-debugging-port", strconv.Itoa(port)),
+	}, remove, nil
+}
+
 func NewSession(cfg Config) (*Session, error) {
 	outerKind, outerDetected := OuterSandbox()
 	if err := validateNoSandboxMode(cfg.NoSandbox, outerDetected); err != nil {
@@ -343,7 +365,12 @@ func NewSession(cfg Config) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	opts := execAllocatorOptions(chromePath, cfg, proxy.Address())
+	closed, removeProfile, err := closedOptions(cfg)
+	if err != nil {
+		_ = proxy.Close()
+		return nil, err
+	}
+	opts := append(execAllocatorOptions(chromePath, cfg, proxy.Address()), closed...)
 	life, stop := context.WithCancel(context.Background())
 	chrome := capture.New(life, "browser", "child", "chrome")
 	opts = append(opts, chromedp.CombinedOutput(chrome))
@@ -351,7 +378,7 @@ func NewSession(cfg Config) (*Session, error) {
 		opts = append(opts, chromedp.ModifyCmdFunc(procprotect.Child))
 	}
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(life, opts...)
-	cancelA := func() { stop(); cancelAlloc() }
+	cancelA := func() { stop(); cancelAlloc(); removeProfile() }
 	tabCtx, cancelT := chromedp.NewContext(allocCtx, chromedp.WithErrorf(filteredErrorf))
 	procprotect.Ordinary(func() {
 		err = chromedp.Run(tabCtx,

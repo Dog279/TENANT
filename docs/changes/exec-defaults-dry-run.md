@@ -4,6 +4,27 @@
 macOS-only, and Linux and Windows run commands on the host until the container backend ships
 ([docker-sandbox-plan.md](../plans/docker-sandbox-plan.md)).
 
+> **Changed by TEN-748 (2026-12-24).** On macOS the built-in default now **enforces**, on every
+> surface, `local`, `discord`, `telegram` and `imessage` included. This replaces the dry run
+> described below and the host default of TEN-489. The built-in profile lets a command write to
+> Desktop, Documents, Downloads, the temp folder and `/tmp`, keeps the network on (for
+> `cron-shell` too), keeps the real `HOME`, and denies everything on the file tools' secret list.
+> A command starts in its `workdir`, or in the home folder, without being allowed to write there.
+> A refusal asks (`os_exec_unsandboxed`); an unattended job fails. `SSH_AUTH_SOCK` is not passed
+> to a sandboxed command; the approved re-run of an interactive one gets it.
+> `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
+> names a backend keeps the stricter profile it had: no added write folders, and no network for
+> `cron-shell` unless it names a backend. Linux and Windows still run on the host.
+> So does a fleet machine, a Mac included, unless the `sandbox` key of its `child.json` names another
+> backend (`tenant child install --sandbox` sets it, and it is read again at every call): these
+> profiles do not reach it.
+>
+> When the sandbox cannot start, no command moves to the host by itself. Where someone can answer,
+> it asks (`os_exec_unsandboxed`) and says "the sandbox could not start" and why. A scheduled job
+> fails with that reason and raises the `sandbox-unattended` alert; a background command and
+> `os_python` return it as an error. An entry with `"backend": "host"` is honoured, and a dry run
+> runs on the host, as it blocks nothing.
+
 > **Changed by TEN-489 (2026-10-02).** With no `exec_profiles` entry for them (or a `default`
 > one), the interactive surfaces (`local`, `discord`, `imessage`) now run `os_exec` on the
 > **host, behind their approvals**, like Claude Code without `/sandbox`. The dry run below ran a
@@ -27,13 +48,13 @@ still fail. `cron-shell` also defaults to **no network**. In a dry run that is o
 
 | OS | Built-in default | Why |
 |---|---|---|
-| macOS | `restricted` (Seatbelt), dry run | Its refusals are recognised. Tenant checks once at start that `sandbox-exec` works, and falls back to the host if it doesn't. |
-| Windows | `host` (PowerShell; `cmd /C` for cron) | No restricted backend. The container backend is planned. |
-| Linux | `host` | No restricted backend. The container backend is planned. |
+| macOS | `restricted` (Seatbelt), enforcing since TEN-748 (a dry run before) | Its refusals are recognised. Tenant runs a test command in it, again after a minute at the earliest, and after a failure at the next command. When it fails, commands ask to run outside the sandbox, or fail; they do not fall back to the host. |
+| Windows | `host` (PowerShell; `cmd /C` for cron) | No restricted backend. The container backend is opt-in. |
+| Linux | `host` | No restricted backend. The container backend is opt-in. |
 
-On the host nothing is confined, as before. The reason shows at startup (a `sandbox:` line in the
-feed), in `tenant doctor` (a WARN), in `tenant security audit` (the `execution.host` finding) and
-in `tenant sandbox probe`.
+On the host nothing is confined, as before. The reason shows at the startup of the terminal app and
+`tenant serve` (a `sandbox:` line in the feed; the one-shot commands print none), in `tenant doctor`
+(a WARN), in `tenant security audit` (the `execution.host` finding) and in `tenant sandbox probe`.
 
 **3. Commands get a clean environment.** A command no longer inherits all of Tenant's
 environment. The old default, which dropped only variables named like `KEY`, `TOKEN` or `SECRET`,
@@ -50,7 +71,7 @@ It also gets whatever its profile lists in `env_pass`, plus `env_set`. This appl
 backend too, so `os_exec` on the host no longer passes API keys, tokens, database URLs or proxy
 passwords to commands. Local MCP servers (`mcp_servers`) keep their own environment rules.
 
-**4. One switch turns enforcement on.** Set `exec_profiles.default.enforce` to `true`. It applies
+**4. One switch turns enforcement on.** (Since TEN-748 it is on without the switch on macOS.) Set `exec_profiles.default.enforce` to `true`. It applies
 to every surface unless that surface's own entry sets `enforce` itself or names a `backend`. An
 entry that names a backend keeps the rules it had before this change: enforce on, network
 inherited. So a profile you already wrote does not quietly drop to a dry run.
@@ -86,8 +107,9 @@ decision on a prompt saves one.
 **6. Presets.** `safe` denies exec, `balanced` asks, and `full` allows it, all inside the sandbox.
 `full` now leaves `sandbox` on **ask**. It used to allow it too, so every refused command re-ran
 outside the sandbox without asking. The audit still reports `permissions.host-exec-allow` as
-critical when exec is allowed on a surface whose commands really run on the host. A restricted
-profile, dry run included, no longer triggers it.
+critical when exec is allowed and the commands of any surface really run on the host, scheduled
+jobs included, and names those surfaces. A relay counts when it is on and its own exec is allowed.
+A restricted profile, dry run included, no longer triggers it.
 
 **7. The reports show what each surface really runs under.** `tenant security audit` (the
 `execution` block, now per surface), `tenant permissions effective` (`execution.profile`) and
@@ -97,7 +119,8 @@ site does. They then ask its backend what it enforces on this machine, instead o
 - `execution.dry-run`: the sandbox confines nothing yet;
 - `execution.host`: which surfaces, and why;
 - `execution.unavailable`: an enforcing profile whose backend is missing, so its commands don't
-  run.
+  run;
+- `execution.sandbox-down`: the macOS sandbox could not start, so commands ask or fail.
 
 **8. Unattended violations.** Cron surfaces still never escalate. With enforcement on, a refusal
 fails the job. In a dry run it is logged. The built-in `sandbox-unattended` alert rule already
@@ -139,8 +162,12 @@ The dashboard's **sandbox** tab, or `tenant logs query "log:sandbox"`:
 `tenant sandbox probe` shows each surface's profile, roots and exceptions.
 
 ## Operator how-to
-All of this goes in `<config-dir>/settings.<agent>.json`. The running hub re-reads the file within
-about 3 s, with no restart.
+All of this goes in `<config-dir>/settings.<agent>.json`. The terminal app and `tenant serve`
+re-read the file within about 3 s, with no restart. An `os_python` runner that is already open is
+ended at its next call when the profile it runs under changed, and the result says its variables
+are gone. Every other command (`tenant mcp-memory`, `orchestrate`, `research`) reads the file once,
+at its start: restart it. Before TEN-748 those three, and the evals, ignored `exec_profiles`; they
+follow it now on every system.
 
 **Give commands an environment variable** (here to every surface; use a surface key for one):
 ```json
@@ -153,18 +180,78 @@ by deleting its line:
 "exec_exceptions": { "local": ["~/projects"], "cron-shell": ["C:\\Tenant\\reports"] }
 ```
 
-**Turn enforcement on** once the log shows only refusals you want:
+**Let scheduled jobs write to one more folder** (they have nobody to ask):
 ```json
-"exec_profiles": { "default": { "enforce": true } }
+"exec_profiles": { "cron-shell": { "write_roots": ["~/reports"] } }
 ```
 
-**Keep one surface on the host** (on Windows: PowerShell, and `cmd /C` for cron), or opt out
-everywhere with `"default"`:
+**Turn the sandbox off** everywhere, or for one surface only. A surface with an entry of its own
+needs the key there too:
 ```json
-"exec_profiles": { "cron-shell": { "backend": "host" } }
+"exec_profiles": { "default": { "backend": "host" } }
+"exec_profiles": { "local": { "backend": "host" } }
 ```
+
+**Go back to a dry run**, which logs what the default would refuse and re-runs it on the host:
+```json
+"exec_profiles": { "default": { "enforce": false } }
+```
+A background command and `os_python` have no re-run, so what the sandbox refuses there stays
+refused in a dry run too.
 
 ## Known limits
+- **A writable folder must be a real folder.** On macOS a write root, a work folder or a local MCP
+  server's folder that is a symbolic link, or is reached through one, stops the command with an
+  error that names the link; it does not run on the host instead, in a dry run either. A sandboxed
+  command could have put the link there to make its target writable. Links directly in `/` (`/tmp`,
+  `/var`) are the system's and are followed, and so is a link that leads to the home folder or to
+  Tenant's data folder. Write the real path in `write_roots`. For a Desktop, Documents or Downloads
+  that is a link, put a real folder back, or set `"enforce": true` and list the real folders.
+- **A command cannot change the mode, owner or access list of a write root itself, or delete it.**
+  Inside it, it can. So `rsync -a src/ ~/Documents/`, or the same into a scheduled job's work folder
+  itself, copies the files and then ends with exit code 23, and `cp -Rp` does the like when the modes
+  differ: in a chat that asks to leave the sandbox, and a scheduled job is recorded as failed. Copy
+  into a subfolder, or use `rsync -rlt`. When a folder of yours above a denied path cannot be searched (`chmod 000`),
+  Tenant cannot tell whether the path is a link, so commands do not run and the error names the
+  folder.
+- **A scheduled shell job's folder must be a real folder too.** `cron-work` in the data folder may
+  not be a link when a confining backend runs the job: the job fails and names the folder. On the
+  host a link is followed, as before.
+- **A foreground command still running at its timeout is ended.** On the host it is moved to the
+  background instead. The timeout is 120 seconds unless the call says more, 600 at most. Start a long
+  build or install with `background: true`.
+- **A command has no terminal.** `/dev/tty` and every other terminal device are refused.
+- **While the network is open, a sandboxed command can reach whatever listens on this computer
+  without a login**: a development server, a database, another program's control port or socket, a
+  terminal multiplexer other than the ones named here. Through such a program it can do what that
+  program can, outside the sandbox. The sandbox closes Tenant's own files and browser, the
+  credential stores, the ssh agent's variable, the sockets of `screen` and tmux in their usual
+  folders, and the container engine sockets it knows (those in a denied folder). `"network": "none"`
+  for a surface closes the rest, at the cost of every command that needs the network.
+- **On macOS a sandboxed command can read the starting environment and the arguments of the user's
+  other processes.** Among them are the 1Password service account token while a call to `op` runs, the
+  `env_set` and `env_pass` values of a local MCP server while it runs, and a key Tenant was started
+  with. No profile rule closes it. On macOS 26.7.3 `sysctl` with `KERN_PROCARGS2` still answered under
+  a deny of `sysctl-read` by name, by prefix and as a whole, of `process-info*`, and of the system
+  call by number. Prefer a 1Password Connect server or the desktop sign-in, and give an MCP server its
+  key in a file in its own work folder (`mcp/<name>` in the data folder), which commands cannot read.
+  `SECURITY.md` has the full list.
+  - *Follow-up, not done here.* Neither secret can move to a file descriptor or to standard input at
+    no cost: `op` takes a service account token from its environment only, and what an MCP server
+    reads is the server's own choice. What Tenant can do is warn. `system/5020` and the audit name
+    the secrets in Tenant's own environment; they do not name a service account token it hands to
+    `op`, a credential-like name in a server's `env_set` or `env_pass`, or a key given as a flag.
+- **The files an update leaves beside the Tenant binary are closed** (`.tenant-update/`,
+  `.tenant-child-update/` and `tenant.prev`), so a command cannot replace the next or the previous
+  version when the binary is kept in a folder commands may write.
+- **Ports 47700 to 47763 are kept for Tenant's browser on macOS.** No sandboxed command can connect
+  to them on any host, and Tenant's own web proxy refuses them on this computer and on a private
+  network, for a name `--web-private-network` allows too. So put a server of your own on another port.
+- **`screen` and tmux do not work inside a sandboxed command**, not even a session of its own in
+  the usual folder.
+- **An idle `os_python` runner notices a changed profile only at its next call.** A thread the
+  code left running goes on under the old profile until then, or until the runner's 30 idle
+  minutes are over.
 - **A dry run can still repeat side effects.** A refused command runs twice. Whatever it did
   before the refusal (a network call, an append) happens again outside the sandbox.
 - **A dry run misses refusals it can't recognise, and those commands fail instead of re-running:**
@@ -173,4 +260,11 @@ everywhere with `"default"`:
     `defaults` and `osascript`, whose tools report the block as their own failure;
 
   Put a surface that needs them on the host, or accept the failure.
-- **Linux and Windows run on the host** until the container backend ships.
+- **Linux and Windows run on the host** unless a profile names `container`.
+- **A background command and `os_python` cannot ask to leave the sandbox.** A refusal there is an
+  error of the command. The same goes for every command of `tenant os`, `mcp-memory --tools`,
+  `orchestrate`, `research` and the evals, which have nobody to ask.
+- **A program other than `git` that needs the keychain** fails, usually without a request.
+- **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many
+  accounts: the profile lists the credential stores of every account, system accounts included,
+  and macOS takes longer than linear to load a long list (about 4 seconds for 1,700 paths).

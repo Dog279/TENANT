@@ -33,7 +33,7 @@ func slashQuit(m *model, line string) tea.Cmd {
 
 func slashCls(m *model, line string) tea.Cmd {
 	m.clearFeed()
-	m.sysChat("screen cleared (context kept — use /clear to also reset the agent's context)")
+	m.sysChat("screen cleared (same conversation; /new or /clear starts a new one)")
 	return nil
 }
 

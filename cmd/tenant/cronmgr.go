@@ -37,6 +37,7 @@ import (
 	"tenant/internal/plugins/discord"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/runtrace"
+	"tenant/internal/sandbox"
 	"tenant/internal/tui"
 )
 
@@ -425,7 +426,12 @@ func runCronShell(ctx context.Context, command, cfgDir, dataDir string) (string,
 	if dangerous, reason := osys.Classify(command); dangerous {
 		return "", fmt.Errorf("refused: command looks destructive (%s) — cron won't run catastrophic shell commands unattended", reason)
 	}
-	p := resolveExecProfile(surfaceCronShell, cfgDir, dataDir, cronSandboxDir(dataDir))
+	p := resolveExecProfile(surfaceCronShell, cfgDir, dataDir, "")
+	dir, err := cronJobDir(ctx, p, dataDir)
+	if err != nil {
+		return "", fmt.Errorf("the job was not run: %w", err)
+	}
+	p.Policy.WorkDir = dir
 	return runSandboxShell(ctx, command, p)
 }
 
@@ -448,12 +454,24 @@ func scrubbedEnv() []string {
 	return out
 }
 
-func cronSandboxDir(dataDir string) string {
+func cronJobDir(ctx context.Context, p execProfile, dataDir string) (string, error) {
+	be, err := readyBackend(ctx, p.Backend)
+	if be != nil && be.Isolation() != sandbox.IsolationNone && (err == nil || p.Policy.Enforce) {
+		return cronSandboxDir(dataDir)
+	}
 	dir := filepath.Join(dataDir, "cron-work")
 	if err := fsperm.MkdirAll(dir); err != nil {
-		return dataDir
+		return dataDir, nil
 	}
-	return dir
+	return dir, nil
+}
+
+func cronSandboxDir(dataDir string) (string, error) {
+	dir := filepath.Join(resolvedPath(dataDir), "cron-work")
+	if fi, err := os.Lstat(dir); err == nil && !fi.IsDir() {
+		return dir, fmt.Errorf("%s is a link or a file, not the folder Tenant made for scheduled jobs; remove it, and Tenant makes the folder again", dir)
+	}
+	return dir, fsperm.MkdirAll(dir)
 }
 
 func cronHistoryPath(dataDir string) string {

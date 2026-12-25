@@ -48,7 +48,7 @@ func TestChatClear_TerminalAppsDashboard(t *testing.T) {
 		_, _ = ag.Turn(context.Background(), agent.TurnRequest{UserQuery: "typed in the terminal", RouteSurface: agent.RouteSurfaceTUI})
 	}()
 	<-started
-	if body := press(); !strings.Contains(body, "Not cleared: your agent is still answering.") || strings.Contains(body, "mode inner\ndata: selector #chat-log") || w.Len() != 1 {
+	if body := press(); !strings.Contains(body, "Not started: your agent is still answering.") || strings.Contains(body, "mode inner\ndata: selector #chat-log") || w.Len() != 1 {
 		t.Errorf("during a turn: %d messages left\n%s", w.Len(), body)
 	}
 	close(release)

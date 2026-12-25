@@ -5,6 +5,73 @@ Releases page.
 
 ## Unreleased
 
+- **Security: on macOS, commands run in an enforcing sandbox by default.** Every command the
+  agent runs on the Mac Tenant runs on, scheduled jobs included, can now write only to
+  Desktop, Documents, Downloads and the temp folders, and cannot read Tenant's own folders,
+  the credential stores or any other file the file tools call secret. **A fleet machine is
+  not covered:** its commands, and the jobs placed on it, follow the `--sandbox` it was
+  installed with, `host` by default, which confines nothing. To change it, set the `sandbox`
+  key of the machine's `child.json` to `restricted` (it is read again at every call), or
+  `tenant child uninstall` on the machine and enroll it again with `tenant child install
+  --sandbox restricted`. Before, interactive commands ran without a sandbox and scheduled
+  jobs in a dry run that blocked nothing. When the sandbox stops a command, Tenant asks whether to run
+  it outside; **always** saves the one folder. A scheduled job has nobody to ask, so it
+  fails and raises an alert. These fail without a request too: a background command,
+  `os_python`, and every command of `tenant os`, `mcp-memory --tools`, `orchestrate`,
+  `research` and the evals, which have nobody to ask. **A command still running at its
+  timeout is now ended**, not moved to the background: that is 120 seconds unless the call
+  says more, and 600 at most, so a long build or install has to be started in the
+  background. **Check these after the update:** `git` over ssh, private `git` over HTTPS,
+  and tools that keep a login in a credential store (`gh`, `aws`, `kubectl`, `docker`) ask
+  each time, and fail in a scheduled job; a scheduled job that writes elsewhere needs its
+  folder in `write_roots`. A setup with `"enforce": true` keeps its stricter profile: remove
+  the key to get this one. The same longer list applies to the `container` backend and to
+  local MCP servers: a container folder that holds a listed file is refused. Copying a
+  folder with `clonefile` no longer opens a denied file in it, for MCP servers too. A folder
+  a command may write to, or works in, must be a real folder: when it is a symbolic link, or
+  is reached through one, the command does not run and the error names the link. **Check**
+  `write_roots`, `mcp_servers` work and write folders, and a Desktop, Documents or Downloads
+  you replaced by a link. **When the sandbox itself cannot start, commands do not move to
+  the host:** each one asks to run outside it, with the reason, and a scheduled job, a
+  background command or `os_python` fails. Tenant tries the sandbox again at the next
+  command, and the startup lines of the terminal app and `tenant serve`, `tenant doctor`,
+  `tenant security audit`, `tenant sandbox probe` and the dashboard's safety page say that
+  it is down. A command cannot change the mode, owner or access list of a folder it may
+  write to, or delete that folder, and it cannot open a terminal, neither to read what is
+  typed nor to write to the screen, and it cannot reach a `screen` or tmux session in the
+  usual folders. **While the network is open, a sandboxed command can reach whatever listens
+  on this computer without a login** (a development server, a database, another program's
+  control port or socket, a terminal multiplexer other than those two), and through such a
+  program it can do what that program can. The sandbox closes Tenant's own files and
+  browser, the credential stores, the ssh agent's variable, `screen` and tmux sockets and the
+  container engine sockets it knows; `"network": "none"` for a surface closes the rest, at
+  the cost of every command that needs the network. **A sandboxed command can also read the
+  starting environment and arguments of your other processes**, which no macOS sandbox rule
+  stops: the 1Password service account token while `op` runs, the `env_set` and `env_pass`
+  values of a local MCP server, and a key Tenant was started with. Prefer 1Password Connect or
+  the desktop sign-in, and for an MCP server a key file in its work folder in the data
+  folder. On macOS Tenant's browser now keeps its profile in `browser/` in the data folder and is controlled on a port from 47700 to 47763,
+  which commands cannot connect to, through Tenant's web proxy either, whatever
+  `--web-private-network` allows; put a server of your own on another port. Commands and the
+  file tools cannot replace the binary an update tries out or the previous one kept beside it.
+  Pictures of the screen and pasted pictures no longer go through the temp folder. `rsync -a` into Documents
+  itself copies the files and then fails: copy into a subfolder, or use `rsync -rlt`. The
+  card that asks to leave the sandbox always says that the command then has no file and no
+  network boundary. With the claude CLI as the model, the files of a call (system prompt,
+  pictures) are in `claude/` in the data folder, which commands cannot read, and no longer
+  in the temp folder. To turn the sandbox off, set
+  `"exec_profiles": {"default": {"backend": "host"}}` in `settings.<agent>.json`. The
+  terminal app and `tenant serve` read it within seconds, and a Python runner that is
+  already open is ended at its next call; other commands, such as `tenant mcp-memory`, read
+  it when they start. **On every system**, `tenant mcp-memory --tools`, `orchestrate`,
+  `research` and the evals ignored `exec_profiles` before and now follow it: where a profile
+  names `container`, their commands run there, or do not run without Docker. A surface with
+  an entry of its own needs it there too. On Linux and Windows commands still run without a
+  sandbox unless a profile names `container`; the startup lines of the terminal app and
+  `tenant serve`, `tenant doctor` and `tenant sandbox probe` say so. `tenant security audit`
+  reports `permissions.host-exec-allow` as critical when `exec` is on Allow and any surface
+  runs on the host, not only the terminal's, and names the surfaces; the dashboard's safety
+  page names them too (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter
@@ -15,9 +82,10 @@ Releases page.
   `/clear` start that count over; a reopened conversation keeps its own. A shell job the agent
   adds or edits for this computer is refused the same way, and a fleet machine refuses such a
   command at every run of a job placed on it. This is a check of text and not a boundary:
-  `SECURITY.md` lists what it cannot see, and an enforcing sandbox profile is what keeps a
-  command from these files. What stops working through the agent: `ssh -i` with a key in
-  `~/.ssh`, and any other command that names a file in a credential store (TEN-748).
+  `SECURITY.md` lists what it cannot see, and an enforcing sandbox, now the default on
+  macOS, is what keeps a command from these files. What stops working through the agent:
+  `ssh -i` with a key in `~/.ssh`, and any other command that names a file in a credential
+  store (TEN-748).
 - **Security: a call on a fleet machine that can change a privacy or browser security
   setting asks every time.** With commands allowed on a machine, the agent could turn on a
   browser's automation switch, run `tccutil`, or read and write the macOS privacy database
@@ -48,17 +116,26 @@ Releases page.
   `exec` on Ask there are two requests; a tool rule with that exact name allows it for good, and
   a rule that denies `os_exec` or the command refuses it without asking.
   A scheduled job's agent is refused, and so is a shell job the agent makes: give the job the
-  machine and let it use the fleet tools. A shell job of your own is not read for this. It is
-  a rail and not a boundary: an alias from an ssh config, for one, is not seen (TEN-747).
+  machine and let it use the fleet tools. A shell job of your own is not read for this. An
+  alias from the ssh configuration is seen: Tenant asks `ssh -G` where the destination goes,
+  which runs before you are asked and opens no connection to the machine. A command that brings
+  its own settings (`-F`, `-o ProxyCommand`) asks whatever its destination, once the fleet has a
+  machine, and so does one whose destination is written by a `$(...)` or a backtick. On macOS the
+  lookup runs in the command sandbox, without the network. It is a rail and not a boundary: another DNS name for the machine, for one, is not
+  seen (TEN-747).
 - **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
   `tenant child install` ends by having macOS ask for both, one list after the other, with
-  computer use still off, and at a terminal it waits for the answer.
-  `tenant child desktop access` asks again. A Mac's page on the master shows what macOS
-  allows and has **Ask on its screen** (a signed-in browser, computer use on), and a screen
-  tool refused there tells the model that no command grants it. A profile template for
-  managed Macs is in `scripts/macos/`. macOS gives the two permissions to the Tenant binary,
-  so a command run on that Mac under a `full` ceiling is expected to reach the screen
-  whatever the computer-use switch says; a `no-exec` or `read-only` ceiling closes that.
+  computer use still off, and at a terminal it waits for the answer. Turning computer use on
+  for a Mac, there or from its master, checks both and has macOS ask for what is off; with
+  both on nothing is asked. `tenant child desktop enable`, which used to return at once, now
+  waits for the answer at a terminal when a permission is off: Ctrl-C ends the wait and not
+  the requests, and it exits 0 either way. `tenant child desktop access` asks again. A Mac's page on the
+  master shows what macOS allows and has **Ask on its screen** (a signed-in browser, computer
+  use on), and a screen tool refused there tells the model that no command grants it. A
+  profile template for managed Macs is in `scripts/macos/`. macOS gives the two permissions to
+  the Tenant binary, so a command run on that Mac under a `full` ceiling is expected to reach
+  the screen whatever the computer-use switch says; a `no-exec` or `read-only` ceiling closes
+  that.
   Expect both to be off again after an update, until Tenant is signed with a Developer ID.
   The request has not been tried on a real Mac's service yet (TEN-733).
 - **Scheduled jobs: defaults, and settings of a job's own.** You set whether jobs make changes
@@ -102,13 +179,18 @@ Releases page.
   jobs are in `cron.machine_jobs` in `config.json`, which an older Tenant drops when it
   saves; new files are `child-jobs.json` on a machine and `fleet-jobs.json` in the master's
   data folder (TEN-743).
-- **Chat: `/clear` typed in the message box clears the conversation.** It was sent to the model
-  as a message, and the old conversation stayed. `/new` does the same, in the terminal app
-  too. Any other line that starts with `/` is no longer sent to the agent, also behind
-  `!big` or `!local`: the page says so and keeps it in the box. To send one as a message, put
-  a word first. A clear now also drops the prompt router's memory of the old conversation, a
-  pinned role included. Fixed: after a tap on a button or a form the agent drew, what you
-  typed next was sent as that tap's message again until the page was reloaded (TEN-730).
+- **Chat: `/clear` typed in the message box starts a new conversation.** It was sent to the
+  model as a message, and the old conversation stayed. `/new` and the **New conversation**
+  button are the same thing, and `/new` works in the terminal app too. The next task
+  starts without the old messages, but nothing is deleted: your agent may still recall that
+  conversation from memory, and the page and the terminal app say so. What `memory_recall`
+  found in the earlier conversation can be found again in the new one; it was skipped as
+  already seen until Tenant restarted. Any other line that starts with `/` is no longer sent
+  to the agent, also behind `!big` or `!local`: the page says so and keeps it in the box. To
+  send one as a message, put a word first. A clear now also drops the prompt router's memory
+  of the old conversation, a pinned role included. Fixed: after a tap on a button or a form
+  the agent drew, what you typed next was sent as that tap's message again until the page
+  was reloaded (TEN-730).
 - **Chat: a message sent while the agent works joins the running task.** It was refused. It
   waits above the box, marked "waiting", until the agent finishes the step it is on, and then
   shows in the conversation marked "added mid-task"; up to eight can wait. A tool or a request
@@ -121,7 +203,7 @@ Releases page.
   (TEN-736).
 - **Chat: a context meter and the terminal app's chat commands.** The percent beside the
   message box shows how full the model's context is; click it for what fills it, and for
-  **Compact**, **Clear** and **New conversation**. The box takes `/clear`, `/compress` (or
+  **Compact** and **New conversation**. The box takes `/clear` (or `/new`), `/compress` (or
   `/compact`), `/expand`, `/whoami`, `/ack`, `/undo`, `/image <path>` and `/help`, from one
   list shared with the terminal app, and typing `/` shows them. They take a signed-in
   browser. `/image` reads any image file on the computer running Tenant by its full path,
@@ -165,18 +247,19 @@ Releases page.
   disk. The whole task now goes. The dashboard's view of where a fact came from shows the
   whole task too.
 - **Reopen a past conversation from the dashboard.** Under `tenant serve`, **Conversations** on
-  the Chat page lists your last 30: the first words or the name you gave it, when it was last
-  used, its messages and a rough size. One click opens one, and your next message continues it.
-  Every open Chat page follows, on every device. The rows are greyed out while your agent
-  answers, and only a signed-in browser can list, open or rename. **Rename** gives a name of up
-  to 80 characters, which `tenant privacy forget --session` removes with the conversation. While
-  one opens, Chat takes no new message on any page; a long one is summarized as it opens, which
-  can take a couple of minutes, and **Stop** ends the wait. Every tool call comes back with its
-  result, or with an error saying it was interrupted, and what was read keeps its data labels. A
-  picture comes back as a line naming the saved file, so the model no longer sees it. "Allow for
-  the rest of this session" now also ends when an earlier conversation is opened, and the card
-  says so. On Chat, `/ack` and `/undo` mark the last answer of the open conversation. New
-  events: `turns/1302` and `turns/2302` (TEN-740, TEN-741, TEN-742).
+  the Chat page lists your last 30, the one you left with **New conversation**, `/clear` or
+  `/new` included: the first words or the name you gave it, when it was last used, its messages
+  and a rough size. One click opens one, and your next message continues it. Every open Chat
+  page follows, on every device. The rows are greyed out while your agent answers, and only a
+  signed-in browser can list, open or rename. **Rename** gives a name of up to 80 characters,
+  which `tenant privacy forget --session` removes with the conversation. While one opens, Chat
+  takes no new message on any page; a long one is summarized as it opens, which can take a
+  couple of minutes, and **Stop** ends the wait. Every tool call comes back with its result, or
+  with an error saying it was interrupted, and what was read keeps its data labels. A picture
+  comes back as a line naming the saved file, so the model no longer sees it. "Allow for the
+  rest of this session" now also ends when an earlier conversation is opened, and the card says
+  so. On Chat, `/ack` and `/undo` mark the last answer of the open conversation. New events:
+  `turns/1302` and `turns/2302` (TEN-740, TEN-741, TEN-742).
 - **A new conversation is a new session.** **New conversation** and `/clear` now start a session
   with its own archive file (`archive/YYYY-MM/<session>.jsonl`). One file held everything since
   Tenant started, and a compaction after a clear could summarise the cleared conversation back

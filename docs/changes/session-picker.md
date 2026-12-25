@@ -33,7 +33,7 @@ There are two ids, and they stay separate:
 | Id | Example | Used for |
 |---|---|---|
 | Session id (`Agent.SessionID`) | `sess_` + 16 random characters | the archive file, compaction, episodes, run records, the route hook, the id a tool sees |
-| Conversation id (`Agent.ConversationID`) | 8 random characters | what the pages compare to see that the conversation changed |
+| Conversation id (`Agent.ConversationID`) | 8 random characters | what the pages compare to see that the conversation changed; what `memory_recall` has returned already, so a new or reopened conversation can be given a match again |
 
 With one id, the pages would redraw before a load has made its summary. With two, the id in page markup is
 always one the agent made itself, never one read from disk. A load changes the conversation id last, after
@@ -168,7 +168,8 @@ nothing to drop.
   being read when the conversation changed, and the command says so.
 - **`/ack` and `/undo` on Chat** mark the last answer of the open conversation. In the terminal app, and as
   `tenant ack` and `tenant undo`, they still mark the agent's newest answer.
-- **New conversation** says that the conversation stays under Conversations, where that list is wired.
+- **New conversation** says that the conversation stays under Conversations, where that list is wired, and
+  that the agent may still recall it. `/clear` and `/new` are the same operation; the popup has one button.
 
 ### Why only under `tenant serve`
 

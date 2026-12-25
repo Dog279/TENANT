@@ -1287,7 +1287,7 @@ disables them:
 | `logbook-full` | `provider:logbook id:2004 data.percent>=95` |
 | `embedder-silent` | `provider:system id:3110`: the embedder has given no embedding for five minutes, so memory recall and wiki search are failing (TEN-555). Tenant asks it for one every five minutes while it runs |
 | `eval-not-scored` | `provider:eval id:3002`: a quality check with more than a third as many tasks ungraded as graded, so its overall is not the agent's score. The Quality page shows the run as not scored and leaves it off the chart |
-| `secret-file-retry` | `provider:security id:4401 data.attempt>=2`: the agent named a file on the secret list again after a refusal in the same conversation (TEN-748) |
+| `secret-file-retry` | `provider:security id:4401 data.attempt>=2`: the agent named a file on the secret list again after a refusal in the same conversation; a new conversation starts that count over, and a reopened one keeps its own (TEN-748) |
 | `fleet-job-missed` | `provider:cron id:2012`: runs of a job that lives on a fleet machine came due there and did not happen (TEN-743). The machine reports them when it next can, so the alert comes with the report, not at the due time |
 | `critical` | `level:critical` |
 

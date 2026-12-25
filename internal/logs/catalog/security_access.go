@@ -55,7 +55,7 @@ var ExecEscalated = Security.Event(4203, event.Warning, "Execution", "A command 
 	Keywords("audit.success").
 	Doc("A command the sandbox refused was re-run: approved by the operator (why approved; the approval is the event's), or in a dry-run profile (why dry_run), which only reports. where says where it re-ran: on the host, outside the sandbox, or, on the container backend, in a fresh container with one more grant (the refused folder, or the network for that command). The record of that re-run is the 4201 beside it.",
 		"The operator approved os_exec_unsandboxed, or the surface's exec profile has enforce off.",
-		"None when intended. Turn enforce on to make refusals final.")
+		"None when intended. In a dry run, remove \"enforce\": false to make refusals final.")
 
 var RelayExecMode = Security.Event(4204, event.Info, "Execution", "The Discord relay's exec mode turned {mode}", "mode").
 	Keywords("audit.success").
@@ -145,7 +145,7 @@ var SecretFileRefused = Security.Event(4401, event.Warning, "File protection",
 	"{tool} was refused a file on the secret list ({entry}), attempt {attempt}",
 	"tool", "path", "entry", "attempt", "asked", "agent").
 	Keywords("audit.failure").
-	Doc("A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.",
+	Doc("A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started: a new conversation (/clear, /new) starts the count over, and a reopened one keeps its own (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.",
 		"The agent asked for a secret file: by mistake, because a task or a page it read told it to, or by another way after a first refusal.",
 		"Read the turn (trace). One refusal needs nothing. A second means the agent kept going after it was told to stop: read what it was working from, and if its commands run on the host, give the surface an enforcing sandbox profile (exec_profiles), which is what keeps a command from these files.")
 

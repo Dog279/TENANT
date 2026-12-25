@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -587,5 +588,26 @@ func TestRefusalsPromiseOnlyWhatIsEnforced(t *testing.T) {
 	}
 	if oerr := r.CheckOpenedRead(fi); !errors.As(oerr, &s) || s.Entry != creds {
 		t.Errorf("CheckOpenedRead of a secret: %v", oerr)
+	}
+}
+
+func TestNamedPaths(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data [prod]")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"facts.db", "OLD.DB", "notes.md"} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := NamedPaths([]string{filepath.Join(dir, "*.db"), filepath.Join(dir, "*.key"), filepath.Join(dir, "gone", "*.db")})
+	slices.Sort(got)
+	if want := []string{filepath.Join(real, "OLD.DB"), filepath.Join(real, "facts.db")}; !slices.Equal(got, want) {
+		t.Errorf("NamedPaths = %q, want %q", got, want)
 	}
 }

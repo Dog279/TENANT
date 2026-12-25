@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -147,7 +148,7 @@ func cmdSecurityAudit(ctx context.Context, args []string) error {
 		return err
 	}
 	applyPluginConfig(c, pf)
-	_, _, _ = loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent)
+	_, _, _ = loadExecProfilesFromSettings(c, pf)
 	permissions, err := composeEffectivePermissions(c, pf, permissionSurfaceLocal)
 	if err != nil {
 		return fmt.Errorf("compose permissions: %w", err)
@@ -389,10 +390,10 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 				"set computer to ask/deny before switching computer use on")
 		}
 	}
-	if category, ok := report.Permissions.Categories[catExec]; ok && category.Mode == modeAllow.String() && report.Execution.Isolation == "none" {
+	if on := unaskedOnHost(report); len(on) > 0 {
 		add("permissions.host-exec-allow", "permissions", auditCritical,
-			"host shell execution is allowed without approval and has no isolation boundary",
-			"set exec to ask/deny or use an isolated execution backend")
+			"host shell execution is allowed without approval and has no isolation boundary ("+strings.Join(on, ", ")+")",
+			"set exec to ask/deny, or give the surfaces named an isolated backend in exec_profiles")
 	}
 	if report.Execution.Enabled {
 		executionFindings(report.Execution.Surfaces, add)
@@ -426,16 +427,38 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 	report.Safe = report.Critical == 0
 }
 
+func unaskedOnHost(report *securityAuditReport) []string {
+	if report.Permissions.Categories[catExec].Mode != modeAllow.String() {
+		return nil
+	}
+	var on []string
+	for _, s := range report.Execution.Surfaces {
+		i := slices.IndexFunc(report.Surfaces, func(a surfaceAudit) bool { return a.Surface == s.Surface })
+		asks := i >= 0 && (!report.Surfaces[i].Active || report.Surfaces[i].Categories[catExec].Mode != modeAllow.String())
+		if s.unconfined() && !asks {
+			on = append(on, s.Surface)
+		}
+	}
+	return on
+}
+
 func executionFindings(surfaces []surfaceProbe, add func(id, area string, severity auditSeverity, summary, remedy string)) {
-	var host, dry, closed []string
-	why := ""
+	var host, dry, closed, down []string
+	why, downWhy := "", ""
+	remedy := "use deny/ask permissions; on macOS remove \"backend\": \"host\" from exec_profiles, elsewhere set \"backend\": \"container\" (needs Docker)"
 	for _, s := range surfaces {
 		switch {
+		case s.down():
+			down, downWhy = append(down, s.Surface), s.Error
 		case s.failsClosed():
 			closed = append(closed, s.Surface+" ("+s.Error+")")
 		case s.unconfined():
 			host = append(host, s.Surface)
-			if s.Fallback != "" {
+			switch {
+			case s.Error != "":
+				why = ": the dry run's sandbox is unavailable: " + s.Error
+				remedy = "repair what the error names (`tenant sandbox probe` has the detail)"
+			case s.Fallback != "":
 				why = ": the restricted backend can't run here: " + s.Fallback
 			}
 		case s.Mode != refusalMode(true):
@@ -444,13 +467,17 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 	}
 	if len(host) > 0 {
 		add("execution.host", "execution", auditWarning,
-			"commands run directly on the host with no filesystem or network confinement ("+strings.Join(host, ", ")+")"+why,
-			"use deny/ask permissions, and a restricted execution backend when one is available")
+			"commands run directly on the host with no filesystem or network confinement ("+strings.Join(host, ", ")+")"+why, remedy)
 	}
 	if len(dry) > 0 {
 		add("execution.dry-run", "execution", auditWarning,
 			"the execution sandbox is in dry run ("+strings.Join(dry, ", ")+"): what it refuses is logged, then re-run on the host, so it confines nothing yet",
-			"read the sandbox log (the dashboard's sandbox tab), add the folders commands need to exec_exceptions or write_roots, then set exec_profiles.default.enforce to true")
+			"read the sandbox log (the dashboard's sandbox tab), then remove \"enforce\": false from exec_profiles: the default enforces")
+	}
+	if len(down) > 0 {
+		add("execution.sandbox-down", "execution", auditWarning,
+			downWhy+" ("+strings.Join(down, ", ")+"): commands ask to run outside the sandbox, or fail",
+			"repair what the error names (`tenant sandbox selftest` tries the sandbox)")
 	}
 	if len(closed) > 0 {
 		add("execution.unavailable", "execution", auditWarning,

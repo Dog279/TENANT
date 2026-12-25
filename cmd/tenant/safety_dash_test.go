@@ -378,13 +378,18 @@ func TestExecSandboxed(t *testing.T) {
 		profiles map[string]execProfileSetting
 		want     bool
 	}{
-		{nil, false},
+		{nil, true},
 		{map[string]execProfileSetting{"default": {Enforce: &on}}, true},
+		{map[string]execProfileSetting{"default": {Enforce: &no}}, false},
 	} {
 		defaultExecProfiles.Load(tc.profiles)
 		if got := execSandboxed(); got != tc.want {
 			t.Errorf("built-in restricted, %v: execSandboxed = %v, want %v", tc.profiles, got, tc.want)
 		}
+	}
+	defaultExecProfiles.Load(map[string]execProfileSetting{"cron-exec": {Backend: "host"}, "cron-shell": {Backend: "host"}, "discord": {Enforce: &no}})
+	if f := newSafetyFacts()(); !f.Sandboxed || !slices.Equal(f.Unconfined, []string{"Discord", "scheduled jobs"}) {
+		t.Errorf("surfaces outside the sandbox: %+v", f)
 	}
 	withBuiltinExec(t, "host", "no backend")
 	if execSandboxed() {

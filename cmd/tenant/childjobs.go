@@ -71,7 +71,7 @@ func (t childJobTool) Dispatch(ctx context.Context, call model.ToolCall) (string
 	pol := p.Policy
 	pol.Limits.Wall = time.Duration(a.Timeout) * time.Second
 	pol.Limits.MaxOutputBytes = childJobOutputLimit(be.Name())
-	if pol.WorkDir, err = commandWorkDir(ctx, be, surface, pol.WorkDir); err != nil {
+	if err := placeCommand(ctx, be, surface, &pol); err != nil {
 		return "", true, err
 	}
 	return childJobExec(ctx, be, sandbox.Command{Shell: a.Command, Surface: surface}, pol)
@@ -138,16 +138,16 @@ func childJobRun(tools fleet.Tools) func(ctx context.Context, call string, job f
 	}
 }
 
-func childSecretNames(dir string, current func() (fleet.Child, error)) func(command string) error {
-	lc, _ := loadLaunchConfig(dir)
-	roots := childRootsNow(dir, lc, current)
+func childSecretNames(roots func() osys.Roots) func(command string) error {
 	return func(command string) error { return roots().Named(command, "", "this command names it") }
 }
 
 func childJobsConfig(dir string, gate *fleet.Gate, audit *fleet.AuditLog, log *slog.Logger) fleet.JobRunnerConfig {
+	lc, _ := loadLaunchConfig(dir)
+	roots := childRootsNow(dir, lc, gate.Current)
 	tool := childJobTool{
-		profile: childExecProfile(dir, childDataDir(dir), gate.Current),
-		named:   childSecretNames(dir, gate.Current),
+		profile: childExecProfile(dir, childDataDir(dir), gate.Current, roots),
+		named:   childSecretNames(roots),
 		confirm: gate.Confirm,
 	}
 	return fleet.JobRunnerConfig{

@@ -24,7 +24,7 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-24; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-25; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 112 |
@@ -1143,14 +1143,13 @@ can slip past it when `AllowExec` is on without `Confirm`. It stays as
 a fast fail-early layer. The boundary is the execution sandbox
 (§5.12h): `os_exec` runs through the runner injected as
 `Config.Runner`, on a `sandbox.Backend` picked per surface from the
-operator's `exec_profiles`. With no entry, the interactive surfaces
-(TUI/dashboard, Discord, iMessage) run on `host` behind their approvals
-(TEN-489); cron's built-in profile is `restricted` in dry run on macOS
-(Seatbelt), else `host`, which confines **nothing** (Linux and Windows;
-`builtinExec` says why). A dry run confines nothing
-either: a refused command re-runs on the host. A surface is contained only once enforcement is on
-(`exec_profiles.default.enforce`), and only as far as that OS's backend
-enforces (`tenant sandbox probe` / `selftest`). Until then: keep exec off
+operator's `exec_profiles`. With no entry, every surface runs
+`restricted`, enforcing, on macOS (Seatbelt, TEN-748), else `host`, which
+confines **nothing** (Linux and Windows; `builtinExec` says why). A dry run
+(`"enforce": false`) confines nothing either: a refused command re-runs on
+the host. A surface is contained only while its profile enforces, and only
+as far as that OS's backend enforces (`tenant sandbox probe` /
+`selftest`). Where commands run on the host: keep exec off
 unless needed, run Tenant as a least-privilege user, prefer a
 container/VM. Also: the file tools (`os_read_file`, `os_write`, …) run
 in Tenant's own process, **outside** the sandbox. They are bounded only
@@ -1160,7 +1159,8 @@ covers system dirs only, and the write roots, which by default are
 Tenant's config and data dirs and the operator's Desktop, Documents,
 Downloads and temp dir. The two lists:
 - `Roots.Protect`: files never written, such as `settings.<agent>.json`,
-  the soul, the spend ledger and the binary;
+  the soul, the spend ledger, the binary and what an update keeps beside it
+  (`programFiles`);
 - `Roots.Secret`: files never read or written, such as `config.json`,
   `credentials.json`, the token and key files, the claude CLI's login
   and the credential stores.
@@ -1218,8 +1218,12 @@ boundary. Operator guide and change record:
   backend is a `Starter`. Seatbelt caps its memory and CPU with `ulimit`
   before it runs, failing the start if it cannot; the Job Object caps
   memory, CPU and processes; `StartLimits` names which.
-- `Policy{WorkDir, ReadRoots, WriteRoots, DenyRoots, Network, Allow,
-  Env, Limits, Enforce}`:
+- `Policy{WorkDir, StartDir, ReadRoots, WriteRoots, DenyRoots, Network,
+  Allow, Env, HostPass, Limits, Enforce}`:
+  - `StartDir` is the folder a command starts in when that is not the
+    work dir. It grants nothing.
+  - `HostPass` names variables passed only when the command is re-run on
+    the host.
   - `Network` is `inherit` | `none` | `allowlist` | `full`. Nothing enforces a
     host allowlist yet, so the backends treat `allowlist` as `none` (fail
     closed) and `exec_profiles` rejects it.
@@ -1227,41 +1231,50 @@ boundary. Operator guide and change record:
     environment (host parity); anything else is an allowlist.
   - `Limits{Wall, CPU, MemoryBytes, MaxPIDs, MaxOutputBytes}`.
   - Precedence: grants (an empty `ReadRoots` means the whole host is
-    readable) < `DenyRoots` < the `WorkDir` carve-out (plus a backend's
-    per-run scratch). The carve-out never reopens a deny root at or
+    readable) < `DenyRoots` < the `WorkDir` carve-out. The carve-out never reopens a deny root at or
     inside the work dir; a work dir equal to a deny root stays denied.
 - `Execute(ctx, b, cmd, pol, esc)` is the caller-facing entry; `Run` is
   the raw primitive.
   - Nothing refused: the result is unchanged (on `host`, `Execute` is
     exactly `Run`).
-  - A `filesystem` or `network` refusal under `Enforce`: the `Escalator`
+  - A `filesystem` or `network` refusal under `Enforce`, or a `sandbox`
+    violation (the sandbox could not start): the `Escalator`
     decides. Approved re-runs on the host (`Escalated`, violations
     kept); denied or nil returns the confined result.
   - Without `Enforce` (dry-run): re-run on the host without asking.
   - `limit` violations never escalate.
 - `Result{Output, ExitCode, ExitStatus, TimedOut, Violations[]{Kind,
-  Detail}, Escalated}`, with `Refused()` (a filesystem or network
-  violation) and `Contained()` (a violation, a non-zero exit or a
+  Detail}, Escalated}`, with `Refused()` (a filesystem, network,
+  program or sandbox violation) and `Contained()` (a violation, a non-zero exit or a
   timeout, and not escalated; the escape suite's verdict).
 
 **Backends:**
-- `host` (`host.go`): the default on every surface. No filesystem or
+- `host` (`host.go`): the default where there is no `restricted`
+  backend (Linux, Windows). No filesystem or
   network confinement, and named honestly. It honours the work dir, the
   env allowlist, the wall timeout and the output cap.
 - `restricted`, macOS (`restricted_darwin.go`): Seatbelt.
   - A per-run SBPL profile generated from the Policy under
-    `(deny default)` and run with `/usr/bin/sandbox-exec`.
-  - Every path is symlink-resolved. Deny rules (read, write and
+    `(deny default)` and passed to `/usr/bin/sandbox-exec` as an argument
+    (`-p`), so no other command can rewrite it on disk. A run makes no
+    folder of its own, so it does not depend on the temp folder.
+  - Every path is symlink-resolved, and a writable or work folder reached
+    through a link is refused. Deny rules (read, write and
     metadata) are emitted after every grant. The carve-out re-grants
     the work-dir subtree, plus metadata on just the ancestor directory
     nodes that lead to it.
   - The command leads its own process group, reaped after the run
     (reported as a `limit` violation).
-  - With a scoped env and a work dir, `HOME` and `TMPDIR` point into
-    the work dir.
-  - Refusals are attributed from the EPERM text (a heuristic).
+  - With a scoped env, a work dir and `Enforce`, `HOME` and `TMPDIR`
+    point into the work dir; a `HOME` the policy sets itself wins.
+  - Refusals are attributed from the EPERM text (a heuristic). With the
+    network open a refusal is always `filesystem`, whatever the output says.
+  - Terminal devices are denied for reading data and for writing; the
+    command's stdio is pipes.
   - The default-deny also blocks Mach/XPC lookups and signals to
-    processes outside the sandbox.
+    processes outside the sandbox. Three services are open by exact name:
+    user lookup (`opendirectoryd.libinfo`) and, only with a network, the
+    two certificate trust services. The keychain is not.
 - There is no `restricted` backend on Linux or Windows: the bubblewrap
   backends (Linux, and Windows through WSL2) were removed on 2026-09-30.
   The confining tier for every OS is the container backend (`container.go`).
@@ -1276,25 +1289,57 @@ secret outside the roots, write outside the roots, a `..` escape, and
 outbound network, each with a legitimate twin that must succeed. It
 backs both `escapetest.Harness` (`go test`) and `tenant sandbox
 selftest`. `redteam_darwin_test.go` adds the macOS adversarial cases:
-hard/symlinks, rename, Mach/XPC, signals, nested `sandbox-exec`,
-persistence, deny-root metadata and background processes.
+hard/symlinks, rename, clone, a socket in a denied folder, Mach/XPC,
+signals, nested `sandbox-exec`, persistence, deny-root metadata and
+background processes.
 
 **Wiring (`cmd/tenant/execprofiles.go`):**
-- The exec surfaces (`local`, `discord`, `imessage`, `cron-exec`,
-  `cron-shell`) are stamped on the turn context and inherited by
+- The exec surfaces (`local`, `discord`, `telegram`, `imessage`,
+  `cron-exec`, `cron-shell`) are stamped on the turn context and inherited by
   sub-agents.
 - The operator's `exec_profiles` and `exec_exceptions` live in the
   settings file: hot-reloaded, validated, and never reachable from an
   agent tool. "Always" on an escalation saves only the refused folder
   as an exception (`approval.OnAlways`, `saveExecException`).
-- `resolveExecProfile`: with no exec_profiles entry the interactive
-  surfaces run on `host` (TEN-489; `SSH_AUTH_SOCK` passes there too);
-  cron's built-in profile is `builtinExec`'s backend in dry run
-  (`cron-shell`: no network); `exec_profiles.default.enforce`
-  is the switch. The built-in deny set is the config dir, the data dir
-  and the Tenant binary; confining profiles add the credential- and
-  browser-store baseline. Every profile gets the env allowlist
+- `resolveExecProfile`: with no exec_profiles entry every surface runs on
+  `builtinExec`'s backend. Where that is `restricted`, `applyBuiltinProfile`
+  makes it enforce, with `builtinWriteRoots` (Desktop, Documents,
+  Downloads, the temp folder, `/tmp`), the network on and the real `HOME`;
+  `"enforce": false` is a dry run of the same profile. An entry that
+  enforces or names a backend gets no added write folders. `SSH_AUTH_SOCK`
+  passes on `host`, and through `HostPass` to an approved re-run of an
+  interactive surface. The built-in deny set is the config dir, the data
+  dir and the Tenant binary; confining profiles add `confinedDenyRoots`:
+  the credential stores and the file tools' secret list
+  (`fileToolGuards`), its `*` entries expanded at each command
+  (`osys.NamedPaths`). Every profile gets the env allowlist
   (`envAllowlist`).
+- The profiles and the secret list are loaded by the surfaces at start and,
+  for any other command that builds the tools, by `ensureExecProfiles` in
+  `launchPlugins`. The list is set before the settings are read, so a
+  settings file that cannot be read does not shorten it.
+- `placeCommand` puts the call's `workdir` or the home folder in
+  `StartDir` on `restricted`, never in `WorkDir`, which would make it
+  writable. The `container` backend refuses a `workdir`.
+- `builtinExec` runs a test command in the sandbox and keeps a good answer
+  for a minute, a bad one for 5 seconds (`recheckedExec`). While it is bad,
+  `readyBackend` returns `sandboxDownError`, and `commandBackend` gives an
+  enforcing surface a `downBackend`, whose every run is a refusal, so the
+  request, the event and the alert are those of any refused command.
+- What Tenant hands to a program outside the sandbox is in a denied folder
+  (`closedRunDir`): the files of a claude CLI call in `<data>/claude`, a
+  picture of the screen in `<data>/screen`, and a pasted picture in
+  `<data>/attachments`. A child that runs as root takes its picture in
+  `/private/var/run/tenant-screen`, which every profile denies, because the
+  signed-in user cannot open the data folder.
+- On macOS Tenant's Chrome has its profile in `<data>/browser` and its
+  control port among `sandbox.BrowserPorts()` (47700 to 47763,
+  `closedBrowser`). `seatbeltHostPrograms` denies all of them in every
+  profile, so no Tenant has to know another one's port, and also the
+  sockets of `screen` and tmux in their usual folders and the socket Chrome
+  opens in the temp folder. The web plugin's egress guard refuses the same
+  ports (`web.Config.ClosedPorts`), because its proxy listens on loopback
+  without a login and is outside the sandbox.
 - `sandboxRunner` / `profileRunner` run `os_exec`, injected as
   `osys.Config.Runner`. `runSandboxShell` runs cron shell jobs (`cmd /C`
   on Windows).
@@ -1305,10 +1350,10 @@ persistence, deny-root metadata and background processes.
 - `cmd/tenant/sandboxctl.go` holds `tenant sandbox probe|selftest|run`.
 
 **Invariants:**
-- The built-in default never blocks a command it recognises as
-  refused: a dry run re-runs it on the host, and where there is no
-  `restricted` backend, the default is `host`, with the reason in probe,
-  audit and doctor.
+- The built-in default enforces where there is a `restricted` backend. When
+  its check fails, commands ask or fail and never run on the host by
+  themselves. Where there is no such backend the default is `host`, with the
+  reason in probe, audit and doctor; nothing starts failing there.
 - An enforcing profile's unavailable backend fails closed: the command
   is not run. A dry-run profile's runs on the host (`sandbox/2005`).
 - No agent tool reads or writes a profile.
@@ -1786,11 +1831,43 @@ SQL plugin.
 - Seatbelt canonicalizes `..` before it matches, so `<workdir>/../secret`
   is contained like a direct read. It also matches the symlink-resolved
   path, and macOS temp folders sit behind `/var` -> `/private/var`. So every
-  path goes through `resolvePath` before it is written into the profile:
-  absolute, cleaned and symlink-resolved (for a path that does not exist
-  yet, its deepest existing ancestor is resolved and the rest re-joined).
+  path goes through `followLinks` before it is written into the profile:
+  absolute, cleaned and symlink-resolved (what does not exist yet is taken
+  as written). It also returns the links it followed, except those directly
+  in `/`, which only the system can make.
   A path written as given matches nothing, and access under a work dir
   silently fails.
+- A command can write to a root, so it could replace the root by a link and
+  have the next command's profile open the link's target. Two things stop
+  it. `resolveFolders` refuses a write root or work folder
+  with any link on its path, and a read root with a link that lies in a
+  write root; the run then fails with an error, never on the host. And
+  `seatbeltHoldRoots` denies `file-write-unlink`, a change of mode, owner,
+  access list or flags, and `file-write-create` of
+  a symbolic link, on every write root and on the folders above it that lie
+  in another one. Callers resolve the folders a command cannot touch (the
+  home folder, the data folder) before they add a name to them. The
+  work-dir carve-out inside a deny root is safe only because of this check.
+- A deny root configured as a link is denied at its target, and no command
+  may write to the link itself: replaced, it would take the real file off
+  the next command's list. `followLinks` fails when a folder of this account
+  on the way cannot be searched (`EACCES`): a command could have closed it to
+  hide the link. `EPERM` is macOS's privacy control and passes: the command
+  has no more access than Tenant there.
+- Seatbelt and the disk ignore letter case, so `within` does too on macOS.
+  The carve-out alone compares exactly (`under`).
+- A deny rule names a path, so renaming or cloning a folder above it would
+  open the file under a new name. Every folder above a deny root is
+  therefore refused `file-clone`, and `file-write-unlink` when it lies in a
+  write root. The clone rule sits in `(when (defined? 'file-clone) ...)`:
+  on a macOS that does not know the operation the bare rule would keep the
+  whole profile from loading, the check at start would fail, and no
+  command would run in the sandbox. There the clone hole stays open.
+- `(allow network*)` covers unix sockets too, so each deny root is also
+  denied `network-outbound`: Docker Desktop's socket is in `~/.docker`.
+- Loading a profile takes longer than linear in the number of deny roots:
+  milliseconds for the hundred of the built-in profile, about 4 seconds for
+  the 1,700 a fleet Mac with 55 accounts has.
 - `(deny default)` needs the dyld bootstrap allowances or nothing starts: a
   child is killed with SIGABRT unless it can read the root directory node
   itself and stat the path to its own working directory. So the profile

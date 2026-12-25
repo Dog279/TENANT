@@ -73,13 +73,24 @@ func TestChatPage_MeterAndPopup(t *testing.T) {
 		"Skills</dt><dd>700<", "Facts</dt><dd>500<", "Past conversations</dt><dd>345<", "Kept for the answer</dt><dd>8,000<", "Free</dt><dd>43,655<",
 		"Compacts itself when the conversation reaches 22,000 · 17,000 to go", "Last compacted Mar 4 15:06",
 		`action="/chat/compact"`, ` disabled>Compact</button>`,
-		idleShown, `<span class="c-open">Clear</span>`, `action="/chat/clear"`, "Yes, clear", `<span class="c-open">New conversation</span>`, `action="/chat/clear"`, "Yes, new conversation",
+		idleShown, `<span class="c-open">New conversation</span>`, `action="/chat/clear"`, "Yes, new conversation",
 		heldHidden, ">Close</button>")
 	s := New(Config{}, &clearRunner{}, &fakeTools{}, nil, nil, nil)
 	s.SetChat(ChatControl{Context: fullReport, Commands: newFakeHost().commands()})
 	says(t, "a host that can compact", get(t, s, "/chat").Body.String(),
 		`action="/chat/compact"`, `@post('/chat/compact',`, `<button type="submit" class="btn sm" data-attr:disabled="$_busy">Compact</button>`)
-	saysNot(t, "an exact report", page, "About 12,345", "Not compacted yet")
+	saysNot(t, "an exact report", page, "About 12,345", "Not compacted yet", ">Clear<", "Yes, clear")
+}
+
+func TestChatPage_NewConversationNeverSaysForget(t *testing.T) {
+	page := chatPageWith(t, &clearRunner{}, fullReport())
+	const kept = "This page is emptied and your agent starts a new conversation. It may still recall this one from memory."
+	if n := strings.Count(page, kept); n != 2 {
+		t.Errorf("the page and the popup say it %d times, want 2", n)
+	}
+	if strings.Contains(strings.ToLower(page), "forget") {
+		t.Error("the Chat page says the agent forgets")
+	}
 }
 
 func TestChatPage_MeterWithLessToSay(t *testing.T) {
@@ -105,7 +116,7 @@ func TestChatPage_MeterWithLessToSay(t *testing.T) {
 	says(t, "over the window", chatPageWith(t, &clearRunner{}, r), ">100%</button>")
 
 	page = chatPageWith(t, &chatRunner{}, fullReport())
-	says(t, "a runner that cannot clear", page, `<span class="ctx-held"><button type="button" class="btn sm" disabled>Clear</button><button type="button" class="btn sm" disabled>New conversation</button>`)
+	says(t, "a runner that cannot clear", page, `<span class="ctx-held"><button type="button" class="btn sm" disabled>New conversation</button>`)
 	saysNot(t, "a runner that cannot clear", page, "/chat/clear", "ctx-idle")
 
 	busy := &gateRunner{}

@@ -10,6 +10,7 @@ import (
 	"tenant/internal/dashboard"
 	"tenant/internal/fleet"
 	"tenant/internal/logs/event"
+	"tenant/internal/plugins/desktop"
 )
 
 func TestAskingAMacIsLoggedOnTheMaster(t *testing.T) {
@@ -59,6 +60,58 @@ func TestAskingAMacIsLoggedOnTheMaster(t *testing.T) {
 	st, err = fleetDesktopAccess(mach, true, "the dashboard")
 	if err != nil || st.Access == nil || st.Access.Asking || len(asked()) != 1 {
 		t.Errorf("asking a Mac that allows both was answered %+v (%+v), %v, with %d events", st, st.Access, err, len(asked()))
+	}
+}
+
+func TestSwitchingAMacOnIsLoggedAsAsked(t *testing.T) {
+	if !desktop.Built {
+		t.Skip("no screen tools on this system, so the switch cannot be turned on")
+	}
+	for name, tc := range map[string]struct {
+		st   desktop.State
+		asks int
+	}{
+		"nothing granted": {asks: 1},
+		"both granted":    {st: desktop.State{Screen: true, Input: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, mach := accessMaster(t, &fakeScreen{st: tc.st})
+			prev := theFleet.Swap(&fleetHub{mgr: m.mgr})
+			t.Cleanup(func() { theFleet.Store(prev) })
+			events := captureChannelEvents(t)
+			said, err := fleetTUIControl{ops: fleetOps{store: m.store}}.Desktop(mach.Name, "enable")
+			if err != nil || !strings.Contains(said, ": ON.") || strings.Contains(said, "That Mac is asking on its screen now") != (tc.asks != 0) {
+				t.Fatalf("switching it on said %q, %v", said, err)
+			}
+			if n := len(events.matching(fleet.DesktopSwitched, "")); n != 1 {
+				t.Errorf("%d events for the switch, want 1", n)
+			}
+			asked := events.matching(fleet.DesktopAsked, "")
+			if len(asked) != tc.asks {
+				t.Fatalf("%d events for the request, want %d", len(asked), tc.asks)
+			}
+			if tc.asks != 0 && eventField(asked[0], "by").Value != "from the terminal app" {
+				t.Errorf("the request is logged by %v", eventField(asked[0], "by").Value)
+			}
+		})
+	}
+}
+
+func TestWhatTheTerminalAppSaysOfAMacsAccess(t *testing.T) {
+	for name, tc := range map[string]struct {
+		access *fleet.DesktopAccess
+		want   string
+	}{
+		"no answer":          {},
+		"both on":            {access: &fleet.DesktopAccess{Screen: true, Input: true}},
+		"asking":             {access: &fleet.DesktopAccess{Screen: true, Asking: true}, want: " macOS does not allow all of it there yet: seeing the screen on, clicking and typing off. That Mac is asking on its screen now, and someone there has to switch Tenant on."},
+		"nobody":             {access: &fleet.DesktopAccess{Problem: fleet.AccessNobody}, want: accessSaidNobody},
+		"failed":             {access: &fleet.DesktopAccess{Problem: fleet.AccessFailed}, want: accessSaidUnknown},
+		"off and not asking": {access: &fleet.DesktopAccess{Input: true}, want: accessSaidUnknown},
+	} {
+		if got := fleetAccessSaid(tc.access); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
 	}
 }
 

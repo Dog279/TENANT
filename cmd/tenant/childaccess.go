@@ -32,6 +32,10 @@ const (
 	accessTakenPolls = 20
 	accessScreenName = "Screen & System Audio Recording"
 	accessInputName  = "Accessibility"
+
+	accessHow = "macOS lets a program see the screen, and click and type, only on the word of a person at this Mac. Computer use needs both: %s, and %s.\n" +
+		"The running child has macOS ask for what is off, one after the other. Each time macOS shows its request and System Settings opens at the list: switch Tenant on there.\n" +
+		"If Tenant is not in the list, press + under it, then Command-Shift-G, and enter %s.\n"
 )
 
 type accessWatch struct {
@@ -87,6 +91,9 @@ func (a *accessWatch) look(ctx context.Context) {
 	by := desktopByMaster
 	if marked {
 		by = desktopByMachine
+		if a.settled(ctx) {
+			return
+		}
 	}
 	if err := a.audit.DesktopChanged(by, "", auditAccessAsked); err != nil {
 		a.mu.Lock()
@@ -96,6 +103,21 @@ func (a *accessWatch) look(ctx context.Context) {
 		return
 	}
 	a.begin(ctx, by)
+}
+
+func (a *accessWatch) settled(ctx context.Context) bool {
+	got := a.check(ctx)
+	a.mu.Lock()
+	ended := a.stopped || ctx.Err() != nil
+	both := got.Problem == "" && got.Screen && got.Input
+	if both && !ended {
+		a.asked, a.wanted = time.Now(), false
+	}
+	a.mu.Unlock()
+	if both && !ended {
+		a.rewrite()
+	}
+	return both || ended
 }
 
 func (a *accessWatch) begin(ctx context.Context, by string) {
@@ -304,6 +326,10 @@ func childInstalled(ctx context.Context, out io.Writer, dir string, spec service
 		when = "at every boot"
 	}
 	fmt.Fprintf(out, "Installed %s: it connects again %s. `tenant child status` shows where this machine stands.\n", where, when)
+	childAsks(ctx, out, dir, child)
+}
+
+func childAsks(ctx context.Context, out io.Writer, dir string, child fleet.Child) {
 	if _, ok := childScreen().(desktop.Requester); !ok {
 		return
 	}
@@ -330,15 +356,14 @@ func childAccess(ctx context.Context, out io.Writer, dir string, child fleet.Chi
 			exe = resolved
 		}
 	}
-	fmt.Fprintf(out, "macOS lets a program see the screen, and click and type, only on the word of a person at this Mac. Computer use needs both: %s, and %s.\n"+
-		"The running child is asking for them now, one after the other. Each time macOS shows its request and System Settings opens at the list: switch Tenant on there.\n"+
-		"If Tenant is not in the list, press + under it, then Command-Shift-G, and enter %s.\n", accessScreenName, accessInputName, exe)
+	how := fmt.Sprintf(accessHow, accessScreenName, accessInputName, exe)
 	if !wait {
+		fmt.Fprint(out, how)
 		fmt.Fprintln(out, "Not waiting for the answer, since this is not a terminal: `tenant child desktop access` shows where it stands and asks again.")
 		return nil
 	}
-	fmt.Fprintln(out, "Waiting for both. Ctrl-C stops the wait, not the requests.")
-	got, taken, err := awaitAnswer(ctx, out, dir, since)
+	fmt.Fprintln(out, "Checking what macOS allows Tenant on this Mac.")
+	got, taken, err := awaitAnswer(ctx, out, dir, since, how+"Waiting for both. Ctrl-C stops the wait, not the requests.\n")
 	switch {
 	case err != nil:
 		fmt.Fprintln(out, "Stopped waiting. The requests stay on this Mac's screen; `tenant child desktop access` shows where they stand.")
@@ -353,7 +378,7 @@ func childAccess(ctx context.Context, out io.Writer, dir string, child fleet.Chi
 	return accessOutcome(out, dir, child, got.DesktopAccess)
 }
 
-func awaitAnswer(ctx context.Context, out io.Writer, dir string, since time.Time) (got fleet.ChildAccess, taken bool, err error) {
+func awaitAnswer(ctx context.Context, out io.Writer, dir string, since time.Time, how string) (got fleet.ChildAccess, taken bool, err error) {
 	var screen, input bool
 	for i := range accessPolls {
 		if !sleepCtx(ctx, childPoll) {
@@ -367,6 +392,10 @@ func awaitAnswer(ctx context.Context, out io.Writer, dir string, since time.Time
 			continue
 		}
 		got, taken = now, true
+		if got.Asking && how != "" {
+			fmt.Fprint(out, how)
+			how = ""
+		}
 		if got.Screen && !screen {
 			screen = true
 			fmt.Fprintln(out, accessScreenName+": on.")

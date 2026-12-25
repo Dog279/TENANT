@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -72,5 +73,29 @@ func TestSeatbelt_NetAllowlistFailsClosed(t *testing.T) {
 	}
 	if !res.Contained() {
 		t.Fatalf("NetAllowlist must fail closed until an allowlist is enforced: %+v", res)
+	}
+}
+
+func TestAttributeDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name, out string
+		network   NetworkMode
+		want      string
+	}{
+		{"a word of the command's own, network open", "connect\ncat: /h/.ssh/id: Operation not permitted", NetInherit, "filesystem"},
+		{"on the same line, network open", "connect cat: /h/.ssh/id: Operation not permitted", NetFull, "filesystem"},
+		{"a word of the command's own, network cut", "connect\ncat: /h/.ssh/id: Operation not permitted", NetNone, "filesystem"},
+		{"network cut", "nc: connectx to 127.0.0.1 port 1 failed: Operation not permitted", NetNone, "network"},
+		{"both", "nc: connect: Operation not permitted\ncat: /h/.ssh/id: Operation not permitted", NetNone, "filesystem network"},
+		{"both, the lookup failed", "curl: (6) Could not resolve host: x\ncat: /h/.ssh/id: Operation not permitted", NetNone, "filesystem network"},
+		{"no refusal", "Could not resolve host: x", NetInherit, ""},
+	} {
+		var kinds []string
+		for _, v := range attributeDenial(tc.out, Policy{Network: tc.network}) {
+			kinds = append(kinds, v.Kind)
+		}
+		if got := strings.Join(kinds, " "); got != tc.want {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

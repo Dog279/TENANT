@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,7 @@ type ipResolver interface {
 type egressGuard struct {
 	resolver ipResolver
 	allow    map[string]struct{}
+	closed   []int
 	dial     func(context.Context, string, string) (net.Conn, error)
 }
 
@@ -40,7 +42,7 @@ func newEgressGuard(cfg Config) *egressGuard {
 			allow[host] = struct{}{}
 		}
 	}
-	return &egressGuard{resolver: resolver, allow: allow, dial: dial}
+	return &egressGuard{resolver: resolver, allow: allow, closed: cfg.ClosedPorts, dial: dial}
 }
 
 func normalizeHostname(host string) string {
@@ -123,7 +125,11 @@ func (g *egressGuard) resolve(ctx context.Context, host string) ([]netip.Addr, e
 }
 
 func (g *egressGuard) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
+	host, service, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, fmt.Errorf("web: invalid dial address %q: %w", address, err)
+	}
+	port, err := net.DefaultResolver.LookupPort(ctx, network, service)
 	if err != nil {
 		return nil, fmt.Errorf("web: invalid dial address %q: %w", address, err)
 	}
@@ -131,9 +137,12 @@ func (g *egressGuard) DialContext(ctx context.Context, network, address string) 
 	if err != nil {
 		return nil, err
 	}
+	if slices.Contains(g.closed, port) && slices.ContainsFunc(addrs, isBlockedAddr) {
+		return nil, fmt.Errorf("blocked: port %d on %s is kept for Tenant's own browser", port, host)
+	}
 	var errs []error
 	for _, addr := range addrs {
-		conn, dialErr := g.dial(ctx, network, net.JoinHostPort(addr.String(), port))
+		conn, dialErr := g.dial(ctx, network, net.JoinHostPort(addr.String(), strconv.Itoa(port)))
 		if dialErr == nil {
 			return conn, nil
 		}

@@ -43,13 +43,13 @@ func TestClear_SaysATurnFromElsewhereIsRunning(t *testing.T) {
 	}()
 	<-started
 	m.handleSlash("/clear")
-	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "not cleared: a turn is running") || !slices.ContainsFunc(m.msgs, func(c chatMsg) bool { return c.content == "earlier" }) || w.Len() != 1 {
+	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "not started: a turn is running") || !slices.ContainsFunc(m.msgs, func(c chatMsg) bool { return c.content == "earlier" }) || w.Len() != 1 {
 		t.Errorf("during a turn: %q, %d messages, screen %+v", last, w.Len(), m.msgs)
 	}
 	close(release)
 	<-ended
 	m.handleSlash("/clear")
-	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "context cleared (2 message(s))") || w.Len() != 0 {
+	if last := m.msgs[len(m.msgs)-1].content; !strings.Contains(last, "started a new conversation; 2 message(s) left the context") || w.Len() != 0 {
 		t.Errorf("after the turn: %q, %d messages left", last, w.Len())
 	}
 }

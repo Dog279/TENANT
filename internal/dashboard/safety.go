@@ -28,9 +28,11 @@ type DesktopControl interface {
 func (s *Server) SetDesktop(c DesktopControl) { s.desktop = c }
 
 type SafetyFacts struct {
-	Account   string
-	System    bool
-	Sandboxed bool
+	Account     string
+	System      bool
+	Sandboxed   bool
+	SandboxDown bool
+	Unconfined  []string
 }
 
 type ApprovalItem struct {
@@ -290,8 +292,20 @@ func (s *Server) modeRows() []ModeRow {
 			row.Consequence = "Asks you before it can " + p.Can + "."
 		}
 		row.Allow = "Let your agent " + p.Can + " without asking you?" + risk
-		if p.Category == "exec" && boxed {
+		switch {
+		case p.Category != "exec" || !boxed:
+		case facts.SandboxDown:
+			const down = " The sandbox could not start: commands ask to run outside it, or fail."
+			row.Consequence, row.Allow = row.Consequence+down, row.Allow+down
+		default:
 			row.Allow += " Commands run inside the sandbox."
+		}
+		if p.Category == "exec" && boxed && len(facts.Unconfined) > 0 {
+			outside := " Commands from " + strings.Join(facts.Unconfined, ", ") + " run outside the sandbox."
+			row.Allow += outside
+			if p.Mode == "allow" || p.Session {
+				row.Consequence += outside
+			}
 		}
 		rows = append(rows, row)
 	}

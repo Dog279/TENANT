@@ -17,8 +17,8 @@
 
 {{define "chat-ctx-actions"}}<div class="actions ctx-actions" data-on:datastar-fetch="evt.detail.type === 'finished' && el.contains(evt.detail.el) && el.querySelectorAll('details[open]').forEach(d => { d.open = false })">
 <form method="POST" action="/chat/compact" class="inline" data-on:submit__prevent__throttle.1s="@post('/chat/compact', {contentType:'form', retryMaxCount:0})"><button type="submit" class="btn sm"{{if or .Busy (not .CanCompact)}} disabled{{end}}{{if .CanCompact}} data-attr:disabled="$_busy"{{end}}>Compact</button></form>
-{{if .ClearNote}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "Clear" .ClearNote))}}{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" .ClearNote))}}</span>{{end}}
-<span class="ctx-held"{{if .ClearNote}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>Clear</button><button type="button" class="btn sm" disabled>New conversation</button></span>
+{{if .ClearNote}}<span class="ctx-idle"{{if .Busy}} style="display:none"{{end}} data-show="!$_busy">{{template "ui-confirm" (inline (confirm "/chat/clear" "New conversation" .ClearNote))}}</span>{{end}}
+<span class="ctx-held"{{if .ClearNote}}{{if not .Busy}} style="display:none"{{end}} data-show="$_busy"{{end}}><button type="button" class="btn sm" disabled>New conversation</button></span>
 <span class="sp"></span>
 <button type="button" class="btn sm" popovertarget="ctx-pop" popovertargetaction="hide">Close</button>
 </div>{{end}}

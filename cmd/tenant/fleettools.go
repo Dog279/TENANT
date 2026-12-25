@@ -38,6 +38,7 @@ type fleetToolDeps struct {
 	origin  func(ctx context.Context) approval.Origin
 	schemes *approval.Fleet
 	heldBy  func() string
+	sshGoes func(ctx context.Context, word string) (host string, jumps []string, err error)
 }
 
 var fleetDeps *fleetToolDeps

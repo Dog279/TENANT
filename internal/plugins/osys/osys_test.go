@@ -518,6 +518,9 @@ func TestTools(t *testing.T) {
 			t.Errorf("os_exec description lacks %q: %q", want, exec.Description)
 		}
 	}
+	if note := rsyncNote("darwin"); !strings.Contains(note, "rsync -rlt") || rsyncNote("linux") != "" {
+		t.Errorf("the note on rsync: %q", note)
+	}
 }
 
 func needSymlinks(t *testing.T) {

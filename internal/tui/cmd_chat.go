@@ -82,15 +82,15 @@ func (m *model) chatHost(after *tea.Cmd) *cmdreg.ChatHost {
 
 func (m *model) clearChat() (string, bool) {
 	if m.busy {
-		return "can't clear context mid-turn — let it finish or /cancel first", false
+		return "can't start a new conversation mid-turn — let it finish or /cancel first", false
 	}
 	if m.cfg.Agent == nil {
-		return "context clearing is not available in this session", false
+		return "starting a new conversation is not available in this session", false
 	}
 	n, cleared := m.cfg.Agent.ClearContext()
 	if !cleared {
-		return "not cleared: a turn is running (started from the dashboard or another surface, or a /compress). Try /clear again when it's done.", false
+		return "not started: a turn is running (started from the dashboard or another surface, or a /compress). Try again when it's done.", false
 	}
 	m.clearFeed()
-	return fmt.Sprintf("context cleared (%d message(s)) — fresh start. Facts, episodes, and the archive are preserved; recall still works.", n), true
+	return fmt.Sprintf("started a new conversation; %d message(s) left the context. Facts, episodes and the archive are kept, and your agent may still recall the earlier one.", n), true
 }

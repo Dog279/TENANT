@@ -2016,7 +2016,7 @@ Writes the `fleet` log.
 - **Fields:** `host`, `name`, `program`, `what`, `origin`, `agent`, `outcome`
 - **Find it:** `provider:fleet id:2204`
 
-**What it means.** The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, the fleet's machine list could not be read and name is the destination as the command gave it.
+**What it means.** The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines, by its name, the address of its link or an alias from the ssh configuration. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, Tenant could not tell whether the destination is one of the machines, and name is the destination as the command gave it: the fleet's machine list could not be read, the command brought ssh settings of its own (-F or ProxyCommand), ssh did not say where it goes, or the command works the destination out only when it runs (name then says that Tenant cannot read it).
 
 **Why it happens.** The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.
 
@@ -2410,7 +2410,7 @@ Writes the `fleet` log.
 
 **What it means.** The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.
 
-**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard.
+**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard, or computer use was switched on from the master while macOS did not allow both.
 
 **What to do.** None. Reload the machine's page to see when both are on.
 
@@ -3975,11 +3975,11 @@ Writes the `model` log.
 - **Fields:** `path`, `err`
 - **Find it:** `provider:model id:2014`
 
-**What it means.** The temporary folder one claudecode call ran in is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
+**What it means.** The folder one claudecode call ran in, under claude/ in the data folder, is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
 
 **Why it happens.** The folder could not be deleted: a file in it was still open, or its permissions changed.
 
-**What to do.** Delete the folder named by path. The operating system also clears its temporary folder in time.
+**What to do.** Delete the folder named by path. Tenant also clears one that is older than a week.
 
 ### model 2015
 
@@ -4706,7 +4706,7 @@ Writes the `plugin.desktop` log.
 
 **What it means.** Tenant had macOS put its own request on this Mac's screen, for Screen & System Audio Recording (screen) or for Accessibility (input), and opened System Settings at that list.
 
-**Why it happens.** The operator ran `tenant child desktop access` or `tenant child install` on this Mac, or pressed Ask on its screen on the machine's page of the master's dashboard.
+**Why it happens.** The operator ran `tenant child install`, `tenant child desktop enable` or `tenant child desktop access` on this Mac, or, on its master, switched computer use on or pressed Ask on its screen on the machine's page of the dashboard.
 
 **What to do.** Switch Tenant on in the list System Settings shows. If Tenant is not in it, add it with +. Nothing is allowed until a person at the Mac does so.
 
@@ -6358,11 +6358,11 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2001`
 
-**What it means.** The boundary refused a file or network access, and the command was not run again: its failure went back to the model or the cron job.
+**What it means.** The boundary refused a file or network access, or the sandbox could not start, and the command was not run outside it: the failure went back to the model or the cron job.
 
-**Why it happens.** The command reached outside the profile's roots or network, or started a Windows program. Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).
+**Why it happens.** The command reached outside the profile's roots or network, or started a Windows program, or the macOS sandbox failed its check (violations says why). Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).
 
-**What to do.** None if the refusal was right. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.
+**What to do.** None if the refusal was right. If the sandbox could not start, repair what violations names: Tenant tries again at the next command. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.
 
 ### sandbox 2002
 
@@ -6386,7 +6386,7 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2003`
 
-**What it means.** The boundary refused an access, a person approved os_exec_unsandboxed, and the command ran again outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
+**What it means.** The boundary refused an access, or the sandbox could not start; a person approved os_exec_unsandboxed, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
 
 **Why it happens.** The command needed an access outside the profile, and the operator allowed it once.
 
@@ -6634,7 +6634,7 @@ Writes the `security` log.
 
 **Why it happens.** The operator approved os_exec_unsandboxed, or the surface's exec profile has enforce off.
 
-**What to do.** None when intended. Turn enforce on to make refusals final.
+**What to do.** None when intended. In a dry run, remove "enforce": false to make refusals final.
 
 ### security 4204
 
@@ -6855,7 +6855,7 @@ Writes the `security` log.
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4401`
 
-**What it means.** A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.
+**What it means.** A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started: a new conversation (/clear, /new) starts the count over, and a reopened one keeps its own (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.
 
 **Why it happens.** The agent asked for a secret file: by mistake, because a task or a page it read told it to, or by another way after a first refusal.
 

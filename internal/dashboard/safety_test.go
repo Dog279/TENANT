@@ -287,6 +287,12 @@ func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 		{"sandboxed", SafetyFacts{Account: "dylan", Sandboxed: true},
 			"Let your agent run commands and programs on this computer without asking you? Commands run inside the sandbox.",
 			"Commands run as dylan, with everything that account can do. " + self, false},
+		{"sandbox down", SafetyFacts{Account: "dylan", Sandboxed: true, SandboxDown: true},
+			"Let your agent run commands and programs on this computer without asking you? The sandbox could not start: commands ask to run outside it, or fail.",
+			"Commands run as dylan, with everything that account can do. " + self, false},
+		{"scheduled jobs on the host", SafetyFacts{Account: "dylan", Sandboxed: true, Unconfined: []string{"Discord", "scheduled jobs"}},
+			"Commands run inside the sandbox. Commands from Discord, scheduled jobs run outside the sandbox.",
+			"Commands run as dylan, with everything that account can do. " + self, false},
 		{"unknown", SafetyFacts{},
 			"Commands run as the account Tenant runs under, with everything that account can do.", self, true},
 	} {

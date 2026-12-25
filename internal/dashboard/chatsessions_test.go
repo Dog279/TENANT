@@ -395,7 +395,7 @@ func TestChatSessionOpen_HoldsTheChatWhileItOpens(t *testing.T) {
 	if body := send("/image /tmp/a.png"); !strings.Contains(body, chatImageOpening) || strings.Contains(body, clearChatBox) || images != 0 {
 		t.Errorf("a picture while it opens (%d attached):\n%s", images, body)
 	}
-	if body := post("/chat/clear", url.Values{"confirm": {"yes"}}).Body.String(); !strings.Contains(body, "Not cleared: ") || p.cleared != 0 {
+	if body := post("/chat/clear", url.Values{"confirm": {"yes"}}).Body.String(); !strings.Contains(body, "Not started: ") || p.cleared != 0 {
 		t.Errorf("New conversation while it opens, cleared %d:\n%s", p.cleared, body)
 	}
 	if rec := post("/chat/interject", url.Values{"text": {"also"}}); rec.Code != http.StatusConflict || len(s.coord.waiting()) != 0 {
@@ -491,15 +491,15 @@ func TestChatClear_SaysWhereTheConversationGoes(t *testing.T) {
 	s.SetChat(ChatControl{Context: func() agent.ContextReport { return agent.ContextReport{} }})
 	shows := func(what, body, want, not string, n int) {
 		t.Helper()
-		if strings.Count(body, want) != n || strings.Contains(body, not) {
+		if strings.Count(body, want) != n || strings.Contains(body, not) || strings.Contains(strings.ToLower(body), "forget") {
 			t.Errorf("%s: want %q %d times:\n%s", what, want, n, body)
 		}
 	}
 	page := func() string { return sendForm(s.Handler(), http.MethodGet, "/chat", nil, here).Body.String() }
-	shows("with the list", page(), chatClearListed, chatClearForgets, 3)
-	shows("after a clear", sendForm(s.Handler(), http.MethodPost, "/chat/clear", url.Values{"confirm": {"yes"}}, and(here, datastar)).Body.String(), chatClearListed, chatClearForgets, 1)
+	shows("with the list", page(), chatClearListed, chatClearRecalled, 2)
+	shows("after a clear", sendForm(s.Handler(), http.MethodPost, "/chat/clear", url.Values{"confirm": {"yes"}}, and(here, datastar)).Body.String(), chatClearListed, chatClearRecalled, 1)
 	s.SetChatSessions(nil)
-	shows("without it", page(), chatClearForgets, chatClearListed, 3)
+	shows("without it", page(), chatClearRecalled, chatClearListed, 2)
 }
 
 const sessionRename = "/chat/sessions/rename"

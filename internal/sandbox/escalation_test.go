@@ -257,6 +257,20 @@ func TestRiskSummary(t *testing.T) {
 	if s := RiskSummary(tier, Command{}, prog); !strings.Contains(s, "HOST") {
 		t.Errorf("program: %s", s)
 	}
+	const host = "approving re-runs the command on the host, with no file and no network boundary"
+	down := Result{Violations: []Violation{{Kind: "sandbox", Detail: "the sandbox could not start: x"}}}
+	for name, tc := range map[string]struct {
+		b    Backend
+		res  Result
+		want bool
+	}{
+		"filesystem": {fb, fs, true}, "network": {fb, net, true}, "program": {tier, prog, true}, "sandbox": {fb, down, true},
+		"tier filesystem": {tier, fs, false}, "tier network": {tier, net, false},
+	} {
+		if s := RiskSummary(tc.b, Command{}, tc.res); strings.HasSuffix(s, host) != tc.want {
+			t.Errorf("%s: %q", name, s)
+		}
+	}
 	lim := Result{Violations: []Violation{{Kind: "limit", Detail: "OOM"}}}
 	if s := RiskSummary(tier, Command{}, lim); !strings.Contains(s, "nothing to approve") {
 		t.Errorf("limit: %s", s)

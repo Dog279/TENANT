@@ -67,7 +67,7 @@ func TestChatContextPopupInChrome(t *testing.T) {
 
 func popupInChrome(c chatChrome, r *gateRunner) {
 	const (
-		clear = `#ctx-pop .ctx-idle .confirm-step:first-child`
+		fresh = `#ctx-pop .ctx-idle .confirm-step:first-child`
 		open  = `if (!pop.matches(':popover-open')) return false;`
 	)
 	c.becomes("the meter is in the composer's row", `const m = document.getElementById('ctx-meter'), f = document.querySelector('form.composer');
@@ -78,20 +78,20 @@ return f.contains(m) && inside(m) && a.left >= b.right && a.right <= send.left &
 		chromedp.Click(`#ctx-meter`, chromedp.ByQuery))
 	c.becomes("the popup is open inside the screen", open+`return inside(pop) && level() && pop.scrollWidth <= pop.clientWidth + 1 && pop.textContent.includes('12,345 of 64,000 tokens');`)
 	c.shot("open")
-	c.step("press Clear", chromedp.Click(clear+` > summary`, chromedp.ByQuery))
-	c.becomes("the confirm box is inside the screen", open+`const b = document.querySelector('`+clear+`[open] .confirm-box'); return b && shown(b) && inside(b) && inside(b.querySelector('button')) && level();`)
+	c.step("press New conversation", chromedp.Click(fresh+` > summary`, chromedp.ByQuery))
+	c.becomes("the confirm box is inside the screen", open+`const b = document.querySelector('`+fresh+`[open] .confirm-box'); return b && shown(b) && inside(b) && inside(b.querySelector('button')) && level();`)
 	c.shot("confirm")
-	c.step("confirm", tapsOpen, chromedp.Click(clear+` .confirm-box button[type=submit]`, chromedp.ByQuery))
+	c.step("confirm", tapsOpen, chromedp.Click(fresh+` .confirm-box button[type=submit]`, chromedp.ByQuery))
 	c.becomes("the log is emptied, the step closes, the popup stays", open+`const log = document.getElementById('chat-log');
 return !log.textContent.includes('old') && log.querySelector('#conv-conv1') && !pop.querySelector('details[open]');`)
 	if got := r.ConversationID(); got != "conv1" {
 		c.t.Errorf("after one press the conversation is %q, want conv1", got)
 	}
 	const buttons = `const named = n => [...pop.querySelectorAll('.ctx-actions button, .ctx-actions summary')].filter(e => shown(e) && (e.querySelector('.c-open') || e).textContent === n);
-const all = ['Compact', 'Clear', 'New conversation'].map(named);`
-	c.becomes("idle: the three can be pressed", open+buttons+`return all.every(b => b.length === 1 && !b[0].disabled);`)
+const all = ['Compact', 'New conversation'].map(named);`
+	c.becomes("idle: both can be pressed", open+buttons+`return named('Clear').length === 0 && all.every(b => b.length === 1 && !b[0].disabled);`)
 	r.active.Store(true)
-	c.becomes("busy: none of the three can be pressed", open+buttons+`return all.every(b => b.length === 1 && b[0].matches('button:disabled'));`)
+	c.becomes("busy: neither can be pressed", open+buttons+`return named('Clear').length === 0 && all.every(b => b.length === 1 && b[0].matches('button:disabled'));`)
 	c.shot("busy")
 	r.active.Store(false)
 	c.becomes("idle again", open+buttons+`return all.every(b => b.length === 1 && !b[0].disabled);`)

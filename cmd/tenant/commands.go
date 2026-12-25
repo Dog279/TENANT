@@ -843,6 +843,8 @@ func cmdWeb(ctx context.Context, args []string) error {
 	sess, err := web.NewSession(web.Config{
 		Headless:       !*show,
 		BraveKey:       braveKey(c.cfgDir),
+		Closed:         closedBrowser(c.dataDir),
+		ClosedPorts:    closedPorts(),
 		PrivateNetwork: privateNetwork,
 		NoSandbox:      c.lc != nil && c.lc.BrowserNoSandbox,
 	})
@@ -1429,7 +1431,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 
@@ -1697,12 +1699,12 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		stgMu.Unlock()
 		saveSettings()
 	})
-	loadExecSettings(c, stg, &stgMu, pushSys)
+	loadExecSettings(c, pf, stg, &stgMu, pushSys)
 	loadFleetSettings(stg, &stgMu, c.cfgDir, c.agent, pushSys)
 	go watchSettings(ctx, c.cfgDir, c.agent, broker, defaultToolRules, &stgMu, stg, pushSys)
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 
@@ -2692,7 +2694,7 @@ func cmdOS(ctx context.Context, args []string) error {
 	}
 	defer closeStores()
 
-	if _, skipped, err := loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent); err != nil {
+	if _, skipped, err := loadExecProfilesFromSettings(c, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: exec profiles not loaded: %v\n", err)
 	} else if len(skipped) > 0 {
 		fmt.Fprintf(os.Stderr, "warning: invalid exec profiles skipped: %s\n", strings.Join(skipped, "; "))

@@ -9,7 +9,7 @@ cmd/tenant/backupctl.go:storeSchemas.reference 67
 cmd/tenant/childctl.go:childInstall 96
 cmd/tenant/childctl.go:childRehome 86
 cmd/tenant/childctl.go:childRun 94
-cmd/tenant/childctl.go:childServe 119
+cmd/tenant/childctl.go:childServe 118
 cmd/tenant/childctl.go:cmdChild 61
 cmd/tenant/childmux.go:buildChildMux 62
 cmd/tenant/commands.go:cmdChat 82
@@ -71,7 +71,7 @@ cmd/tenant/routewire.go:routeRuntime.SetMode 77
 cmd/tenant/routewire.go:routeRuntime.Status 94
 cmd/tenant/sandboxctl.go:decideSelftest 85
 cmd/tenant/sandboxctl.go:renderProbe 95
-cmd/tenant/sandboxctl.go:sandboxRun 110
+cmd/tenant/sandboxctl.go:sandboxRun 105
 cmd/tenant/sandboxredteam.go:sandboxRedteam 83
 cmd/tenant/securityaudit.go:evaluateSecurityAudit 107
 cmd/tenant/securityaudit.go:printSecurityAudit 65
@@ -200,8 +200,7 @@ internal/sandbox/container.go:containerBackend.specFor 65
 internal/sandbox/container_argv.go:buildRunArgv 119
 internal/sandbox/container_job.go:containerBackend.StartJob 69
 internal/sandbox/redteamllm/redteamllm.go:Run 133
-internal/sandbox/restricted_darwin.go:seatbelt.Run 64
-internal/sandbox/restricted_darwin.go:seatbeltProfile 76
+internal/sandbox/restricted_darwin.go:seatbeltProfile 67
 internal/sandbox/supervisor/main.go:run 109
 internal/secrets/permissions_windows.go:probePath 72
 internal/skillpkg/skillpkg.go:Parse 77

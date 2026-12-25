@@ -99,9 +99,9 @@ var VisionProbed = Events.Event(1001, event.Info, "Vision", "Model {model} at {e
 		"None. A model that can't see gets a note with the image's saved path instead. To override the answer, use /model vision on|off.")
 
 var ScratchNotRemoved = Events.Event(2014, event.Warning, "Call", "A claudecode call's folder was not removed: {err}", "path", "err").
-	Doc("The temporary folder one claudecode call ran in is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).",
+	Doc("The folder one claudecode call ran in, under claude/ in the data folder, is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).",
 		"The folder could not be deleted: a file in it was still open, or its permissions changed.",
-		"Delete the folder named by path. The operating system also clears its temporary folder in time.")
+		"Delete the folder named by path. Tenant also clears one that is older than a week.")
 
 var VisionInconclusive = Events.Event(2012, event.Warning, "Vision", "Couldn't tell whether {model} at {endpoint} can see images: {err}", "model", "endpoint", "err").
 	Doc("The vision probe got no clear answer, so images to this model go as notes for now; it tries again in five minutes (TEN-493).",

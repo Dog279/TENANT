@@ -239,6 +239,7 @@ func pluginDoctorChecks() []doctorCheck {
 }
 
 func launchPlugins(ctx context.Context, mux *toolMux, e *pluginEnv) error {
+	ensureExecProfiles(e)
 	for _, d := range plugins().All() {
 		if d.Launch == nil {
 			continue

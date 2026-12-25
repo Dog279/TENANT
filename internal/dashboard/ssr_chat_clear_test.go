@@ -71,7 +71,7 @@ func TestChatClear(t *testing.T) {
 	}
 
 	c.idle = false
-	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); c.cleared != 2 || strings.Contains(body, emptied) || !strings.Contains(body, "Not cleared: your agent is still answering.") {
+	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); c.cleared != 2 || strings.Contains(body, emptied) || !strings.Contains(body, "Not started: your agent is still answering.") {
 		t.Errorf("busy: cleared %d:\n%s", c.cleared, body)
 	}
 
@@ -79,7 +79,7 @@ func TestChatClear(t *testing.T) {
 	if page := get(t, s, "/chat").Body.String(); strings.Contains(page, "/chat/clear") {
 		t.Error("the control is offered where the conversation can't be cleared")
 	}
-	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); strings.Contains(body, emptied) || !strings.Contains(body, "use /clear") {
+	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); strings.Contains(body, emptied) || !strings.Contains(body, "use /new") {
 		t.Errorf("no clearer:\n%s", body)
 	}
 }
@@ -94,7 +94,7 @@ func TestChatClear_AnotherPageOpensOneBeforeTheAnswer(t *testing.T) {
 		t.Errorf("a clear alone does not empty the page:\n%s", body)
 	}
 	s.SetChat(ChatControl{Drop: func() { l.show("opened", talk("opened question", "opened answer")...) }})
-	if body := press(); !strings.Contains(body, drawnAs("opened", l.transcript())) || strings.Contains(body, "no longer sees the earlier messages") {
+	if body := press(); !strings.Contains(body, drawnAs("opened", l.transcript())) || strings.Contains(body, "may still recall the earlier one") {
 		t.Errorf("not the conversation the agent is in:\n%s", body)
 	}
 }

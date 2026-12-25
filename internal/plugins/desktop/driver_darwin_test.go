@@ -879,3 +879,14 @@ func TestLiveCalculator(t *testing.T) {
 	answer("pressed as keys", keyed)
 	drv.Send(ctx, calc, press(0, "escape"))
 }
+
+func TestAPictureIsTakenInTheCallersFolder(t *testing.T) {
+	want := t.TempDir()
+	m, ok := NativeIn(func() (string, error) { return want, nil }).(mac)
+	if !ok {
+		t.Fatal("the driver is not the Mac's")
+	}
+	if got, err := m.pictureDir(-1); err != nil || got != want {
+		t.Errorf("%q %v, want %q", got, err, want)
+	}
+}

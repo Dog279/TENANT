@@ -663,7 +663,7 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "child")
 	roots := childRoots(dir, nil, []string{"/operator/vault"})
 	if len(roots.Write) != 0 || !slices.Contains(roots.Secret, dir) || !slices.Contains(roots.Secret, "/operator/vault") ||
-		!slices.Contains(roots.Protect, exePath()) || !slices.Contains(roots.Secret, filepath.Join(home, ".ssh")) {
+		!slices.Contains(roots.Protect, exePath()) || !slices.Contains(roots.Protect, childStageDir(resolvedPath(exePath()))) || !slices.Contains(roots.Secret, filepath.Join(home, ".ssh")) {
 		t.Errorf("roots: %d write roots; protect %v", len(roots.Write), roots.Protect)
 	}
 }

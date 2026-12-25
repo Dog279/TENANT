@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -76,7 +77,34 @@ const Built = true
 
 func Native() Driver { return mac{} }
 
-type mac struct{}
+type mac struct {
+	pictures func() (string, error)
+}
+
+func (m mac) keepIn(folder func() (string, error)) Driver { return mac{pictures: folder} }
+
+func (m mac) pictureDir(uid int) (string, error) {
+	if uid < 0 {
+		if m.pictures == nil {
+			return os.MkdirTemp("", "tenant-screen-")
+		}
+		return m.pictures()
+	}
+	if err := os.Mkdir(RootPictures, 0o711); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	if fi, err := os.Lstat(RootPictures); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a folder (%v)", RootPictures, err)
+	}
+	if err := os.Chmod(RootPictures, 0o711); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(RootPictures, "run-")
+	if err != nil {
+		return "", err
+	}
+	return dir, os.Chown(dir, uid, -1)
+}
 
 func (mac) State(ctx context.Context) (State, error) {
 	var r struct {
@@ -149,29 +177,21 @@ func macGrant(screen, input bool) string {
 	return words
 }
 
-func (mac) Capture(ctx context.Context, r Rect) ([]byte, error) {
+func (m mac) Capture(ctx context.Context, r Rect) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	dir := ""
 	_, uid, err := macCommand(ctx, screencapture)
 	if err != nil {
 		return nil, err
 	}
-	if uid >= 0 {
-		dir = "/private/tmp"
+	dir, err := m.pictureDir(uid)
+	if dir != "" {
+		defer func() { _ = os.RemoveAll(dir) }()
 	}
-	f, err := os.CreateTemp(dir, "tenant-screen-*.png")
 	if err != nil {
 		return nil, err
 	}
-	path := f.Name()
-	f.Close()
-	defer os.Remove(path)
-	if uid >= 0 {
-		if err := os.Chown(path, uid, -1); err != nil {
-			return nil, err
-		}
-	}
+	path := filepath.Join(dir, "screen.png")
 	cmd, _, err := macCommand(ctx, screencapture, "-x", "-C", "-t", "png",
 		fmt.Sprintf("-R%d,%d,%d,%d", int(r.X), int(r.Y), int(r.W), int(r.H)), path)
 	if err != nil {

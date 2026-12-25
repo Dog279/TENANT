@@ -11,6 +11,12 @@ import (
 	"tenant/internal/fleet"
 )
 
+const (
+	accessSaidAsking  = " macOS does not allow all of it there yet: seeing the screen %s, clicking and typing %s. That Mac is asking on its screen now, and someone there has to switch Tenant on."
+	accessSaidNobody  = " Nobody is logged in at that Mac's screen, so macOS was not asked to allow it. Once someone is, press Ask on its screen on the machine's page of the dashboard."
+	accessSaidUnknown = " That Mac did not say what macOS allows. The machine's page of the dashboard shows it, and can ask."
+)
+
 type noHolderError string
 
 func (e noHolderError) Error() string { return string(e) }
@@ -30,7 +36,7 @@ func fleetDesktop(m fleet.Machine, set *bool, surface string) (fleet.DesktopStat
 	if err != nil {
 		return fleet.DesktopState{}, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	st, err := mgr.Desktop(ctx, m.ID, set)
 	if err != nil {
@@ -38,8 +44,15 @@ func fleetDesktop(m fleet.Machine, set *bool, surface string) (fleet.DesktopStat
 	}
 	if set != nil {
 		fleet.DesktopSwitched.Log(ctx, "name", m.Name, "machine", m.ID, "state", onOff(st.On), "by", "from "+surface)
+		logDesktopAsked(ctx, m, st, surface)
 	}
 	return st, nil
+}
+
+func logDesktopAsked(ctx context.Context, m fleet.Machine, st fleet.DesktopState, surface string) {
+	if st.Access != nil && st.Access.Asking {
+		fleet.DesktopAsked.Log(ctx, "name", m.Name, "machine", m.ID, "by", "from "+surface)
+	}
 }
 
 func fleetDesktopAccess(m fleet.Machine, ask bool, surface string) (fleet.DesktopState, error) {
@@ -57,8 +70,8 @@ func fleetDesktopAccess(m fleet.Machine, ask bool, surface string) (fleet.Deskto
 	if err != nil {
 		return st, err
 	}
-	if ask && st.Access != nil && st.Access.Asking {
-		fleet.DesktopAsked.Log(ctx, "name", m.Name, "machine", m.ID, "by", "from "+surface)
+	if ask {
+		logDesktopAsked(ctx, m, st, surface)
 	}
 	return st, nil
 }
@@ -87,6 +100,18 @@ func fleetAskFailed(err error) error {
 		return dashboard.PlainError("This Mac did not answer. Reload to see whether it is asking.")
 	}
 	return err
+}
+
+func fleetAccessSaid(a *fleet.DesktopAccess) string {
+	switch {
+	case a == nil, a.Problem == "" && a.Screen && a.Input:
+		return ""
+	case a.Problem == fleet.AccessNobody:
+		return accessSaidNobody
+	case a.Problem == "" && a.Asking:
+		return fmt.Sprintf(accessSaidAsking, onOff(a.Screen), onOff(a.Input))
+	}
+	return accessSaidUnknown
 }
 
 func fleetAccessShown(a *fleet.DesktopAccess) *dashboard.FleetAccess {
@@ -159,7 +184,7 @@ func (f fleetTUIControl) Desktop(name, word string) (string, error) {
 	case !st.Built:
 		return fmt.Sprintf("computer use on %s: the screen tools are not built for that machine's operating system yet", m.Name), nil
 	case st.On:
-		return fmt.Sprintf("computer use on %s: ON. Your agent may be shown that machine's screen and may click and type on it (fleet_call). Each look and each action is asked of you first, until that machine's permissions say otherwise (/permissions fleet %s set computer allow). /computer disable --fleet %s turns it off; so does `tenant child desktop disable` on the machine.", m.Name, m.Name, m.Name), nil
+		return fmt.Sprintf("computer use on %s: ON. Your agent may be shown that machine's screen and may click and type on it (fleet_call). Each look and each action is asked of you first, until that machine's permissions say otherwise (/permissions fleet %s set computer allow). /computer disable --fleet %s turns it off; so does `tenant child desktop disable` on the machine.", m.Name, m.Name, m.Name) + fleetAccessSaid(st.Access), nil
 	}
 	return fmt.Sprintf("computer use on %s: OFF. That machine serves no screen tool. /computer enable --fleet %s turns it on.", m.Name, m.Name), nil
 }

@@ -722,3 +722,31 @@ func TestCronChangesAreAskedEveryTime(t *testing.T) {
 		t.Errorf("a cron_add allow rule did not run it unasked (asked %d)", asked)
 	}
 }
+
+func TestTheHostRunsAJobInALinkedCronFolder(t *testing.T) {
+	resetExecProfiles(t)
+	data, elsewhere := t.TempDir(), t.TempDir()
+	work := filepath.Join(data, "cron-work")
+	if err := os.Symlink(elsewhere, work); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if _, err := runCronShell(context.Background(), "echo hi > made", "", data); err != nil || !exists(filepath.Join(elsewhere, "made")) {
+		t.Errorf("a linked work folder on the host: %v", err)
+	}
+	if err := os.Remove(work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(work, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCronShell(context.Background(), "echo hi > made", "", data); err != nil || !exists(filepath.Join(data, "made")) {
+		t.Errorf("a work folder that cannot be made: %v", err)
+	}
+	c := &commonFlags{agent: "main", cfgDir: t.TempDir(), dataDir: data, lc: &launchConfig{}}
+	if err := os.WriteFile(filepath.Join(data, "facts.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cronSecretNames(c, &pluginFlags{})("cat facts.db"); err == nil {
+		t.Error("the check of a job's text reads names from another folder than the job runs in")
+	}
+}

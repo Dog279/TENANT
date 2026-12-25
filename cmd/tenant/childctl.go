@@ -511,6 +511,9 @@ func childDesktop(ctx context.Context, out io.Writer, dir, arg string) error {
 	fmt.Fprintln(out, desktopLine(now))
 	if old.Desktop != on {
 		fmt.Fprintln(out, "A running child takes this up within a second and writes it in its audit log (`tenant child audit`).")
+		if on {
+			childAsks(ctx, out, dir, now)
+		}
 	}
 	return nil
 }

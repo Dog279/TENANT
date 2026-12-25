@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"tenant/internal/config"
 	"tenant/internal/fleet"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
@@ -288,7 +289,7 @@ func TestChildJobFailsClosed(t *testing.T) {
 	current := func() (fleet.Child, error) { return child, nil }
 	dir := filepath.Join(realTemp(t), "child")
 	run := childJobRun(childJobTool{
-		profile: childExecProfile(dir, childDataDir(dir), current),
+		profile: childExecProfile(dir, childDataDir(dir), current, func() osys.Roots { return osys.Roots{} }),
 		confirm: func(context.Context, string, string) bool { return true },
 	})
 	out := run(context.Background(), "job-nightly-1", childJobSpec(beat(marker), 60))
@@ -303,6 +304,40 @@ func TestChildJobFailsClosed(t *testing.T) {
 	}
 	if exists(marker) {
 		t.Error("the command ran")
+	}
+}
+
+func TestSandboxDenyListCoversTheChildSecretList(t *testing.T) {
+	resetExecProfiles(t)
+	home, _, _ := fakeHome(t)
+	accounts := accountDatabase
+	accountDatabase = func() string { return "" }
+	t.Cleanup(func() { accountDatabase = accounts })
+	dir := filepath.Join(realTemp(t), "child")
+	pointed := filepath.Join(t.TempDir(), "app.env")
+	child := fleet.Child{Sandbox: "restricted", Ceiling: fleet.CeilingFull, SecretPaths: []string{pointed, filepath.Join(filepath.Dir(pointed), "*.pem")}}
+	current := func() (fleet.Child, error) { return child, nil }
+	roots := childRootsNow(dir, nil, current)
+	childExecConfig(dir, childDataDir(dir), nil, current, roots)
+	files := secretListFiles(t, roots().Secret, home, filepath.Dir(pointed))
+	p, _, err := childExecProfile(dir, childDataDir(dir), current, roots)(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := planMCPServer(config.MCPServer{Name: "files", Command: []string{"server"}}, dir, childDataDir(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, deny := range map[string][]string{"a command": p.Policy.DenyRoots, "an MCP server": plan.Policy.DenyRoots} {
+		for _, f := range files {
+			if (osys.Roots{Deny: deny}).Check(f, false) == nil {
+				t.Errorf("%s of a sandboxed machine can read %s", what, f)
+			}
+		}
+	}
+	child.Sandbox = "host"
+	if p, _, _ := childExecProfile(dir, childDataDir(dir), current, roots)(context.Background()); p.Backend != "host" || p.Policy.Enforce || slices.Contains(p.Policy.DenyRoots, pointed) {
+		t.Errorf("a machine that runs commands on the host changed: %+v", p)
 	}
 }
 

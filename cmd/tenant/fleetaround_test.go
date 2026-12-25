@@ -60,6 +60,9 @@ func aroundEvents(ev *channelEvents) []string {
 func TestSSHTargets(t *testing.T) {
 	for _, tc := range []struct{ command, want string }{
 		{"ssh web1 uptime", "web1"},
+		{"ssh web1 -J j1 id", "web1 j1"},
+		{"ssh -o| HostName=web1|alias", "web1 alias"},
+		{`ssh -o|"HostName" web1|alias`, "web1 alias"},
 		{"ssh -p 2222 -i key op@web1", "op@web1"},
 		{"ssh -vp2222 web1", "web1"},
 		{"ssh -J j1,j2 web1", "j1 j2 web1"},
@@ -81,8 +84,28 @@ func TestSSHTargets(t *testing.T) {
 			p := strings.Split(tc.command, "|")
 			words = append(strings.Fields(p[0]), p[1:]...)
 		}
-		if got := sshTargets(words[0], words[1:]); strings.Join(got, " ") != tc.want {
+		if got, _ := sshTargets(words[0], words[1:]); strings.Join(got, " ") != tc.want {
 			t.Errorf("%s: targets %q, want %q", tc.command, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		command, want string
+		own           bool
+	}{
+		{"ssh -F cfg web1", "web1", true},
+		{"ssh -Fcfg web1", "web1", true},
+		{"ssh web1 -F cfg id", "web1", true},
+		{"ssh web1 id -F cfg", "web1", false},
+		{"ssh -F none web1", "web1", false},
+		{"ssh -oProxyCommand=x web1", "web1", true},
+		{"ssh -oProxyCommand=none web1", "web1", false},
+		{"scp -F cfg f web1:", "web1:", true},
+		{"sftp -F cfg web1", "web1", true},
+		{"ssh web1", "web1", false},
+	} {
+		words := strings.Fields(tc.command)
+		if got, own := sshTargets(words[0], words[1:]); strings.Join(got, " ") != tc.want || own != tc.own {
+			t.Errorf("%s: targets %q and settings of its own %v, want %q and %v", tc.command, got, own, tc.want, tc.own)
 		}
 	}
 }
@@ -121,6 +144,7 @@ func TestAFleetMachineIsFoundByItsNameAndItsLinksAddress(t *testing.T) {
 		"ssh -J web1 nas id":                               "web1",
 		"ssh -o HostName=db alias id":                      "db",
 		`ssh -o "HostName db" alias id`:                    "db",
+		`ssh -o " HostName=db" alias id`:                   "db",
 		"scp f op@web1:/tmp/":                              "web1",
 		"sftp op@web1:dir":                                 "web1",
 		"sudo ssh web1 id":                                 "web1",
@@ -157,18 +181,18 @@ func TestAFleetMachineIsFoundByItsNameAndItsLinksAddress(t *testing.T) {
 		"tenant service install":                           "",
 	} {
 		var got []string
-		for _, h := range fleetReachedAround(command) {
+		for _, h := range fleetReachedAround(context.Background(), command) {
 			got = append(got, h.m.Name)
 		}
 		if strings.Join(got, " ") != want {
 			t.Errorf("%q: found %q, want %q", command, got, want)
 		}
 	}
-	if hits := fleetReachedAround("ssh 127.0.0.1 id"); len(hits) != 1 || !hits.known() {
+	if hits := fleetReachedAround(context.Background(), "ssh 127.0.0.1 id"); len(hits) != 1 || !hits.known() {
 		t.Errorf("by the address of a link: %+v", hits)
 	}
 	fleetDeps = nil
-	if len(fleetReachedAround("ssh web1 id")) != 0 {
+	if len(fleetReachedAround(context.Background(), "ssh web1 id")) != 0 {
 		t.Error("a process with no fleet found a machine")
 	}
 }

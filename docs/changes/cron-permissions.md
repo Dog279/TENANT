@@ -86,7 +86,7 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   environment variables are read, holds the home folder or one of those three (`~`, `$HOME`,
   `~/.config`, `/`, `.`) or is inside one of the three (the install folder's `work` folder is
   open). A relative path is read from the folder the command starts in: the call's `workdir`, or
-  the home folder; in a sandbox without a folder of its own, the folder Tenant runs in. For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
+  the home folder; in the `container` sandbox without a folder of its own, the folder Tenant runs in. For a write outside the writable folders only its target is looked at. A shell job's command that looks destructive is refused at every run. Whatever
   the modes say, a deny rule, every `cron_*` action, `ssh` past the fleet tools to a fleet machine
   (`os_exec_around_fleet`) and the rule for vault data hold.
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the
@@ -108,8 +108,9 @@ calls meet the settings like any other call.
 1. The cell for this job: it reaches a fleet machine or not, execute on or off. Deny refuses.
 2. For a job with execute, the switch must be on. For a shell job on this computer, no rule may
    deny its command to `os_exec`, "Run commands" must not be on Block on the Permissions page, and
-   the command must not open `ssh`, `scp` or `sftp` to a fleet machine. `os_exec` asks about that
-   every time (`os_exec_around_fleet`), and a job has nobody to ask, so no cell and no rule allows it:
+   the command must not open `ssh`, `scp` or `sftp` to a fleet machine, also through an alias, nor
+   bring ssh settings of its own (`-F`, `ProxyCommand`) or a destination written by a `$(...)` or a backtick while the fleet has a machine. `os_exec`
+   asks about that every time (`os_exec_around_fleet`), and a job has nobody to ask, so no cell and no rule allows it:
    else `host-exec` on allow would get past `fleet-exec` on deny.
 3. For an add or an edit, the defaults are a ceiling: execute, `exec` for a shell job, and each
    machine must be allowed there. A shell command that looks destructive is refused here too, and

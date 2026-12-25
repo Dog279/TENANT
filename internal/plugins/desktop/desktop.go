@@ -94,6 +94,20 @@ func (t Target) allows(k kind) error {
 	return fmt.Errorf("%w: in %s it sends only a plain left click and the scroll wheel, which cannot paste", ErrTerminal, t.Name)
 }
 
+const RootPictures = "/private/var/run/tenant-screen"
+
+type picturesKeeper interface {
+	keepIn(folder func() (string, error)) Driver
+}
+
+func NativeIn(folder func() (string, error)) Driver {
+	drv := Native()
+	if k, ok := drv.(picturesKeeper); ok {
+		return k.keepIn(folder)
+	}
+	return drv
+}
+
 type Driver interface {
 	State(ctx context.Context) (State, error)
 	Capture(ctx context.Context, r Rect) ([]byte, error)
