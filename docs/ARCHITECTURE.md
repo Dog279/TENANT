@@ -1299,8 +1299,11 @@ background processes.
   enforces or names a backend gets no added write folders. `SSH_AUTH_SOCK`
   passes on `host`, through `HostPass` to an approved re-run of an
   interactive surface, and from `withLogins`. In the built-in profile
-  `applyConfinedDefaults` denies the agent's socket, unless `env_pass` or
-  `env_set` names the variable. The built-in deny set is the config dir, the data
+  `applyConfinedDefaults` denies the agent's socket, unless `env_pass` names
+  the variable or `env_set` gives it that same socket (`givesAgent`; a link in
+  `env_set` is not followed, since a command could have pointed it at the
+  agent). A forced container (`tenant sandbox run --backend container`) drops
+  the added write folders, like a profile that names it. The built-in deny set is the config dir, the data
   dir and the Tenant binary; confining profiles add `confinedDenyRoots`:
   the credential stores and the file tools' secret list
   (`fileToolGuards`), its `*` entries expanded at each command
@@ -1314,7 +1317,12 @@ background processes.
   that it names no program and no file outside the repository. It passes `SSH_AUTH_SOCK` and
   fills `Policy.Opens`: single files, and the agent's socket, that open
   although a deny root covers them. `seatbeltOpens` writes them last, for
-  reading and connecting only; no other backend reads the field. Only the
+  reading and connecting only; no other backend reads the field. A file that is
+  a link is judged by its target, which stays denied; a socket is followed to
+  the real one, as the deny rule is, and is not opened when a link on the way is
+  in a write root. `Policy.Logins` says whether the allowance is off, offered to
+  other commands of the surface or given to this one, and `attributeDenial`
+  words the request by it. Only the
   built-in credential stores open this way: a path the operator, a plugin or
   Tenant itself closed stays closed. A hook that git runs has the same reach
   (`SECURITY.md`), so the reader of the text is not the boundary.

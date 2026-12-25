@@ -300,7 +300,13 @@ refused in a dry run too.
   variable, `$(...)`, a heredoc, a wildcard, a quoted text with a space or a sign such as `(` or `#`,
   `git config`, `git lfs`, `git -c`, an option that is not listed, or another program. A commit with such a
   message needs no login: run it on its own, and `git push` after it. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
-  fails, and signed commits ask.
+  fails, and signed commits ask. When `SSH_AUTH_SOCK` is a link in a folder commands may write, or
+  leads through one, git and gh do not get the agent: name the socket itself, or keep the link elsewhere.
+- **In every `restricted` profile a failed ssh login of git and a failed signature count as refused**,
+  also when the cause is the remote: a chat asks, a scheduled job reports a refusal, and a dry run
+  runs the command again on the host.
+- **Turning `git_logins` off does not reach a process that a hook left behind.** It keeps the logins
+  until it ends.
 - **A program other than `git` that needs the keychain** fails, usually without a request.
 - **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many
   accounts: the profile lists the credential stores of every account, system accounts included,

@@ -176,16 +176,29 @@ func confine(pol Policy) (profile string, err error) {
 	if err != nil {
 		return "", err
 	}
-	opens, err := seatbeltOpens(pol)
+	opens, err := seatbeltOpens(pol, f.writes)
 	return seatbeltProfile(pol, f) + opens, err
 }
 
-func seatbeltOpens(pol Policy) (string, error) {
+func seatbeltOpens(pol Policy, writes []string) (string, error) {
 	if pol.Network == NetNone || pol.Network == NetAllowlist {
 		return "", nil
 	}
 	var b strings.Builder
 	for _, p := range pol.Opens {
+		if fi, err := os.Stat(p); err == nil && fi.Mode()&os.ModeSocket != 0 {
+			real, links, err := followLinks(p)
+			if err != nil {
+				return "", err
+			}
+			if slices.ContainsFunc(links, func(l string) bool { return withinAny(l, writes) }) {
+				continue
+			}
+			for _, l := range links {
+				b.WriteString("(allow file-read-metadata (literal " + sbplStr(l) + "))\n")
+			}
+			p = real
+		}
 		dir, _, err := followLinks(filepath.Dir(p))
 		if err != nil {
 			return "", err
@@ -360,7 +373,7 @@ func attributeDenial(output string, pol Policy) []Violation {
 			continue
 		}
 		if strings.Contains(line, ".config/gh/") {
-			files.Detail = ghLoginClosed
+			files.Detail = ghLoginClosed.detail(pol.Logins)
 		}
 		if cut && containsAny(line, []string{"/dev/tcp", "connect", "network", "socket"}) {
 			netRefused = true
@@ -371,7 +384,7 @@ func attributeDenial(output string, pol Policy) []Violation {
 	if !netRefused {
 		for _, g := range loginRefusals {
 			if strings.Contains(low, g.said) {
-				files.Detail, fileRefused = g.detail, true
+				files.Detail, fileRefused = g.text.detail(pol.Logins), true
 				break
 			}
 		}
@@ -399,17 +412,37 @@ var netCutSignatures = []string{
 
 var notSaved = []string{"update_known_hosts: known hosts file", "unable to get credential storage lock", "unable to write credential store"}
 
-const (
-	ghLoginClosed = "gh's login is closed in the sandbox. A command of only gh and git can use it when gh keeps it in a file, " +
-		"not in the keychain (gh auth login --insecure-storage)"
-	gitLoginClosed = "git could not reach a saved login: the keychain is closed in the sandbox. A command of only git and gh " +
-		"can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git)"
-	gitSigningClosed = "git could not sign: signing keys and the ssh agent are closed to this command in the sandbox"
+type loginText struct{ closed, offered, given string }
+
+func (t loginText) detail(a LoginAccess) string {
+	switch a {
+	case LoginsOffered:
+		return t.closed + t.offered
+	case LoginsGiven:
+		return t.closed + t.given
+	}
+	return t.closed
+}
+
+var (
+	ghLoginClosed = loginText{"gh's login is closed in the sandbox",
+		". A command of only gh and git can use it when gh keeps it in a file, not in the keychain (gh auth login --insecure-storage)",
+		". This command can use one that gh keeps in a file, not in the keychain (gh auth login --insecure-storage), and that deny_roots does not close"}
+	gitLoginClosed = loginText{"git could not reach a saved login: the keychain is closed in the sandbox",
+		". A command of only git and gh can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git)",
+		". This command can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git) that deny_roots does not close"}
+	gitSSHClosed = loginText{"git could not log in to the remote, or could not reach it: key files are closed in the sandbox",
+		". A command of only git and gh can use the ssh agent, once the key is in it (ssh-add)",
+		". This command can use a key only through the ssh agent, once the key is in it (ssh-add) and when SSH_AUTH_SOCK " +
+			"does not lead through a link in a folder commands may write"}
+	gitSigningClosed = loginText{closed: "git could not sign: signing keys are closed in the sandbox"}
 )
 
-var loginRefusals = []struct{ said, detail string }{
-	{"could not read from remote repository", "git could not log in over ssh: key files are closed in the sandbox. " +
-		"A command of only git and gh can use the ssh agent, once the key is in it (ssh-add)"},
+var loginRefusals = []struct {
+	said string
+	text loginText
+}{
+	{"could not read from remote repository", gitSSHClosed},
 	{"could not read username for", gitLoginClosed},
 	{"could not read password for", gitLoginClosed},
 	{"failed to write commit object", gitSigningClosed},

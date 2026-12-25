@@ -193,7 +193,7 @@ func TestSeatbelt_LoginRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pol := sandbox.Policy{WorkDir: t.TempDir(), Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	pol := sandbox.Policy{WorkDir: t.TempDir(), Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true, Logins: sandbox.LoginsOffered}
 	run := func(line string) []sandbox.Violation {
 		t.Helper()
 		res, err := b.Run(context.Background(), sandbox.Command{Shell: "echo " + q(line) + " >&2; exit 128"}, pol)
@@ -215,6 +215,22 @@ func TestSeatbelt_LoginRefusals(t *testing.T) {
 	} {
 		if v := run(line); len(v) != 1 || v[0].Kind != "filesystem" || !strings.Contains(v[0].Detail, want) {
 			t.Errorf("%q: %+v, want %q", line, v, want)
+		}
+	}
+	for state, tc := range map[sandbox.LoginAccess]struct{ says, never string }{
+		sandbox.LoginsOff:     {"closed in the sandbox", "ommand"},
+		sandbox.LoginsOffered: {"A command of only", "This command"},
+		sandbox.LoginsGiven:   {"This command can use", "A command of only"},
+	} {
+		pol.Logins = state
+		for _, line := range []string{"fatal: Could not read from remote repository.", "fatal: could not read Username for 'https://git.example.com'",
+			"open /home/op/.config/gh/hosts.yml: operation not permitted"} {
+			if v := run(line); len(v) != 1 || !strings.Contains(v[0].Detail, tc.says) || strings.Contains(v[0].Detail, tc.never) {
+				t.Errorf("allowance %v, %q: %+v", state, line, v)
+			}
+		}
+		if v := run("fatal: failed to write commit object"); len(v) != 1 || strings.Contains(v[0].Detail, "agent") {
+			t.Errorf("allowance %v: a failed signature says the agent is closed: %+v", state, v)
 		}
 	}
 	if v := run("fatal: repository not found"); len(v) != 0 {

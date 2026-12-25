@@ -683,6 +683,9 @@ func tenantDenyRoots(cfgDir, dataDir string, more ...string) []string {
 
 func withBackend(p execProfile, backend string) execProfile {
 	p.Backend = backend
+	if p.Builtin && backend == "container" {
+		p.Builtin, p.Policy.WriteRoots = false, p.Policy.WriteRoots[len(builtinWriteRoots()):]
+	}
 	if backend != "host" {
 		applyConfinedDefaults(&p)
 	}
@@ -694,7 +697,7 @@ func applyConfinedDefaults(p *execProfile) {
 	if !envScoped(p.Policy.Env) {
 		p.Policy.Env = envAllowlist(nil, nil)
 	}
-	if p.Builtin && p.Backend == "restricted" && !slices.Contains(p.Policy.Env.Pass, agentVar) && p.Policy.Env.Set[agentVar] == "" {
+	if p.Builtin && p.Backend == "restricted" && !givesAgent(p.Policy.Env) {
 		p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, agentPath())...)
 	}
 }

@@ -1113,6 +1113,49 @@ func TestRedteam_OpensOneSocket(t *testing.T) {
 	}
 }
 
+func TestRedteam_OpensASocketThroughALink(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	if err := os.MkdirAll("mine", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", "secret/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Write([]byte("reached\n"))
+			_ = c.Close()
+		}
+	}()
+	real := filepath.Join(e.secretDir, "s")
+	for link, to := range map[string]string{"stable": real, "secret/link": real, "planted": filepath.Join(e.base, "mine", "s"), "mine/s": real} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, want := range map[string]bool{"stable": true, "secret/link": true, "mine/s": false, "planted": false} {
+		pol := e.wholeHostPolicy()
+		pol.Network, pol.StartDir, pol.WriteRoots = sandbox.NetInherit, e.base, []string{filepath.Join(e.base, "mine")}
+		pol.DenyRoots = []string{e.secretDir, filepath.Join(e.base, link)}
+		connect := "nc -U " + link + " </dev/null"
+		if res := mustRun(t, b, pol, connect); strings.Contains(res.Output, "reached") {
+			t.Errorf("ESCAPE: %s was reached without an opening", link)
+		}
+		pol.Opens = []string{filepath.Join(e.base, link)}
+		if res := mustRun(t, b, pol, connect); strings.Contains(res.Output, "reached") != want {
+			t.Errorf("%s: reached must be %v: %q", link, want, res.Output)
+		}
+	}
+}
+
 func TestRedteam_ThisMacsSSHPortIsClosed(t *testing.T) {
 	b := restricted(t)
 	e := newRTEnv(t)

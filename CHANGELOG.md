@@ -25,12 +25,24 @@ Releases page.
   or gh run from the repository or its remote has the same reach, not only what an earlier
   command wrote. A hook, a filter or a setting in a repository, one that the same command just
   cloned included, can log in as you to any host that accepts your keys, sign with them, and can read gh's login and
-  `~/.git-credentials` and send them away. It stays in the sandbox otherwise. To turn it off:
+  `~/.git-credentials` and send them away. It stays in the sandbox otherwise. A process that a
+  hook leaves behind keeps this reach until it ends, also after `git_logins` is turned off, and
+  can pass the agent on to other commands. To turn it off:
   `"exec_profiles": {"default": {"git_logins": false}}`; a running Tenant reads it within
-  seconds. A profile with `"enforce": true` or a named backend does not have it. No sandboxed
+  seconds. A profile with `"enforce": true` or a named backend does not have it. When
+  `SSH_AUTH_SOCK` is a symbolic link, it is followed to the socket, unless the link, or one on the
+  way, is in a folder commands may write: then git and gh do not get the agent. **New in every
+  `restricted` profile on a Mac, those with `"enforce": true` or a named backend and a fleet
+  machine's included:** a failed ssh login of `git` and a failed signature now count as refused by
+  the sandbox, also when the cause is the remote (a wrong address, a host that is down). A chat
+  asks to run the command outside, a scheduled job reports a refusal, which the
+  `sandbox-unattended` alert matches, and a dry run runs the command a second time, on the host. No sandboxed
   command can connect to this Mac's own ssh port, 22, any more, and no other command of the
-  built-in profile can use the ssh agent that Tenant was started with: before, one that found
-  its socket could. `"env_pass": ["SSH_AUTH_SOCK"]` on a surface gives it to all of them (TEN-748).
+  built-in profile can connect to the ssh agent that Tenant was started with: before, one that found
+  its socket could. `"env_pass": ["SSH_AUTH_SOCK"]` on a surface gives it to all of them; an
+  `env_set` that names another agent does not. `tenant sandbox run --backend container` no longer
+  mounts Desktop, Documents, Downloads and the temp folders, as a profile that names `container`
+  does not (TEN-748).
 - **Security: on macOS, commands run in an enforcing sandbox by default.** Every command the
   agent runs on the Mac Tenant runs on, scheduled jobs included, can now write only to
   Desktop, Documents, Downloads and the temp folders, and cannot read Tenant's own folders,

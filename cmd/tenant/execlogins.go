@@ -25,6 +25,14 @@ func agentPath() string {
 	return ""
 }
 
+func givesAgent(env sandbox.EnvPolicy) bool {
+	if sock, set := env.Set[agentVar]; set {
+		own := agentPath()
+		return own != "" && slices.Contains([]string{own, resolvedPath(own)}, filepath.Clean(sock))
+	}
+	return slices.Contains(env.Pass, agentVar)
+}
+
 func (s *execProfileStore) gitLogins(surface string) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -42,9 +50,14 @@ func (p execProfile) gitLogins(surface string) bool {
 
 func withLogins(p execProfile, surface, command string) execProfile {
 	home, err := os.UserHomeDir()
-	if err != nil || !p.gitLogins(surface) || !osys.UsesLogins(command) {
+	if err != nil || !p.gitLogins(surface) {
 		return p
 	}
+	p.Policy.Logins = sandbox.LoginsOffered
+	if !osys.UsesLogins(command) {
+		return p
+	}
+	p.Policy.Logins = sandbox.LoginsGiven
 	opens := loginFiles(home)
 	sock := cmp.Or(p.Policy.Env.Set[agentVar], agentPath())
 	if fi, err := os.Stat(sock); err == nil && filepath.IsAbs(sock) && fi.Mode()&os.ModeSocket != 0 {

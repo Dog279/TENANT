@@ -95,7 +95,7 @@ func TestWithLogins(t *testing.T) {
 		if opened(pol, ".ssh/id_ed25519") || !slices.Contains(pol.Opens, sock) || !slices.Contains(pol.Env.Pass, agentVar) || !slices.Contains(pol.DenyRoots, sock) {
 			t.Errorf("%s: the key or the agent: %v pass=%v", surface, pol.Opens, pol.Env.Pass)
 		}
-		if pol := loginsFor(surface, "git push | sh"); len(pol.Opens) != 0 || slices.Contains(pol.Env.Pass, agentVar) {
+		if pol := loginsFor(surface, "git push | sh"); len(pol.Opens) != 0 || pol.Logins != sandbox.LoginsOffered || slices.Contains(pol.Env.Pass, agentVar) {
 			t.Errorf("%s: another command got the logins: %v", surface, pol.Opens)
 		}
 	}
@@ -132,8 +132,8 @@ func TestWithLogins_Settings(t *testing.T) {
 		"another surface's switch is its own": {profiles{"discord": {GitLogins: &off}}, true},
 	} {
 		loadProfiles(t, tc.in)
-		if pol := loginsFor(surfaceLocal, "git push"); (len(pol.Opens) != 0) != tc.want {
-			t.Errorf("%s: opens %v, want any: %v", name, pol.Opens, tc.want)
+		if pol := loginsFor(surfaceLocal, "git push"); (len(pol.Opens) != 0) != tc.want || (pol.Logins == sandbox.LoginsGiven) != tc.want || (loginsFor(surfaceLocal, "ls").Logins == sandbox.LoginsOffered) != tc.want {
+			t.Errorf("%s: opens %v, logins %v, want any: %v", name, pol.Opens, pol.Logins, tc.want)
 		}
 	}
 	loadProfiles(t, nil)
@@ -180,12 +180,15 @@ func TestOnlyGitAndGhGetTheAgent(t *testing.T) {
 		o    execProfileSetting
 		want bool
 	}{
-		"built-in":     {execProfileSetting{}, true},
-		"env_pass":     {execProfileSetting{EnvPass: []string{agentVar}}, false},
-		"env_set":      {execProfileSetting{EnvSet: map[string]string{agentVar: sock}}, false},
-		"enforce true": {execProfileSetting{Enforce: &on}, false},
-		"restricted":   {execProfileSetting{Backend: "restricted"}, false},
-		"host":         {execProfileSetting{Backend: "host"}, false},
+		"built-in":               {execProfileSetting{}, true},
+		"env_pass":               {execProfileSetting{EnvPass: []string{agentVar}}, false},
+		"env_set":                {execProfileSetting{EnvSet: map[string]string{agentVar: sock}}, false},
+		"env_set, another agent": {execProfileSetting{EnvSet: map[string]string{agentVar: sock + "2"}}, true},
+		"env_set wins over pass": {execProfileSetting{EnvPass: []string{agentVar}, EnvSet: map[string]string{agentVar: sock + "2"}}, true},
+		"env_set, empty":         {execProfileSetting{EnvSet: map[string]string{agentVar: ""}}, true},
+		"enforce true":           {execProfileSetting{Enforce: &on}, false},
+		"restricted":             {execProfileSetting{Backend: "restricted"}, false},
+		"host":                   {execProfileSetting{Backend: "host"}, false},
 	} {
 		loadProfiles(t, map[string]execProfileSetting{"default": tc.o})
 		for _, surface := range execSurfaces {
@@ -193,6 +196,41 @@ func TestOnlyGitAndGhGetTheAgent(t *testing.T) {
 				t.Errorf("%s, %s: the agent's socket is closed: %v, want %v", name, surface, got, tc.want)
 			}
 		}
+	}
+}
+
+func TestAnotherAgentsLinkKeepsTenantsAgentClosed(t *testing.T) {
+	loginHome(t)
+	sock := agentSocket(t)
+	link := filepath.Join(t.TempDir(), "deploy")
+	if err := os.Symlink(sock, link); err != nil {
+		t.Skip(err)
+	}
+	set := func(path string) {
+		loadProfiles(t, map[string]execProfileSetting{"default": {EnvSet: map[string]string{agentVar: path}}})
+	}
+	set(link)
+	if pol := loginsFor(surfaceLocal, "ls"); !slices.Contains(pol.DenyRoots, sock) {
+		t.Errorf("a link that a command could have pointed at Tenant's agent opened it: %v", pol.DenyRoots)
+	}
+	t.Setenv(agentVar, link)
+	set(sock)
+	if pol := loginsFor(surfaceLocal, "ls"); slices.Contains(pol.DenyRoots, link) {
+		t.Errorf("env_set names the socket of Tenant's agent, which must stay open: %v", pol.DenyRoots)
+	}
+}
+
+func TestAForcedContainerIsNotRefusedForTheAgent(t *testing.T) {
+	home := loginHome(t)
+	sock := agentSocket(t)
+	extra := filepath.Join(home, "extra")
+	loadProfiles(t, map[string]execProfileSetting{"default": {WriteRoots: []string{extra}}})
+	p := withBackend(resolveExecProfile(surfaceLocal, "", "", ""), "container")
+	if !slices.Contains(p.Policy.DenyRoots, sock) || !slices.Equal(p.Policy.WriteRoots, []string{extra}) {
+		t.Errorf("a forced container: write %v, deny %v", p.Policy.WriteRoots, p.Policy.DenyRoots)
+	}
+	if grant, denied, bad := sandbox.GrantOverlapsDeny(p.Policy.WriteRoots, p.Policy.DenyRoots); bad {
+		t.Errorf("a forced container is refused: %s overlaps %s", grant, denied)
 	}
 }
 

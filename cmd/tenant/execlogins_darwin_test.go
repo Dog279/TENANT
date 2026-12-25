@@ -237,6 +237,38 @@ func TestRedteam_AnOrdinaryCommandCannotUseTheAgent(t *testing.T) {
 	}
 }
 
+func TestRedteam_AnAgentNamedByALink(t *testing.T) {
+	restrictedOrSkip(t)
+	sock := ownAgent(t)
+	link := filepath.Join(shortDir(t), "l")
+	if err := os.Symlink(sock, link); err != nil {
+		t.Fatal(err)
+	}
+	try := func(where string, want bool) {
+		t.Helper()
+		home := loginHome(t)
+		key := filepath.Join(home, ".ssh", "id_ed25519")
+		newKey(t, key)
+		t.Setenv(agentVar, link)
+		hostTool(t, "/usr/bin/ssh-add", "-q", key)
+		repo := loginRepo(t, home)
+		pushHook(t, repo, "echo hook-ran\n/usr/bin/ssh-add -l")
+		run := sandboxRunner(t.TempDir(), t.TempDir(), refuseAll)
+		out, _ := run(context.Background(), "git -C '"+repo+"' push origin HEAD", time.Minute)
+		if !strings.Contains(out, "hook-ran") || strings.Contains(out, "made-up-key") != want {
+			t.Errorf("git push with a link %s: the key must be listed: %v: %q", where, want, out)
+		}
+		for _, name := range []string{link, sock} {
+			if out, err := run(context.Background(), agentVar+"='"+name+"' /usr/bin/ssh-add -l", time.Minute); err == nil || strings.Contains(out, "made-up-key") {
+				t.Errorf("ESCAPE: an ordinary command used the agent as %s: %v %q", name, err, out)
+			}
+		}
+	}
+	try("in a folder commands may write", false)
+	outsideTheWriteRoots(t)
+	try("in a folder of the operator's own", true)
+}
+
 func TestRedteam_ASwappedIncludeFolderOpensNothing(t *testing.T) {
 	restrictedOrSkip(t)
 	home := loginHome(t)

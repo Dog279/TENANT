@@ -578,9 +578,16 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   program, writes a file the text names or reads one outside the repository is
   not on it, nor is a wildcard, a variable, a pipe or a redirection other than
   to `/dev/null`; what is not on it gets the sandbox without the logins. The
-  rule is not a boundary against a hostile repository. Other commands cannot use the agent named in
-  Tenant's own `SSH_AUTH_SOCK`, or replace its socket, unless `env_pass` or
-  `env_set` gives it to them; an agent Tenant does not know of stays open to
+  rule is not a boundary against a hostile repository. A process that a hook leaves
+  behind keeps this reach until it ends, also after `git_logins` is turned
+  off, and can pass the agent on to other commands through a socket of its
+  own. Apart from that, other commands cannot connect to the agent named in
+  Tenant's own `SSH_AUTH_SOCK`, or replace its socket, unless `env_pass` gives
+  it to them or `env_set` names that same socket; an `env_set` that names
+  another agent leaves Tenant's closed. A symbolic link in `SSH_AUTH_SOCK` is
+  followed, and the real socket is what is closed and opened. When the link, or
+  one on the way, is in a folder the command may write, git and gh do not get
+  the agent, because a command could have put the link there. An agent Tenant does not know of stays open to
   any command that finds its socket. The sandbox closes port 22 of this Mac, so
   the agent is no direct way out of it; another machine that accepts the key,
   or an ssh server on another port, is not closed. A fleet machine reached this
