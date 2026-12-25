@@ -2,7 +2,7 @@
 
 Status: v1 (TEN-1 closed 2026-05-26)
 Package: `internal/eval/`
-CLI: `tenant eval [--subset smoke|fitness|full|vision] [--json|--quiet|--list]`
+CLI: `tenant eval [--subset smoke|fitness|full|vision|own] [--json|--quiet|--list]`
 
 The eval harness is the **fitness primitive** every self-improvement Job consumes (`SoulNudgeJob`, `SkillInductionJob`, `distill.Supersede`, future GEPA). It also gates CI regressions via the smoke subset on every PR and the full subset on a nightly cadence.
 
@@ -27,8 +27,9 @@ The eval harness is the **fitness primitive** every self-improvement Job consume
 | `fitness` | ~10 (live-mode, LLM-judged) | ~5 min | In-Job fitness signal | On-demand, in-Job calls |
 | `full` | 50 tasks (grows per TEN-21) | ~30-125 min | Quality baseline | Nightly cron |
 | `vision` | 1 (live-mode, needs a model that can see) | ~1 min | Images reach the model (TEN-493) | On demand; not part of `full` |
+| `own` | what you accepted (live-mode, graded point by point) | depends on the work | Checks from your own work, see below | On demand, and when a skill is measured; not part of `full` |
 
-Subset selection in YAML: `subset: smoke | fitness | full | vision`. A task with
+Subset selection in YAML: `subset: smoke | fitness | full | vision | own`. A task with
 `image_digits: "4817"` sends a picture of those digits with its prompt. The fitness mix (10 tasks) per TEN-14:
 
 - 4 single-tool (web, sql, wiki, os — one each)
@@ -166,15 +167,19 @@ Same shape works for `SkillInductionJob` (factory swaps Skills), `distill.Supers
 ### What a skill is worth
 
 `tenant improve effect <skill> [--max N] [--runs N]`, and the Measure button in the Quality
-page's Skills card, run the same fitness checks on two sides: with the agent's trusted,
+page's Skills card, run the same checks on two sides: with the agent's trusted,
 switched-on skills, and with those plus the skill (for a skill already in use: without it and
 with it). The skill is the only difference between the sides. Each side is run three times
 (`--runs`), turn and turn about. A check run carries its skills in an in-memory
 store (`qualityOpts.skills`), so the real store is never changed, and a skill that waits for
 approval is measured as if it were accepted.
 
-- **Which checks:** 12 by default (`--max`). With an embedder, the ones whose prompt is nearest
-  the skill; without one, the first by id.
+- **Which checks:** 12 by default (`--max`), from the fitness checks and your own checks. With an
+  embedder, the ones whose prompt is nearest the skill; without one, your own first, then the
+  fitness checks by id.
+- **A check with points counts point by point:** each point is compared as a check of its own,
+  named `<check id>#<number>`, so "over 20 checks" can be two of your checks with ten points each.
+  A run that fails before it is graded fails all its points.
 - **The result:** the average score with and without it, their difference in points, and the
   checks that got better or worse. A check counts as changed only when it passes in more than half
   of the runs on one side than on the other, so one that fails now and then on both sides is not
@@ -196,7 +201,7 @@ With `improve.candidate_every` set (for example `"24h"`; off by default), a job 
   worse than better) stays off, with its measurement on the Quality page. Any other skill
   is accepted if `auto_accept` allows it, and is left for your review if not.
 - **A skill that names a quality check is not measured or accepted.** A proposed skill
-  whose text holds a check's id or its prompt could pass the checks by rote, so it is
+  whose text holds a check's id, its prompt or one of its points could pass the checks by rote, so it is
   refused and the Quality page says why.
   The dashboard shows the newest one for the skill as it is now; a measurement of an earlier
   version of the skill is not shown.
@@ -206,6 +211,42 @@ With `improve.candidate_every` set (for example `"24h"`; off by default), a job 
   skill read -3.8 points with no check changed and, measured again, -2.5 with one unrelated check
   changed; a skill that told the agent not to open web pages read -10.6 with the web check
   failing. That disagreement is why each side is run three times.
+
+## Checks from your own work
+
+The built-in checks are generic, so a skill written for your kind of work reads about zero on
+them. A check of your own is one request you really made, with a list of points.
+
+A **point** is one specific statement that is true of a good answer: a fact, a figure, a finding,
+a decision, a step taken. The model that grades answers PASS or FAIL for each point, all points
+in one call, and says what it found. The score is the share of points that passed, and the check
+passes when all do. A task has `expected.points` (1 to 20) or `expected.rubric`, not both. A
+reply that is cut off, or that does not judge every point exactly once, leaves the check
+ungraded; a verdict is never guessed.
+
+| Folder under `<data>/eval-checks/` | Holds |
+|---|---|
+| `proposed/` | Drafts that wait for you. They never run. |
+| `own/` | Live checks. |
+| `dismissed/` | What you turned down, kept so the same turn is not drafted again. |
+
+- `tenant improve check draft --run <id>` drafts a check from one stored turn, and
+  `--marked [--max N]` does so for the turns you marked good (`tenant ack`) that have none yet,
+  newest first, five at most. One model call a turn, with the request and the answer (the middle
+  of a long one left out). The model is the one that grades turns, under the same rule: a quality
+  model only when the saved `egress` permission is allow. A request that makes no sense without
+  the conversation before it is not drafted, and the command says why.
+- `tenant improve check list` and `show <id>` print the checks; `accept <id>` makes a proposed
+  one live, `dismiss <id>` sets a proposed or live one aside. The files are plain task files, so
+  you can edit the points before you accept.
+- `tenant eval --subset own` runs the live ones. They also run when a skill is measured. They are
+  not part of `full`, so the nightly run leaves them out.
+- They run on the same restricted tools as every other check: nothing that needs approval, no
+  helpers. A request that needs such a tool cannot pass here.
+- They hold real requests. Unless you name a grader with `--quality-model`, the saved quality
+  model grades a run that includes them only when the saved `egress` permission is allow;
+  otherwise the agent's own model does.
+- A file that cannot be used is skipped with a note; the other checks still run.
 
 ## Interpreting baseline.json
 
@@ -226,7 +267,8 @@ Path to 5% sensitivity: ~200 tasks. The standing rule from TEN-21 ("every shippe
 | Failure | What happens |
 |---|---|
 | Task YAML has unknown field | Load fails at startup with the file path + field name |
-| Live-mode task missing rubric | Validator rejects at load |
+| Live-mode task with neither rubric nor points | Validator rejects at load |
+| A broken file in `<data>/eval-checks/own` | Skipped with a note; the rest run |
 | AgentFactory not configured | Each live task fails with "AgentFactory not configured" — no silent skip |
 | Judge LLM returns malformed output | Parser extracts JSON from fences; falls back to integer-scrape; finally returns score=0 with reasoning explaining the failure |
 | Judge returns score > 5 or < 0 | Clamped to [0, 5] |

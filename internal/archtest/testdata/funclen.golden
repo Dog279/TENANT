@@ -116,7 +116,7 @@ internal/dashboard/ssr_logs.go:Server.logsDetailView 69
 internal/dashboard/ssr_memory.go:Server.memFactsView 83
 internal/dashboard/ssr_memory_svg.go:renderTemporalSVG 66
 internal/dashboard/update.go:Server.handleUpdateFleet 82
-internal/eval/live.go:Harness.runLive 94
+internal/eval/live.go:Harness.runLive 69
 internal/eval/route_classifier.go:Harness.runRouteClassifier 88
 internal/eval/task.go:Task.validate 66
 internal/fleet/audit.go:VerifyAudit 61

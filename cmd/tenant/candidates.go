@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"tenant/internal/eval"
 	"tenant/internal/improve"
 	"tenant/internal/memory/skills"
 )
@@ -17,6 +16,7 @@ type candidateJob struct {
 	st      *skills.Store
 	agentID string
 	dir     string
+	dataDir string
 	runs    int
 	pick    func(*skills.Skill) []string
 	run     skillEffectRun
@@ -46,16 +46,20 @@ func (j *candidateJob) next(ctx context.Context) (*skills.Skill, int, error) {
 
 func candidateWorse(e skillEffect) bool { return e.Delta < 0 && len(e.Worse) > len(e.Better) }
 
-func namesACheck(sk *skills.Skill) string {
-	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+func namesACheck(dataDir string, sk *skills.Skill) string {
+	pool, err := skillCheckPool(dataDir)
 	if err != nil {
 		return ""
 	}
 	text := strings.ToLower(sk.Name + "\n" + sk.Description + "\n" + sk.Recipe)
-	for _, t := range h.FilterSubset(eval.SubsetFitness) {
-		prompt := strings.ToLower(strings.TrimSpace(t.Prompt))
-		if strings.Contains(text, strings.ToLower(t.ID)) || (len(prompt) >= 40 && strings.Contains(text, prompt)) {
+	for _, t := range pool {
+		if strings.Contains(text, strings.ToLower(t.ID)) {
 			return t.ID
+		}
+		for _, s := range append([]string{t.Prompt}, t.Expected.Points...) {
+			if s = strings.ToLower(strings.TrimSpace(s)); len(s) >= 40 && strings.Contains(text, s) {
+				return t.ID
+			}
 		}
 	}
 	return ""
@@ -66,7 +70,7 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 	if err != nil || sk == nil {
 		return improve.JobResult{Summary: "no proposed skill is waiting to be checked"}, err
 	}
-	if id := namesACheck(sk); id != "" {
+	if id := namesACheck(j.dataDir, sk); id != "" {
 		e := skillEffect{Skill: sk.Name, Digest: skillDigest(sk), TS: time.Now().UTC().Format(time.RFC3339), Refused: "it names the quality check " + id}
 		return improve.JobResult{Summary: e.Line(), Changed: true}, appendSkillEffect(j.dir, e)
 	}
@@ -110,7 +114,7 @@ func (e evidenceJobs) candidates() *candidateJob {
 		TrustMinAcks: e.cfg.TrustMinAcks, TrustWindow: e.cfg.TrustWindow,
 	}
 	return &candidateJob{
-		st: e.skills, agentID: e.c.agent, dir: filepath.Join(e.c.dataDir, "eval-artifacts"), runs: skillEffectRuns,
+		st: e.skills, agentID: e.c.agent, dir: filepath.Join(e.c.dataDir, "eval-artifacts"), dataDir: e.c.dataDir, runs: skillEffectRuns,
 		pick:   skillEffectPicker(context.Background(), e.c, skillEffectChecks),
 		run:    skillEffectRunner(e.c, e.pf, nil),
 		accept: policy.AutoAcceptOK,

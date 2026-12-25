@@ -5,6 +5,16 @@ Releases page.
 
 ## Unreleased
 
+- **Quality checks from your own work.** `tenant improve check draft` turns a turn you were
+  happy with (`--run <id>`, or `--marked` for the ones you marked good) into a quality check:
+  the request, and 4 to 10 points a good answer must contain. A draft waits in
+  `<data>/eval-checks/proposed` until you `accept` it; `list`, `show` and `dismiss` do the
+  rest. Each point is graded pass or fail on its own. Accepted checks run with
+  `tenant eval --subset own` and when a skill is measured, where every point counts as a
+  check; the nightly run leaves them out. A skill whose text holds one of your checks' ids,
+  prompts or points is refused like one that names a built-in check. Without the saved
+  `egress` permission set to allow, the agent's own model drafts and grades them, not the
+  saved quality model.
 - **A proposed skill is run for real before it can go live.** New setting
   `improve.candidate_every` (off by default): a `candidate-check` job measures one proposed
   skill a pass, three runs with it and three without. While it is on, auto-accept no longer

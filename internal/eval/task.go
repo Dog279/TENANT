@@ -26,15 +26,18 @@ const (
 	SubsetUI       Subset = "ui"
 	SubsetVision   Subset = "vision"
 	SubsetToolLoop Subset = "tool-loop"
+	SubsetOwn      Subset = "own"
 )
 
 func (s Subset) IsValid() bool {
 	switch s {
-	case SubsetSmoke, SubsetFitness, SubsetFull, SubsetVision, SubsetUI, SubsetToolLoop:
+	case SubsetSmoke, SubsetFitness, SubsetFull, SubsetVision, SubsetUI, SubsetToolLoop, SubsetOwn:
 		return true
 	}
 	return false
 }
+
+const maxPoints = 20
 
 type Task struct {
 	ID          string      `yaml:"id"`
@@ -48,6 +51,7 @@ type Task struct {
 	RouteCases  []RouteCase `yaml:"route_cases,omitempty"`
 	Rollouts    int         `yaml:"rollouts,omitempty"`
 	Weight      float64     `yaml:"weight,omitempty"`
+	Source      string      `yaml:"source,omitempty"`
 
 	InjectedFacts    []InjectedFact    `yaml:"injected_facts,omitempty"`
 	InjectedEpisodes []InjectedEpisode `yaml:"injected_episodes,omitempty"`
@@ -82,6 +86,7 @@ type Expected struct {
 	ResponseSubstrAny []string           `yaml:"response_substring_any,omitempty"`
 	Rubric            *Rubric            `yaml:"rubric,omitempty"`
 	RubricMinScore    int                `yaml:"rubric_min_score,omitempty"`
+	Points            []string           `yaml:"points,omitempty"`
 	FinalState        []string           `yaml:"final_state,omitempty"`
 
 	ParseSuccessRateMin     float64 `yaml:"parse_success_rate_min,omitempty"`
@@ -167,7 +172,7 @@ func (t *Task) validate() error {
 		return errors.New("task: category required")
 	}
 	if t.Subset == "" {
-		return errors.New("task: subset required (smoke|fitness|ui|full|vision|tool-loop)")
+		return errors.New("task: subset required (smoke|fitness|ui|full|vision|tool-loop|own)")
 	}
 	if !t.Subset.IsValid() {
 		return fmt.Errorf("task: invalid subset %q", t.Subset)
@@ -181,8 +186,8 @@ func (t *Task) validate() error {
 			return errors.New("task: fixture mode requires fixture block")
 		}
 	case ModeLive:
-		if t.Expected.Rubric == nil && t.Subset != SubsetToolLoop {
-			return errors.New("task: live mode requires expected.rubric (anchored)")
+		if t.Expected.Rubric == nil && len(t.Expected.Points) == 0 && t.Subset != SubsetToolLoop {
+			return errors.New("task: live mode requires expected.rubric (anchored) or expected.points")
 		}
 		if t.Expected.Rubric != nil && (t.Expected.RubricMinScore < 1 || t.Expected.RubricMinScore > 5) {
 			return fmt.Errorf("task: rubric_min_score must be 1-5, got %d", t.Expected.RubricMinScore)
@@ -214,7 +219,7 @@ func (t *Task) validate() error {
 	if t.Mode != ModeRouteClassifier && t.Prompt == "" {
 		return errors.New("task: prompt required")
 	}
-	if err := t.validateInjected(); err != nil {
+	if err := errors.Join(t.validatePoints(), t.validateInjected()); err != nil {
 		return err
 	}
 	if t.Rollouts == 0 {
@@ -222,6 +227,28 @@ func (t *Task) validate() error {
 	}
 	if t.Weight == 0 {
 		t.Weight = 1.0
+	}
+	return nil
+}
+
+func (t *Task) validatePoints() error {
+	points := t.Expected.Points
+	switch {
+	case len(points) == 0:
+		return nil
+	case t.Mode != ModeLive:
+		return errors.New("task: expected.points requires live mode")
+	case t.Expected.Rubric != nil:
+		return errors.New("task: expected.rubric and expected.points cannot both be set")
+	case len(points) > maxPoints:
+		return fmt.Errorf("task: expected.points holds %d points, at most %d are allowed", len(points), maxPoints)
+	case t.Rollouts != 0 && t.Rollouts != 1:
+		return fmt.Errorf("task: a task with expected.points runs once, got rollouts %d", t.Rollouts)
+	}
+	for i, p := range points {
+		if strings.TrimSpace(p) == "" {
+			return fmt.Errorf("task: expected.points[%d] is blank", i)
+		}
 	}
 	return nil
 }

@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -55,7 +54,7 @@ func cmdEval(ctx context.Context, args []string) error {
 		baselineDiff   bool
 		jOpts          qualityOpts
 	)
-	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop")
+	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop | own")
 	fs.IntVar(&jOpts.concurrency, "concurrency", 1, "live mode: run up to N tasks at once (>1 parallelizes; web/Chrome tasks auto-serialize). 1 = sequential (TEN-221)")
 	fs.StringVar(&jOpts.out, "out", "", "also write the JSON report to this file, rewritten as each task finishes, so a stopped run keeps the tasks that finished and how long each took")
 	fs.DurationVar(&jOpts.taskTimeout, "task-timeout", 10*time.Minute, "live mode: max wall-time per task before it's failed (0 = unlimited). Bounds a runaway on a flaky endpoint (TEN-222)")
@@ -120,11 +119,11 @@ func cmdEval(ctx context.Context, args []string) error {
 
 	sub := eval.Subset(subset)
 	if !sub.IsValid() {
-		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop", sub)
+		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop | own", sub)
 	}
 
 	if listOnly {
-		h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+		h, err := loadSubsetHarness(c, sub)
 		if err != nil {
 			return fmt.Errorf("load harness: %w", err)
 		}
@@ -249,19 +248,17 @@ func runEvalToReport(ctx context.Context, c *commonFlags, pf *pluginFlags, sub e
 }
 
 func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event), progress *evalProgress) (*eval.Report, error) {
-	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	h, err := loadSubsetHarness(c, sub)
 	if err != nil {
 		return nil, fmt.Errorf("load harness: %w", err)
 	}
 	h.Concurrency = jOpts.concurrency
 	h.TaskTimeout = jOpts.taskTimeout
 	h.Partial = partialReportWriter(ctx, jOpts.out)
-	if jOpts.only != nil {
-		h.Tasks = slices.DeleteFunc(h.Tasks, func(t *eval.Task) bool { return !jOpts.only[t.ID] })
-	}
+	h.Only = jOpts.only
 	if sub != eval.SubsetSmoke {
 		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
-			jOpts = applyQualityConfig(jOpts, lc)
+			jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)
 		}
 		if progress != nil {
 			progress.begin()

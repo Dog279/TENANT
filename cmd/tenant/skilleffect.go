@@ -113,7 +113,11 @@ func saveEffectRun(artifactDir string, l effectRunLine, rep *eval.Report) error 
 		return nil
 	}
 	for _, r := range rep.Results {
-		l.Checks = append(l.Checks, eval.TaskResult{TaskID: r.TaskID, Passed: r.Passed, Score: r.Score, Ungraded: r.Ungraded, Skipped: r.Skipped})
+		points := make([]eval.PointResult, len(r.Points))
+		for i, p := range r.Points {
+			points[i].Passed = p.Passed
+		}
+		l.Checks = append(l.Checks, eval.TaskResult{TaskID: r.TaskID, Passed: r.Passed, Score: r.Score, Ungraded: r.Ungraded, Skipped: r.Skipped, Points: points})
 	}
 	return appendArtifactLine(artifactDir, skillEffectRunsFile, l)
 }
@@ -156,16 +160,29 @@ func tallyChecks(reports []*eval.Report) map[string]checkTally {
 			if r.Skipped || r.Ungraded {
 				continue
 			}
-			t := out[r.TaskID]
-			t.runs++
-			t.score += r.Score
-			if r.Passed {
-				t.passed++
+			if len(r.Points) == 0 {
+				addTally(out, r.TaskID, r.Passed, r.Score)
 			}
-			out[r.TaskID] = t
+			for i, p := range r.Points {
+				score := 0.0
+				if p.Passed {
+					score = 100
+				}
+				addTally(out, fmt.Sprintf("%s#%d", r.TaskID, i+1), p.Passed, score)
+			}
 		}
 	}
 	return out
+}
+
+func addTally(tallies map[string]checkTally, id string, passed bool, score float64) {
+	t := tallies[id]
+	t.runs++
+	t.score += score
+	if passed {
+		t.passed++
+	}
+	tallies[id] = t
 }
 
 func skillDigest(sk *skills.Skill) string {
@@ -250,12 +267,11 @@ func copySkill(ctx context.Context, sk *skills.Skill, into ...*skills.Store) err
 	return nil
 }
 
-func skillEffectTasks(ctx context.Context, emb model.Embedder, skill []float32, limit int) []string {
-	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+func skillEffectTasks(ctx context.Context, dataDir string, emb model.Embedder, skill []float32, limit int) []string {
+	tasks, err := skillCheckPool(dataDir)
 	if err != nil {
 		return nil
 	}
-	tasks := h.FilterSubset(eval.SubsetFitness)
 	if emb != nil && len(skill) > 0 {
 		prompts := make([]string, len(tasks))
 		for i, t := range tasks {
@@ -385,7 +401,7 @@ func skillEffectPicker(ctx context.Context, c *commonFlags, limit int) func(*ski
 		if router, err := buildRouter(c, newLogger()); err == nil {
 			emb, _, _ = router.EmbedderForRole(ctx, model.RoleEmbedder)
 		}
-		return skillEffectTasks(ctx, emb, target.Embedding, limit)
+		return skillEffectTasks(ctx, c.dataDir, emb, target.Embedding, limit)
 	}
 }
 

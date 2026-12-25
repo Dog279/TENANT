@@ -248,8 +248,8 @@ func TestEvalSkills_ACheckRunCarriesTheSet(t *testing.T) {
 
 func TestSkillEffectTasks_AreFitnessChecksUpToTheLimit(t *testing.T) {
 	ctx := context.Background()
-	all := skillEffectTasks(ctx, nil, nil, 0)
-	few := skillEffectTasks(ctx, nil, nil, 5)
+	all := skillEffectTasks(ctx, "", nil, nil, 0)
+	few := skillEffectTasks(ctx, "", nil, nil, 5)
 	if len(all) < 10 || len(few) != 5 || fmt.Sprint(few) != fmt.Sprint(all[:5]) {
 		t.Fatalf("all %d checks, first five %v", len(all), few)
 	}

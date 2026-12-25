@@ -1,0 +1,364 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"tenant/internal/eval"
+	"tenant/internal/fsperm"
+	"tenant/internal/improve"
+	"tenant/internal/memory/episodic"
+	"tenant/internal/model"
+)
+
+const (
+	ownChecksRoot   = "eval-checks"
+	checksProposed  = "proposed"
+	checksOwn       = "own"
+	checksDismissed = "dismissed"
+	checkDraftMax   = 5
+
+	improveCheckUsage = "usage: tenant improve check draft --run <id> | tenant improve check draft --marked [--max N] | tenant improve check list | tenant improve check show|accept|dismiss <id>"
+)
+
+func checksDir(dataDir, folder string) string {
+	return filepath.Join(dataDir, ownChecksRoot, folder)
+}
+
+func loadCheckHarness(dataDir string) (*eval.Harness, error) {
+	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	if err != nil || dataDir == "" {
+		return h, err
+	}
+	own, bad := eval.LoadOwnTasks(checksDir(dataDir, checksOwn))
+	for _, b := range bad {
+		evalNote("skipped a check of your own: %v", b)
+	}
+	h.Tasks = append(h.Tasks, own...)
+	return h, nil
+}
+
+func loadSubsetHarness(c *commonFlags, sub eval.Subset) (*eval.Harness, error) {
+	if sub == eval.SubsetOwn {
+		if err := c.resolveDirs(); err != nil {
+			return nil, err
+		}
+	}
+	return loadCheckHarness(c.dataDir)
+}
+
+func qualityForChecks(c *commonFlags, tasks []*eval.Task, jOpts qualityOpts, lc *launchConfig) qualityOpts {
+	saved := applyQualityConfig(jOpts, lc)
+	own := slices.ContainsFunc(tasks, func(t *eval.Task) bool { return t.Subset == eval.SubsetOwn })
+	if saved.model == jOpts.model || !own || savedEgressAllowed(c.cfgDir, c.agent) {
+		return saved
+	}
+	evalNote("the agent's own model grades: these checks hold real requests, and sending them to the quality model needs the saved egress permission set to allow")
+	return jOpts
+}
+
+func skillCheckPool(dataDir string) ([]*eval.Task, error) {
+	h, err := loadCheckHarness(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	return append(h.FilterSubset(eval.SubsetOwn), h.FilterSubset(eval.SubsetFitness)...), nil
+}
+
+func cmdImproveCheck(ctx context.Context, args []string) error {
+	if len(args) == 0 || !slices.Contains([]string{"draft", "list", "show", "accept", "dismiss"}, args[0]) {
+		return errors.New(improveCheckUsage)
+	}
+	verb, rest, id := args[0], args[1:], ""
+	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
+		id, rest = rest[0], rest[1:]
+	}
+	fs := flag.NewFlagSet("improve check "+verb, flag.ContinueOnError)
+	c := bindCommon(fs)
+	run := fs.String("run", "", "draft: the run id of the turn to draft from (tenant runs lists them)")
+	marked := fs.Bool("marked", false, "draft: draft from the turns you marked good that have no check yet, newest first")
+	limit := fs.Int("max", checkDraftMax, "draft --marked: how many turns at most")
+	if err := fs.Parse(rest); err != nil {
+		return err
+	}
+	id = cmp.Or(id, fs.Arg(0))
+	if verb == "draft" {
+		if id != "" || (*run != "") == *marked || *limit < 1 {
+			return errors.New(improveCheckUsage)
+		}
+		return improveCheckDraft(ctx, c, *run, *limit)
+	}
+	if (id == "") != (verb == "list") {
+		return errors.New(improveCheckUsage)
+	}
+	if err := c.resolveDirs(); err != nil {
+		return err
+	}
+	switch verb {
+	case "show":
+		return showCheck(os.Stdout, c.dataDir, id)
+	case "accept":
+		return moveCheck(os.Stdout, c.dataDir, id, checksOwn, checksProposed)
+	case "dismiss":
+		return moveCheck(os.Stdout, c.dataDir, id, checksDismissed, checksProposed, checksOwn)
+	}
+	listChecks(os.Stdout, c.dataDir)
+	return nil
+}
+
+func improveCheckDraft(ctx context.Context, c *commonFlags, run string, limit int) error {
+	if err := c.resolve(); err != nil {
+		return err
+	}
+	st, closeStores, err := openStores(c)
+	if err != nil {
+		return err
+	}
+	defer closeStores()
+	log := newLogger()
+	own, err := buildRouter(c, log)
+	if err != nil {
+		return err
+	}
+	d := checkDrafter{
+		dataDir: c.dataDir, agentID: c.agent, episodic: st.episodic, out: os.Stdout,
+		model: func() (*model.Router, model.Role, string) { return gradeModel(c, own, log) },
+	}
+	if run != "" {
+		return d.fromRun(ctx, run)
+	}
+	return d.fromMarked(ctx, limit)
+}
+
+type checkDrafter struct {
+	dataDir  string
+	agentID  string
+	episodic *episodic.Store
+	model    func() (router *model.Router, role model.Role, note string)
+	out      io.Writer
+}
+
+func (d checkDrafter) fromRun(ctx context.Context, run string) error {
+	ep, err := d.episodic.ByRun(ctx, d.agentID, run)
+	if errors.Is(err, episodic.ErrNotFound) {
+		return fmt.Errorf("agent %q has no stored turn with the run id %q", d.agentID, run)
+	}
+	if err != nil {
+		return err
+	}
+	id := checkID(ep)
+	switch folder, err := draftedIn(d.dataDir, id); {
+	case err != nil:
+		return err
+	case folder != "":
+		fmt.Fprintf(d.out, "%s was already drafted: it is in %s\n", id, checksDir(d.dataDir, folder))
+		return nil
+	}
+	return d.draft(ctx, []*episodic.Episode{ep})
+}
+
+func (d checkDrafter) fromMarked(ctx context.Context, limit int) error {
+	ids, err := d.episodic.AckedEpisodeIDs(ctx, d.agentID)
+	if err != nil {
+		return err
+	}
+	slices.Sort(ids)
+	slices.Reverse(ids)
+	seen := map[string]bool{}
+	var turns []*episodic.Episode
+	for _, epID := range ids {
+		if len(turns) == limit {
+			break
+		}
+		ep, err := d.episodic.Get(ctx, epID)
+		if err != nil {
+			return err
+		}
+		id := checkID(ep)
+		folder, err := draftedIn(d.dataDir, id)
+		if err != nil {
+			return err
+		}
+		if folder == "" && !seen[id] {
+			seen[id] = true
+			turns = append(turns, ep)
+		}
+	}
+	if len(turns) == 0 {
+		fmt.Fprintln(d.out, "no turn marked good is waiting for a check")
+		return nil
+	}
+	return d.draft(ctx, turns)
+}
+
+func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) error {
+	router, role, note := d.model()
+	if router == nil {
+		return errors.New("there is no model to draft with")
+	}
+	if note != "" {
+		fmt.Fprintln(d.out, strings.Replace(note, "graded", "drafted", 1))
+	}
+	llm, _, err := router.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
+	if err != nil {
+		return fmt.Errorf("resolve the model: %w", err)
+	}
+	for _, ep := range turns {
+		draft, err := improve.DraftCheck(ctx, llm, ep.Prompt, ep.Response)
+		switch {
+		case errors.Is(err, improve.ErrDraftUnreadable):
+			fmt.Fprintf(d.out, "not drafted: %s\n    %v\n", checkLine(ep.Prompt, 70), err)
+			continue
+		case err != nil:
+			return err
+		case !draft.SelfContained:
+			fmt.Fprintf(d.out, "not drafted: %s\n    it does not stand on its own: %s\n", checkLine(ep.Prompt, 70), cmp.Or(draft.WhyNot, "no reason given"))
+			continue
+		}
+		id, err := writeProposedCheck(d.dataDir, ep, draft.Points)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(d.out, "drafted %s, %d points: %s\n", id, len(draft.Points), checkLine(ep.Prompt, 70))
+	}
+	return nil
+}
+
+func checkID(ep *episodic.Episode) string {
+	sum := sha256.Sum256([]byte(ep.Prompt))
+	return "own-" + ep.Timestamp.UTC().Format("20060102") + "-" + hex.EncodeToString(sum[:3])
+}
+
+func checkLine(prompt string, n int) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	return cut(strings.TrimSpace(line), n)
+}
+
+func checkFile(dataDir, folder, id string) string {
+	return filepath.Join(checksDir(dataDir, folder), id+".yaml")
+}
+
+func draftedIn(dataDir, id string) (string, error) {
+	for _, folder := range []string{checksProposed, checksOwn, checksDismissed} {
+		_, err := os.Lstat(checkFile(dataDir, folder, id))
+		if err == nil {
+			return folder, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+	return "", nil
+}
+
+func writeProposedCheck(dataDir string, ep *episodic.Episode, points []string) (string, error) {
+	t := eval.Task{
+		ID: checkID(ep), Category: "own", Subset: eval.SubsetOwn, Mode: eval.ModeLive,
+		Description: checkLine(ep.Prompt, 100), Prompt: ep.Prompt,
+		Expected: eval.Expected{Points: points}, Source: ep.SourceRunID,
+	}
+	data, err := yaml.Marshal(&t)
+	if err != nil {
+		return "", err
+	}
+	path := checkFile(dataDir, checksProposed, t.ID)
+	back, err := eval.LoadOwnTask(data, path)
+	if err != nil {
+		return "", fmt.Errorf("the draft would not load, so it was not written: %w", err)
+	}
+	if back.Prompt != t.Prompt || !slices.Equal(back.Expected.Points, points) {
+		return "", fmt.Errorf("the draft %s does not read back as it was written, so it was not kept", t.ID)
+	}
+	if err := fsperm.MkdirAll(filepath.Dir(path)); err != nil {
+		return "", err
+	}
+	return t.ID, fsperm.Replace(path, data)
+}
+
+func findCheck(dataDir, id string, folders ...string) (*eval.Task, string, error) {
+	var unreadable []error
+	for _, folder := range folders {
+		tasks, bad := eval.LoadOwnTasks(checksDir(dataDir, folder))
+		for _, t := range tasks {
+			if t.ID == id {
+				return t, folder, nil
+			}
+		}
+		unreadable = append(unreadable, bad...)
+	}
+	return nil, "", errors.Join(append([]error{fmt.Errorf("there is no check %q in %s", id, strings.Join(folders, " or "))}, unreadable...)...)
+}
+
+func moveCheck(w io.Writer, dataDir, id, to string, from ...string) error {
+	t, _, err := findCheck(dataDir, id, from...)
+	if err != nil {
+		return err
+	}
+	dst := checkFile(dataDir, to, t.ID)
+	if _, err := os.Lstat(dst); err == nil {
+		return fmt.Errorf("%s is already there", dst)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := fsperm.MkdirAll(filepath.Dir(dst)); err != nil {
+		return err
+	}
+	if err := os.Rename(t.FilePath, dst); err != nil {
+		return err
+	}
+	if to == checksOwn {
+		fmt.Fprintf(w, "accepted %s: it runs with `tenant eval --subset own` and when a skill is measured\n", t.ID)
+		return nil
+	}
+	fmt.Fprintf(w, "dismissed %s\n", t.ID)
+	return nil
+}
+
+func showCheck(w io.Writer, dataDir, id string) error {
+	t, folder, err := findCheck(dataDir, id, checksProposed, checksOwn)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "%s (%s)\n\n%s\n\n", t.ID, checkState(folder), t.Prompt)
+	for i, p := range t.Expected.Points {
+		fmt.Fprintf(w, "%2d. %s\n", i+1, p)
+	}
+	return nil
+}
+
+func checkState(folder string) string {
+	if folder == checksOwn {
+		return "live"
+	}
+	return folder
+}
+
+func listChecks(w io.Writer, dataDir string) {
+	n := 0
+	for _, folder := range []string{checksProposed, checksOwn} {
+		tasks, bad := eval.LoadOwnTasks(checksDir(dataDir, folder))
+		for _, t := range tasks {
+			fmt.Fprintf(w, "%-8s  %-24s  %2d points  %s\n", checkState(folder), t.ID, len(t.Expected.Points), checkLine(t.Prompt, 70))
+		}
+		for _, b := range bad {
+			fmt.Fprintf(w, "%-8s  cannot be used: %v\n", checkState(folder), b)
+		}
+		n += len(tasks) + len(bad)
+	}
+	if n == 0 {
+		fmt.Fprintln(w, "no checks of your own yet: tenant improve check draft --marked drafts them from the turns you marked good")
+	}
+}

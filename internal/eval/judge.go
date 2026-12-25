@@ -58,50 +58,53 @@ type LLMJudge struct {
 const judgeMaxTokens = 4096
 
 func (j *LLMJudge) Grade(ctx context.Context, t *Task, response string, calls []FixtureToolCall) (JudgeResult, error) {
-	if j.LLM == nil {
-		return JudgeResult{}, fmt.Errorf("judge: nil LLM")
+	var jr JudgeResult
+	err := j.ask(ctx, renderJudgePrompt(t, response, calls), func(resp *model.GenerateResponse) (perr error) {
+		jr, perr = parseJudgeOutput(resp.Text)
+		return perr
+	})
+	if err != nil {
+		return JudgeResult{}, err
 	}
-	prompt := renderJudgePrompt(t, response, calls)
+	return jr, nil
+}
+
+func (j *LLMJudge) ask(ctx context.Context, prompt string, parse func(*model.GenerateResponse) error) error {
+	if j.LLM == nil {
+		return fmt.Errorf("judge: nil LLM")
+	}
 	req := model.GenerateRequest{
 		Messages:    []model.Message{{Role: "user", Content: prompt}},
 		MaxTokens:   judgeMaxTokens,
 		Temperature: 0,
 	}
-	var lastErr error
 	transientUsed, genericRetried := 0, false
 	for {
 		resp, err := j.LLM.Generate(ctx, req)
 		if err != nil {
-			lastErr = fmt.Errorf("judge: LLM call: %w", err)
+			err = fmt.Errorf("judge: LLM call: %w", err)
 			if isTransientJudgeErr(err) {
 				if transientUsed >= judgeTransientRetries || ctx.Err() != nil {
-					return JudgeResult{}, lastErr
+					return err
 				}
 				transientUsed++
 				select {
 				case <-ctx.Done():
-					return JudgeResult{}, ctx.Err()
+					return ctx.Err()
 				case <-time.After(judgeRetryBackoff(transientUsed)):
 				}
 				continue
 			}
-			if genericRetried || ctx.Err() != nil {
-				return JudgeResult{}, lastErr
+		} else {
+			if err = parse(resp); err == nil {
+				return nil
 			}
-			genericRetried = true
-			continue
-		}
-		jr, perr := parseJudgeOutput(resp.Text)
-		if perr != nil {
-			lastErr = perr
-			if genericRetried || ctx.Err() != nil {
-				return JudgeResult{}, lastErr
-			}
-			genericRetried = true
 			req.MaxTokens = judgeMaxTokens * 2
-			continue
 		}
-		return jr, nil
+		if genericRetried || ctx.Err() != nil {
+			return err
+		}
+		genericRetried = true
 	}
 }
 
