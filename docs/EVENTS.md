@@ -4603,7 +4603,7 @@ Writes the `plugin.desktop` log.
 | [1103](#plugindesktop-1103) | info | Switch | `computer use switched {state} on this machine, {by}` |
 | [1104](#plugindesktop-1104) | info | Access | `macOS was asked to show its request for {what}, by {by}` |
 | [1105](#plugindesktop-1105) | info | Access | `macOS now lets Tenant see the screen: {screen}; click and type: {input}` |
-| [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from the terminal app or a signed-in dashboard` |
+| [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from the terminal app, a signed-in dashboard or a scheduled job that may use the computer` |
 | [2102](#plugindesktop-2102) | warning | Refusal | `{tool} refused: {reason}` |
 | [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: Tenant never sends it` |
 | [2104](#plugindesktop-2104) | warning | Refusal | `{tool} was approved and not sent: another request was waiting for an answer` |
@@ -4664,7 +4664,7 @@ Writes the `plugin.desktop` log.
 
 **What it means.** The agent took a picture of the screen, or of part of it, and the model was given it.
 
-**Why it happens.** The model called desktop_look or desktop_zoom and the operator approved it.
+**Why it happens.** The model called desktop_look or desktop_zoom and the operator approved it, or allowed it beforehand (the computer permission, or one scheduled job's Use the computer).
 
 **What to do.** Nothing to do; this is the record of what the model was shown and when. The picture is saved with the conversation's other images.
 
@@ -4678,7 +4678,7 @@ Writes the `plugin.desktop` log.
 
 **What it means.** The agent clicked, dragged, scrolled, typed or pressed a key on this computer.
 
-**Why it happens.** The model called the tool and the operator approved that one action.
+**Why it happens.** The model called the tool and the operator approved that one action, or allowed it beforehand (the computer permission, or one scheduled job's Use the computer).
 
 **What to do.** Nothing to do. Typed text is recorded as a count of characters, never as the text.
 
@@ -4726,17 +4726,17 @@ Writes the `plugin.desktop` log.
 
 ### plugin.desktop 2101
 
-`{tool} refused: the request did not come from the terminal app or a signed-in dashboard`
+`{tool} refused: the request did not come from the terminal app, a signed-in dashboard or a scheduled job that may use the computer`
 
 - **Level:** warning · **Channel:** operational · **Task:** Refusal · **Log:** plugin.desktop
 - **Fields:** `tool`
 - **Find it:** `provider:plugin.desktop id:2101`
 
-**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job, a script with the API key, or a program that starts turns of its own.
+**What it means.** A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job that was not given Use the computer, a script with the API key, or a program that starts turns of its own.
 
-**Why it happens.** A message over Discord or iMessage, a scheduled job, a request made with the dashboard's API key, or a turn neither the terminal app nor a signed-in dashboard started (an eval, an MCP client driving Tenant) led the model to call a screen tool. Nobody is behind those to answer for what a click would do.
+**Why it happens.** A message over Discord or iMessage, a scheduled job without Use the computer among its own settings, a request made with the dashboard's API key, or a turn neither the terminal app nor a signed-in dashboard started (an eval, an MCP client driving Tenant) led the model to call a screen tool. Nobody is behind those to answer for what a click would do.
 
-**What to do.** Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.
+**What to do.** Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser. To let one scheduled job work it, set Use the computer to Allow for that job on the Scheduled jobs page.
 
 ### plugin.desktop 2102
 
@@ -6386,9 +6386,9 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2003`
 
-**What it means.** The boundary refused an access, or the sandbox could not start; a person approved os_exec_unsandboxed, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
+**What it means.** The boundary refused an access, or the sandbox could not start; os_exec_unsandboxed was approved, by a person or by the setting that lets one scheduled job leave the sandbox, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
 
-**Why it happens.** The command needed an access outside the profile, and the operator allowed it once.
+**Why it happens.** The command needed an access outside the profile, and the operator allowed it once, or allowed Leave the sandbox for the scheduled job the command belongs to.
 
 **What to do.** If the same escalation keeps being approved, approve it "always": that saves the refused folder as an exception for the surface (exec_exceptions), so the access stays confined to what it needs.
 

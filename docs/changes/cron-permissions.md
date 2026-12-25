@@ -31,7 +31,8 @@ until it is set.
 | `fleet` | none |
 | `exec`, `write`, `web`, `send`, `egress` | allow |
 | `destructive` | deny |
-| `sandbox`, `mcp`, `computer` | blocked for every job, not a setting |
+| `mcp` | blocked for every job, not a setting |
+| `sandbox`, `computer` | deny, and not a default: allowed for one job at a time (TEN-759) |
 | the agent may schedule: `host` | ask |
 | the agent may schedule: `host-exec`, `fleet`, `fleet-exec` | deny |
 
@@ -41,8 +42,8 @@ its kinds of action follow the defaults, which are what the code allowed before
 default for a kind of action reaches old jobs too.
 
 Two answers did change. The old rule let an `mcp` action (`mcp_add`, `mcp_remove`, `mcp_trust`)
-and a `computer` action (`desktop_*`) fall through to yes; both are now refused. Nothing a
-job can do today asks either question. A kind of action added to
+and a `computer` action (`desktop_*`) fall through to yes; both are now refused, the second
+unless the job has the setting of its own (TEN-759). A kind of action added to
 `approval.Categories` later is refused to a job until it is listed in `cronFirstModes`.
 
 ## How a run is decided
@@ -91,6 +92,24 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   (`os_exec_around_fleet`) and the rule for vault data hold.
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the
   next run. A group that is gone gives no machines, and the run says so (`cron/2006`).
+
+## What only the operator gives one job (TEN-759)
+
+`sandbox` (Leave the sandbox) and `computer` (Use the computer) are job-only: `croneng.JobOnly`.
+
+- **The engine resolves them from the job alone.** `resolved` skips both in the defaults, so one
+  written into `cron.defaults.permissions` by hand opens nothing, and a job's modes hold one only
+  as `allow`. Only `allow` is saved; deny removes the job's own setting.
+- **`JobDef.Refuses` says which job takes which**, for the save, the run and the page alike: a shell
+  job never has the screen, and a job on a fleet machine has neither.
+- **`JobDef.Held` is the one answer to "does this job have a power only the person gives".** The
+  agent's gate, the manager under it, `/cron` and the security audit all read it.
+- **`operatorTurn` and `screenTurn` are two questions.** The cron gate, 1Password and `fleet_call`
+  ask whether the operator is there; a job with the computer must not count as that. Only the
+  screen plugin asks `screenTurn`.
+- **`fleetOrigin` takes both out of the modes** (`cronModesHereOnly`) before a fleet call is decided.
+- **A shell job gets an escalator only when it may leave the sandbox**, so a job that may not
+  leaves the records it always left.
 
 ## The agent's changes
 

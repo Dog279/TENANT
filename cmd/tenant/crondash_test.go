@@ -27,6 +27,16 @@ func dashCronRows(modes, own map[string]string) []dashboard.CronSetting {
 	return out
 }
 
+func dashJobRows(modes, own map[string]string) []dashboard.CronSetting {
+	out := dashCronRows(modes, own)
+	for i, st := range out {
+		if croneng.JobOnly(strings.TrimPrefix(st.Key, "category.")) {
+			out[i].Fixed, out[i].JobOnly = false, true
+		}
+	}
+	return out
+}
+
 func dashCronModes(changes map[string]string) map[string]string {
 	out := map[string]string{
 		"execute": "deny", "exec": "allow", "write": "allow", "destructive": "deny", "web": "allow", "send": "allow",
@@ -56,7 +66,7 @@ func TestDashCronShowsTheSettings(t *testing.T) {
 	}
 	l := newCronSetLab(t,
 		croneng.JobDef{ID: "follows", UseDefault: []string{croneng.SettingExec, croneng.SettingFleet}},
-		croneng.JobDef{ID: "own", Exec: true, Fleet: []string{old.id, "group:lab", "group:moon"}, Permissions: map[string]string{"write": "deny", "destructive": "allow"}},
+		croneng.JobDef{ID: "own", Exec: true, Fleet: []string{old.id, "group:lab", "group:moon"}, Permissions: map[string]string{"write": "deny", "destructive": "allow", "computer": "allow"}},
 		croneng.JobDef{ID: "sweep", Kind: croneng.KindShell, Permissions: map[string]string{"exec": "deny"}},
 	)
 	l.set("", "category.send", "deny")
@@ -83,10 +93,10 @@ func TestDashCronShowsTheSettings(t *testing.T) {
 	if len(jobs) != 3 {
 		t.Fatalf("%d jobs, want 3", len(jobs))
 	}
-	wantSame(t, "a job on the defaults", jobs[0].Settings, dashCronRows(modes, nil))
+	wantSame(t, "a job on the defaults", jobs[0].Settings, dashJobRows(modes, nil))
 	wantSame(t, "its machines", jobs[0].Fleet, &dashboard.CronFleetView{Targets: reach})
-	own := map[string]string{"execute": "allow", "write": "deny", "destructive": "allow"}
-	wantSame(t, "a job with its own values", jobs[1].Settings, dashCronRows(dashCronModes(map[string]string{"send": "deny", "execute": "allow", "write": "deny", "destructive": "allow"}), own))
+	own := map[string]string{"execute": "allow", "write": "deny", "destructive": "allow", "computer": "allow"}
+	wantSame(t, "a job with its own values", jobs[1].Settings, dashJobRows(dashCronModes(map[string]string{"send": "deny", "execute": "allow", "write": "deny", "destructive": "allow", "computer": "allow"}), own))
 	wantSame(t, "its own machines", jobs[1].Fleet.Own, true)
 	left := map[string]dashboard.CronTarget{}
 	for _, target := range jobs[1].Fleet.Targets {
@@ -98,7 +108,9 @@ func TestDashCronShowsTheSettings(t *testing.T) {
 		"group:moon": {ID: "group:moon", Name: "moon", Group: true, Gone: true},
 	})
 	run := approval.CategoryPlain["exec"]
-	wantSame(t, "a command job", jobs[2].Settings, []dashboard.CronSetting{{Key: "category.exec", Title: run.Title, Can: run.Can, Own: "deny", Mode: "deny"}})
+	wantSame(t, "a command job", jobs[2].Settings, []dashboard.CronSetting{{Key: "category.exec", Title: run.Title, Can: run.Can, Own: "deny", Mode: "deny"},
+		{Key: "category.sandbox", Title: "Leave the sandbox", Can: approval.CategoryPlain["sandbox"].Can, Mode: "deny", JobOnly: true},
+		{Key: "category.computer", Title: "Use the computer", Can: approval.CategoryPlain["computer"].Can, Mode: "deny", JobOnly: true, Fixed: true}})
 	if jobs[2].Fleet != nil {
 		t.Errorf("a command job has a machine list: %+v", jobs[2].Fleet)
 	}
@@ -135,6 +147,8 @@ func TestDashCronSetsWhatThePageSends(t *testing.T) {
 		{"a default denied", func() error { return a.SetPermission("", "category.send", "deny") }, "security/4706 setting=send value=deny was=allow" + by, "", "category.send", "deny", false},
 		{"a job's changes allowed", func() error { return a.SetPermission("j1", "execute", "allow") }, job + "execute on" + by, "j1", "execute", "on", true},
 		{"a job's own value", func() error { return a.SetPermission("j1", "category.write", "deny") }, job + "write deny" + by, "j1", "category.write", "deny", true},
+		{"a power given to one job", func() error { return a.SetPermission("j1", "category.sandbox", "allow") }, job + "sandbox allow" + by, "j1", "category.sandbox", "allow", true},
+		{"and taken back", func() error { return a.SetPermission("j1", "category.sandbox", "deny") }, job + "sandbox deny" + by, "j1", "category.sandbox", "deny", false},
 		{"one setting back", func() error { return a.UseDefault("j1", "execute") }, job + "execute follows the default" + by, "j1", "execute", "off", false},
 		{"a default list", func() error { return a.SetFleet("", []string{web.id}) }, "security/4706 setting=fleet value=" + web.id + " was=none" + by, "", "fleet", "web1", false},
 		{"an own empty list", func() error { return a.SetFleet("j1", nil) }, job + "fleet machines: " + by, "j1", "fleet", "none", true},
@@ -155,7 +169,7 @@ func TestDashCronSetsWhatThePageSends(t *testing.T) {
 	before := l.file()
 	for name, do := range map[string]func() error{
 		"changes set to ask":   func() error { return a.SetPermission("", "execute", "ask") },
-		"a fixed kind":         func() error { return a.SetPermission("j1", "category.sandbox", "allow") },
+		"a fixed kind":         func() error { return a.SetPermission("j1", "category.mcp", "allow") },
 		"a job that is gone":   func() error { return a.UseDefault("gone", "") },
 		"an unknown machine":   func() error { return a.SetFleet("j1", []string{"m0123456789abcdef"}) },
 		"a rule nobody has":    func() error { return a.SetAgentRule("agent.moon", "allow") },
@@ -215,6 +229,9 @@ func TestDashCronKeysAreTheManagersSettings(t *testing.T) {
 		dashboard.CronKeyChanges: cronPermExecute,
 		dashboard.CronKeyFleet:   cronPermFleet,
 		dashboard.CronKeyRun:     cronPermCategory + catExec,
+
+		dashboard.CronKeySandbox:  cronPermCategory + catSandbox,
+		dashboard.CronKeyComputer: cronPermCategory + catComputer,
 	} {
 		if page != manager {
 			t.Errorf("the page's key %q is the manager's %q", page, manager)

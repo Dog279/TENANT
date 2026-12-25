@@ -21,6 +21,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
@@ -1151,7 +1152,7 @@ func runSandboxShell(ctx context.Context, command string, p execProfile) (string
 		pol.Env = envAllowlist(nil, nil)
 	}
 	cmd := sandbox.Command{Args: cronShellArgv(command), Surface: surfaceCronShell}
-	res, err := execute(ctx, be, cmd, pol, nil)
+	res, err := execute(ctx, be, cmd, pol, cronShellEscalator(ctx, pol, be))
 	s := strings.TrimSpace(res.Output)
 	if len(s) > cronShellOutputCap {
 		s = s[:cronShellOutputCap] + "\n…[truncated]"
@@ -1171,6 +1172,13 @@ func runSandboxShell(ctx context.Context, command string, p execProfile) (string
 		return s, fmt.Errorf("command failed: %s", status)
 	}
 	return s, nil
+}
+
+func cronShellEscalator(ctx context.Context, pol sandbox.Policy, be sandbox.Backend) sandbox.Escalator {
+	if cronModesFrom(ctx)[catSandbox] != croneng.ModeAllow {
+		return nil
+	}
+	return execEscalator(confirmFunc(offsiteConfirmFrom(ctx)), pol, be)
 }
 
 func cronShellArgv(command string) []string { return cronShellArgvFor(runtime.GOOS, command) }

@@ -10,6 +10,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/model"
 	"tenant/internal/plugins/desktop"
@@ -82,17 +83,25 @@ func launchDesktop(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 	}
 	return []plugin{desktop.NewDispatcher(desktop.New(desktop.NativeIn(closedRunDir(data, "screen"))), desktop.Policy{
 		On: screenSwitch.Load, HowOn: howOn,
-		Confirm: e.confirm, Present: operatorTurn, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
+		Confirm: e.confirm, Present: screenTurn, Waiting: approval.Asking, Own: ownDashboard, Asked: approval.Asked,
 	})}, nil, nil
 }
 
-func operatorTurn(ctx context.Context) bool {
-	return screenAllowed(turnOrigin{
+func originOf(ctx context.Context) turnOrigin {
+	return turnOrigin{
 		operator: agent.FromOperator(ctx),
 		surface:  execSurfaceFrom(ctx),
 		offsite:  offsiteConfirmFrom(ctx) != nil,
 		script:   dashboard.FromScript(ctx),
-	})
+	}
+}
+
+func operatorTurn(ctx context.Context) bool { return screenAllowed(originOf(ctx)) }
+
+func screenTurn(ctx context.Context) bool {
+	o := originOf(ctx)
+	o.jobScreen = cronModesFrom(ctx)[catComputer] == croneng.ModeAllow
+	return screenAllowed(o)
 }
 
 func ownDashboard(title string) bool {

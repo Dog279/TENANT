@@ -218,6 +218,7 @@
     <code class="spec">{{.Spec}}</code>
     {{if eq .Kind "shell"}}<span class="risk">runs a command</span>{{end}}
     {{if .MakesChanges}}<span class="risk">makes changes</span>{{end}}
+    {{range .Powers}}<span class="risk">{{.}}</span>{{end}}
     {{if .HasOwn}}<span class="tag">own settings</span>{{end}}
     {{with $.Stopped .}}<span class="act-errtag">{{.}}</span>{{end}}
     {{if .State}}<span class="{{if eq .State "running"}}on-tag{{else}}risk{{end}}">{{.State}}</span>{{end}}
@@ -282,7 +283,9 @@
      there is no OK: Done and Escape close it. The controls are the ones
      Approvals & safety uses (perm-seg in ui.html), without Ask, since a job
      runs with nobody to ask, and for a job with a fourth state, Default,
-     which names the value it gives. A job is named by its id in a field
+     which names the value it gives. Leave the sandbox and Use the computer
+     are given to one job at a time: fixed in the defaults, Allow or Deny on a
+     job, and greyed on a job that can't take them. A job is named by its id in a field
      called job; no job means the defaults.
      The fleet machines are a list: Take out is one tap, Add is a step. The
      Add form's id is new in every answer, so nothing stays picked in it; a

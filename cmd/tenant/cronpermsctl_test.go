@@ -41,13 +41,15 @@ const cronJobText = `Job nightly (id j1), a prompt job
   send         allow   default
   egress       allow   default
   mcp          deny    fixed
-  sandbox      deny    fixed
-  computer     deny    fixed
+  sandbox      deny    default
+  computer     deny    default
 /cron job j1 execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · reset`
 
 const cronShellJobText = `Job backup (id s1), a shell job: it runs one command and has no execute or fleet setting
   exec         allow   default
-/cron job s1 set exec allow|deny|default · reset`
+  sandbox      deny    default
+  computer     deny    fixed
+/cron job s1 set exec allow|deny|default · set sandbox allow|deny · reset`
 
 func TestCronPermsCommand(t *testing.T) {
 	f := newFleetLab(t)
@@ -94,6 +96,10 @@ func TestCronPermsCommand(t *testing.T) {
 		{"job j2 set web deny", "cron: j2 web deny (its own)"},
 		{"job j2 reset", "cron: j2 is back on the defaults"},
 		{"job s1 set exec deny", "cron: s1 exec deny (its own)"},
+		{"job s1 set sandbox allow", "cron: s1 sandbox allow (its own)"},
+		{"job s1 set sandbox deny", "cron: s1 sandbox follows the default (now deny)"},
+		{"job j2 set computer allow", "cron: j2 computer allow (its own)"},
+		{"job j2 reset", "cron: j2 is back on the defaults"},
 		{"job s1 reset", "cron: s1 is back on the defaults"},
 		{"job j1 fleet web1 lab", "cron: j1 may reach group Lab, web1" + reach},
 		{"job j1 set write deny", "cron: j1 write deny (its own)"},
@@ -132,8 +138,9 @@ func cronPermsRefusals(t *testing.T, l *cronSetLab) {
 		{"job j1 reset now", usage},
 		{"defaults set write ask", "a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny"},
 		{"job j1 set write ask", "a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny"},
-		{"defaults set sandbox allow", "sandbox stays blocked for every scheduled job and cannot be allowed here"},
-		{"job j1 set computer allow", "computer stays blocked for every scheduled job and cannot be allowed here"},
+		{"defaults set sandbox allow", "sandbox stays blocked by default and is allowed for one job at a time: /cron job <id> set sandbox allow"},
+		{"job j1 set mcp allow", "mcp stays blocked for every scheduled job and cannot be allowed here"},
+		{"job s1 set computer allow", "a job that runs a command never uses the screen: only a job for your agent can use the computer"},
 		{"job s1 execute on", errCronShellJob.Error()},
 		{"job nope", `no job with id "nope"`},
 		{"job nope reset", `no job with id "nope"`},

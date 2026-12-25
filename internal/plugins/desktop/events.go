@@ -10,12 +10,12 @@ var Events = pluginreg.NewEvents("desktop", "Screen")
 var (
 	Looked = Events.Provider.Event(1101, event.Info, "Look", "picture {picture} of the screen taken: {width} by {height}", "picture", "width", "height", "display", "tool").
 		Doc("The agent took a picture of the screen, or of part of it, and the model was given it.",
-			"The model called desktop_look or desktop_zoom and the operator approved it.",
+			"The model called desktop_look or desktop_zoom and the operator approved it, or allowed it beforehand (the computer permission, or one scheduled job's Use the computer).",
 			"Nothing to do; this is the record of what the model was shown and when. The picture is saved with the conversation's other images.")
 
 	Acted = Events.Provider.Event(1102, event.Info, "Act", "{tool} sent: {what}", "tool", "what").
 		Doc("The agent clicked, dragged, scrolled, typed or pressed a key on this computer.",
-			"The model called the tool and the operator approved that one action.",
+			"The model called the tool and the operator approved that one action, or allowed it beforehand (the computer permission, or one scheduled job's Use the computer).",
 			"Nothing to do. Typed text is recorded as a count of characters, never as the text.")
 
 	Switched = Events.Provider.Event(1103, event.Info, "Switch", "computer use switched {state} on this machine, {by}", "state", "by").
@@ -43,10 +43,10 @@ var (
 			"The tools were enabled some other way (the Tools page, a fleet call) or the model called one from memory.",
 			"Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.")
 
-	NotPresent = Events.Provider.Event(2101, event.Warning, "Refusal", "{tool} refused: the request did not come from the terminal app or a signed-in dashboard", "tool").
-			Doc("A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job, a script with the API key, or a program that starts turns of its own.",
-			"A message over Discord or iMessage, a scheduled job, a request made with the dashboard's API key, or a turn neither the terminal app nor a signed-in dashboard started (an eval, an MCP client driving Tenant) led the model to call a screen tool. Nobody is behind those to answer for what a click would do.",
-			"Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser.")
+	NotPresent = Events.Provider.Event(2101, event.Warning, "Refusal", "{tool} refused: the request did not come from the terminal app, a signed-in dashboard or a scheduled job that may use the computer", "tool").
+			Doc("A screen tool was refused before anyone was asked, because the turn came from a chat relay, a scheduled job that was not given Use the computer, a script with the API key, or a program that starts turns of its own.",
+			"A message over Discord or iMessage, a scheduled job without Use the computer among its own settings, a request made with the dashboard's API key, or a turn neither the terminal app nor a signed-in dashboard started (an eval, an MCP client driving Tenant) led the model to call a screen tool. Nobody is behind those to answer for what a click would do.",
+			"Nothing to do if that was not meant. To work the screen, ask from the terminal app, or from the dashboard in a signed-in browser. To let one scheduled job work it, set Use the computer to Allow for that job on the Scheduled jobs page.")
 
 	Guarded = Events.Provider.Event(2102, event.Warning, "Refusal", "{tool} refused: {reason}", "tool", "reason").
 		Doc("A screen action was refused, before anyone was asked, because of the program it was aimed at: a terminal, a script editor, a code editor or another place on the list that runs what is typed, such as the Run dialog and Task Scheduler on Windows (keys, text and anything that could paste), or Tenant's own dashboard (everything).",

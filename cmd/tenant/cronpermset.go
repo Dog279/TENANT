@@ -23,6 +23,7 @@ type cronPermChange struct {
 
 var (
 	errCronPermSame = errors.New("nothing changes")
+	errCronNoAsk    = errors.New("a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny")
 	errCronShellJob = errors.New("a shell job runs one command, so it has no execute or fleet setting: deny exec for it, or turn it off")
 )
 
@@ -158,7 +159,7 @@ func (c cronPermChange) onJob(d *croneng.JobDef) {
 			d.Fleet = c.entries
 		}
 	default:
-		if follow {
+		if follow || croneng.JobOnly(c.name) && c.value != croneng.ModeAllow {
 			delete(d.Permissions, c.name)
 			return
 		}
@@ -228,7 +229,25 @@ func parseCronPerm(setting string, values []string, forJob, shell bool) (cronPer
 	return c, errors.New("execute is on or off")
 }
 
+func parseCronJobOnly(cat, word string, forJob bool) (string, error) {
+	mode, ok := approval.ParseMode(word)
+	switch {
+	case !forJob:
+		return "", fmt.Errorf("%[1]s stays blocked by default and is allowed for one job at a time: /cron job <id> set %[1]s allow", cat)
+	case word == cronPermDefault || ok && mode == approval.ModeDeny:
+		return croneng.ModeDeny, nil
+	case ok && mode == approval.ModeAllow:
+		return croneng.ModeAllow, nil
+	case ok:
+		return "", errCronNoAsk
+	}
+	return "", fmt.Errorf("%s is allow or deny", cat)
+}
+
 func parseCronMode(cat, word string, forJob, shell bool) (string, error) {
+	if croneng.JobOnly(cat) {
+		return parseCronJobOnly(cat, word, forJob)
+	}
 	if _, settable := cronFirstModes[cat]; !settable {
 		if slices.Contains(approval.Categories, cat) {
 			return "", fmt.Errorf("%s stays blocked for every scheduled job and cannot be allowed here", cat)
@@ -244,7 +263,7 @@ func parseCronMode(cat, word string, forJob, shell bool) (string, error) {
 	mode, ok := approval.ParseMode(word)
 	switch {
 	case ok && mode == approval.ModeAsk:
-		return "", errors.New("a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny")
+		return "", errCronNoAsk
 	case ok:
 		return mode.String(), nil
 	case forJob:

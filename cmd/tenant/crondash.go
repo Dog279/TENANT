@@ -18,7 +18,7 @@ func (a dashCron) Permissions() dashboard.CronPermsView {
 	}
 	choices, err := dashCronChoices()
 	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err}
-	settings, reach := dashCronSettings(perms.Rows)
+	settings, reach := dashCronSettings(perms.Rows, false)
 	v.Settings = settings
 	if reach != nil {
 		v.Fleet = *reach
@@ -29,7 +29,7 @@ func (a dashCron) Permissions() dashboard.CronPermsView {
 	return v
 }
 
-func dashCronSettings(rows []cronPermRow) (settings []dashboard.CronSetting, reach *dashboard.CronFleetView) {
+func dashCronSettings(rows []cronPermRow, forJob bool) (settings []dashboard.CronSetting, reach *dashboard.CronFleetView) {
 	for _, r := range rows {
 		if r.Setting == cronPermFleet {
 			reach = &dashboard.CronFleetView{Own: r.Own}
@@ -48,6 +48,7 @@ func dashCronSettings(rows []cronPermRow) (settings []dashboard.CronSetting, rea
 		if r.Own {
 			st.Own = st.Mode
 		}
+		st.JobOnly = forJob && croneng.JobOnly(strings.TrimPrefix(r.Setting, cronPermCategory))
 		settings = append(settings, st)
 	}
 	return settings, reach

@@ -280,8 +280,7 @@ func TestFixedCronCategoriesStayBlocked(t *testing.T) {
 		t.Fatal("with every mode at allow a command runs")
 	}
 	for action, cat := range map[string]string{
-		actionExecUnsandboxed: catSandbox, "mcp_add": catMCP, "mcp_remove": catMCP, "mcp_trust": catMCP, "desktop_click": catComputer,
-		actionAroundFleet: catExec,
+		"mcp_add": catMCP, "mcp_remove": catMCP, "mcp_trust": catMCP, actionAroundFleet: catExec,
 	} {
 		if got := categorize(action); got != cat {
 			t.Errorf("%s is filed under %q, want %q", action, got, cat)
@@ -292,15 +291,17 @@ func TestFixedCronCategoriesStayBlocked(t *testing.T) {
 	}
 
 	l := newCronSetLab(t, croneng.JobDef{ID: "own"})
-	for _, cat := range []string{catSandbox, catMCP, catComputer} {
-		for _, id := range []string{"", "own"} {
-			for _, mode := range []string{"allow", "deny", "default"} {
-				l.refused(id, cronPermCategory+cat, cat+" stays blocked for every scheduled job and cannot be allowed here", mode)
-			}
-			row := l.row(id, cronPermCategory+cat)
-			if row.Value != "deny" || !row.Fixed || row.Own {
-				t.Errorf("%s of %q shows as %+v, want a fixed deny", cat, id, row)
-			}
+	for _, c := range []struct{ id, cat, want string }{
+		{"", catMCP, "mcp stays blocked for every scheduled job and cannot be allowed here"},
+		{"own", catMCP, "mcp stays blocked for every scheduled job and cannot be allowed here"},
+		{"", catSandbox, "sandbox stays blocked by default and is allowed for one job at a time: /cron job <id> set sandbox allow"},
+		{"", catComputer, "computer stays blocked by default and is allowed for one job at a time: /cron job <id> set computer allow"},
+	} {
+		for _, mode := range []string{"allow", "deny", "default"} {
+			l.refused(c.id, cronPermCategory+c.cat, c.want, mode)
+		}
+		if row := l.row(c.id, cronPermCategory+c.cat); row.Value != "deny" || !row.Fixed || row.Own {
+			t.Errorf("%s of %q shows as %+v, want a fixed deny", c.cat, c.id, row)
 		}
 	}
 	l.records()
@@ -854,6 +855,8 @@ func TestCronPromptNotesAJobsLimits(t *testing.T) {
 		{"no execute", false, onlyFiles, ""},
 		{"three denied", true, onlyFiles, note("run commands, change files", "irreversible actions, act on websites, send messages, share private data")},
 		{"all allowed", true, all, note("run commands, change files, irreversible actions, act on websites, send messages, share private data", "nothing")},
+		{"given a power of its own", true, cronModesWith(map[string]string{catSandbox: croneng.ModeAllow}),
+			note("run commands, change files, act on websites, send messages, share private data, leave the sandbox", "irreversible actions")},
 		{"no modes", true, nil, note("nothing", "run commands, change files, irreversible actions, act on websites, send messages, share private data")},
 	} {
 		if got := limits(c.exec, c.modes); got != c.want {

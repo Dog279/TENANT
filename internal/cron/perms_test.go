@@ -164,7 +164,7 @@ func TestOldJobsStayTheirOwn(t *testing.T) {
 func TestResolveClosesOnWhatItCannotRead(t *testing.T) {
 	d := JobDef{
 		UseDefault:  []string{"everything"},
-		Permissions: map[string]string{"write": "ask", "web": "Allow", "sandbox": ModeAllow},
+		Permissions: map[string]string{"write": "ask", "web": "Allow", "sandbox": "ask", "moon": ModeAllow},
 	}
 	def := Defaults{Exec: true, Fleet: []string{"m1"}, Modes: map[string]string{
 		"write": ModeAllow, "web": ModeAllow, "send": "alow", "egress": "ask", "exec": ModeAllow,
@@ -519,6 +519,58 @@ func TestANewScheduleIsNotMeasuredFromTheOldLastRun(t *testing.T) {
 			if evs := c.Events(); len(evs) != 0 {
 				t.Errorf("new %s, catch-up %v logged %+v", what, catchup, evs)
 			}
+		}
+	}
+}
+
+func TestPowersOnlyOneJobIsGiven(t *testing.T) {
+	both := map[string]string{PermSandbox: ModeAllow, PermComputer: ModeAllow}
+	def := testDefaults()
+	def.Modes = maps.Clone(def.Modes)
+	maps.Copy(def.Modes, both)
+	for _, c := range []struct {
+		name string
+		job  JobDef
+		def  Defaults
+		want []string
+	}{
+		{"a default is never enough", JobDef{}, def, nil},
+		{"an agent job's own", JobDef{Permissions: both}, def, []string{PermComputer, PermSandbox}},
+		{"a shell job never sees the screen", JobDef{Kind: KindShell, Permissions: both}, def, []string{PermSandbox}},
+		{"a job on a machine has neither", JobDef{Kind: KindShell, Machine: "m1", Permissions: both}, def, nil},
+		{"only the word allow", JobDef{Permissions: map[string]string{PermSandbox: "Allow", PermComputer: "ask"}}, def, nil},
+		{"an engine never given defaults", JobDef{Permissions: both}, Defaults{}, nil},
+	} {
+		_, modes := c.job.resolved(c.def)
+		var got []string
+		for _, kind := range []string{PermComputer, PermSandbox} {
+			if mode, ok := modes[kind]; ok && mode == ModeAllow {
+				got = append(got, kind)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: allowed %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	e := NewEngine(nil, nil, nil)
+	e.SetDefaults(def)
+	for _, c := range []struct {
+		kind, machine, power string
+		want                 error
+	}{
+		{KindPrompt, "", PermSandbox, nil}, {KindPrompt, "", PermComputer, nil}, {KindShell, "", PermSandbox, nil},
+		{KindShell, "", PermComputer, errComputerForShell},
+		{KindShell, "m1", PermSandbox, errSandboxOnMachine}, {KindShell, "m1", PermComputer, errComputerOnMachine},
+	} {
+		own := map[string]string{c.power: ModeAllow}
+		if _, err := e.Add(AddSpec{Spec: "@daily", Prompt: "p", Kind: c.kind, Machine: c.machine, Permissions: own}); !errors.Is(err, c.want) {
+			t.Errorf("adding a %s job on %q with %s: %v, want %v", c.kind, c.machine, c.power, err, c.want)
+		}
+		j := mustAdd(t, e, AddSpec{Spec: "@daily", Prompt: "p", Kind: c.kind, Machine: c.machine})
+		got, err := e.Update(j.ID, func(d *JobDef) error { d.Permissions = own; return nil })
+		if !errors.Is(err, c.want) || (c.want == nil) != slices.Equal(got.Held(), []string{c.power}) {
+			t.Errorf("giving a %s job on %q %s: %v, holds %v; want %v", c.kind, c.machine, c.power, err, got.Held(), c.want)
 		}
 	}
 }

@@ -239,6 +239,9 @@ func cronMode(j CronJobView) string {
 	if j.Machine != "" {
 		mode += " on:" + j.Machine
 	}
+	if j.Held != "" {
+		mode += " · " + j.Held
+	}
 	return mode
 }
 

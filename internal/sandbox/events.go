@@ -25,8 +25,8 @@ var WouldRefuse = Events.Event(2002, event.Warning, "Refusal", "Dry run: the san
 		"Widen the profile for the accesses that are legitimate, then turn enforce on. Until then the sandbox confines nothing on this surface.")
 
 var Escalated = Events.Event(2003, event.Warning, "Refusal", "A command the sandbox refused was approved to run outside it: {violations}", "surface", "backend", "command", "exit", "violations").
-	Doc("The boundary refused an access, or the sandbox could not start; a person approved os_exec_unsandboxed, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.",
-		"The command needed an access outside the profile, and the operator allowed it once.",
+	Doc("The boundary refused an access, or the sandbox could not start; os_exec_unsandboxed was approved, by a person or by the setting that lets one scheduled job leave the sandbox, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.",
+		"The command needed an access outside the profile, and the operator allowed it once, or allowed Leave the sandbox for the scheduled job the command belongs to.",
 		"If the same escalation keeps being approved, approve it \"always\": that saves the refused folder as an exception for the surface (exec_exceptions), so the access stays confined to what it needs.")
 
 var ExceptionSaved = Events.Event(2004, event.Warning, "Exception", "Sandbox exception saved: {surface} commands may write under {path}", "surface", "path").

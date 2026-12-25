@@ -30,6 +30,7 @@ type JobView struct {
 	LastRun    string
 	LastStatus string
 	Also       string
+	Held       string
 }
 
 func (j JobView) OnFleet() bool { return j.Machine.ID != "" || len(j.Fleet) > 0 }
@@ -130,8 +131,12 @@ func facts(j JobView) string {
 	if CommandJob(j.Kind, j.Exec) {
 		execute = "on"
 	}
-	return fmt.Sprintf("schedule %q%s, %s %q, execute %s, machines %s, runs on %s",
-		j.Spec, tzNote(j.TZ), what, j.Prompt, execute, names(j.Fleet), cmp.Or(j.Machine.Name, "this computer"))
+	held := ""
+	if j.Held != "" {
+		held = ", with " + j.Held
+	}
+	return fmt.Sprintf("schedule %q%s, %s %q, execute %s, machines %s, runs on %s%s",
+		j.Spec, tzNote(j.TZ), what, j.Prompt, execute, names(j.Fleet), cmp.Or(j.Machine.Name, "this computer"), held)
 }
 
 func describe(j JobView) string {
@@ -291,6 +296,9 @@ func (d *Dispatcher) list() (string, bool, error) {
 		fmt.Fprintf(&b, "%s  %s  [%s %s]  spec=%q  next=%s", j.ID, cmp.Or(j.Name, "(unnamed)"), state, mode(j), j.Spec, orDash(j.NextRun))
 		if j.LastStatus != "" {
 			fmt.Fprintf(&b, "  last=%s@%s", j.LastStatus, orDash(j.LastRun))
+		}
+		if j.Held != "" {
+			fmt.Fprintf(&b, "  with=%q (only the operator changes this job)", j.Held)
 		}
 		if j.State != "" {
 			fmt.Fprintf(&b, "  state=%s", j.State)

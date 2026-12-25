@@ -65,7 +65,7 @@ var cores = []core{
 	{
 		File:    "cmd/tenant/origin_core.go",
 		Claims:  "cmd/tenant/origin_claims.gobra",
-		Callers: map[string][]string{"screenAllowed": {"operatorTurn"}, "switchAllows": {"relayManager.execLocked", "buildCronRunner", "fleetJobs.held"}},
+		Callers: map[string][]string{"screenAllowed": {"operatorTurn", "screenTurn"}, "switchAllows": {"relayManager.execLocked", "buildCronRunner", "fleetJobs.held"}},
 	},
 	{
 		File:     "internal/selfupdate/verdict_core.go",

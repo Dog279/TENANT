@@ -23,6 +23,8 @@ const (
 	CronKeyChanges      = "execute"
 	CronKeyRun          = "category.exec"
 	CronKeyIrreversible = "category.destructive"
+	CronKeySandbox      = "category.sandbox"
+	CronKeyComputer     = "category.computer"
 	CronKeyFleet        = "fleet"
 	CronKeyAll          = "all"
 
@@ -34,6 +36,7 @@ const (
 	cronFleetBroken  = "The fleet's machines and groups can't be read right now. The Logs page has the reason."
 	cronNoSetting    = "That setting doesn't exist. Nothing changed."
 	cronFixed        = "That setting is fixed for scheduled jobs. Nothing changed."
+	cronNotForJob    = "That setting doesn't apply to this job. Nothing changed."
 	cronPermFailed   = "Couldn't change that setting. Nothing changed."
 	cronResetSaid    = "Every setting of this job goes back to the default, its fleet machines too. What it has of its own is dropped."
 	cronSetBad       = "Those settings didn't come through. Reload the page and try again."
@@ -54,7 +57,7 @@ const (
 type CronSetting struct {
 	Key, Title, Can string
 	Own, Mode       string
-	Fixed           bool
+	Fixed, JobOnly  bool
 }
 
 type CronTarget struct {
@@ -139,6 +142,18 @@ func (j CronJobView) HasOwn() bool {
 		return true
 	}
 	return slices.ContainsFunc(j.Settings, func(st CronSetting) bool { return st.Own != "" })
+}
+
+var cronPowerPills = map[string]string{CronKeySandbox: "may leave the sandbox", CronKeyComputer: "may use the computer"}
+
+func (j CronJobView) Powers() []string {
+	var out []string
+	for _, st := range j.Settings {
+		if said := cronPowerPills[st.Key]; said != "" && st.JobOnly && st.Mode == "allow" {
+			out = append(out, said)
+		}
+	}
+	return out
 }
 
 func (j CronJobView) Where() string { return cmp.Or(visibleText(j.Machine), cronHere) }
@@ -277,7 +292,7 @@ func (e cronEdit) Segs() []cronSegRow {
 			out = append(out, cronSegRow{seg, cronWord[st.Mode]})
 			continue
 		}
-		if e.Job != nil {
+		if e.Job != nil && !st.JobOnly {
 			word := cronWord[e.page.defaultMode(st.Key)]
 			seg.Mode, seg.Unset, seg.UnsetLabel = st.Own, true, strings.TrimSuffix("Default: "+word, ": ")
 			seg.UnsetSaid = "This job then follows the default, which is " + cmp.Or(word, "not set") + " now."
@@ -290,6 +305,10 @@ func (e cronEdit) Segs() []cronSegRow {
 func cronAllowSaid(job bool, st CronSetting) string {
 	const tail = " without asking you, even while nobody is watching."
 	switch {
+	case st.Key == CronKeySandbox:
+		return "When the sandbox stops a command of this job, the command runs again outside it" + tail + " Out there it can read and change whatever your account can."
+	case st.Key == CronKeyComputer:
+		return "When it makes changes and computer use is on, this job can then see this computer's screen, and click and type in any program," + tail
 	case st.Key == CronKeyChanges && job:
 		return "This job can then change things" + tail
 	case st.Key == CronKeyChanges:
@@ -439,6 +458,8 @@ func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode 
 	switch {
 	case i < 0:
 		return "", cronNoSetting, nil
+	case rows[i].Fixed && rows[i].JobOnly:
+		return "", cronNotForJob, nil
 	case rows[i].Fixed:
 		return "", cronFixed, nil
 	}

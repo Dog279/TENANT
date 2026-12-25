@@ -431,6 +431,7 @@ type CronJobView struct {
 	Machine    string
 	State      string
 	Note       string
+	Held       string
 }
 
 type SecretsControl interface {

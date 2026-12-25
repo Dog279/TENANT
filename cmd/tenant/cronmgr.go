@@ -205,6 +205,9 @@ func (d cronAgentDeps) shellJob(ctx context.Context, job croneng.Job) (string, e
 	if job.Modes[catExec] != croneng.ModeAllow {
 		return "", errCronShellDenied
 	}
+	if job.Modes[catSandbox] == croneng.ModeAllow {
+		ctx = withCronExec(ctx, d.cfgDir, d.dataDir, d.writeRoots, job.Modes)
+	}
 	out, err := runCronShell(ctx, job.Prompt, d.cfgDir, d.dataDir)
 	if out != "" {
 		croneng.JobOutput.Log(ctx, "job", job.Label(), "bytes", len(out), "output", out)
@@ -758,6 +761,7 @@ func cronView(j croneng.Job) cronp.JobView {
 		ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 		Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 		NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus,
+		Held: cronHeldTitles(j.Held()),
 	}
 	for i, name := range cronFleetNames(j.Fleet) {
 		v.Fleet = append(v.Fleet, cronp.Machine{ID: j.Fleet[i], Name: name})
@@ -828,7 +832,7 @@ var errCronJobMoved = errors.New("the job changed while this was being decided; 
 func cronStillAs(seen cronp.JobView) func(croneng.Job) error {
 	return func(now croneng.Job) error {
 		if now.Spec != seen.Spec || now.Prompt != seen.Prompt || now.Name != seen.Name || now.TZ != seen.TZ ||
-			now.Exec != seen.Exec || !slices.Equal(now.Fleet, machineIDs(seen.Fleet)) {
+			now.Exec != seen.Exec || cronHeldTitles(now.Held()) != seen.Held || !slices.Equal(now.Fleet, machineIDs(seen.Fleet)) {
 			return errCronJobMoved
 		}
 		return nil
@@ -838,6 +842,9 @@ func cronStillAs(seen cronp.JobView) func(croneng.Job) error {
 func (m *cronManager) EditJob(ctx context.Context, seen cronp.JobView, e cronp.Edit) (cronp.JobView, error) {
 	var what []string
 	also := ""
+	if seen.Held != "" {
+		return cronp.JobView{}, cronHeldError(seen)
+	}
 	j, err := m.engine.Update(seen.ID, func(d *croneng.JobDef) error {
 		followed, allowed := cronOwnSettings(d, seen)
 		what = cronApplyEdit(d, e)
@@ -901,6 +908,9 @@ func (m *cronManager) RemoveJob(ctx context.Context, id string) (bool, error) {
 
 func (m *cronManager) SetJobEnabled(ctx context.Context, seen cronp.JobView, on bool) (cronp.JobView, bool, error) {
 	var checks []func(croneng.Job) error
+	if on && seen.Held != "" {
+		return cronp.JobView{}, false, cronHeldError(seen)
+	}
 	if on {
 		checks = append(checks, cronStillAs(seen))
 	}
@@ -939,7 +949,7 @@ func (a tuiCron) Jobs() []tui.CronJobView {
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus,
-			Fleet: cronFleetNames(j.Fleet),
+			Fleet: cronFleetNames(j.Fleet), Held: cronHeldTitles(j.Held()),
 		}
 		if j.Machine != "" {
 			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)
@@ -1001,7 +1011,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 	jobs := a.m.engine.List()
 	out := make([]dashboard.CronJobView, 0, len(jobs))
 	for _, j := range jobs {
-		settings, reach := dashCronSettings(cronJobPerms(j).Rows)
+		settings, reach := dashCronSettings(cronJobPerms(j).Rows, true)
 		v := dashboard.CronJobView{
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,

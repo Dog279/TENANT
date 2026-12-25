@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,6 +12,9 @@ const (
 	SettingFleet = "fleet"
 	ModeAllow    = "allow"
 	ModeDeny     = "deny"
+
+	PermSandbox  = "sandbox"
+	PermComputer = "computer"
 
 	maxJobFleet   = 64
 	maxFleetEntry = 80
@@ -39,6 +43,36 @@ func FleetEntries(entries []string) ([]string, error) {
 
 func (d JobDef) UsesDefault(setting string) bool { return slices.Contains(d.UseDefault, setting) }
 
+var (
+	errSandboxOnMachine  = errors.New("this job runs on a fleet machine, so leaving this computer's sandbox is not a setting for it")
+	errComputerOnMachine = errors.New("this job runs on a fleet machine, so using this computer's screen is not a setting for it")
+	errComputerForShell  = errors.New("a job that runs a command never uses the screen: only a job for your agent can use the computer")
+)
+
+func JobOnly(kind string) bool { return kind == PermSandbox || kind == PermComputer }
+
+func (d JobDef) Refuses(kind string) error {
+	switch {
+	case kind == PermSandbox && d.Machine != "":
+		return errSandboxOnMachine
+	case kind == PermComputer && d.Machine != "":
+		return errComputerOnMachine
+	case kind == PermComputer && d.KindOf() == KindShell:
+		return errComputerForShell
+	}
+	return nil
+}
+
+func (d JobDef) Held() []string {
+	var held []string
+	for _, kind := range []string{PermSandbox, PermComputer} {
+		if d.Permissions[kind] == ModeAllow && d.Refuses(kind) == nil {
+			held = append(held, kind)
+		}
+	}
+	return held
+}
+
 func (d JobDef) execWith(def Defaults) bool {
 	if d.UsesDefault(SettingExec) {
 		return def.Exec
@@ -53,6 +87,9 @@ func (d JobDef) resolved(def Defaults) (JobDef, map[string]string) {
 	}
 	modes := make(map[string]string, len(def.Modes))
 	for kind, mode := range def.Modes {
+		if JobOnly(kind) {
+			continue
+		}
 		if own, ok := d.Permissions[kind]; ok {
 			mode = own
 		}
@@ -60,6 +97,11 @@ func (d JobDef) resolved(def Defaults) (JobDef, map[string]string) {
 			mode = ModeDeny
 		}
 		modes[kind] = mode
+	}
+	if len(def.Modes) > 0 {
+		for _, kind := range d.Held() {
+			modes[kind] = ModeAllow
+		}
 	}
 	return d, modes
 }
@@ -81,6 +123,11 @@ func normalize(d *JobDef) error {
 	perms, err := ownPermissions(d.Permissions)
 	if err != nil {
 		return err
+	}
+	for _, kind := range []string{PermSandbox, PermComputer} {
+		if err := d.Refuses(kind); err != nil && perms[kind] == ModeAllow {
+			return err
+		}
 	}
 	d.UseDefault, d.Fleet, d.Permissions = use, fleet, perms
 	if d.UsesDefault(SettingExec) {
