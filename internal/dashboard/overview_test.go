@@ -69,12 +69,17 @@ func TestOvSummarize(t *testing.T) {
 	}
 }
 
-func TestOvFormats(t *testing.T) {
-	for n, want := range map[int]string{0: "0", 812: "812", 1000: "1K", 8400: "8.4K", 612000: "612K", 999400: "999K", 999600: "1M", 4077000: "4.08M", 250000: "250K", 2000000: "2M"} {
-		if got := ovTokens(n); got != want {
-			t.Errorf("ovTokens(%d) = %q, want %q", n, got, want)
-		}
+func TestTokenCountsGoUpToBillions(t *testing.T) {
+	runs := []UsageRun{{TraceID: "t-big", StartedAt: ovAt(5, 9, 0), PromptTokens: 1_383_380_000, Outcome: "success"}}
+	if body := get(t, overviewServer(func(context.Context, time.Time) ([]UsageRun, error) { return runs, nil }, 0, 0), "/").Body.String(); !strings.Contains(body, `<div class="stat-value">1.38B</div>`) || !strings.Contains(body, `<span style="top:24px">2B</span>`) || strings.Contains(body, "1383.38M") {
+		t.Error("the Overview does not count 1,383,380,000 tokens as 1.38B")
 	}
+	if got := (ChatSession{Tokens: 1_383_380_000}).Size(); got != "about 1.38B tokens" {
+		t.Errorf("a conversation's size is %q", got)
+	}
+}
+
+func TestOvFormats(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 999: "999", 1180: "1,180", 1234567: "1,234,567"} {
 		if got := ovCount(n); got != want {
 			t.Errorf("ovCount(%d) = %q, want %q", n, got, want)

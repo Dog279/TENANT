@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"tenant/internal/control"
 	"tenant/internal/logs/event"
 	"tenant/internal/logs/query"
 	"tenant/internal/logs/store"
@@ -217,19 +218,6 @@ func ovCost(in, out int, rateIn, rateOut float64) float64 {
 
 func ovDollars(v float64) string { return fmt.Sprintf("$%.2f", v) }
 
-func ovTokens(n int) string {
-	trim := func(s string) string { return strings.TrimSuffix(strings.TrimRight(s, "0"), ".") }
-	switch {
-	case n >= 999_500:
-		return trim(fmt.Sprintf("%.2f", float64(n)/1e6)) + "M"
-	case n >= 10_000:
-		return strconv.Itoa(int(math.Round(float64(n)/1000))) + "K"
-	case n >= 1_000:
-		return trim(fmt.Sprintf("%.1f", float64(n)/1000)) + "K"
-	}
-	return strconv.Itoa(n)
-}
-
 func ovCount(n int) string {
 	s := strconv.Itoa(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
@@ -301,7 +289,7 @@ func ovChartOf(u ovUsage, days int, rateIn, rateOut float64) ovChart {
 		return max(2, int(math.Round(float64(v)/float64(top)*ovPlot)))
 	}
 	for q := 0; q <= 4; q++ {
-		c.Ticks = append(c.Ticks, ovTick{Top: ovHeight - q*ovPlot/4, Label: ovTokens(top / 4 * q)})
+		c.Ticks = append(c.Ticks, ovTick{Top: ovHeight - q*ovPlot/4, Label: control.Tokens(top / 4 * q)})
 	}
 	n := len(u.Buckets)
 	for i, b := range u.Buckets {
@@ -316,7 +304,7 @@ func ovChartOf(u ovUsage, days int, rateIn, rateOut float64) ovChart {
 			x = name
 		}
 		col := ovCol{X: x, Future: b.Future, In: px(b.In), Out: px(b.Out),
-			Name: name, Turns: strconv.Itoa(b.Turns), InText: ovTokens(b.In), OutText: ovTokens(b.Out)}
+			Name: name, Turns: strconv.Itoa(b.Turns), InText: control.Tokens(b.In), OutText: control.Tokens(b.Out)}
 		if priced {
 			col.Cost = ovDollars(ovCost(b.In, b.Out, rateIn, rateOut))
 		}
@@ -324,13 +312,13 @@ func ovChartOf(u ovUsage, days int, rateIn, rateOut float64) ovChart {
 		case b.Future:
 			col.Tip = name + ": not yet"
 		default:
-			col.Tip = fmt.Sprintf("%s: %s, %s in, %s out", name, plural(b.Turns, "task"), ovTokens(b.In), ovTokens(b.Out))
+			col.Tip = fmt.Sprintf("%s: %s, %s in, %s out", name, plural(b.Turns, "task"), control.Tokens(b.In), control.Tokens(b.Out))
 			if priced {
 				col.Tip += ", about " + col.Cost
 			}
 		}
 		if i == peak {
-			col.Label = ovTokens(b.In + b.Out)
+			col.Label = control.Tokens(b.In + b.Out)
 			if priced {
 				col.Label += " · " + col.Cost
 			}
@@ -387,7 +375,7 @@ func ovRunEvent(r UsageRun, loc *time.Location, rateIn, rateOut float64) ovEvent
 		meta = append(meta, plural(r.ToolCalls, "tool call"))
 	}
 	if t := r.PromptTokens + r.CompletionTokens; t > 0 {
-		meta = append(meta, ovTokens(t)+" tokens")
+		meta = append(meta, control.Tokens(t)+" tokens")
 		if rateIn > 0 || rateOut > 0 {
 			meta = append(meta, ovDollars(ovCost(r.PromptTokens, r.CompletionTokens, rateIn, rateOut)))
 		}
@@ -645,7 +633,7 @@ func (s *Server) ovFigures(ctx context.Context, d *overviewData, now time.Time) 
 		}
 		return day + " today."
 	}
-	d.Tokens = ovTile{Label: "Tokens " + span, Value: ovTokens(u.In + u.Out), Sub: other(ovTokens(today.In+today.Out), ovTokens(wIn+wOut)), Spark: ovBars(tok, 30)}
+	d.Tokens = ovTile{Label: "Tokens " + span, Value: control.Tokens(u.In + u.Out), Sub: other(control.Tokens(today.In+today.Out), control.Tokens(wIn+wOut)), Spark: ovBars(tok, 30)}
 	d.Cost = ovTile{Label: "Estimated cost " + span}
 	if d.HasRates {
 		d.Cost.Value = ovDollars(ovCost(u.In, u.Out, rateIn, rateOut))
@@ -665,7 +653,7 @@ func (s *Server) ovFigures(ctx context.Context, d *overviewData, now time.Time) 
 		d.Turns.Sub += " " + ovDur(u.AvgMS) + " a task on average."
 	}
 	d.Chart = ovChartOf(u, d.Days, rateIn, rateOut)
-	d.In, d.Out, d.InText, d.OutText = u.In, u.Out, ovTokens(u.In), ovTokens(u.Out)
+	d.In, d.Out, d.InText, d.OutText = u.In, u.Out, control.Tokens(u.In), control.Tokens(u.Out)
 	d.FeedHead = "What happened today"
 	if d.Days > 1 {
 		d.FeedHead = fmt.Sprintf("Latest in the last %d days", d.Days)

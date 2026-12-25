@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"tenant/internal/agent"
+	"tenant/internal/control"
 	"tenant/internal/httplimits"
 )
 
@@ -79,7 +80,7 @@ func (c ChatSession) Count() string {
 	return ovCount(c.Messages) + " messages"
 }
 
-func (c ChatSession) Size() string { return "about " + ovTokens(c.Tokens) + " tokens" }
+func (c ChatSession) Size() string { return "about " + control.Tokens(c.Tokens) + " tokens" }
 
 func (s *Server) chatOperator(r *http.Request) bool { return s.chats != nil && s.validCookie(r) }
 
