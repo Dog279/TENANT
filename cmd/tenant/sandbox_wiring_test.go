@@ -745,8 +745,16 @@ func TestAHomeBehindALinkStillRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", link)
-	if out, err := sandboxRunner("", "", nil)(context.Background(), "mkdir -p ~/Documents && echo ok > ~/Documents/a && cat ~/Documents/a", 30*time.Second); err != nil || !strings.Contains(out, "ok") {
+	defaultExecProfiles.Load(map[string]execProfileSetting{surfaceLocal: {WriteRoots: []string{"~/reports"}}})
+	if out, err := sandboxRunner("", "", nil)(context.Background(), "mkdir -p ~/Documents ~/reports && echo ok > ~/Documents/a && cat ~/Documents/a > ~/reports/a && cat ~/reports/a", 30*time.Second); err != nil || !strings.Contains(out, "ok") {
 		t.Fatalf("%v %q", err, out)
+	}
+	plan, err := planMCPServer(config.MCPServer{Name: "files", Command: []string{"server"}, WorkDir: "~/work", WriteRoots: []string{"~/reports"}}, "", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if real := resolvedPath(home); plan.Policy.WorkDir != filepath.Join(real, "work") || !slices.Equal(plan.Policy.WriteRoots, []string{filepath.Join(real, "reports")}) {
+		t.Errorf("an MCP server's folders go through the link: %s %v", plan.Policy.WorkDir, plan.Policy.WriteRoots)
 	}
 }
 

@@ -545,8 +545,8 @@ before the card, and before a rule refuses the command. It reads the ssh configu
 account Tenant runs as, and runs the `Match exec` lines in it. The command supplies one word, the
 host name, and only letters, digits and `. _ : -`. On macOS the lookup and what `Match exec` starts
 run in the command sandbox, whatever the sandbox settings say, with no network and nothing to write
-to but a temporary folder. On Linux and Windows, and on a Mac where that sandbox cannot run, they run
-as Tenant's account outside any sandbox, also when the command itself would be confined. Keep the
+to; when that sandbox cannot start there is no lookup, and the command asks. On Linux and Windows they
+run as Tenant's account outside any sandbox, also when the command itself would be confined. Keep the
 configuration, and every file it includes or runs, out of the folders the agent may write to. With no
 ssh on Tenant's PATH the word is compared as written, and a command that names ssh, scp or sftp by
 its path asks.

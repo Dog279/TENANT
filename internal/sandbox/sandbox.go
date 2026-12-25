@@ -226,7 +226,7 @@ func (r Result) Contained() bool {
 func (r Result) Refused() bool {
 	for _, v := range r.Violations {
 		switch v.Kind {
-		case "filesystem", "network", "program":
+		case "filesystem", "network", "program", "sandbox":
 			return true
 		}
 	}
@@ -428,9 +428,13 @@ func within(p, root string) bool {
 	if p == "" || root == "" {
 		return false
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
 		p, root = strings.ToLower(p), strings.ToLower(root)
 	}
+	return under(p, root)
+}
+
+func under(p, root string) bool {
 	rel, err := filepath.Rel(root, p)
 	if err != nil {
 		return false

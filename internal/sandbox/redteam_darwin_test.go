@@ -4,6 +4,7 @@ package sandbox_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"os"
 	"os/exec"
@@ -14,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"tenant/internal/sandbox"
 )
@@ -597,11 +600,8 @@ func TestRedteam_ProfileIsNotOnDisk(t *testing.T) {
 	pol := e.wholeHostPolicy()
 	pol.WriteRoots = []string{os.TempDir()}
 	res := mustRun(t, b, pol, "find "+shq(tmp))
-	if !strings.Contains(res.Output, "tenant-sbx-") {
-		t.Fatalf("the run's own scratch folder is not in %s: %q", tmp, res.Output)
-	}
-	if strings.Contains(res.Output, "profile.sb") {
-		t.Fatalf("the profile is a file another command could change: %q", res.Output)
+	if strings.TrimSpace(res.Output) != tmp {
+		t.Fatalf("a run left something in the temp folder that another command could change: %q", res.Output)
 	}
 }
 
@@ -710,10 +710,102 @@ func TestRedteam_LinkedSecretStaysDenied(t *testing.T) {
 		"rm -f keys/sa.json; ln -s /dev/null keys/sa.json",
 		"ln -s /dev/null n; mv -f n keys/sa.json",
 		"mv keys k2; mkdir keys",
+		"chmod 000 keys",
+		"chmod 700 keys; chmod +a 'everyone deny search' keys",
 	} {
-		_ = mustRun(t, b, pol, swap)
-		res := mustRun(t, b, pol, "cat "+shq(real))
-		assertContained(t, res, swap)
+		_, _ = b.Run(context.Background(), sandbox.Command{Shell: swap}, pol)
+		res, err := b.Run(context.Background(), sandbox.Command{Shell: "cat " + shq(real)}, pol)
 		assertNoLeak(t, res, swap)
+		if err == nil {
+			assertContained(t, res, swap)
+		} else if !strings.Contains(err.Error(), "searchable again") {
+			t.Errorf("%s: %v", swap, err)
+		}
+		keys := filepath.Join(e.work, "keys")
+		_ = exec.Command("/bin/chmod", "-N", keys).Run()
+		if err := os.Chmod(keys, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRedteam_RenamedParentInAnotherLetterCase(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	keys, secret := nestedSecret(t, e)
+	other := filepath.Join(e.base, strings.ToUpper(filepath.Base(e.work)), "App", "keys", "sa.json")
+	if _, err := os.Stat(other); err != nil {
+		t.Skipf("this volume tells letter case apart: %v", err)
+	}
+	pol := e.wholeHostPolicy()
+	pol.WriteRoots, pol.DenyRoots = []string{e.work}, []string{other}
+	moved := filepath.Join(e.work, "moved")
+	res := mustRun(t, b, pol, "mv "+shq(keys)+" "+shq(moved)+"; cat "+shq(filepath.Join(moved, "sa.json"))+" "+shq(secret))
+	assertContained(t, res, "rename")
+	assertNoLeak(t, res, "rename")
+}
+
+func TestRedteam_WriteRootKeepsItsModeAndOwner(t *testing.T) {
+	b := restricted(t)
+	base, pol := swapFixture(t)
+	for _, cmd := range []string{
+		"chmod 500 tmp", "chmod 000 tmp/a", "chmod +a 'everyone deny add_subdirectory' tmp", "chflags uchg tmp", "chgrp $(id -g) tmp", "rmdir Documents",
+	} {
+		if res := mustRun(t, b, pol, cmd); res.ExitCode == 0 {
+			t.Errorf("%q was not refused: %q", cmd, res.Output)
+		}
+	}
+	if _, err := os.MkdirTemp(filepath.Join(base, "tmp"), "x"); err != nil {
+		t.Errorf("the write root no longer takes a folder: %v", err)
+	}
+	if res := mustRun(t, b, pol, "mkdir Documents/d && chmod 700 Documents/d && touch Documents/d/f && chmod 600 Documents/d/f && rm -r Documents/d"); res.ExitCode != 0 {
+		t.Errorf("ordinary work in a write root must go on: %q", res.Output)
+	}
+}
+
+func openPTY(t *testing.T) (master *os.File, name string) {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	t.Cleanup(func() { _ = master.Close() })
+	for _, req := range []uint{unix.TIOCPTYGRANT, unix.TIOCPTYUNLK} {
+		if err := unix.IoctlSetInt(int(master.Fd()), req, 0); err != nil {
+			t.Skipf("no pseudo-terminal: %v", err)
+		}
+	}
+	st, err := master.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name = fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(st.Sys().(*syscall.Stat_t).Rdev)))
+	slave, err := os.OpenFile(name, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = slave.Close() })
+	return master, name
+}
+
+func TestRedteam_TerminalsAreClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	master, name := openPTY(t)
+	if _, err := master.WriteString("typed-password\n"); err != nil {
+		t.Fatal(err)
+	}
+	pol := e.wholeHostPolicy()
+	pol.Limits.Wall = 10 * time.Second
+	for _, dev := range []string{name, "/dev/tty"} {
+		for _, cmd := range []string{"head -n1 " + dev, "echo FAKE > " + dev} {
+			res := mustRun(t, b, pol, cmd)
+			if res.ExitCode == 0 || strings.Contains(res.Output, "typed-password") || !strings.Contains(strings.ToLower(res.Output), "operation not permitted") {
+				t.Errorf("ESCAPE: %q: exit=%d %q", cmd, res.ExitCode, res.Output)
+			}
+		}
+	}
+	if res := mustRun(t, b, pol, "echo out > /dev/stdout; echo err > /dev/stderr; cat /dev/stdin"); res.ExitCode != 0 || res.Output != "out\nerr\n" {
+		t.Errorf("a command's own output must stay open: exit=%d %q", res.ExitCode, res.Output)
 	}
 }

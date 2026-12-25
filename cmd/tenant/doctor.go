@@ -242,6 +242,9 @@ func checkExecSandbox(ctx context.Context, e *doctorEnv) checkResult {
 	r := checkResult{Status: statusOK}
 	for _, p := range probes {
 		switch {
+		case p.down():
+			r.Status = statusFail
+			r.Fix = "repair what the error names (`tenant sandbox selftest` tries the sandbox); Tenant tries again at the next command"
 		case p.failsClosed():
 			r.Status = statusFail
 			r.Fix = "install what the error names (`tenant sandbox probe`), or set another backend for the surface in exec_profiles"

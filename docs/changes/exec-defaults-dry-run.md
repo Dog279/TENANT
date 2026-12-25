@@ -15,6 +15,12 @@ macOS-only, and Linux and Windows run commands on the host until the container b
 > `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
 > names a backend keeps the stricter profile it had: no added write folders, and no network for
 > `cron-shell` unless it names a backend. Linux and Windows still run on the host.
+>
+> When the sandbox cannot start, no command moves to the host by itself. Where someone can answer,
+> it asks (`os_exec_unsandboxed`) and says "the sandbox could not start" and why. A scheduled job
+> fails with that reason and raises the `sandbox-unattended` alert; a background command and
+> `os_python` return it as an error. An entry with `"backend": "host"` is honoured, and a dry run
+> runs on the host, as it blocks nothing.
 
 > **Changed by TEN-489 (2026-10-02).** With no `exec_profiles` entry for them (or a `default`
 > one), the interactive surfaces (`local`, `discord`, `imessage`) now run `os_exec` on the
@@ -39,7 +45,7 @@ still fail. `cron-shell` also defaults to **no network**. In a dry run that is o
 
 | OS | Built-in default | Why |
 |---|---|---|
-| macOS | `restricted` (Seatbelt), enforcing since TEN-748 (a dry run before) | Its refusals are recognised. Tenant checks once at start that `sandbox-exec` works, and falls back to the host if it doesn't. |
+| macOS | `restricted` (Seatbelt), enforcing since TEN-748 (a dry run before) | Its refusals are recognised. Tenant runs a test command in it, again after a minute at the earliest, and after a failure at the next command. When it fails, commands ask to run outside the sandbox, or fail; they do not fall back to the host. |
 | Windows | `host` (PowerShell; `cmd /C` for cron) | No restricted backend. The container backend is opt-in. |
 | Linux | `host` | No restricted backend. The container backend is opt-in. |
 
@@ -109,7 +115,8 @@ site does. They then ask its backend what it enforces on this machine, instead o
 - `execution.dry-run`: the sandbox confines nothing yet;
 - `execution.host`: which surfaces, and why;
 - `execution.unavailable`: an enforcing profile whose backend is missing, so its commands don't
-  run.
+  run;
+- `execution.sandbox-down`: the macOS sandbox could not start, so commands ask or fail.
 
 **8. Unattended violations.** Cron surfaces still never escalate. With enforcement on, a refusal
 fails the job. In a dry run it is logged. The built-in `sandbox-unattended` alert rule already
@@ -195,6 +202,11 @@ refused in a dry run too.
   `/var`) are the system's and are followed, and so is a link that leads to the home folder or to
   Tenant's data folder. Write the real path in `write_roots`. For a Desktop, Documents or Downloads
   that is a link, put a real folder back, or set `"enforce": true` and list the real folders.
+- **A command cannot change the mode, owner or access list of a write root itself, or delete it.**
+  Inside it, it can. When a folder of yours above a denied path cannot be searched (`chmod 000`),
+  Tenant cannot tell whether the path is a link, so commands do not run and the error names the
+  folder.
+- **A command has no terminal.** `/dev/tty` and every other terminal device are refused.
 - **An idle `os_python` runner notices a changed profile only at its next call.** A thread the
   code left running goes on under the old profile until then, or until the runner's 30 idle
   minutes are over.

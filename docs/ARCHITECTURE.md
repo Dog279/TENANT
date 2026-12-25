@@ -1220,21 +1220,21 @@ boundary. Operator guide and change record:
     environment (host parity); anything else is an allowlist.
   - `Limits{Wall, CPU, MemoryBytes, MaxPIDs, MaxOutputBytes}`.
   - Precedence: grants (an empty `ReadRoots` means the whole host is
-    readable) < `DenyRoots` < the `WorkDir` carve-out (plus a backend's
-    per-run scratch). The carve-out never reopens a deny root at or
+    readable) < `DenyRoots` < the `WorkDir` carve-out. The carve-out never reopens a deny root at or
     inside the work dir; a work dir equal to a deny root stays denied.
 - `Execute(ctx, b, cmd, pol, esc)` is the caller-facing entry; `Run` is
   the raw primitive.
   - Nothing refused: the result is unchanged (on `host`, `Execute` is
     exactly `Run`).
-  - A `filesystem` or `network` refusal under `Enforce`: the `Escalator`
+  - A `filesystem` or `network` refusal under `Enforce`, or a `sandbox`
+    violation (the sandbox could not start): the `Escalator`
     decides. Approved re-runs on the host (`Escalated`, violations
     kept); denied or nil returns the confined result.
   - Without `Enforce` (dry-run): re-run on the host without asking.
   - `limit` violations never escalate.
 - `Result{Output, ExitCode, ExitStatus, TimedOut, Violations[]{Kind,
-  Detail}, Escalated}`, with `Refused()` (a filesystem or network
-  violation) and `Contained()` (a violation, a non-zero exit or a
+  Detail}, Escalated}`, with `Refused()` (a filesystem, network,
+  program or sandbox violation) and `Contained()` (a violation, a non-zero exit or a
   timeout, and not escalated; the escape suite's verdict).
 
 **Backends:**
@@ -1245,7 +1245,8 @@ boundary. Operator guide and change record:
 - `restricted`, macOS (`restricted_darwin.go`): Seatbelt.
   - A per-run SBPL profile generated from the Policy under
     `(deny default)` and passed to `/usr/bin/sandbox-exec` as an argument
-    (`-p`), so no other command can rewrite it on disk.
+    (`-p`), so no other command can rewrite it on disk. A run makes no
+    folder of its own, so it does not depend on the temp folder.
   - Every path is symlink-resolved, and a writable or work folder reached
     through a link is refused. Deny rules (read, write and
     metadata) are emitted after every grant. The carve-out re-grants
@@ -1255,7 +1256,10 @@ boundary. Operator guide and change record:
     (reported as a `limit` violation).
   - With a scoped env, a work dir and `Enforce`, `HOME` and `TMPDIR`
     point into the work dir; a `HOME` the policy sets itself wins.
-  - Refusals are attributed from the EPERM text (a heuristic).
+  - Refusals are attributed from the EPERM text (a heuristic). With the
+    network open a refusal is always `filesystem`, whatever the output says.
+  - Terminal devices are denied for reading data and for writing; the
+    command's stdio is pipes.
   - The default-deny also blocks Mach/XPC lookups and signals to
     processes outside the sandbox. Three services are open by exact name:
     user lookup (`opendirectoryd.libinfo`) and, only with a network, the
@@ -1306,6 +1310,13 @@ background processes.
 - `placeCommand` puts the call's `workdir` or the home folder in
   `StartDir` on `restricted`, never in `WorkDir`, which would make it
   writable. The `container` backend refuses a `workdir`.
+- `builtinExec` runs a test command in the sandbox and keeps a good answer
+  for a minute, a bad one for 5 seconds (`recheckedExec`). While it is bad,
+  `readyBackend` returns `sandboxDownError`, and `commandBackend` gives an
+  enforcing surface a `downBackend`, whose every run is a refusal, so the
+  request, the event and the alert are those of any refused command.
+- The claude CLI runs outside the sandbox on files Tenant writes for each
+  call, so they are in `<data>/claude` (`claudeRunDir`), a denied folder.
 - `sandboxRunner` / `profileRunner` run `os_exec`, injected as
   `osys.Config.Runner`. `runSandboxShell` runs cron shell jobs (`cmd /C`
   on Windows).
@@ -1316,9 +1327,10 @@ background processes.
 - `cmd/tenant/sandboxctl.go` holds `tenant sandbox probe|selftest|run`.
 
 **Invariants:**
-- The built-in default enforces where a `restricted` backend works. Where
-  there is none, or its check at start fails, the default is `host`, with
-  the reason in probe, audit and doctor; nothing starts failing there.
+- The built-in default enforces where there is a `restricted` backend. When
+  its check fails, commands ask or fail and never run on the host by
+  themselves. Where there is no such backend the default is `host`, with the
+  reason in probe, audit and doctor; nothing starts failing there.
 - An enforcing profile's unavailable backend fails closed: the command
   is not run. A dry-run profile's runs on the host (`sandbox/2005`).
 - No agent tool reads or writes a profile.
@@ -1804,24 +1816,30 @@ SQL plugin.
   silently fails.
 - A command can write to a root, so it could replace the root by a link and
   have the next command's profile open the link's target. Two things stop
-  it. `resolveFolders` refuses a write root, work folder or scratch folder
+  it. `resolveFolders` refuses a write root or work folder
   with any link on its path, and a read root with a link that lies in a
   write root; the run then fails with an error, never on the host. And
-  `seatbeltHoldRoots` denies `file-write-unlink`, and `file-write-create` of
+  `seatbeltHoldRoots` denies `file-write-unlink`, a change of mode, owner,
+  access list or flags, and `file-write-create` of
   a symbolic link, on every write root and on the folders above it that lie
   in another one. Callers resolve the folders a command cannot touch (the
   home folder, the data folder) before they add a name to them. The
   work-dir carve-out inside a deny root is safe only because of this check.
 - A deny root configured as a link is denied at its target, and no command
   may write to the link itself: replaced, it would take the real file off
-  the next command's list.
+  the next command's list. `followLinks` fails when a folder of this account
+  on the way cannot be searched (`EACCES`): a command could have closed it to
+  hide the link. `EPERM` is macOS's privacy control and passes: the command
+  has no more access than Tenant there.
+- Seatbelt and the disk ignore letter case, so `within` does too on macOS.
+  The carve-out alone compares exactly (`under`).
 - A deny rule names a path, so renaming or cloning a folder above it would
   open the file under a new name. Every folder above a deny root is
   therefore refused `file-clone`, and `file-write-unlink` when it lies in a
   write root. The clone rule sits in `(when (defined? 'file-clone) ...)`:
   on a macOS that does not know the operation the bare rule would keep the
-  whole profile from loading, the check at start would fail, and every
-  command would run on the host. There the clone hole stays open.
+  whole profile from loading, the check at start would fail, and no
+  command would run in the sandbox. There the clone hole stays open.
 - `(allow network*)` covers unix sockets too, so each deny root is also
   denied `network-outbound`: Docker Desktop's socket is in `~/.docker`.
 - Loading a profile takes longer than linear in the number of deny roots:

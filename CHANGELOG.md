@@ -21,7 +21,16 @@ Releases page.
   servers too. A folder a command may write to, or works in, must be a real folder: when it is
   a symbolic link, or is reached through one, the command does not run and the error names the
   link. **Check** `write_roots`, `mcp_servers` work and write folders, and a Desktop, Documents
-  or Downloads you replaced by a link. To turn the sandbox off, set
+  or Downloads you replaced by a link. **When the sandbox itself cannot start, commands do not
+  move to the host:** each one asks to run outside it, with the reason, and a scheduled job, a
+  background command or `os_python` fails. Tenant tries the sandbox again at the next command,
+  and startup, `tenant doctor`, `tenant security audit`, `tenant sandbox probe` and the
+  dashboard's safety page say that it is down. A command cannot change the mode, owner or access
+  list of a folder it may write to, or delete that folder, and it cannot open a terminal, neither
+  to read what is typed nor to write to the screen. The card that asks to leave the sandbox
+  always says that the command then has no file and no network boundary. With the claude CLI as
+  the model, the files of a call (system prompt, pictures) are in `claude/` in the data folder,
+  which commands cannot read, and no longer in the temp folder. To turn the sandbox off, set
   `"exec_profiles": {"default": {"backend": "host"}}` in `settings.<agent>.json`. The terminal
   app and `tenant serve` read it within seconds, and a Python runner that is already open is
   ended at its next call; other commands, such as `tenant mcp-memory`, read it when they

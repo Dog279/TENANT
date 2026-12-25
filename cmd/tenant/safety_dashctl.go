@@ -9,7 +9,9 @@ import (
 
 func newSafetyFacts() func() dashboard.SafetyFacts {
 	return func() dashboard.SafetyFacts {
-		return dashboard.SafetyFacts{Account: runAs(), System: runsAsSystem(), Sandboxed: execSandboxed()}
+		boxed := execSandboxed()
+		return dashboard.SafetyFacts{Account: runAs(), System: runsAsSystem(), Sandboxed: boxed,
+			SandboxDown: boxed && sandboxDown("restricted") != nil}
 	}
 }
 

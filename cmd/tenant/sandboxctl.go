@@ -190,7 +190,7 @@ func sandboxProbe(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("sandbox probe: %w for %s (those spawns would fail closed)", errSurfaceUnavailable, strings.Join(bad, ", "))
+		return fmt.Errorf("sandbox probe: %w for %s (commands there ask to run outside the sandbox, or fail)", errSurfaceUnavailable, strings.Join(bad, ", "))
 	}
 	return nil
 }
@@ -210,6 +210,8 @@ func buildProbeReport(ctx context.Context, c *commonFlags) probeReport {
 		r.Surfaces = append(r.Surfaces, s)
 	}
 	if b, err := sandbox.Restricted(); err != nil {
+		r.Restricted.Error = err.Error()
+	} else if err := sandboxDown("restricted"); err != nil {
 		r.Restricted.Error = err.Error()
 	} else {
 		caps := viewCaps(b.Probe(ctx))
@@ -243,11 +245,23 @@ func probeSurface(ctx context.Context, name, cfgDir, dataDir string) surfaceProb
 		caps := viewCaps(b.Probe(ctx))
 		s.Isolation = b.Isolation().String()
 		s.Caps = &caps
+		if err := sandboxDown(p.Backend); err != nil {
+			s.Error = err.Error()
+		}
 	}
 	return s
 }
 
 func (s surfaceProbe) failsClosed() bool { return s.Error != "" && s.Mode == refusalMode(true) }
+
+func (s surfaceProbe) down() bool { return s.failsClosed() && s.Caps != nil }
+
+func (s surfaceProbe) closedMeans() string {
+	if s.down() {
+		return "its commands ask to run outside the sandbox, or fail"
+	}
+	return "its spawns would fail closed"
+}
 
 func (s surfaceProbe) unconfined() bool {
 	return (s.Caps != nil && s.Caps.Isolation == sandbox.IsolationNone.String()) || (s.Error != "" && !s.failsClosed())
@@ -281,6 +295,8 @@ func execProfileLines(ps []surfaceProbe) []string {
 func execProfileState(s surfaceProbe) string {
 	ln := s.Backend
 	switch {
+	case s.down():
+		return ln + ", " + s.Error + "; " + s.closedMeans()
 	case s.failsClosed():
 		return ln + " UNAVAILABLE, so its commands do not run: " + s.Error
 	case s.Error != "":
@@ -328,7 +344,7 @@ func renderProbe(w io.Writer, r probeReport) {
 	for _, s := range r.Surfaces {
 		switch {
 		case s.failsClosed():
-			fmt.Fprintf(w, "  ! %s: %s (its spawns would fail closed)\n", s.Surface, s.Error)
+			fmt.Fprintf(w, "  ! %s: %s (%s)\n", s.Surface, s.Error, s.closedMeans())
 		case s.Error != "":
 			fmt.Fprintf(w, "  ! %s: %s (dry run: its spawns run on the host, unconfined)\n", s.Surface, s.Error)
 		case s.Fallback != "":
@@ -938,12 +954,7 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 	if o.backend != "" {
 		p, chosen = withBackend(p, o.backend), "forced by --backend"
 	}
-	be, err := sandbox.For(p.Backend)
-	if err == nil {
-		if a, ok := be.(sandbox.Available); ok {
-			err = a.Available(ctx)
-		}
-	}
+	be, err := readyBackend(ctx, p.Backend)
 	if err != nil {
 		return fmt.Errorf("sandbox run: %s backend %q unavailable: %w", o.surface, p.Backend, err)
 	}

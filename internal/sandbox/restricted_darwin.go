@@ -46,7 +46,7 @@ func (seatbelt) Probe(context.Context) Capabilities {
 }
 
 func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process, error) {
-	scratch, profile, err := confine(pol)
+	profile, err := confine(pol)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,6 @@ func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process,
 		if pid != 0 {
 			reapGroup(pid)
 		}
-		os.RemoveAll(scratch)
 	}
 	var stopWatch func()
 	p, err := startProcess(c, pol.Stderr, func(p int) error {
@@ -94,11 +93,10 @@ func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error
 		defer cancel()
 	}
 
-	scratch, profile, err := confine(pol)
+	profile, err := confine(pol)
 	if err != nil {
 		return Result{}, err
 	}
-	defer os.RemoveAll(scratch)
 
 	shell, sargs := shellArgs(cmd)
 	argv := append([]string{"-p", profile, shell}, sargs...)
@@ -148,9 +146,7 @@ func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error
 	if err != nil && ee == nil {
 		return res, err
 	}
-	if v, ok := attributeDenial(res.Output, pol); ok {
-		res.Violations = append(res.Violations, v)
-	}
+	res.Violations = append(res.Violations, attributeDenial(res.Output, pol)...)
 	return res, nil
 }
 
@@ -175,17 +171,12 @@ var systemReadRoots = []string{
 	"/etc",
 }
 
-func confine(pol Policy) (scratch, profile string, err error) {
-	tmp, _ := followLinks(os.TempDir())
-	if scratch, err = os.MkdirTemp(tmp, "tenant-sbx-"); err != nil {
-		return "", "", err
-	}
-	f, err := resolveFolders(pol, scratch)
+func confine(pol Policy) (profile string, err error) {
+	f, err := resolveFolders(pol)
 	if err != nil {
-		_ = os.RemoveAll(scratch)
-		return "", "", err
+		return "", err
 	}
-	return scratch, seatbeltProfile(pol, f), nil
+	return seatbeltProfile(pol, f), nil
 }
 
 func seatbeltProfile(pol Policy, f seatbeltFolders) string {
@@ -215,7 +206,6 @@ func seatbeltProfile(pol Policy, f seatbeltFolders) string {
 	w(`(allow file-read* (literal "/dev/random"))`)
 	w(`(allow file-read* (literal "/dev/urandom"))`)
 	w(`(allow file-read* file-write* (literal "/dev/dtracehelper"))`)
-	w(`(allow file-read* file-write* (literal "/dev/tty"))`)
 	w(`(allow file-write* (subpath "/dev/fd"))`)
 
 	if len(f.reads) == 0 {
@@ -232,13 +222,14 @@ func seatbeltProfile(pol Policy, f seatbeltFolders) string {
 	for _, p := range f.own {
 		w("(allow file-read* (subpath " + sbplStr(p) + "))")
 	}
+	w(`(deny file-read-data file-write* (regex #"^/dev/(tty|cu\.|pty|ptmx|console)"))`)
 
 	for _, p := range f.denies {
 		w("(deny file-read* file-read-metadata file-write* (subpath " + sbplStr(p) + "))")
 	}
 	for _, p := range f.own {
 		for _, d := range f.denies {
-			if p != d && within(p, d) {
+			if p != d && under(p, d) {
 				for _, a := range ancestorsBetween(d, p) {
 					w("(allow file-read-metadata (literal " + sbplStr(a) + "))")
 				}
@@ -310,7 +301,7 @@ func seatbeltHoldRoots(w func(string), f seatbeltFolders) {
 				continue
 			}
 			held[a] = true
-			w("(deny file-write-unlink (literal " + sbplStr(a) + "))")
+			w("(deny file-write-unlink file-write-mode file-write-owner file-write-acl file-write-flags (literal " + sbplStr(a) + "))")
 			w("(deny file-write-create (require-all (literal " + sbplStr(a) + ") (vnode-type SYMLINK)))")
 		}
 	}
@@ -331,28 +322,37 @@ func setEnv(env []string, key, val string) []string {
 	return append(out, prefix+val)
 }
 
-func attributeDenial(output string, pol Policy) (Violation, bool) {
+func attributeDenial(output string, pol Policy) []Violation {
 	low := strings.ToLower(output)
-	network := Violation{Kind: "network", Detail: "sandbox blocked a network operation"}
-	if strings.Contains(low, "operation not permitted") {
-		if strings.Contains(low, "/dev/tcp") || strings.Contains(low, "connect") ||
-			strings.Contains(low, "network") || strings.Contains(low, "socket") {
-			return network, true
+	cut := pol.Network == NetNone || pol.Network == NetAllowlist
+	network := Violation{Kind: "network", Detail: "sandbox blocked a network operation (network disabled for this profile)"}
+	files := Violation{Kind: "filesystem", Detail: "sandbox blocked access outside the policy's read/write roots"}
+	netRefused, fileRefused := cut && containsAny(low, netCutSignatures), false
+	for line := range strings.Lines(low) {
+		if !strings.Contains(line, "operation not permitted") {
+			continue
 		}
-		return Violation{Kind: "filesystem", Detail: "sandbox blocked access outside the policy's read/write roots"}, true
-	}
-	if pol.Network == NetNone || pol.Network == NetAllowlist {
-		for _, sig := range netCutSignatures {
-			if strings.Contains(low, sig) {
-				network.Detail = "sandbox blocked a network operation (network disabled for this profile)"
-				return network, true
-			}
+		if cut && containsAny(line, []string{"/dev/tcp", "connect", "network", "socket"}) {
+			netRefused = true
+		} else {
+			fileRefused = true
 		}
 	}
-	if strings.Contains(low, "could not read username for") || strings.Contains(low, "could not read password for") {
-		return Violation{Kind: "filesystem", Detail: "git could not reach a saved login (the keychain and the credential files are closed in the sandbox)"}, true
+	switch {
+	case netRefused && fileRefused:
+		return []Violation{files, network}
+	case fileRefused:
+		return []Violation{files}
+	case netRefused:
+		return []Violation{network}
+	case containsAny(low, []string{"could not read username for", "could not read password for"}):
+		return []Violation{{Kind: "filesystem", Detail: "git could not reach a saved login (the keychain and the credential files are closed in the sandbox)"}}
 	}
-	return Violation{}, false
+	return nil
+}
+
+func containsAny(s string, subs []string) bool {
+	return slices.ContainsFunc(subs, func(sub string) bool { return strings.Contains(s, sub) })
 }
 
 var netCutSignatures = []string{
@@ -379,7 +379,7 @@ func sbplStr(s string) string {
 
 const maxLinks = 255
 
-func followLinks(p string) (real string, links []string) {
+func followLinks(p string) (real string, links []string, err error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		abs = filepath.Clean(p)
@@ -389,11 +389,17 @@ func followLinks(p string) (real string, links []string) {
 		next := filepath.Join(at, rest[0])
 		rest = rest[1:]
 		target, err := os.Readlink(next)
-		if err != nil || followed == maxLinks {
+		if err != nil {
+			if !plainPath(at, err) {
+				return "", nil, fmt.Errorf("the sandbox cannot tell whether %s is a symbolic link (%w), so nothing was run; "+
+					"make the folder %s searchable again (chmod u+x), or take the entry out of the settings", next, err, at)
+			}
 			at = next
 			continue
 		}
-		followed++
+		if followed++; followed > maxLinks {
+			return "", nil, fmt.Errorf("the sandbox does not open %s: it leads through more than %d symbolic links, so nothing was run", p, maxLinks)
+		}
 		if at != "/" {
 			links = append(links, next)
 		}
@@ -402,26 +408,45 @@ func followLinks(p string) (real string, links []string) {
 		}
 		rest = append(strings.Split(target, "/"), rest...)
 	}
-	return at, links
+	return at, links, nil
+}
+
+func plainPath(folder string, err error) bool {
+	for _, known := range []error{syscall.EINVAL, syscall.ENOENT, syscall.ENOTDIR, syscall.EPERM} {
+		if errors.Is(err, known) {
+			return true
+		}
+	}
+	if !errors.Is(err, syscall.EACCES) {
+		return false
+	}
+	fi, serr := os.Stat(folder)
+	if serr != nil {
+		return true
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) != os.Geteuid()
 }
 
 type seatbeltFolders struct {
 	reads, writes, own, denies, links []string
 }
 
-func resolveFolders(pol Policy, scratch string) (seatbeltFolders, error) {
+func resolveFolders(pol Policy) (seatbeltFolders, error) {
 	var f seatbeltFolders
-	own := []string{pol.WorkDir, scratch}
-	for _, p := range slices.Concat(pol.WriteRoots, own) {
+	for _, p := range append(slices.Clone(pol.WriteRoots), pol.WorkDir) {
 		if p == "" {
 			continue
 		}
-		real, links := followLinks(p)
+		real, links, err := followLinks(p)
+		if err != nil {
+			return f, err
+		}
 		if len(links) > 0 {
 			return f, linkedFolderError(p, links[0])
 		}
 		f.writes = append(f.writes, real)
-		if slices.Contains(own, p) {
+		if p == pol.WorkDir {
 			f.own = append(f.own, real)
 		}
 	}
@@ -430,7 +455,10 @@ func resolveFolders(pol Policy, scratch string) (seatbeltFolders, error) {
 		if p == "" {
 			continue
 		}
-		real, links := followLinks(p)
+		real, links, err := followLinks(p)
+		if err != nil {
+			return f, err
+		}
 		for _, l := range links {
 			if withinAny(l, f.writes) {
 				return f, linkedFolderError(p, l)
@@ -442,7 +470,10 @@ func resolveFolders(pol Policy, scratch string) (seatbeltFolders, error) {
 		if p == "" {
 			continue
 		}
-		real, links := followLinks(p)
+		real, links, err := followLinks(p)
+		if err != nil {
+			return f, err
+		}
 		f.denies, f.links = append(f.denies, real), append(f.links, links...)
 	}
 	f.links = dedupPaths(f.links)

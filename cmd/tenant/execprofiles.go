@@ -277,6 +277,9 @@ func containerGrantError(surface string, p execProfileSetting) error {
 
 func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	backend, why := builtinExec()
+	if backend != "host" {
+		why = ""
+	}
 	p := execProfile{
 		Backend:  backend,
 		Fallback: why,
@@ -347,9 +350,64 @@ func builtinWriteRoots() []string {
 	return append(userWriteRoots(home), "/tmp")
 }
 
-var builtinExec = sync.OnceValues(func() (backend, why string) {
-	return chooseBuiltinExec(sandbox.Restricted)
-})
+const (
+	sandboxCheckKept  = time.Minute
+	sandboxCheckRetry = 5 * time.Second
+)
+
+var builtinExec = recheckedExec(func() (backend, why string) { return chooseBuiltinExec(sandbox.Restricted) }, time.Now)
+
+func recheckedExec(check func() (backend, why string), now func() time.Time) func() (backend, why string) {
+	var mu sync.Mutex
+	var backend, why string
+	var until time.Time
+	return func() (string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if backend == "" || !now().Before(until) {
+			backend, why = check()
+			keep := sandboxCheckKept
+			if why != "" {
+				keep = sandboxCheckRetry
+			}
+			until = now().Add(keep)
+		}
+		return backend, why
+	}
+}
+
+type sandboxDownError struct{ why string }
+
+func (e sandboxDownError) Error() string { return "the sandbox could not start: " + e.why }
+
+func sandboxDown(backend string) error {
+	if backend != "restricted" {
+		return nil
+	}
+	if builtin, why := builtinExec(); builtin == backend && why != "" {
+		return sandboxDownError{why}
+	}
+	return nil
+}
+
+type downBackend struct {
+	sandbox.Backend
+	down error
+}
+
+func (b downBackend) Run(context.Context, sandbox.Command, sandbox.Policy) (sandbox.Result, error) {
+	return sandbox.Result{ExitCode: 126, ExitStatus: "the command was not run",
+		Violations: []sandbox.Violation{{Kind: "sandbox", Detail: b.down.Error()}}}, nil
+}
+
+func commandBackend(ctx context.Context, p execProfile, surface string) (sandbox.Backend, error) {
+	if down := sandboxDown(p.Backend); down != nil && p.Policy.Enforce {
+		if be, err := sandbox.For(p.Backend); err == nil {
+			return downBackend{be, down}, nil
+		}
+	}
+	return profileBackend(ctx, p, surface)
+}
 
 func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why string) {
 	be, err := restricted()
@@ -363,7 +421,7 @@ func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why
 		err = fmt.Errorf("%s: %s", exitText(res), strings.TrimSpace(res.Output))
 	}
 	if err != nil {
-		return "host", "the restricted backend could not run a test command: " + err.Error()
+		return "restricted", "a test command failed: " + err.Error()
 	}
 	return "restricted", ""
 }
@@ -546,8 +604,15 @@ func profileStarter(resolve func(ctx context.Context) (execProfile, string, erro
 		if err != nil {
 			return nil, err
 		}
+		down := sandboxDown(p.Backend)
+		if down != nil && p.Policy.Enforce && !osys.IsBackground(ctx) {
+			return nil, osys.ErrNoBackground
+		}
 		be, err := profileBackend(ctx, p, surface)
 		if err != nil {
+			if down != nil {
+				return nil, fmt.Errorf("the command was not started in the background: %w", err)
+			}
 			return nil, osys.ErrNoBackground
 		}
 		confined := be.Isolation() != sandbox.IsolationNone
@@ -770,7 +835,7 @@ func credentialStoresIn(home, roaming, local string) []string {
 func expandHome(p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[1:])
+			return filepath.Join(resolvedPath(home), p[1:])
 		}
 	}
 	return p
@@ -801,7 +866,7 @@ func sandboxRunner(cfgDir, dataDir string, confirm confirmFunc) runnerFunc {
 
 func profileRunner(p execProfile, surface string, confirm confirmFunc) runnerFunc {
 	return func(ctx context.Context, command string, timeout time.Duration) (string, error) {
-		be, err := profileBackend(ctx, p, surface)
+		be, err := commandBackend(ctx, p, surface)
 		if err != nil {
 			return "", fmt.Errorf("sandbox: the %s exec profile's backend %q is unavailable, so the command was not run (fail closed): %w",
 				surface, p.Backend, err)
@@ -856,6 +921,9 @@ func profileBackend(ctx context.Context, p execProfile, surface string) (sandbox
 
 func readyBackend(ctx context.Context, name string) (sandbox.Backend, error) {
 	be, err := sandbox.For(name)
+	if err == nil {
+		err = sandboxDown(name)
+	}
 	if err == nil {
 		if a, ok := be.(sandbox.Available); ok {
 			err = a.Available(ctx)
@@ -1063,7 +1131,7 @@ func refusedPath(output string) string {
 }
 
 func runSandboxShell(ctx context.Context, command string, p execProfile) (string, error) {
-	be, err := profileBackend(ctx, p, surfaceCronShell)
+	be, err := commandBackend(ctx, p, surfaceCronShell)
 	if err != nil {
 		return "", fmt.Errorf("sandbox: the cron-shell exec profile's backend %q is unavailable, so the job was not run (fail closed): %w",
 			p.Backend, err)

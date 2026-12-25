@@ -3975,11 +3975,11 @@ Writes the `model` log.
 - **Fields:** `path`, `err`
 - **Find it:** `provider:model id:2014`
 
-**What it means.** The temporary folder one claudecode call ran in is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
+**What it means.** The folder one claudecode call ran in, under claude/ in the data folder, is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
 
 **Why it happens.** The folder could not be deleted: a file in it was still open, or its permissions changed.
 
-**What to do.** Delete the folder named by path. The operating system also clears its temporary folder in time.
+**What to do.** Delete the folder named by path. Tenant also clears one that is older than a week.
 
 ### model 2015
 
@@ -6358,11 +6358,11 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2001`
 
-**What it means.** The boundary refused a file or network access, and the command was not run again: its failure went back to the model or the cron job.
+**What it means.** The boundary refused a file or network access, or the sandbox could not start, and the command was not run outside it: the failure went back to the model or the cron job.
 
-**Why it happens.** The command reached outside the profile's roots or network, or started a Windows program. Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).
+**Why it happens.** The command reached outside the profile's roots or network, or started a Windows program, or the macOS sandbox failed its check (violations says why). Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).
 
-**What to do.** None if the refusal was right. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.
+**What to do.** None if the refusal was right. If the sandbox could not start, repair what violations names: Tenant tries again at the next command. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.
 
 ### sandbox 2002
 
@@ -6386,7 +6386,7 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2003`
 
-**What it means.** The boundary refused an access, a person approved os_exec_unsandboxed, and the command ran again outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
+**What it means.** The boundary refused an access, or the sandbox could not start; a person approved os_exec_unsandboxed, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
 
 **Why it happens.** The command needed an access outside the profile, and the operator allowed it once.
 

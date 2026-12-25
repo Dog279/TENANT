@@ -43,6 +43,25 @@ type Backend struct {
 	binErr  error
 
 	ledger *ledger
+
+	scratch func() (string, error)
+}
+
+func NewIn(scratch func() (string, error)) model.BackendFactory {
+	return func(ctx context.Context, p model.Profile, log *slog.Logger) (any, error) {
+		b, err := New(ctx, p, log)
+		if own, ok := b.(*Backend); ok {
+			own.scratch = scratch
+		}
+		return b, err
+	}
+}
+
+func (b *Backend) newScratch() (string, error) {
+	if b.scratch == nil {
+		return os.MkdirTemp("", "tenant-claude-")
+	}
+	return b.scratch()
 }
 
 func New(_ context.Context, p model.Profile, log *slog.Logger) (any, error) {
@@ -67,7 +86,7 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	}
 
 	adapter := toolfmt.AdapterFor(b.profile.ToolFormat)
-	scratch, err := os.MkdirTemp("", "tenant-claude-")
+	scratch, err := b.newScratch()
 	if err != nil {
 		return nil, fmt.Errorf("%w: claude -p: %v", model.ErrInternal, err)
 	}

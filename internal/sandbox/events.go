@@ -15,9 +15,9 @@ var Exited = Events.Event(1001, event.Info, "Run", "Command exited: {status}", "
 		"None. A non-zero exit is the command's own result, which the model sees.")
 
 var Refused = Events.Event(2001, event.Warning, "Refusal", "The sandbox refused a command: {violations}", "surface", "backend", "command", "exit", "violations").
-	Doc("The boundary refused a file or network access, and the command was not run again: its failure went back to the model or the cron job.",
-		"The command reached outside the profile's roots or network, or started a Windows program. Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).",
-		"None if the refusal was right. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.")
+	Doc("The boundary refused a file or network access, or the sandbox could not start, and the command was not run outside it: the failure went back to the model or the cron job.",
+		"The command reached outside the profile's roots or network, or started a Windows program, or the macOS sandbox failed its check (violations says why). Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).",
+		"None if the refusal was right. If the sandbox could not start, repair what violations names: Tenant tries again at the next command. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.")
 
 var WouldRefuse = Events.Event(2002, event.Warning, "Refusal", "Dry run: the sandbox would have refused a command, which ran outside it: {violations}", "surface", "backend", "command", "exit", "violations").
 	Doc("The profile is in dry run (\"enforce\": false): the boundary refused an access, and the command ran again outside the sandbox, unconfined, on the host, so the refusal is only reported.",
@@ -25,7 +25,7 @@ var WouldRefuse = Events.Event(2002, event.Warning, "Refusal", "Dry run: the san
 		"Widen the profile for the accesses that are legitimate, then turn enforce on. Until then the sandbox confines nothing on this surface.")
 
 var Escalated = Events.Event(2003, event.Warning, "Refusal", "A command the sandbox refused was approved to run outside it: {violations}", "surface", "backend", "command", "exit", "violations").
-	Doc("The boundary refused an access, a person approved os_exec_unsandboxed, and the command ran again outside the sandbox, unconfined, on the host. The approval itself is in the Security log.",
+	Doc("The boundary refused an access, or the sandbox could not start; a person approved os_exec_unsandboxed, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.",
 		"The command needed an access outside the profile, and the operator allowed it once.",
 		"If the same escalation keeps being approved, approve it \"always\": that saves the refused folder as an exception for the surface (exec_exceptions), so the access stays confined to what it needs.")
 

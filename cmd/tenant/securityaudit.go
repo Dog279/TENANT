@@ -427,10 +427,12 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 }
 
 func executionFindings(surfaces []surfaceProbe, add func(id, area string, severity auditSeverity, summary, remedy string)) {
-	var host, dry, closed []string
-	why := ""
+	var host, dry, closed, down []string
+	why, downWhy := "", ""
 	for _, s := range surfaces {
 		switch {
+		case s.down():
+			down, downWhy = append(down, s.Surface), s.Error
 		case s.failsClosed():
 			closed = append(closed, s.Surface+" ("+s.Error+")")
 		case s.unconfined():
@@ -451,6 +453,11 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 		add("execution.dry-run", "execution", auditWarning,
 			"the execution sandbox is in dry run ("+strings.Join(dry, ", ")+"): what it refuses is logged, then re-run on the host, so it confines nothing yet",
 			"read the sandbox log (the dashboard's sandbox tab), then remove \"enforce\": false from exec_profiles: the default enforces")
+	}
+	if len(down) > 0 {
+		add("execution.sandbox-down", "execution", auditWarning,
+			downWhy+" ("+strings.Join(down, ", ")+"): commands ask to run outside the sandbox, or fail",
+			"repair what the error names (`tenant sandbox selftest` tries the sandbox)")
 	}
 	if len(closed) > 0 {
 		add("execution.unavailable", "execution", auditWarning,

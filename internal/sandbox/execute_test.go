@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -111,5 +112,9 @@ func TestWithin(t *testing.T) {
 		if got := within(c.p, c.root); got != c.want {
 			t.Errorf("within(%q, %q) = %v, want %v", c.p, c.root, got, c.want)
 		}
+	}
+	folds := runtime.GOOS == "windows" || runtime.GOOS == "darwin"
+	if within("/a/B/c", "/A/b") != folds {
+		t.Errorf("letter case: within must fold it on %s: %v", runtime.GOOS, folds)
 	}
 }

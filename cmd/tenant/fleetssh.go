@@ -30,7 +30,7 @@ func sshGoes(ctx context.Context, word string) (string, []string, error) {
 		return "", nil, err
 	}
 	backend, _ := builtinExec()
-	be, err := sandbox.For(backend)
+	be, err := readyBackend(ctx, backend)
 	if err != nil {
 		return "", nil, err
 	}

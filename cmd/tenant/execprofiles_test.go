@@ -321,14 +321,33 @@ func TestChooseBuiltinExec(t *testing.T) {
 	}{
 		{"no restricted backend (Linux, Windows)", none, "host", "macOS-only"},
 		{"macOS", ok(sandbox.Result{}, nil), "restricted", ""},
-		{"macOS, the test command fails", ok(sandbox.Result{ExitCode: 71, Output: "sandbox_apply: Operation not permitted"}, nil), "host", "sandbox_apply"},
-		{"macOS, the backend can't start", ok(sandbox.Result{}, errors.New("no sandbox-exec")), "host", "no sandbox-exec"},
+		{"macOS, the test command fails", ok(sandbox.Result{ExitCode: 71, Output: "sandbox_apply: Operation not permitted"}, nil), "restricted", "sandbox_apply"},
+		{"macOS, the backend can't start", ok(sandbox.Result{}, errors.New("no sandbox-exec")), "restricted", "no sandbox-exec"},
 	} {
 		got, why := chooseBuiltinExec(tc.restricted)
 		if got != tc.want || !strings.Contains(why, tc.why) || (tc.why == "") != (why == "") {
 			t.Errorf("%s: %s (%q), want %s (%q)", tc.name, got, why, tc.want, tc.why)
 		}
 	}
+}
+
+func TestTheSandboxCheckIsMadeAgain(t *testing.T) {
+	now, runs, why := time.Unix(0, 0), 0, "broken"
+	exec := recheckedExec(func() (string, string) { runs++; return "restricted", why }, func() time.Time { return now })
+	step := func(after time.Duration, wantRuns int, wantWhy string) {
+		t.Helper()
+		now = now.Add(after)
+		if be, got := exec(); be != "restricted" || got != wantWhy || runs != wantRuns {
+			t.Errorf("after %s: %s %q, %d checks; want %q, %d", after, be, got, runs, wantWhy, wantRuns)
+		}
+	}
+	step(0, 1, "broken")
+	why = ""
+	step(time.Second, 1, "broken")
+	step(sandboxCheckRetry, 2, "")
+	why = "broken again"
+	step(sandboxCheckKept-time.Second, 2, "")
+	step(time.Second, 3, "broken again")
 }
 
 type fakeBackend struct {

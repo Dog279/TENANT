@@ -142,7 +142,7 @@ func TestSeatbeltProfile_Services(t *testing.T) {
 	for network, want := range map[NetworkMode][]string{
 		NetInherit: {users, trust}, NetFull: {users, trust}, NetNone: {users}, NetAllowlist: {users},
 	} {
-		_, profile, err := confine(Policy{Network: network, DenyRoots: []string{"/srv/secret"}})
+		profile, err := confine(Policy{Network: network, DenyRoots: []string{"/srv/secret"}})
 		if err != nil {
 			t.Fatal(err)
 		}

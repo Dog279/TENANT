@@ -97,6 +97,8 @@ func EscapeControl(s string) string {
 	return b.String()
 }
 
+const hostRerun = "; approving re-runs the command on the host, with no file and no network boundary"
+
 func RiskSummary(b Backend, cmd Command, refused Result) string {
 	kinds := map[string]Violation{}
 	for _, v := range refused.Violations {
@@ -116,20 +118,27 @@ func RiskSummary(b Backend, cmd Command, refused Result) string {
 		case tier:
 			parts = append(parts, "filesystem: "+v.Detail+"; the refusal names no path the sandbox can grant, so there is nothing to approve")
 		default:
-			parts = append(parts, "filesystem: "+v.Detail+"; approving re-runs the command on the host with no filesystem boundary")
+			parts = append(parts, "filesystem: "+v.Detail)
 		}
 	}
 	if v, ok := kinds["network"]; ok {
 		if tier {
 			parts = append(parts, "network: "+v.Detail+"; approving gives this one command the network (full: the host's loopback, LAN and tailnet are reachable), still inside the sandbox")
 		} else {
-			parts = append(parts, "network: "+v.Detail+"; approving re-runs the command on the host with its full network")
+			parts = append(parts, "network: "+v.Detail)
 		}
+	}
+	if v, ok := kinds["sandbox"]; ok {
+		parts = append(parts, v.Detail)
 	}
 	if len(parts) == 0 {
 		return "nothing to approve: the refusal is a limit (timeout, memory, output cap), which re-running cannot change"
 	}
-	return strings.Join(parts, " | ")
+	said := strings.Join(parts, " | ")
+	if _, program := kinds["program"]; program || !tier {
+		said += hostRerun
+	}
+	return said
 }
 
 func grantScope(path string) string {
