@@ -48,9 +48,10 @@ Releases page.
   the cost of every command that needs the network. **A sandboxed command can also read the
   starting environment and arguments of your other processes**, which no macOS sandbox rule
   stops: the 1Password service account token while `op` runs, the `env_set` and `env_pass`
-  values of a local MCP server, and a key Tenant was started with. Prefer 1Password Connect or
-  the desktop sign-in, and for an MCP server a key file in its work folder in the data
-  folder. On macOS Tenant's browser now keeps its profile in `browser/` in the data folder and is controlled on a port from 47700 to 47763,
+  values of a local MCP server, and a key Tenant was started with. For 1Password
+  prefer the `connect` or `desktop` sign-in, which give `op` no token (`service_account` and
+  `desktop_setup` both put one in its environment), and for an MCP server a key file in its
+  work folder in the data folder. On macOS Tenant's browser now keeps its profile in `browser/` in the data folder and is controlled on a port from 47700 to 47763,
   which commands cannot connect to, through Tenant's web proxy either, whatever
   `--web-private-network` allows; put a server of your own on another port. Commands and the
   file tools cannot replace the binary an update tries out or the previous one kept beside it.

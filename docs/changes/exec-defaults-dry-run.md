@@ -233,8 +233,9 @@ refused in a dry run too.
   `env_set` and `env_pass` values of a local MCP server while it runs, and a key Tenant was started
   with. No profile rule closes it. On macOS 26.7.3 `sysctl` with `KERN_PROCARGS2` still answered under
   a deny of `sysctl-read` by name, by prefix and as a whole, of `process-info*`, and of the system
-  call by number. Prefer a 1Password Connect server or the desktop sign-in, and give an MCP server its
-  key in a file in its own work folder (`mcp/<name>` in the data folder), which commands cannot read.
+  call by number. For 1Password prefer the `connect` or `desktop` sign-in, which give `op` no token
+  (`service_account` and `desktop_setup` both put a service account token in its environment), and
+  give an MCP server its key in a file in its own work folder (`mcp/<name>` in the data folder), which commands cannot read.
   `SECURITY.md` has the full list.
   - *Follow-up, not done here.* Neither secret can move to a file descriptor or to standard input at
     no cost: `op` takes a service account token from its environment only, and what an MCP server

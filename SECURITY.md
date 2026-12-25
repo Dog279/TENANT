@@ -530,8 +530,10 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   the 1Password service account token while a call to `op` runs, the `env_set`
   and `env_pass` values of a local MCP server while it runs, and any key Tenant
   itself was started with, in a variable or as a flag (`--api-key`). To keep
-  them away: sign 1Password in with a Connect server or the desktop app, give
-  an MCP server its key in a file in the server's own work folder (`mcp/<name>`
+  them away: set 1Password's `auth` to `connect` or `desktop`, which give `op`
+  no token (`service_account` and `desktop_setup`, the first choice
+  `/configure onepassword` offers, both put a service account token in its
+  environment), give an MCP server its key in a file in the server's own work folder (`mcp/<name>`
   in the data folder unless you set another), which commands cannot read, save Tenant's keys with `/configure`, or run the
   surface's commands in `container`, which sees none of the Mac's processes.
   **While the network is open, a sandboxed command can reach whatever listens
