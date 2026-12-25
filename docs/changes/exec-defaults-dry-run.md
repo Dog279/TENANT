@@ -298,12 +298,14 @@ refused in a dry run too.
 - **git and gh keep asking when the login is in the keychain**, and so does a command with
   anything in it that is not on the list in `internal/plugins/osys/logins.go`: a pipe, a
   variable, `$(...)`, a heredoc, a wildcard, `git config`, `git lfs`, `git -c`, an `http://` address for
-  gh, an option that is not listed, or another program. A quoted text with a space or a sign such as `(`
-  or `#` is accepted only as the separate value of `git commit -m` or `--message`, of `-m` in `git tag`,
-  `git merge` and `git stash push`, of `--title` and `--body` in `gh pr create` and `gh issue create`, of
-  `--body` in `gh pr comment`, `gh pr review` and `gh issue comment`, and of `--subject` and `--body` in
-  `gh pr merge`; quoted as a whole, with no `$`, backtick or backslash inside double quotes and no tab or
-  other control character. `--title="two words"`, `-am "two words"` and `-t "two words"` keep asking.
+  gh to go to (not one in a title, body or comment), an option that is not listed, or another program. A
+  quoted text with a space or a sign such as `(` or `#` is accepted only as the separate value of `-m` or
+  `--message` in `git commit` (`-am` too), `git tag` and `git merge`; of `-m` in `git stash push`; of `--title` and `--body` in `gh pr create`, `gh pr edit`,
+  `gh issue create` and `gh issue edit`; of `--body` in `gh pr comment`, `gh pr review` and
+  `gh issue comment`; of `--subject` and `--body` in `gh pr merge`; of `--comment` in `close` and `reopen`
+  of `gh pr` and `gh issue`; and of `--reason` in `gh issue close`; gh's short forms (`-t`, `-b`, `-c`,
+  `-r`) count too. It is quoted as a whole, with no `$`, backtick or backslash inside double quotes and
+  no tab or other control character. `--title="two words"`, `--label "two words"` and `--search "two words"` keep asking.
   `2>&1` is accepted at the end of a call. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
   fails, and signed commits ask. When `SSH_AUTH_SOCK` is a link in a folder commands may write, or
   leads through one, git and gh do not get the agent: name the socket itself, or keep the link elsewhere.

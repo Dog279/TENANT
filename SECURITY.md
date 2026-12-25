@@ -586,7 +586,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   such a text on unchanged. An option that names a
   program, writes a file the text names or reads one outside the repository is
   not on it, nor is a wildcard, a variable, a pipe, an `http://` address for gh
-  (its token would travel unencrypted) or a redirection other than to
+  to go to (its token would travel unencrypted; in a title, body or comment it
+  is only text) or a redirection other than to
   `/dev/null` or `2>&1` at the end of a call; what is not on it gets the
   sandbox without the logins. The
   rule is not a boundary against a hostile repository. A process that a hook leaves

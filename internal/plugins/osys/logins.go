@@ -36,16 +36,22 @@ var (
 	shortOptions = regexp.MustCompile(`^-[A-Za-z]{2,}$`)
 
 	freeText = map[string]string{
-		"git commit":       "-m --message",
-		"git tag":          "-m",
-		"git merge":        "-m",
+		"git commit":       "-m --message -am",
+		"git tag":          "-m --message",
+		"git merge":        "-m --message",
 		"git stash push":   "-m",
-		"gh pr create":     "--title --body",
-		"gh pr comment":    "--body",
-		"gh pr review":     "--body",
-		"gh pr merge":      "--subject --body",
-		"gh issue create":  "--title --body",
-		"gh issue comment": "--body",
+		"gh pr create":     "--title -t --body -b",
+		"gh pr edit":       "--title -t --body -b",
+		"gh pr comment":    "--body -b",
+		"gh pr review":     "--body -b",
+		"gh pr close":      "--comment -c",
+		"gh pr reopen":     "--comment -c",
+		"gh pr merge":      "--subject -t --body -b",
+		"gh issue create":  "--title -t --body -b",
+		"gh issue edit":    "--title -t --body -b",
+		"gh issue comment": "--body -b",
+		"gh issue close":   "--comment -c --reason -r",
+		"gh issue reopen":  "--comment -c",
 	}
 
 	takesAttached = []string{"git pull -r", "git checkout -t", "git switch -t"}
@@ -246,9 +252,6 @@ func loginCall(words []loginWord) (known, login bool) {
 	if program == "cd" {
 		return len(words) == 2 && len(texts) == 2 && texts[1][0] != '-', false
 	}
-	if program == "gh" && slices.ContainsFunc(words, func(w loginWord) bool { return w.plain && strings.HasPrefix(w.text, "http://") }) {
-		return false, false
-	}
 	for program == "git" && at < len(texts) {
 		if texts[at] == "--no-pager" {
 			at++
@@ -269,12 +272,14 @@ func loginCall(words []loginWord) (known, login bool) {
 
 func listedArgs(verb string, v loginVerb, args []loginWord) bool {
 	options, free, most := strings.Fields(v.options), strings.Fields(freeText[verb]), v.most
-	if strings.HasPrefix(verb, "gh ") {
+	gh := strings.HasPrefix(verb, "gh ")
+	if gh {
 		options = append(options, "-R=", "--repo=")
 	}
+	unencrypted := func(word string) bool { return gh && strings.HasPrefix(word, "http://") }
 	for i := 0; i < len(args); i++ {
 		a := args[i].text
-		if !args[i].plain {
+		if !args[i].plain || unencrypted(a) {
 			return false
 		}
 		if a[0] != '-' {
@@ -288,7 +293,8 @@ func listedArgs(verb string, v loginVerb, args []loginWord) bool {
 		case slices.Contains(options, a), value && strings.HasPrefix(a, "--") && slices.Contains(options, name+"="):
 		case slices.Contains(free, a) && i+1 < len(args) && args[i+1].quoted:
 			i++
-		case slices.Contains(options, a+"=") && i+1 < len(args) && args[i+1].plain && args[i+1].text[0] != '-':
+		case slices.Contains(options, a+"=") && i+1 < len(args) && args[i+1].plain && args[i+1].text[0] != '-' &&
+			(slices.Contains(free, a) || !unencrypted(args[i+1].text)):
 			i++
 		case shortOptions.MatchString(a) && combined(verb, a[1:], options):
 		default:

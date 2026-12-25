@@ -23,9 +23,10 @@ Releases page.
   quoted text with a space or a sign, except where a message, a title or a body belongs:
   `git commit -m "fix: two words" && git push` and `gh pr create --title "Add it" --body "Closes
   #12."` get the logins. Such a text is quoted as a whole and stands apart from its option (not
-  `--title="Add it"`, not `-am "two words"`), and in double quotes it holds no `$`, backtick or
-  backslash. `2>&1` may end a call. A `gh` call that names an `http://` address asks too, because
-  gh would send its token there unencrypted. **The price:** whatever git
+  `--title="Add it"`), and in double quotes it holds no `$`, backtick or
+  backslash. `2>&1` may end a call. A `gh` call that is told to go to an `http://` address (`gh api
+  http://...`, `-R http://...`) asks too, because gh would send its token there unencrypted; a title, a
+  body or a comment that is such a link does not. **The price:** whatever git
   or gh run from the repository or its remote has the same reach, not only what an earlier
   command wrote. A hook, a filter or a setting in a repository, one that the same command just
   cloned included, can log in as you to any host that accepts your keys, sign with them, and can read gh's login and
