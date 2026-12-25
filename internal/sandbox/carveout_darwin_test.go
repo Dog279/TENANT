@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -131,4 +132,31 @@ func processGone(pid int, within time.Duration) bool {
 		time.Sleep(50 * time.Millisecond)
 	}
 	return false
+}
+
+func TestSeatbeltProfile_Services(t *testing.T) {
+	const (
+		users = `(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))`
+		trust = `(allow mach-lookup (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent"))`
+	)
+	for network, want := range map[NetworkMode][]string{
+		NetInherit: {users, trust}, NetFull: {users, trust}, NetNone: {users}, NetAllowlist: {users},
+	} {
+		profile, err := confine(Policy{Network: network, DenyRoots: []string{"/srv/secret"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, line := range strings.Split(profile, "\n") {
+			if strings.Contains(line, "mach-lookup") {
+				got = append(got, line)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("network %s: mach services %q, want %q", network, got, want)
+		}
+		if !strings.Contains(profile, "(allow signal (target same-sandbox))") {
+			t.Errorf("network %s: a command cannot end its own children", network)
+		}
+	}
 }

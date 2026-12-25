@@ -1103,7 +1103,7 @@ func cmdResearch(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	teamWeb := true
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 

@@ -27,17 +27,48 @@ type chatPageData struct {
 	layoutData
 	Conversation string
 	Transcript   []template.HTML
-	CanClear     bool
+	Wait         template.HTML
+	ClearNote    string
+	Busy         bool
+	Ctx          *ContextView
+	Commands     []CommandView
+	Sessions     bool
+	Picker       *chatPicker
 	Msg, Err     string
 }
 
 type conversationClearer interface{ ClearIdle() bool }
 
+func (s *Server) clearNote() string {
+	if _, ok := s.agent.(conversationClearer); !ok {
+		return ""
+	}
+	if s.chats != nil {
+		return chatClearListed
+	}
+	return chatClearRecalled
+}
+
 func (s *Server) handleChatPage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
 	d := chatPageData{layoutData: layoutData{Title: "Chat", Page: "chat"}, Conversation: s.conversation()}
-	d.Msg, d.Err = issuedFlash(r.URL.Query())
+	d.Sessions = s.chatOperator(r)
+	if d.Sessions && q.Has("sessions") {
+		d.Picker = s.chatPickerView(r.Context())
+	}
+	if q.Has("sessions") && r.Header.Get("Datastar-Request") != "" {
+		s.formReply(w, r, "/chat", "", "", func() (string, error) { return part(s.tmpl.chat, "chat-sessions", d) })
+		return
+	}
+	d.Msg, d.Err = issuedFlash(q)
 	d.Transcript = s.transcriptHTML(chatExchanges)
-	_, d.CanClear = s.agent.(conversationClearer)
+	d.Wait = template.HTML(waitRows(s.coord.waiting()))
+	d.ClearNote = s.clearNote()
+	d.Busy = s.turnRunning()
+	d.Commands = s.commandMenu()
+	if s.chat.Context != nil {
+		d.Ctx = s.contextView(s.chat.Context())
+	}
 	s.render(w, s.tmpl.chat, d)
 }
 
@@ -50,7 +81,23 @@ func (s *Server) conversation() string {
 
 func clearedChat(id string) []byte {
 	return patchElements("#chat-log:not(:has(#conv-"+id+"))", "inner",
-		`<div class="msg sys" id="conv-`+id+`"><div class="dim">New conversation. Your agent no longer sees the earlier messages; its memory is kept.</div></div>`)
+		`<div class="msg sys" id="conv-`+id+`"><div class="dim">New conversation. Your agent may still recall the earlier one from memory.</div></div>`)
+}
+
+func chatLog(conv string, msgs []working.Message) string {
+	var b strings.Builder
+	b.WriteString(`<span id="conv-` + conv + `" hidden></span>`)
+	for _, h := range transcriptCards(msgs, chatExchanges) {
+		b.WriteString(string(h))
+	}
+	return b.String()
+}
+
+func shownChat(conv string, msgs []working.Message) []byte {
+	if len(msgs) == 0 {
+		return clearedChat(conv)
+	}
+	return patchElements("#chat-log:not(:has(#conv-"+conv+"))", "inner", chatLog(conv, msgs))
 }
 
 func (s *Server) SetTranscript(fn func() []working.Message) { s.transcript = fn }
@@ -132,7 +179,7 @@ func transcriptCards(msgs []working.Message, n int) []template.HTML {
 				add(sysRow("Earlier messages were summarized to save room."))
 			}
 		case m.Role == "user":
-			add(userBubble(m.Content, uicomp.Via(m.Meta)))
+			add(sentBubble(m))
 		case m.Role == "assistant":
 			if text := m.Content + m.JudgeNote(); strings.TrimSpace(text) != "" {
 				add(answerBubble(text, ""))
@@ -150,6 +197,13 @@ func transcriptCards(msgs []working.Message, n int) []template.HTML {
 	}
 	flush()
 	return out
+}
+
+func sentBubble(m working.Message) string {
+	if text, ok := agent.MidTask(m); ok {
+		return markedBubble(text, addedMidTask)
+	}
+	return userBubble(m.Content, uicomp.Via(m.Meta))
 }
 
 func (s *Server) handleEventsSSE(w http.ResponseWriter, r *http.Request) {
@@ -243,6 +297,7 @@ var streamEvery = 100 * time.Millisecond
 const (
 	railCap       = 200
 	chatExchanges = 20
+	addedMidTask  = "added mid-task"
 )
 
 type chatStream struct {
@@ -261,6 +316,7 @@ type chatStream struct {
 	think   time.Time
 
 	stale   bool
+	shown   bool
 	lost    bool
 	unseen  bool
 	turns   map[string]bool
@@ -268,6 +324,18 @@ type chatStream struct {
 	settled map[string]bool
 	redrawn map[string]bool
 	answer  string
+	folded  []string
+
+	carry, drew uint64
+
+	wait      []string
+	waitDrawn int64
+	waitSent  bool
+
+	told    bool
+	busy    bool
+	ctxSent bool
+	ctx     agent.ContextReport
 }
 
 func newChatStream() *chatStream {
@@ -278,6 +346,7 @@ func (cs *chatStream) reset() {
 	cs.cur.Reset()
 	cs.open, cs.dirty, cs.run, cs.think = false, false, nil, time.Time{}
 	cs.settled, cs.redrawn, cs.answer, cs.unseen = nil, nil, "", false
+	cs.folded, cs.carry, cs.drew = nil, 0, 0
 }
 
 func (cs *chatStream) log() string { return "#chat-log:has(#conv-" + cs.conv + ")" }
@@ -311,19 +380,19 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 		cs.backlog = 0
 		return [][]byte{patchElements("#chat-cur", "remove", ""), patchElements("#chat-thinking", "remove", "")}
 	}
-	var b strings.Builder
-	b.WriteString(`<span id="conv-` + cs.conv + `" hidden></span>`)
-	for _, h := range transcriptCards(msgs, chatExchanges) {
-		b.WriteString(string(h))
-	}
+	log := chatLog(cs.conv, msgs)
 	var last time.Time
 	if len(msgs) > 0 {
 		last = msgs[len(msgs)-1].Timestamp
 	}
-	if q, meta := s.coord.asked(last); q != "" {
-		b.WriteString(userBubble(q, uicomp.Via(meta)))
+	id, q, meta := s.coord.asked(last)
+	cs.carry = id
+	if q != "" {
+		log += userBubble(q, uicomp.Via(meta))
+		cs.drew = id
 	}
-	out := [][]byte{patchElements("#chat-log", "inner", b.String())}
+	cs.folded = foldedLast(msgs)
+	out := [][]byte{patchElements("#chat-log", "inner", log)}
 	cs.settled = map[string]bool{}
 	for _, m := range msgs {
 		if m.Role == "tool" {
@@ -344,17 +413,52 @@ func (s *Server) openChat(cs *chatStream, ch <-chan agent.Event, seen string) []
 	return out
 }
 
-func (cs *chatStream) sync(conv string, queued int) [][]byte {
+func foldedLast(msgs []working.Message) (texts []string) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		text, ok := agent.MidTask(msgs[i])
+		if !ok {
+			break
+		}
+		texts = append(texts, text)
+	}
+	return texts
+}
+
+func (cs *chatStream) sync(conv string, queued int, msgs func() []working.Message) [][]byte {
 	if conv == cs.conv {
 		return nil
 	}
 	cs.reset()
 	cs.conv, cs.stale, cs.backlog = conv, true, queued
-	return [][]byte{clearedChat(conv)}
+	now := msgs()
+	cs.shown = len(now) > 0
+	return [][]byte{shownChat(conv, now)}
+}
+
+func (s *Server) waitSync(cs *chatStream) [][]byte {
+	drawn, now := s.coord.waitDrawn.Load(), s.coord.waiting()
+	if cs.waitSent && cs.waitDrawn == drawn && slices.Equal(cs.wait, now) {
+		return nil
+	}
+	cs.waitSent, cs.waitDrawn, cs.wait = true, drawn, now
+	return [][]byte{patchElements("", "", waitRows(now))}
+}
+
+func (s *Server) carrySync(cs *chatStream, ch <-chan agent.Event) [][]byte {
+	id, q := s.coord.carriedTask()
+	if id == 0 || id == cs.carry || len(ch) > 0 {
+		return nil
+	}
+	cs.carry, cs.drew = id, id
+	q, _ = agent.ParseRoutePrefix(q)
+	return [][]byte{append([]byte("id: \n"), patchElements(cs.log(), "append", userBubble(q, ""))...)}
 }
 
 func (s *Server) chatTick(cs *chatStream, ch <-chan agent.Event) [][]byte {
-	out := cs.sync(s.conversation(), len(ch))
+	out := append(cs.sync(s.conversation(), len(ch), s.messages), s.waitSync(cs)...)
+	out = append(out, s.carrySync(cs, ch)...)
+	out = append(out, cs.busyPatch(s.turnRunning())...)
+	out = append(out, s.ctxSync(cs)...)
 	if cs.lost && len(ch) == 0 {
 		return append(out, s.openChat(cs, ch, "")...)
 	}
@@ -374,10 +478,21 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 	}
 	if cs.stale {
 		if ev.Kind == agent.EventTurnStart {
+			cs.lost = cs.lost || queued && cs.shown
 			cs.stale, cs.backlog = false, 0
 			return false
 		}
-		return queued || ev.Kind != agent.EventError
+		return queued || ev.Kind != agent.EventError && ev.Kind != chatCommandDone
+	}
+	if ev.Kind == agent.EventInterject {
+		i := slices.Index(cs.folded, ev.Text)
+		if i >= 0 {
+			cs.folded = slices.Delete(cs.folded, i, i+1)
+		}
+		return queued || i >= 0
+	}
+	if !queued {
+		cs.folded = nil
 	}
 	switch ev.Kind {
 	case agent.EventTurnStart, agent.EventThinking, agent.EventToken, agent.EventFinal, agent.EventTruncated, agent.EventStuck:
@@ -392,15 +507,19 @@ func (cs *chatStream) skip(ev agent.Event) bool {
 }
 
 func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event) [][]byte {
-	out := cs.sync(s.conversation(), len(ch)+1)
+	out := cs.sync(s.conversation(), len(ch)+1, s.messages)
 	cs.lost = cs.lost || len(ch) >= cap(ch)-1
 	started, ended := ev.Agent == "" && ev.Kind == agent.EventTurnStart, ev.Agent == "" && ev.Kind == agent.EventTurnEnd
-	whole := false
+	whole, carried := false, false
 	switch {
 	case started:
-		q, _ := s.coord.asked(time.Time{})
+		_, q, _ := s.coord.asked(time.Time{})
 		q, _ = agent.ParseRoutePrefix(q)
 		cs.turns[ev.TraceID], cs.unseen = true, cs.unseen || q != ev.Text
+		if id, _ := s.coord.carriedTask(); id != 0 && q == ev.Text {
+			carried = cs.drew != id
+			cs.carry, cs.drew = id, id
+		}
 	case ended:
 		whole = !cs.lost && !cs.unseen && cs.turns[ev.TraceID] && len(cs.turns) == 1
 		delete(cs.turns, ev.TraceID)
@@ -411,6 +530,9 @@ func (s *Server) chatEvent(cs *chatStream, ch <-chan agent.Event, ev agent.Event
 	} else {
 		if ended && (cs.lost || len(cs.redrawn) > 0) {
 			out = append(out, s.openChat(cs, ch, "")...)
+		}
+		if carried {
+			out = append(out, patchElements(cs.log(), "append", userBubble(ev.Text, "")))
 		}
 		out = append(out, cs.live(ev)...)
 	}
@@ -434,6 +556,9 @@ func (cs *chatStream) live(ev agent.Event) [][]byte {
 		}
 	}
 	out := append(cs.thinking(ev), cs.railPatches(ev)...)
+	if ev.Agent == "" && ev.Kind == agent.EventInterject {
+		out = append(out, cs.settle()...)
+	}
 	return append(out, cs.patches(ev)...)
 }
 
@@ -820,6 +945,9 @@ func (s *Server) componentAnswer(in chatInput) (string, map[string]any, error) {
 			if err != nil {
 				return "", nil, err
 			}
+			if chatCommandLine(text) {
+				return "", nil, errors.New(c.Kind + ": the message must not start with /; a component never sends a command")
+			}
 			return text, uicomp.Meta(c, tc.ID), nil
 		}
 	}
@@ -849,20 +977,49 @@ func (s *Server) handleChatSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	setSSEHeaders(w)
-	switch {
-	case s.agent == nil:
-		_, _ = w.Write(patchElements("#chat-log", "append",
-			`<div class="msg sys"><div class="dim">Chat isn't available on this Tenant.</div></div>`))
-	case s.coord.startBackground(text, meta, !s.validCookie(r)):
+	if in.component == "" && chatCommandLine(text) {
+		s.chatCommand(w, r, text)
+		flush(w)
+		return
+	}
+	res := s.coord.send(text, meta, s.validCookie(r), in.component == "")
+	switch res {
+	case sendStarted:
 		_, _ = w.Write(patchElements("#chat-log", "append", userBubble(text, via)))
 		_, _ = w.Write([]byte(clearChatBox))
-		s.writeStatusPatch(w)
+	case sendAdded:
+		_, _ = w.Write(patchElements("", "", waitRows(s.coord.waiting())))
+		if s.chat.Held != nil && s.chat.Held() > 0 {
+			_, _ = w.Write(patchElements("#chat-log", "append", sysRow(chatImagesHeld)))
+		}
+		_, _ = w.Write([]byte(clearChatBox))
+	case sendRepeat:
+		_, _ = w.Write([]byte(clearChatBox))
 	default:
-		_, _ = w.Write(patchElements("#chat-log", "append",
-			`<div class="msg sys"><div class="dim">Not sent: your agent is still answering. Your message is still in the box — send it again when it's done, or press Stop.</div></div>`))
-		s.writeStatusPatch(w)
+		if res == sendNotOperator {
+			refused(r, "chat message added without a signed-in browser", r.Pattern)
+		}
+		_, _ = w.Write(patchElements("#chat-log", "append", sysRow(notSent(res))))
 	}
+	s.writeStatusPatch(w)
 	flush(w)
+	if res == sendAdded {
+		s.coord.waitDrawn.Add(1)
+	}
+}
+
+func notSent(res sendResult) string {
+	switch res {
+	case sendOff:
+		return "Chat isn't available on this Tenant."
+	case sendNotOperator:
+		return "Not sent: only a signed-in browser can add a message to the task that is running. Your message is still in the box — send it again when it's done."
+	case sendFull:
+		return "Not sent: " + strconv.Itoa(agent.InboxCap) + " messages are already waiting for this task. Your message is still in the box — send it again in a moment, or press Stop."
+	case sendStopping:
+		return "Not sent: your agent is still stopping. Your message is still in the box — send it again in a moment."
+	}
+	return "Not sent: your agent is still answering. Send it again when it's done, or press Stop."
 }
 
 func (s *Server) writeStatusPatch(w http.ResponseWriter) {
@@ -872,32 +1029,57 @@ func (s *Server) writeStatusPatch(w http.ResponseWriter) {
 }
 
 func (s *Server) handleChatInterject(w http.ResponseWriter, r *http.Request) {
-	if t := chatText(r); t != "" {
-		s.coord.interject(t, s.validCookie(r))
+	t := chatText(r)
+	if chatCommandLine(t) {
+		http.Error(w, wsNoCommands, http.StatusConflict)
+		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	if t == "" {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	res := s.coord.interject(t, s.validCookie(r))
+	if res == sendAdded {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if res == sendNotOperator {
+		refused(r, "chat message added without a signed-in browser", r.Pattern)
+	}
+	http.Error(w, res.reason(), http.StatusConflict)
 }
 
 func (s *Server) handleChatStop(w http.ResponseWriter, _ *http.Request) {
 	s.coord.stopActive()
+	s.job.stop()
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
-	msg, errMsg := "Started a new conversation.", ""
+func (s *Server) clearChat() string {
 	c, ok := s.agent.(conversationClearer)
 	busy, _ := s.coord.busy()
 	switch {
 	case !ok:
-		msg, errMsg = "", "This Tenant's conversation can't be cleared from here. In the terminal app, use /clear."
+		return "A new conversation can't be started from here. In the terminal app, use /new."
 	case busy:
-		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done, or press Stop."
+		return "Not started: your agent is still answering. Try again when it's done, or press Stop."
 	case !c.ClearIdle():
-		msg, errMsg = "", "Not cleared: your agent is still answering. Try again when it's done."
+		return "Not started: your agent is still answering. Try again when it's done."
 	}
-	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", ok) })
+	if s.chat.Drop != nil {
+		s.chat.Drop()
+	}
+	return ""
+}
+
+func (s *Server) handleChatClear(w http.ResponseWriter, r *http.Request) {
+	msg, errMsg := "", s.clearChat()
+	if errMsg == "" {
+		msg = "Started a new conversation."
+	}
+	s.formDone(w, r, "/chat", msg, errMsg, func() (string, error) { return part(s.tmpl.chat, "chat-new", s.clearNote()) })
 	if errMsg == "" && r.Header.Get("Datastar-Request") != "" {
-		writeAll(w, [][]byte{clearedChat(s.conversation())})
+		writeAll(w, [][]byte{shownChat(s.conversation(), s.messages())})
 	}
 }
 
@@ -926,12 +1108,25 @@ func chatBubble(ev agent.Event) string {
 			return ""
 		}
 		return sysRow("turn " + ev.Duration.Round(tenth).String() + " — thinking " + ev.Think.Round(tenth).String() + " · tools " + ev.Tools.Round(tenth).String())
+	case "interject":
+		return markedBubble(ev.Text, addedMidTask)
 	case "error":
-		return sysRow("⚠ " + snippetStr(ev.Text, 200))
+		return errorRow(ev.Text)
+	case "command":
+		return cmdRow(ev.Text)
 	case "notice":
 		return sysRow(snippetStr(ev.Text, 200))
 	}
 	return ""
+}
+
+func errorRow(text string) string {
+	for _, why := range []string{notReadStopped, notReadSignedOut} {
+		if unread, ok := strings.CutPrefix(text, why); ok {
+			return sysRow("⚠ "+strings.TrimSpace(why)) + markedBubble(unread, "not sent")
+		}
+	}
+	return sysRow("⚠ " + snippetStr(text, 200))
 }
 
 func sysRow(text string) string {
@@ -939,11 +1134,30 @@ func sysRow(text string) string {
 }
 
 func userBubble(text, via string) string {
-	b := `<div class="msg user"><div class="bubble">` + html.EscapeString(visibleText(text)) + `</div>`
 	if via != "" {
-		b += `<div class="via dim">via ` + html.EscapeString(via) + `</div>`
+		via = "via " + via
+	}
+	return markedBubble(text, via)
+}
+
+func markedBubble(text, mark string) string {
+	b := `<div class="msg user"><div class="bubble">` + html.EscapeString(visibleText(text)) + `</div>`
+	if mark != "" {
+		b += `<div class="via dim">` + html.EscapeString(mark) + `</div>`
 	}
 	return b + `</div>`
+}
+
+const waitDrawnBytes = 2000
+
+func waitRows(texts []string) string {
+	var b strings.Builder
+	b.WriteString(`<div id="chat-wait" class="chat-wait" aria-live="polite">`)
+	for _, t := range texts {
+		b.WriteString(markedBubble(capText(t, waitDrawnBytes), "waiting"))
+	}
+	b.WriteString(`</div>`)
+	return b.String()
 }
 
 func answerBubble(text, id string) string {

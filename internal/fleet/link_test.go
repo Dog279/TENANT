@@ -379,6 +379,7 @@ type kid struct {
 	tools  *fakeTools
 	c      *Client
 	memory *shadow.ChildStore
+	jobs   *JobRunner
 
 	cancel context.CancelFunc
 	done   chan error
@@ -412,7 +413,7 @@ func (r *rig) kidIn(t *testing.T, dir string, mach Machine) *kid {
 
 func (k *kid) client() *Client {
 	k.t.Helper()
-	c := must(NewClient(ClientConfig{Dir: k.dir, Tools: k.tools, Version: "1.2.3", User: "root", Log: quiet, Memory: k.memory,
+	c := must(NewClient(ClientConfig{Dir: k.dir, Tools: k.tools, Version: "1.2.3", User: "root", Log: quiet, Memory: k.memory, Jobs: k.jobs,
 		Update: func(_ context.Context, u Update) (UpdateAck, error) {
 			return UpdateAck{Received: u.Offset + int64(len(u.Data)), Applying: u.Offset+int64(len(u.Data)) == u.Size}, nil
 		}}))(k.t)
@@ -1393,6 +1394,125 @@ func TestLinkReplacedByANewerConnection(t *testing.T) {
 	k.stop()
 }
 
+func TestCallerName(t *testing.T) {
+	long := strings.Repeat("r", 200)
+	seven, eight := CallerName("main-"+long+"-7"), CallerName("main-"+long+"-8")
+	if len(seven) != 64 || len(eight) != 64 || !strings.HasSuffix(seven, "r-7") || !strings.HasSuffix(eight, "r-8") {
+		t.Errorf("two helpers with one long role: %q and %q", seven, eight)
+	}
+	for in, want := range map[string]string{
+		"":                       "",
+		"main-programmer-7":      "main-programmer-7",
+		"azAZ09-_.:@":            "azAZ09-_.:@",
+		"a b\tc\nd\x00e\x7ff":    "a_b_c_d_e_f",
+		"`{/[^;\"=":              "________",
+		"caf\u00e9-1":            "caf__-1",
+		"\xff-1":                 "_-1",
+		"main-" + long + "-7":    seven,
+		"x" + seven:              seven,
+		strings.Repeat("é", 100): strings.Repeat("_", 64),
+	} {
+		got := CallerName(in)
+		if got != want {
+			t.Errorf("CallerName(%q) = %q, want %q", in, got, want)
+		}
+		if again := CallerName(got); again != got {
+			t.Errorf("CallerName(%q) = %q: a cleaned name changed", got, again)
+		}
+	}
+}
+
+func TestTheCallCarriesItsCallersName(t *testing.T) {
+	r := newRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	audit, _ := openAudit(t, k.dir)
+	k.c.cfg.Tools = NewGate(k.dir, audit, nil).Tools(k.tools)
+	k.start()
+	k.await(LinkConnected)
+	r.awaitOnline(t, k.mach.ID, true)
+
+	letters := strings.Repeat("x", 200)
+	for i, tc := range []struct{ by, want string }{
+		{"main-programmer-7", "main-programmer-7"},
+		{"\x01\x02 " + letters + " \x1b[-7", letters[:59] + "___-7"},
+		{"", ""},
+	} {
+		if _, err := r.mgr.Call(ctxFor(t), k.mach.ID, Call{Tool: "echo", Arguments: json.RawMessage(`1`), By: tc.by}); err != nil {
+			t.Fatal(err)
+		}
+		lines := readLines(t, k.dir)
+		if len(lines) != 2*i+2 {
+			t.Fatalf("%d records after %d calls", len(lines), i+1)
+		}
+		for _, line := range lines[2*i:] {
+			if rec := must(parseAuditRecord(line))(t); rec.By != tc.want {
+				t.Errorf("a call by %q is recorded as by %q, want %q", tc.by, rec.By, tc.want)
+			}
+		}
+	}
+
+	if got := string(must(encode(callParams{CallID: "a", Name: "b"}))(t)); got != `{"call_id":"a","name":"b","timeout_ms":0}` {
+		t.Errorf("a call with no name is sent as %s", got)
+	}
+	var older struct {
+		CallID    string `json:"call_id"`
+		Name      string `json:"name"`
+		TimeoutMS int64  `json:"timeout_ms"`
+	}
+	sent := must(encode(callParams{CallID: "a", Name: "b", TimeoutMS: 5, By: "main"}))(t)
+	if err := json.Unmarshal(sent, &older); err != nil || !strings.Contains(string(sent), `"by":"main"`) ||
+		older.CallID != "a" || older.Name != "b" || older.TimeoutMS != 5 {
+		t.Errorf("an older machine reads %s as %+v, %v", sent, older, err)
+	}
+}
+
+func TestTheMasterCleansTheNameItSends(t *testing.T) {
+	r := newRig(t)
+	mach := r.addIdentity(t, "box", StateConfirmed, must(MintIdentity(ChildIdentityPath(t.TempDir())))(t))
+	rec := &recorder{frames: make(chan string, 8), block: make(chan struct{})}
+	sess := mcp.NewSession(rec, nil)
+	sess.Start(context.Background())
+	plant := func(l *link) {
+		r.mgr.mu.Lock()
+		defer r.mgr.mu.Unlock()
+		if l == nil {
+			delete(r.mgr.links, mach.ID)
+			return
+		}
+		r.mgr.links[mach.ID] = l
+	}
+	plant(&link{m: r.mgr, id: mach.ID, sess: sess, version: LinkVersion, slots: make(chan struct{}, 1), calls: map[string]*call{}})
+	defer func() { plant(nil); close(rec.block); _ = sess.Close() }()
+
+	short, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, _ = r.mgr.Call(short, mach.ID, Call{Tool: "echo", By: strings.Repeat("x", 100) + "\n-7"})
+	if frame, want := soon(t, rec.frames, "the call's frame"), `"by":"`+strings.Repeat("x", 61)+`_-7"`; !strings.Contains(frame, want) {
+		t.Errorf("the master sent %s, want it to hold %s", frame, want)
+	}
+}
+
+func TestTheMachineCleansTheNameItIsSent(t *testing.T) {
+	r := newRig(t)
+	k := r.kid(t, "box", StateConfirmed)
+	audit, _ := openAudit(t, k.dir)
+	k.c.cfg.Tools = NewGate(k.dir, audit, nil).Tools(k.tools)
+	k.start()
+	k.await(LinkConnected)
+	r.awaitOnline(t, k.mach.ID, true)
+	var res callResult
+	params := callParams{CallID: "raw", Name: "echo", TimeoutMS: 20000, By: strings.Repeat("x", 100) + "\n-7"}
+	if err := r.link(t, k.mach.ID).request(ctxFor(t), 0, methodToolsCall, params, &res); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Repeat("x", 61) + "_-7"
+	for _, line := range readLines(t, k.dir) {
+		if rec := must(parseAuditRecord(line))(t); rec.By != want {
+			t.Errorf("the machine recorded by %q, want %q", rec.By, want)
+		}
+	}
+}
+
 func TestWireShapesThatNeverChange(t *testing.T) {
 	r := newRig(t)
 	k := r.kid(t, "box", StateConfirmed)
@@ -1481,3 +1601,62 @@ func (r *recorder) Recv(ctx context.Context) ([]byte, error) {
 }
 
 func (r *recorder) Close() error { return nil }
+
+func TestTheMasterCleansWhatAMachineSaysOfItsAccess(t *testing.T) {
+	r := newRig(t)
+	c, id := r.raw(t, "box")
+	type answer struct {
+		st  DesktopState
+		err error
+	}
+	turn := func(do func(context.Context) (DesktopState, error), frame string) (string, DesktopState, error) {
+		t.Helper()
+		done, ctx := make(chan answer, 1), ctxFor(t)
+		go func() {
+			st, err := do(ctx)
+			done <- answer{st, err}
+		}()
+		msg := c.next()
+		if msg.Method != methodDesktop {
+			t.Fatalf("the master sent %s", msg.Method)
+		}
+		if err := c.send(`{"jsonrpc":"2.0","id":` + string(msg.ID.Raw()) + `,` + frame + `}`); err != nil {
+			t.Fatal(err)
+		}
+		got := soon(t, done, "the master's answer")
+		return string(msg.Params), got.st, got.err
+	}
+	read := func(ctx context.Context) (DesktopState, error) { return r.mgr.Desktop(ctx, id, nil) }
+	access := func(ctx context.Context) (DesktopState, error) { return r.mgr.DesktopAccess(ctx, id) }
+	ask := func(ctx context.Context) (DesktopState, error) { return r.mgr.DesktopAsk(ctx, id) }
+
+	params, st, err := turn(access, `"result":{"built":true,"on":true,"access":{"screen":true,"input":true,"asking":true,"problem":"<b>x</b>"}}`)
+	if err != nil || !st.Built || !st.On || st.Access == nil || *st.Access != (DesktopAccess{Problem: AccessFailed}) {
+		t.Errorf("a machine with its own words for the problem = %+v (%+v), %v", st, st.Access, err)
+	}
+	if params != `{"access":true}` {
+		t.Errorf("a read of the access sent %s", params)
+	}
+	params, st, err = turn(ask, `"result":{"built":true,"on":true,"access":{"screen":true,"input":false,"asking":true}}`)
+	if err != nil || st.Access == nil || *st.Access != (DesktopAccess{Screen: true, Asking: true}) {
+		t.Errorf("a machine that is asking = %+v (%+v), %v", st, st.Access, err)
+	}
+	if params != `{"access":true,"ask":true}` {
+		t.Errorf("a request sent %s", params)
+	}
+	params, st, err = turn(read, `"result":{"built":true,"on":false}`)
+	if err != nil || st != (DesktopState{Built: true}) || params != `{}` {
+		t.Errorf("a read of the switch sent %s and got %+v, %v", params, st, err)
+	}
+	if _, st, err = turn(access, `"result":{"built":true,"on":true}`); err != nil || st != (DesktopState{Built: true, On: true}) {
+		t.Errorf("an older machine's access = %+v, %v", st, err)
+	}
+	if _, _, err = turn(ask, `"result":{"built":true,"on":true}`); !errors.Is(err, ErrNoDesktopAccess) {
+		t.Errorf("a request to a machine with nothing to ask = %v", err)
+	}
+	for _, do := range []func(context.Context) (DesktopState, error){read, access, ask} {
+		if _, _, err = turn(do, `"error":{"code":-32601,"message":"no such method"}`); !errors.Is(err, ErrNoDesktopSwitch) {
+			t.Errorf("a machine older than computer use = %v", err)
+		}
+	}
+}

@@ -640,3 +640,21 @@ func TestRefusesSaysWhatDispatchWouldRefuseUnasked(t *testing.T) {
 		t.Errorf("a turn with no operator: %v, %q", refused, why)
 	}
 }
+
+func TestNoAccessTellsTheModelHowItsOperatorAsks(t *testing.T) {
+	const how = "No command grants this."
+	d, drv, _ := plugin()
+	drv.st.Screen, drv.st.Grant = false, "switch it on in Settings."
+	today, isErr := use(t, d, ToolLook, `{}`)
+	if want := ErrNoAccess.Error() + " to read the screen. switch it on in Settings."; !isErr || today != want {
+		t.Fatalf("with no HowAccess the model reads %q, want %q", today, want)
+	}
+	d.pol.HowAccess = how
+	if out, isErr := use(t, d, ToolLook, `{}`); !isErr || out != today+" "+how {
+		t.Errorf("with HowAccess the model reads %q, want %q", out, today+" "+how)
+	}
+	drv.st.Screen, drv.capErr = true, ErrNobody
+	if out, isErr := use(t, d, ToolLook, `{}`); !isErr || out != ErrNobody.Error() {
+		t.Errorf("with nobody logged in the model reads %q, want %q", out, ErrNobody)
+	}
+}

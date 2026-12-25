@@ -146,14 +146,17 @@ type Call struct {
 	Tool      string
 	Arguments json.RawMessage
 	Confirm   func(ctx context.Context, action, detail string) bool
+	By        string
 }
 
 type Result struct {
-	CallID  string
-	Text    string
-	IsError bool
-	Clipped bool
-	Audit   string
+	CallID   string
+	Text     string
+	IsError  bool
+	Clipped  bool
+	Audit    string
+	Pictures []Picture
+	Unsent   bool
 }
 
 type Update struct {
@@ -250,12 +253,15 @@ type helloResult struct {
 }
 
 type desktopParams struct {
-	Set *bool `json:"set,omitempty"`
+	Set    *bool `json:"set,omitempty"`
+	Access bool  `json:"access,omitempty"`
+	Ask    bool  `json:"ask,omitempty"`
 }
 
 type desktopResult struct {
-	Built bool `json:"built"`
-	On    bool `json:"on"`
+	Built  bool           `json:"built"`
+	On     bool           `json:"on"`
+	Access *DesktopAccess `json:"access,omitempty"`
 }
 
 type toolsResult struct {
@@ -267,13 +273,32 @@ type callParams struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments,omitempty"`
 	TimeoutMS int64           `json:"timeout_ms"`
+	Pictures  int             `json:"pictures,omitempty"`
+	By        string          `json:"by,omitempty"`
+}
+
+const maxByLen = 64
+
+func CallerName(s string) string {
+	b := []byte(s[max(0, len(s)-maxByLen):])
+	for i, c := range b {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == '-', c == '_', c == '.', c == ':', c == '@':
+		default:
+			b[i] = '_'
+		}
+	}
+	return string(b)
 }
 
 type callResult struct {
-	Text    string `json:"text"`
-	IsError bool   `json:"is_error,omitempty"`
-	Clipped bool   `json:"clipped,omitempty"`
-	Audit   string `json:"audit,omitempty"`
+	Text     string    `json:"text"`
+	IsError  bool      `json:"is_error,omitempty"`
+	Clipped  bool      `json:"clipped,omitempty"`
+	Audit    string    `json:"audit,omitempty"`
+	Pictures []Picture `json:"pictures,omitempty"`
+	Unsent   bool      `json:"pictures_unsent,omitempty"`
 }
 
 type resultParams struct {
@@ -413,11 +438,15 @@ func fit(res callResult, frameMax int) (callResult, json.RawMessage) {
 		if err == nil && len(raw) <= frameMax-frameReserve {
 			return res, raw
 		}
-		if res.Text == "" {
+		switch {
+		case res.Text != "":
+			res.Text, _ = cut(res.Text, len(res.Text)/2)
+			res.Clipped = true
+		case len(res.Pictures) > 0:
+			res.Pictures, res.Unsent, res.IsError, res.Text = nil, true, true, noPicture(lostNoFrame)
+		default:
 			return res, emptyObject
 		}
-		res.Text, _ = cut(res.Text, len(res.Text)/2)
-		res.Clipped = true
 	}
 }
 

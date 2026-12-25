@@ -32,11 +32,7 @@ type streamChoice struct {
 
 type streamFrame struct {
 	Choices []streamChoice `json:"choices"`
-	Usage   *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		TotalTokens      int `json:"total_tokens"`
-	} `json:"usage,omitempty"`
+	Usage   *wireUsage     `json:"usage,omitempty"`
 }
 
 func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest) (<-chan model.StreamChunk, error) {
@@ -47,8 +43,8 @@ func (b *Backend) generateStream(ctx context.Context, req model.GenerateRequest)
 		Temperature: req.Temperature,
 		Stop:        req.StopSequences,
 		Stream:      true,
-		GuidedJSON:  req.JSONSchema,
 	}
+	b.applySchema(&body, req.JSONSchema)
 	if len(req.Tools) > 0 {
 		body.Tools = make([]chatTool, len(req.Tools))
 		for i, t := range req.Tools {
@@ -161,7 +157,7 @@ func (b *Backend) pumpSSE(ctx context.Context, resp *http.Response, out chan<- m
 			continue
 		}
 		if fr.Usage != nil {
-			usage = &model.Usage{PromptTokens: fr.Usage.PromptTokens, CompletionTokens: fr.Usage.CompletionTokens, TotalTokens: fr.Usage.TotalTokens}
+			usage = b.usageOf(*fr.Usage)
 		}
 		if len(fr.Choices) == 0 {
 			continue

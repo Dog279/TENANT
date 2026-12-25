@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -27,16 +28,21 @@ const (
 )
 
 type JobDef struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name,omitempty"`
-	Spec    string   `json:"spec"`
-	Prompt  string   `json:"prompt"`
-	Enabled bool     `json:"enabled"`
-	Kind    string   `json:"kind,omitempty"`
-	Exec    bool     `json:"exec,omitempty"`
-	TZ      string   `json:"tz,omitempty"`
-	Fleet   []string `json:"fleet,omitempty"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name,omitempty"`
+	Spec        string            `json:"spec"`
+	Prompt      string            `json:"prompt"`
+	Enabled     bool              `json:"enabled"`
+	Kind        string            `json:"kind,omitempty"`
+	Exec        bool              `json:"exec,omitempty"`
+	TZ          string            `json:"tz,omitempty"`
+	Fleet       []string          `json:"fleet,omitempty"`
+	UseDefault  []string          `json:"use_default,omitempty"`
+	Permissions map[string]string `json:"permissions,omitempty"`
+	Machine     string            `json:"machine,omitempty"`
 }
+
+var ErrOnMachine = errors.New("cron: this job runs on a fleet machine, not on this computer")
 
 func (d JobDef) KindOf() string {
 	if d.Kind == "" {
@@ -55,19 +61,25 @@ type Job struct {
 	LastError   string
 	LastSummary string
 	Runs        int
+	Modes       map[string]string
 
 	schedule *Schedule
 	loc      *time.Location
+	unlisted bool
 }
 
 type AddSpec struct {
-	Name    string
-	Spec    string
-	Prompt  string
-	Enabled bool
-	Kind    string
-	Exec    bool
-	TZ      string
+	Name        string
+	Spec        string
+	Prompt      string
+	Enabled     bool
+	Kind        string
+	Exec        bool
+	TZ          string
+	Fleet       []string
+	UseDefault  []string
+	Permissions map[string]string
+	Machine     string
 }
 
 type Runner func(ctx context.Context, job Job) (summary, trace string, err error)
@@ -82,6 +94,20 @@ type RunRecord struct {
 	Err       string    `json:"err,omitempty"`
 	OK        bool      `json:"ok"`
 	Webhook   bool      `json:"webhook,omitempty"`
+	Machine   string    `json:"machine,omitempty"`
+	Run       string    `json:"run,omitempty"`
+	Exit      *int      `json:"exit,omitempty"`
+	Missed    int       `json:"missed,omitempty"`
+}
+
+func (r RunRecord) Status() string {
+	switch {
+	case r.Missed > 0:
+		return "missed"
+	case r.OK:
+		return "ok"
+	}
+	return "error"
 }
 
 type PrimeOptions struct {
@@ -93,9 +119,10 @@ type PrimeOptions struct {
 }
 
 type Engine struct {
-	mu      sync.Mutex
-	jobs    []*Job
-	history []RunRecord
+	mu       sync.Mutex
+	jobs     []*Job
+	history  []RunRecord
+	defaults Defaults
 
 	runner         Runner
 	persist        func([]JobDef) error
@@ -118,6 +145,8 @@ type Engine struct {
 	loopCancel context.CancelFunc
 	wg         sync.WaitGroup
 }
+
+const NotAMachineJob = "a job on a fleet machine is a shell job"
 
 func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engine {
 	e := &Engine{
@@ -147,6 +176,11 @@ func NewEngine(defs []JobDef, runner Runner, persist func([]JobDef) error) *Engi
 				}
 			}
 		}
+		if d.Machine != "" && d.KindOf() != KindShell {
+			j.LastStatus = "error"
+			j.LastError = NotAMachineJob
+			j.Enabled = false
+		}
 		if j.LastError != "" {
 			JobUnschedulable.Log(context.Background(), "job", d.Label(), "id", d.ID, "err", j.LastError)
 		}
@@ -168,26 +202,22 @@ func (e *Engine) Prime(o PrimeOptions) {
 		e.perRun = o.PerRun
 	}
 	if len(o.History) > 0 {
-		h := o.History
-		if len(h) > e.histCap {
-			h = h[len(h)-e.histCap:]
-		}
-		e.history = append([]RunRecord(nil), h...)
+		e.history = append([]RunRecord(nil), o.History[max(0, len(o.History)-e.histCap):]...)
 		runs := map[string]int{}
 		latest := map[string]RunRecord{}
-		for _, r := range e.history {
+		for _, r := range o.History {
 			latest[r.JobID] = r
-			runs[r.JobID]++
+			if r.Missed == 0 {
+				runs[r.JobID]++
+			}
 		}
 		for _, j := range e.jobs {
 			if r, ok := latest[j.ID]; ok {
 				j.LastRun = r.StartedAt
 				j.LastSummary = r.Summary
 				j.Runs = runs[j.ID]
-				if r.OK {
-					j.LastStatus = "ok"
-				} else {
-					j.LastStatus = "error"
+				j.LastStatus = r.Status()
+				if !r.OK {
 					j.LastError = r.Err
 				}
 			}
@@ -232,18 +262,21 @@ func (e *Engine) nextFor(j *Job, after time.Time) time.Time {
 	return j.schedule.Next(after.In(e.effLoc(j)))
 }
 
-func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
-	if !j.Enabled || j.schedule == nil {
-		j.NextRun = time.Time{}
-		return
+func (e *Engine) fromNowLocked(j *Job, now time.Time) {
+	j.NextRun = time.Time{}
+	if j.Enabled && j.Machine == "" {
+		j.NextRun = e.nextFor(j, now)
 	}
-	if !j.LastRun.IsZero() {
+}
+
+func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
+	e.fromNowLocked(j, now)
+	if j.Enabled && j.schedule != nil && j.Machine == "" && !j.LastRun.IsZero() {
 		if due := e.nextFor(j, j.LastRun); !due.IsZero() && !due.After(now) {
 			switch {
-			case e.catchup && j.KindOf() == KindPrompt && !j.Exec:
+			case e.catchup && j.KindOf() == KindPrompt && !j.execWith(e.defaults):
 				JobCatchup.Log(context.Background(), "job", j.Label(), "id", j.ID, "due", due)
 				j.NextRun = now
-				return
 			case e.catchup:
 				JobMissed.Log(context.Background(), "job", j.Label(), "id", j.ID, "due", due, "reason", "shell and exec jobs never catch up")
 			default:
@@ -251,19 +284,12 @@ func (e *Engine) scheduleJobLocked(j *Job, now time.Time) {
 			}
 		}
 	}
-	j.NextRun = e.nextFor(j, now)
 }
 
 func (e *Engine) scheduleAllLocked(now time.Time) {
 	for _, j := range e.jobs {
 		e.scheduleJobLocked(j, now)
 	}
-}
-
-func (e *Engine) Has(id string) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.indexLocked(id) >= 0
 }
 
 func (e *Engine) History() []RunRecord {
@@ -279,7 +305,7 @@ func (e *Engine) List() []Job {
 	defer e.mu.Unlock()
 	out := make([]Job, 0, len(e.jobs))
 	for _, j := range e.jobs {
-		out = append(out, *j)
+		out = append(out, e.viewLocked(j))
 	}
 	sort.Slice(out, func(i, k int) bool {
 		if out[i].Name != out[k].Name {
@@ -291,50 +317,66 @@ func (e *Engine) List() []Job {
 }
 
 func (e *Engine) Add(spec AddSpec) (Job, error) {
-	name := strings.TrimSpace(spec.Name)
-	prompt := strings.TrimSpace(spec.Prompt)
-	if prompt == "" {
-		return Job{}, fmt.Errorf("cron: job prompt/command is required")
+	def := JobDef{
+		ID: newID(), Name: spec.Name, Spec: spec.Spec, Prompt: spec.Prompt,
+		Enabled: spec.Enabled, Kind: cmp.Or(spec.Kind, KindPrompt), Exec: spec.Exec, TZ: spec.TZ,
+		Fleet: spec.Fleet, UseDefault: spec.UseDefault, Permissions: spec.Permissions,
+		Machine: strings.TrimSpace(spec.Machine),
 	}
-	kind := spec.Kind
-	if kind == "" {
-		kind = KindPrompt
+	if def.Kind != KindPrompt && def.Kind != KindShell {
+		return Job{}, fmt.Errorf("cron: unknown kind %q (want prompt or shell)", def.Kind)
 	}
-	if kind != KindPrompt && kind != KindShell {
-		return Job{}, fmt.Errorf("cron: unknown kind %q (want prompt or shell)", kind)
+	if def.Machine != "" && def.Kind != KindShell {
+		return Job{}, errors.New("cron: a job on a fleet machine runs a command there: its kind is shell")
 	}
-	sched, err := Parse(spec.Spec)
+	sched, loc, err := prepare(&def)
 	if err != nil {
 		return Job{}, err
-	}
-	var loc *time.Location
-	tz := strings.TrimSpace(spec.TZ)
-	if tz != "" {
-		loc, err = time.LoadLocation(tz)
-		if err != nil {
-			return Job{}, fmt.Errorf("cron: bad timezone %q: %w", tz, err)
-		}
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if len(e.jobs) >= e.maxJobs {
 		return Job{}, fmt.Errorf("cron: job limit reached (%d) — remove one before adding another", e.maxJobs)
 	}
-	j := &Job{
-		JobDef: JobDef{
-			ID: newID(), Name: name, Spec: sched.String(), Prompt: prompt,
-			Enabled: spec.Enabled, Kind: kind, Exec: spec.Exec, TZ: tz,
-		},
-		schedule: sched, loc: loc,
-	}
+	j := &Job{JobDef: def, schedule: sched, loc: loc}
 	e.scheduleJobLocked(j, e.now())
 	e.jobs = append(e.jobs, j)
 	if err := e.persistLocked(); err != nil {
 		e.jobs = e.jobs[:len(e.jobs)-1]
 		return Job{}, err
 	}
-	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", kind, "exec", j.Exec, "tz", tz, "enabled", j.Enabled)
-	return *j, nil
+	JobAdded.Log(context.Background(), "job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.Kind, "exec", j.KindOf() == KindShell || j.execWith(e.defaults), "tz", j.TZ, "enabled", j.Enabled, "machine", j.Machine)
+	return e.viewLocked(j), nil
+}
+
+func When(spec, tz string) (*Schedule, *time.Location, error) {
+	sched, err := Parse(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	var loc *time.Location
+	if tz = strings.TrimSpace(tz); tz != "" {
+		if loc, err = time.LoadLocation(tz); err != nil {
+			return nil, nil, fmt.Errorf("cron: bad timezone %q: %w", tz, err)
+		}
+	}
+	return sched, loc, nil
+}
+
+func prepare(def *JobDef) (*Schedule, *time.Location, error) {
+	def.Name, def.Prompt, def.TZ = strings.TrimSpace(def.Name), strings.TrimSpace(def.Prompt), strings.TrimSpace(def.TZ)
+	if def.Prompt == "" {
+		return nil, nil, fmt.Errorf("cron: job prompt/command is required")
+	}
+	sched, loc, err := When(def.Spec, def.TZ)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := normalize(def); err != nil {
+		return nil, nil, err
+	}
+	def.Spec = sched.String()
+	return sched, loc, nil
 }
 
 func (e *Engine) Remove(id string) (bool, error) {
@@ -356,7 +398,16 @@ func (e *Engine) Remove(id string) (bool, error) {
 	return true, nil
 }
 
-func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
+func (e *Engine) checkLocked(j *Job, checks []func(Job) error) error {
+	for _, check := range checks {
+		if err := check(e.viewLocked(j)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *Engine) SetEnabled(id string, on bool, checks ...func(Job) error) (Job, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	idx := e.indexLocked(id)
@@ -365,7 +416,13 @@ func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
 	}
 	j := e.jobs[idx]
 	if j.Enabled == on {
-		return *j, false, nil
+		return e.viewLocked(j), false, nil
+	}
+	if err := e.checkLocked(j, checks); err != nil {
+		return Job{}, false, err
+	}
+	if on && j.Machine != "" && j.KindOf() != KindShell {
+		return Job{}, false, errors.New("cron: " + NotAMachineJob)
 	}
 	prevEnabled, prevNext := j.Enabled, j.NextRun
 	j.Enabled = on
@@ -379,16 +436,10 @@ func (e *Engine) SetEnabled(id string, on bool) (Job, bool, error) {
 		state = "enabled"
 	}
 	JobSwitched.Log(context.Background(), "job", j.Label(), "id", j.ID, "state", state)
-	return *j, true, nil
+	return e.viewLocked(j), true, nil
 }
 
-const maxJobFleet = 64
-
-func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
-	machines = slices.Compact(slices.Sorted(slices.Values(machines)))
-	if len(machines) > maxJobFleet || slices.Contains(machines, "") {
-		return Job{}, fmt.Errorf("cron: a job reaches at most %d fleet machines, each named by its id", maxJobFleet)
-	}
+func (e *Engine) Update(id string, edit func(*JobDef) error, checks ...func(Job) error) (Job, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	idx := e.indexLocked(id)
@@ -396,25 +447,54 @@ func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
 		return Job{}, fmt.Errorf("cron: no job with id %q", id)
 	}
 	j := e.jobs[idx]
-	prev := j.Fleet
-	j.Fleet = machines
-	if err := e.persistLocked(); err != nil {
-		j.Fleet = prev
+	if err := e.checkLocked(j, checks); err != nil {
 		return Job{}, err
 	}
-	return *j, nil
+	prev, def := *j, j.JobDef
+	def.Fleet, def.UseDefault, def.Permissions = slices.Clone(def.Fleet), slices.Clone(def.UseDefault), maps.Clone(def.Permissions)
+	if err := edit(&def); err != nil {
+		return Job{}, err
+	}
+	def.ID, def.Kind, def.Enabled, def.Machine = prev.ID, prev.Kind, prev.Enabled, prev.Machine
+	sched, loc, err := prepare(&def)
+	if err != nil {
+		return Job{}, err
+	}
+	j.JobDef, j.schedule, j.loc = def, sched, loc
+	if def.Spec != prev.schedule.String() || def.TZ != strings.TrimSpace(prev.TZ) {
+		e.fromNowLocked(j, e.now())
+	}
+	if err := e.persistLocked(); err != nil {
+		*j = prev
+		return Job{}, err
+	}
+	return e.viewLocked(j), nil
 }
 
-func (e *Engine) RunNow(ctx context.Context, id string) (RunRecord, error) {
+func (e *Engine) SetFleet(id string, machines []string) (Job, error) {
+	return e.Update(id, func(d *JobDef) error {
+		d.Fleet = machines
+		d.UseDefault = slices.DeleteFunc(d.UseDefault, func(setting string) bool { return setting == SettingFleet })
+		return nil
+	})
+}
+
+func (e *Engine) RunNow(ctx context.Context, id string, checks ...func(Job) error) (RunRecord, error) {
 	e.mu.Lock()
 	idx := e.indexLocked(id)
 	if idx < 0 {
 		e.mu.Unlock()
 		return RunRecord{}, fmt.Errorf("cron: no job with id %q", id)
 	}
-	job := *e.jobs[idx]
+	job, err := e.viewLocked(e.jobs[idx]), e.checkLocked(e.jobs[idx], checks)
 	e.mu.Unlock()
-	return e.execute(ctx, job), nil
+	if err != nil {
+		return RunRecord{}, err
+	}
+	if job.Machine != "" {
+		return RunRecord{}, ErrOnMachine
+	}
+	return e.execute(ctx, job, checks...), nil
 }
 
 type webhookKey struct{}
@@ -433,16 +513,14 @@ func fromWebhook(ctx context.Context) bool {
 	return ok
 }
 
-func (e *Engine) runOne(ctx context.Context, job Job) (summary, trace string, err error) {
+func (e *Engine) runOne(ctx context.Context, job Job, checks []func(Job) error) (summary, trace string, err error) {
 	if e.runner == nil {
 		return "", "", fmt.Errorf("cron: no runner configured")
 	}
-	if fromWebhook(ctx) {
-		fresh, on := e.stillOn(job.ID)
-		if !on {
-			return "", "", errors.New("not run: the job was turned off or removed while the webhook's run waited")
+	if !job.unlisted {
+		if job, err = e.inForce(job.ID, fromWebhook(ctx), checks); err != nil {
+			return "", "", err
 		}
-		job = fresh
 	}
 	runCtx := ctx
 	if e.perRun > 0 {
@@ -453,20 +531,24 @@ func (e *Engine) runOne(ctx context.Context, job Job) (summary, trace string, er
 	return e.runner(runCtx, job)
 }
 
-func (e *Engine) stillOn(id string) (Job, bool) {
+func (e *Engine) inForce(id string, webhook bool, checks []func(Job) error) (Job, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if i := e.indexLocked(id); i >= 0 && e.jobs[i].Enabled {
-		return *e.jobs[i], true
+	i := e.indexLocked(id)
+	switch {
+	case webhook && (i < 0 || !e.jobs[i].Enabled):
+		return Job{}, errors.New("not run: the job was turned off or removed while the webhook's run waited")
+	case i < 0:
+		return Job{}, errors.New("not run: the job was removed while it waited")
 	}
-	return Job{}, false
+	return e.viewLocked(e.jobs[i]), e.checkLocked(e.jobs[i], checks)
 }
 
 func (e *Engine) RunOnce(ctx context.Context, def JobDef) RunRecord {
 	if def.ID == "" {
 		def.ID = newID()
 	}
-	return e.execute(ctx, Job{JobDef: def})
+	return e.execute(ctx, e.view(Job{JobDef: def, unlisted: true}))
 }
 
 func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
@@ -480,7 +562,7 @@ func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
 			continue
 		}
 		if !now.Before(j.NextRun) {
-			due = append(due, *j)
+			due = append(due, e.viewLocked(j))
 			j.NextRun = e.nextFor(j, now)
 		}
 	}
@@ -496,14 +578,14 @@ func (e *Engine) runDue(ctx context.Context, now time.Time) []RunRecord {
 	return out
 }
 
-func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
+func (e *Engine) execute(ctx context.Context, job Job, checks ...func(Job) error) RunRecord {
 	e.runMu.Lock()
 	defer e.runMu.Unlock()
 
 	start := e.now()
 	rec := RunRecord{JobID: job.ID, Name: job.Name, StartedAt: start, Webhook: fromWebhook(ctx)}
 
-	summary, trace, err := e.runOne(ctx, job)
+	summary, trace, err := e.runOne(ctx, job, checks)
 	rec.TraceID = trace
 
 	rec.Duration = e.now().Sub(start).Milliseconds()
@@ -516,37 +598,54 @@ func (e *Engine) execute(ctx context.Context, job Job) RunRecord {
 		}
 	}
 
+	notify := e.note(rec)
+	_ = e.store(ctx, job.Label(), rec)
+	if notify != nil {
+		notify(formatRunLine(rec), rec)
+	}
+	return rec
+}
+
+var ErrRecordKept = errors.New("record kept")
+
+func (e *Engine) Record(rec RunRecord) error {
+	if err := e.store(context.Background(), cmp.Or(rec.Name, rec.JobID), rec); err != nil && !errors.Is(err, ErrRecordKept) {
+		return err
+	}
+	e.note(rec)
+	return nil
+}
+
+func (e *Engine) note(rec RunRecord) (notify func(string, RunRecord)) {
 	e.mu.Lock()
-	if idx := e.indexLocked(job.ID); idx >= 0 {
+	defer e.mu.Unlock()
+	if idx := e.indexLocked(rec.JobID); idx >= 0 {
 		j := e.jobs[idx]
-		j.LastRun = start
-		j.Runs++
-		j.LastSummary = summary
-		if err != nil {
-			j.LastStatus = "error"
-			j.LastError = rec.Err
-		} else {
-			j.LastStatus = "ok"
-			j.LastError = ""
+		j.LastRun, j.LastSummary = rec.StartedAt, rec.Summary
+		j.LastStatus, j.LastError = rec.Status(), rec.Err
+		if rec.Missed == 0 {
+			j.Runs++
 		}
 	}
 	e.history = append(e.history, rec)
 	if len(e.history) > e.histCap {
 		e.history = append([]RunRecord(nil), e.history[len(e.history)-e.histCap:]...)
 	}
-	notify := e.notify
+	return e.notify
+}
+
+func (e *Engine) store(ctx context.Context, label string, rec RunRecord) error {
+	e.mu.Lock()
 	persist := e.historyPersist
 	e.mu.Unlock()
-
-	if persist != nil {
-		if perr := persist(rec); perr != nil {
-			HistoryNotSaved.Log(ctx, "job", job.Label(), "id", job.ID, "err", perr)
-		}
+	if persist == nil {
+		return nil
 	}
-	if notify != nil {
-		notify(formatRunLine(rec), rec)
+	err := persist(rec)
+	if err != nil {
+		HistoryNotSaved.Log(ctx, "job", label, "id", rec.JobID, "err", err)
 	}
-	return rec
+	return err
 }
 
 func (e *Engine) Start(ctx context.Context) error {

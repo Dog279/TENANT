@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,38 @@ func TestEngineLogsJobChanges(t *testing.T) {
 		"The run of job brief was not saved to the run history: disk full", "Job brief removed"}
 	if got := logged(c); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
+	}
+}
+
+func TestEngineLogsNoMissedRunForAMachineJob(t *testing.T) {
+	defs := []JobDef{{ID: "far", Name: "far", Spec: "@every 5m", Prompt: "echo hi", Kind: KindShell, Enabled: true, Machine: "m1"}}
+	history := []RunRecord{{JobID: "far", StartedAt: time.Now().Add(-time.Hour), OK: true}}
+	for _, catchup := range []bool{false, true} {
+		for _, machine := range []string{"m1", ""} {
+			c := eventtest.Capture(t)
+			defs[0].Machine = machine
+			e := NewEngine(defs, nil, nil)
+			e.Prime(PrimeOptions{Catchup: catchup, History: history})
+			if got := logged(c); (len(got) == 0) != (machine != "") {
+				t.Errorf("machine %q, catch-up %v logged %v; only a job of this computer misses runs here", machine, catchup, got)
+			}
+		}
+	}
+}
+
+func TestNewEngineDisablesAPromptJobOnAMachine(t *testing.T) {
+	c := eventtest.Capture(t)
+	e := NewEngine([]JobDef{
+		{ID: "bad", Spec: "@every 5m", Prompt: "look around", Enabled: true, Machine: "m1"},
+		{ID: "good", Spec: "@every 5m", Prompt: "echo hi", Kind: KindShell, Enabled: true, Machine: "m1"},
+	}, nil, nil)
+	if j := listed(t, e, "bad"); j.Enabled || j.LastStatus != "error" || j.LastError != "a job on a fleet machine is a shell job" {
+		t.Errorf("a prompt job on a machine is %+v, want it kept and off", j)
+	}
+	if j := listed(t, e, "good"); !j.Enabled || j.LastError != "" {
+		t.Errorf("a shell job on a machine is %+v, want it on", j)
+	}
+	if got := logged(c); len(got) != 1 || !strings.Contains(got[0], "a job on a fleet machine is a shell job") {
+		t.Errorf("logged %v, want one cron/2001", got)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"tenant/internal/improve"
 	"tenant/internal/lifecycle"
 	"tenant/internal/logs"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/distill"
 	"tenant/internal/memory/skills"
@@ -217,12 +218,12 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		stgMu.Unlock()
 		saveSettings()
 	})
-	loadExecSettings(c, stg, &stgMu, pushSys)
+	loadExecSettings(c, pf, stg, &stgMu, pushSys)
 	loadFleetSettings(stg, &stgMu, c.cfgDir, c.agent, pushSys)
 	go watchSettings(ctx, c.cfgDir, c.agent, broker, defaultToolRules, &stgMu, stg, pushSys)
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 
@@ -377,7 +378,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	life.AddFunc(lifecycle.Release, "team runtime", rt.Close)
 
 	mainLocal, mainTools := newToolMux(), composite{}
-	mainLocal.Add("orchestrator", spawnTool{rt: rt})
+	mainLocal.Add("orchestrator", spawnTool{rt: rt, own: mainLocal})
 	mainLocal.Add("team", orchestra.CommsTool{Bus: bus, Self: c.agent})
 	mainLocal.Add("memory", memoryTool{sem: st.semantic, emb: skEmb, embedderID: embedderID, agentID: c.agent, note: noteProfile})
 	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
@@ -449,6 +450,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		SoulLive: soulLive,
 		Working:  mainWorking,
 		Archive:  st.archive,
+		Origin:   archive.OriginOperator,
 		Episodic: st.episodic,
 		Semantic: st.semantic,
 		Runs:     st.runs,
@@ -474,6 +476,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		SystemPrompt:           mainPrompt,
 		RenderAgents:           func() string { return renderAgentsForOrchestrator(rt.AgentProfiles()) + fleetRoster() },
 		OnEpisode:              fleetOnEpisode,
+		OnSessionLoad:          broker.DropSessionGrants,
 		Compactor:              compressor,
 		UserProfile:            prof,
 		Stopping:               serveStopping.Load,
@@ -538,34 +541,15 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	}); cerr != nil {
 		pushSys("cron: disabled (" + cerr.Error() + ")")
 	} else {
-		var cronDefs []cron.JobDef
-		if c.lc != nil {
-			for _, j := range c.lc.Cron.Jobs {
-				cronDefs = append(cronDefs, cron.JobDef{
-					ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt,
-					Enabled: j.Enabled, Kind: j.Kind, Exec: j.Exec, TZ: j.TZ, Fleet: j.Fleet,
-				})
-			}
-		}
-		cronEngine = cron.NewEngine(cronDefs, cronRunner, func(defs []cron.JobDef) error {
-			if c.lc == nil {
-				return nil
-			}
-			jobs := make([]cronJobConfig, len(defs))
-			for i, d := range defs {
-				jobs[i] = cronJobConfig{
-					ID: d.ID, Name: d.Name, Spec: d.Spec, Prompt: d.Prompt,
-					Enabled: d.Enabled, Kind: d.Kind, Exec: d.Exec, TZ: d.TZ, Fleet: d.Fleet,
-				}
-			}
-			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.Jobs = jobs })
-		})
+		cronEngine = cron.NewEngine(cronJobDefs(c.lc), cronRunner, cronSaveJobs(c.cfgDir, c.lc))
+		cronEngine.SetDefaults(cronDefaultsFrom(c.lc))
 		cronEngine.SetPaused(degraded.Degraded)
+		cronHist := loadCronHistory(c.dataDir)
 		cronEngine.Prime(cron.PrimeOptions{
 			Location: cronLoc,
 			Catchup:  cronCatchup,
 			PerRun:   cronPerRun(c.lc),
-			History:  loadCronHistory(c.dataDir),
+			History:  cronHist,
 			HistoryPersist: func(r cron.RunRecord) error {
 				return appendCronHistory(c.dataDir, r)
 			},
@@ -577,7 +561,11 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			}
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
+		cronMgr.usePerms(c.cfgDir, c.lc)
+		cronMgr.named = cronSecretNames(c, pf)
+		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
+			tell: deliver.cronRun, history: cronHist, mgr: fleetManager, store: fleetStore})
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr)))
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {
 			pushSys("cron: scheduler did not start (" + serr.Error() + ")")
@@ -612,6 +600,8 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		cfg:         dcfg,
 		runner:      gated,
 		transcript:  ag.Conversation,
+		chat:        dashChat(c, pf, ag, modelCtl, st.episodic),
+		chats:       dashChatSessions{ix: archive.NewSessionIndex(st.archive, c.agent), ag: ag},
 		tools:       dashTools{mainTools},
 		mem:         dashMemory{memCtl},
 		cron:        dashCronCtl,

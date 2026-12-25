@@ -303,6 +303,43 @@ func TestCronHistoryAppendsSurviveCompaction(t *testing.T) {
 	}
 }
 
+func TestCronHistoryCompactionKeepsEachJobsLastRun(t *testing.T) {
+	dir := t.TempDir()
+	add := func(job, summary string) {
+		t.Helper()
+		if err := appendCronHistory(dir, croneng.RunRecord{JobID: job, Summary: summary, OK: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	compacted := func() []croneng.RunRecord {
+		t.Helper()
+		if err := compactCronHistory(cronHistoryPath(dir)); err != nil {
+			t.Fatal(err)
+		}
+		return loadCronHistory(dir)
+	}
+	add("rare", "first")
+	add("weekly", "only")
+	add("rare", "last")
+	add("often", "old")
+	for range cronHistoryKeep {
+		add("often", "new")
+	}
+	for range 2 {
+		h := compacted()
+		if len(h) != cronHistoryKeep+2 || h[0].JobID != "weekly" || h[1].JobID != "rare" || h[1].Summary != "last" || h[2].Summary != "new" {
+			t.Fatalf("%d records are kept, from %+v; want the last run of weekly and of rare, then the newest %d", len(h), h[:min(3, len(h))], cronHistoryKeep)
+		}
+	}
+	for i := range 3 * cronHistoryKeep {
+		add(fmt.Sprintf("job-%d", i), "")
+	}
+	h := compacted()
+	if first := fmt.Sprintf("job-%d", cronHistoryKeep); len(h) != 2*cronHistoryKeep || h[0].JobID != first {
+		t.Errorf("%d records are kept from %s, want %d from %s", len(h), h[0].JobID, 2*cronHistoryKeep, first)
+	}
+}
+
 func TestUnattendedEgress(t *testing.T) {
 	detail := func(tool, sensitivity, provenance string) string {
 		return tool + " arguments contain " + sensitivity + " data from " + provenance + ". This check is separate from " + tool + "'s own permission: it asks whether that data may leave, not whether the tool may run."
@@ -383,7 +420,7 @@ func TestCronExecEgressAndHelpers(t *testing.T) {
 	if ap(ctx, "sensitive_egress", vault) {
 		t.Error("a vault secret must not leave in a message")
 	}
-	for _, a := range []string{"cron_add", "cron_remove", "cron_enable"} {
+	for _, a := range []string{"cron_add", "cron_edit", "cron_remove", "cron_enable"} {
 		if ap(ctx, a, "a helper schedules a job") {
 			t.Errorf("%s must stay refused on the exec surface, helpers included", a)
 		}
@@ -654,7 +691,7 @@ func TestCronExecApproverObeysDenyRules(t *testing.T) {
 }
 
 func TestCronChangesAreAskedEveryTime(t *testing.T) {
-	for action, want := range map[string]string{"cron_add": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite, "cron_remove": catDestructive} {
+	for action, want := range map[string]string{"cron_add": catWrite, "cron_edit": catWrite, "cron_set_enabled": catWrite, "cron_run_now": catWrite, "cron_remove": catDestructive} {
 		if got := categorize(action); got != want {
 			t.Errorf("%s files under %q, want %q", action, got, want)
 		}
@@ -683,5 +720,45 @@ func TestCronChangesAreAskedEveryTime(t *testing.T) {
 	_ = rules.Set("cron_add", "allow")
 	if !b.Confirm(ctx, "cron_add", "schedule a job") || asked != 3 {
 		t.Errorf("a cron_add allow rule did not run it unasked (asked %d)", asked)
+	}
+}
+
+func TestTheHostRunsAJobInALinkedCronFolder(t *testing.T) {
+	resetExecProfiles(t)
+	data, elsewhere := t.TempDir(), t.TempDir()
+	work := filepath.Join(data, "cron-work")
+	if err := os.Symlink(elsewhere, work); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if _, err := runCronShell(context.Background(), "echo hi > made", "", data); err != nil || !exists(filepath.Join(elsewhere, "made")) {
+		t.Errorf("a linked work folder on the host: %v", err)
+	}
+	if err := os.Remove(work); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(work, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runCronShell(context.Background(), "echo hi > made", "", data); err != nil || !exists(filepath.Join(data, "made")) {
+		t.Errorf("a work folder that cannot be made: %v", err)
+	}
+	c := &commonFlags{agent: "main", cfgDir: t.TempDir(), dataDir: data, lc: &launchConfig{}}
+	if err := os.WriteFile(filepath.Join(data, "facts.db"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := cronSecretNames(c, &pluginFlags{})("cat facts.db"); err == nil {
+		t.Error("the check of a job's text reads names from another folder than the job runs in")
+	}
+}
+
+func TestAJobThatReachesAMachineIsToldWhenToUseIt(t *testing.T) {
+	r := newFleetToolRig(t)
+	k := r.child("web1", &kidTools{})
+	got, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p", Fleet: []string{k.id}}})
+	if strings.Count(got, "this job was given it, or only it has what the work needs. Do the rest on this computer.") != 1 {
+		t.Errorf("a job with a machine is not told once when to use it: %q", got)
+	}
+	if got, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p"}}); got != "p" {
+		t.Errorf("a job with no machine: %q", got)
 	}
 }

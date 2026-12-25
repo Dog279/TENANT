@@ -44,6 +44,8 @@ type Gate struct {
 	audit    *AuditLog
 	commands func(action string) bool
 	ask      func(ctx context.Context, action, detail string) bool
+	Fit      func(ctx context.Context, picture []byte, most int) ([]byte, error)
+	fitting  sync.Mutex
 }
 
 func NewGate(dir string, audit *AuditLog, runsCommand func(action string) bool) *Gate {
@@ -66,30 +68,33 @@ func (g *Gate) state() (cur Child, why, text string) {
 type gateKey struct{}
 
 type gatedCall struct {
-	mu       sync.Mutex
-	asked    []AuditAsk
-	more     int
-	pictures int
+	mu      sync.Mutex
+	asked   []AuditAsk
+	more    int
+	allowed bool
+	made    int
+	raw     [][]byte
 }
 
-func (c *gatedCall) picture() {
-	c.mu.Lock()
-	c.pictures++
-	c.mu.Unlock()
-}
-
-func (c *gatedCall) unsent() string {
+func (c *gatedCall) picture(data []byte, _ string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.pictures == 0 {
-		return ""
+	c.made++
+	if len(c.raw) < maxPictures {
+		c.raw = append(c.raw, data)
 	}
-	return fmt.Sprintf("\n[fleet: %d picture(s) this tool made stayed on this machine: the link to its master carries text only, so the model has not seen them]", c.pictures)
+}
+
+func (c *gatedCall) pictures() ([][]byte, int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.raw, c.made, c.allowed
 }
 
 func (c *gatedCall) add(a AuditAsk) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.allowed = c.allowed || a.Answer == AskAllowed
 	if len(c.asked) >= maxAuditAsks {
 		c.more++
 		return
@@ -156,14 +161,14 @@ func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool,
 	g := s.g
 	said := auditArgs(call)
 	args, _ := cut(string(said), maxAuditArgs)
-	hash, err := g.record(AuditRecord{Event: AuditCall, Call: call.ID, Tool: call.Name,
+	hash, err := g.record(AuditRecord{Event: AuditCall, Call: call.ID, Tool: call.Name, By: calledBy(ctx),
 		Args: args, ArgsSHA256: sha256Hex(said)})
 	if err != nil {
 		return "fleet: this machine could not write its audit record, so it did not run the call: " + err.Error(), true, nil
 	}
 	setAudit(ctx, hash)
 
-	done := AuditRecord{Event: AuditDone, Call: call.ID, Tool: call.Name, Outcome: AuditRefused}
+	done := AuditRecord{Event: AuditDone, Call: call.ID, Tool: call.Name, By: calledBy(ctx), Outcome: AuditRefused}
 	var text string
 	switch cur, why, say := g.state(); {
 	case why != "":
@@ -174,14 +179,14 @@ func (s gated) Dispatch(ctx context.Context, call model.ToolCall) (string, bool,
 	default:
 		c := &gatedCall{}
 		var failed bool
-		tctx := model.WithImageSink(context.WithValue(ctx, gateKey{}, c), func([]byte, string) { c.picture() })
+		tctx := model.WithImageSink(context.WithValue(ctx, gateKey{}, c), c.picture)
 		text, failed = s.run(tctx, call)
-		done.Outcome = AuditOK
-		if failed {
-			done.Outcome = AuditError
-		}
 		done.Asked, done.AskedMore = c.taken()
-		text += refusals(done.Asked) + c.unsent()
+		text += refusals(done.Asked)
+		done.Outcome = AuditError
+		if !failed {
+			text, done.Outcome, done.Note = g.withPictures(ctx, c, text)
+		}
 	}
 	done.ResultSHA256, done.ResultBytes = sha256Hex([]byte(text)), len(text)
 	if hash, err := g.record(done); err == nil {
@@ -256,6 +261,13 @@ const (
 	RefusedByItself = "[fleet: this machine refused, without asking its master: "
 	RefusedByMaster = "[fleet: the master refused, without asking the operator: "
 )
+
+func calledBy(ctx context.Context) string {
+	if a, _ := ctx.Value(askKey{}).(*asker); a != nil {
+		return a.by
+	}
+	return ""
+}
 
 func setAudit(ctx context.Context, hash string) {
 	if a, _ := ctx.Value(askKey{}).(*asker); a != nil {

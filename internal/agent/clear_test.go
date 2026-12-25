@@ -77,7 +77,7 @@ func TestClearContext_RefusedWhileCompacting(t *testing.T) {
 	a, _, w, _ := buildAgentFull(t, model.Profile{}, nil, dispatchOK("unused"), nil, nil, func(cfg *agent.Config) { cfg.Compactor = c })
 	w.Append(working.Message{Role: "user", Content: "old"})
 	ended := make(chan struct{})
-	go func() { defer close(ended); _, _, _ = a.CompactNow(context.Background()) }()
+	go func() { defer close(ended); _, _, _, _, _ = a.CompactNow(context.Background()) }()
 	<-c.started
 	if a.ClearIdle() {
 		t.Error("cleared while a compaction was about to put the messages back")

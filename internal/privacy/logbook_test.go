@@ -158,6 +158,49 @@ func TestForgetSessionClearsTheLogBook(t *testing.T) {
 	}
 }
 
+func TestForgetWarnsAboutSetAsideLogBooks(t *testing.T) {
+	const old, index = "logbook.db.corrupt-20260101-000000", "logbook.db.corrupt-20260102-000000-index"
+	for _, tc := range []struct {
+		name, want string
+		files      []string
+	}{
+		{"none", "", nil},
+		{"side files alone", "", []string{old + "-wal", old + "-shm", old + "-journal"}},
+		{"two copies", "2 set-aside log book file(s)", []string{old, old + "-wal", index}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newFixture(t)
+			fx.d.LogsDir = filepath.Join(t.TempDir(), "logs [1]")
+			fx.seedLogbook(t)
+			for _, name := range tc.files {
+				if err := os.WriteFile(filepath.Join(fx.d.logsDir(), name), []byte("kept"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p, err := Forget(context.Background(), fx.d, Selector{Sessions: []string{"sess_a"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := p.Apply(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(res.Warnings, "\n")
+			if tc.want == "" && strings.Contains(got, "set-aside") {
+				t.Errorf("warned with no copy there: %q", got)
+			}
+			if !strings.Contains(got, tc.want) || tc.want != "" && !strings.Contains(got, fx.d.logsDir()) {
+				t.Errorf("warnings = %q, want %q and the folder", got, tc.want)
+			}
+			for _, name := range tc.files {
+				if b, err := os.ReadFile(filepath.Join(fx.d.logsDir(), name)); err != nil || string(b) != "kept" {
+					t.Errorf("%s was changed: %q, %v", name, b, err)
+				}
+			}
+		})
+	}
+}
+
 func TestExportIncludesTheLogBook(t *testing.T) {
 	fx := newFixture(t)
 	fx.seedLogbook(t)

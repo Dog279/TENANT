@@ -26,17 +26,21 @@ const (
 	pyStartWait      = 90 * time.Second
 )
 
+const pyProfileNote = "[the sandbox settings changed, so a new Python runner was started; the variables of the old one are gone]"
+
 var errPythonRaised = errors.New("the code raised an exception")
 
 type pyRunner struct {
-	key    string
-	p      Proc
-	lines  chan string
-	gone   chan struct{}
-	stderr *tailText
-	mu     sync.Mutex
-	n      int
-	idle   *time.Timer
+	key     string
+	profile string
+	note    string
+	p       Proc
+	lines   chan string
+	gone    chan struct{}
+	stderr  *tailText
+	mu      sync.Mutex
+	n       int
+	idle    *time.Timer
 }
 
 type tailText struct {
@@ -95,21 +99,33 @@ func (s *Service) pythonKey(ctx context.Context) string {
 	return s.pyKey(ctx)
 }
 
+func (s *Service) pythonProfile(ctx context.Context) string {
+	if s.pyProfile == nil {
+		return ""
+	}
+	return s.pyProfile(ctx)
+}
+
 func (s *Service) pythonRunner(ctx context.Context, key string) (*pyRunner, error) {
 	s.pyStartMu.Lock()
 	defer s.pyStartMu.Unlock()
 	s.mu.Lock()
 	r := s.pys[key]
 	s.mu.Unlock()
+	profile, note := s.pythonProfile(ctx), ""
 	if r != nil && !r.ended() {
-		return r, nil
+		if r.profile == profile {
+			return r, nil
+		}
+		s.dropPython(key, r)
+		note = pyProfileNote + "\n"
 	}
 	tail := &tailText{max: 8 << 10}
 	p, err := s.pyStart(context.WithoutCancel(ctx), tail)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s%w", note, err)
 	}
-	r = &pyRunner{key: key, p: p, lines: make(chan string, 4), gone: make(chan struct{}), stderr: tail}
+	r = &pyRunner{key: key, profile: profile, note: note, p: p, lines: make(chan string, 4), gone: make(chan struct{}), stderr: tail}
 	go r.pump()
 	select {
 	case line := <-r.lines:
@@ -194,7 +210,9 @@ func (s *Service) RunPython(ctx context.Context, code string, timeout time.Durat
 			if json.Unmarshal([]byte(line), &a) != nil || a.ID != r.n {
 				continue
 			}
-			return pyAnswer(a.Stdout, a.Stderr, a.Value, a.Error)
+			out, err := pyAnswer(a.Stdout, a.Stderr, a.Value, a.Error)
+			out, r.note = r.note+out, ""
+			return out, err
 		case <-r.gone:
 			s.dropPython(r.key, r)
 			return "", fmt.Errorf("the Python runner ended during the call, and its variables with it%s", r.why())

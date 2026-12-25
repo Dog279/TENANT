@@ -603,7 +603,18 @@ shutdown's own last events.
   exclusively too. `store.Salvage` (for `tenant logs recover`) copies what
   can still be read from the moved file into the store, keyword `recovered`.
   The housekeeper runs `quick_check` once a day (`logbook/1002`, or critical
-  `logbook/3004`).
+  `logbook/3004`), and the error says when only the search index is damaged.
+- **A damaged search index** (`events_fts`) leaves the events in place but can
+  make text search miss some. The store still opens, so it is not set aside.
+  `tenant doctor --fix` repairs it beside a running Tenant. It copies
+  `logbook.db` with `VACUUM INTO` to `logbook.db.corrupt-<time>-index`, empties
+  the index (`delete-all`) and fills it again from the events in steps of 5,000
+  rows. The row `fts.rebuild` in `meta` marks a rebuild that is running or did
+  not finish, and the check reports it. A rerun reuses the copy that row names
+  while the file is still there and the check finds no new damage.
+  `tenant logs recover` never takes the `-index` copy, named or not: its events
+  are already in the store. Why it works this way:
+  `docs/changes/logbook-search-index.md`.
 - **When the queue is full,** an operational event waits up to 1 ms and a
   diagnostic one not at all, then it is dropped and counted per log
   (`Hub.Summary`). A `security` event is never queued: it forces its batch to
@@ -825,7 +836,8 @@ filled in as for any event. Keywords are `audit.success` or `audit.failure`.
   dashboard, `discord:<user id>` on a Discord card and `telegram:<user id>` on
   a Telegram one, with the card's `nonce`;
   the operator on an iMessage reply, with its nonce), or a standing setting
-  (`mode`, `session`, `rule`, `lock`, `cron`), or `no_surface`. Every broker
+  (`mode`, `session`, `rule`, `lock`, `cron`, or `cron_preset`: what the
+  agent may schedule, set for scheduled jobs), or `no_surface`. Every broker
   path writes them, prompts and policy verdicts alike; so do the cron-exec
   auto-approver (origin `cron`), peer pairing (category `pairing`, asked by
   the `peer`) and a click on an external approval link (category `external`,
@@ -883,10 +895,15 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   `/skill configure` and `clear`, `tenant setup`, `tenant model add|remove`,
   `tenant privacy forget --connector`. `internal/secrets` doesn't log; token
   refreshes a plugin makes on its own aren't recorded.
-- **Scheduled jobs** (`4701` added, `4702` enabled or disabled, `4703`
-  removed, `4704` the cron-exec switch): from `/cron`, the dashboard, and the
-  agent's `cron_*` tools, which ask first since TEN-670 (the record names the
-  approval) and never make, turn on or run a job that runs commands. `4705` is a run a
+- **Scheduled jobs** (`4701` added, `4702` enabled or disabled, edited, or one
+  of its own settings changed, `4703` removed, `4704` the cron-exec switch,
+  `4706` a default that jobs follow or what the agent may schedule, with the
+  value before): from `/cron`, the dashboard, and, but for `4704` and `4706`,
+  the agent's `cron_*` tools. Those follow the scheduled-job permissions on the
+  operator's own turns, and the record names the approval: `via` is
+  `cron_preset` when a setting decided unasked. From a relay, a job or a script
+  with the API key they ask first, never make, turn on or run a job that runs
+  commands, name no fleet machine and edit nothing. `4705` is a run a
   webhook queued (`POST /api/cron/{id}/run`), with the remote address and the
   size of the payload it sent.
 - **Data lifecycle**: `4801` a privacy deletion (forget, prune, and the
@@ -894,7 +911,9 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   export; `4803` a backup written; `4804` a backup restored, after the
   re-anchor record.
 - **The log book**: `4901` cleared, `4902` reconfigured, `4903` exported,
-  `4904` a sensitive field revealed, `4905`/`4906` a verify passed or failed.
+  `4904` a sensitive field revealed, `4905`/`4906` a verify passed or failed,
+  `4907` the search index repair of `tenant doctor --fix`, finished or stopped, with
+  the copy's name (it carries neither `audit.success` nor `audit.failure`).
   Verifying the Security log and its audit export bundle write theirs;
   `catalog.AuditLogAdmin` is the call for the rest.
 
@@ -911,11 +930,14 @@ approvals move into `security`; it goes in the next.
 
 Both open `logbook.db` read-only (`store.Options.ReadOnly`): they create,
 tighten and migrate nothing there, and read beside a running serve without
-holding it up.
+holding it up. The one exception is `tenant doctor --fix` on a damaged search
+index, which opens a second, writable store for the repair.
 
 - **`tenant doctor`** adds six `log book …` checks: its **location** (a
   `logs.dir` outside the data dir is left out of `tenant backup`), its
-  **integrity** (`quick_check` and the schema version), its **size** (the
+  **integrity** (`quick_check` and the schema version; when only the search
+  index is damaged, `--fix` sets a copy aside, rebuilds the index and files
+  `security/4907`), its **size** (the
   database and WAL against `logs.budget_mb`, and the fullest logs against
   their limits; WARN over the budget, or a `keep` log past its limit), who
   holds the **housekeeper** lease (role, pid, host and boot ID from `boots`;
@@ -1130,7 +1152,8 @@ features.
   (or the stream's `restart` message) says so.
 - **Sensitive values** are `«sensitive»` unless the request adds
   `sensitive=1`. A reveal, an export, a clear, a change of a log's settings
-  and a check each file a Security record (`security/4901`–`4906`), naming the
+  and a check each file a Security record (`security/4901`–`4907`, where `4907`
+  is the index rebuild of `tenant doctor --fix`, not an API call), naming the
   operator and the surface: `dashboard`, or `cli` for `tenant logs` reading
   locally.
 - **Events from outside** (`POST /api/events`, the v1 `POST /api/logs/{source}`
@@ -1264,6 +1287,8 @@ disables them:
 | `logbook-full` | `provider:logbook id:2004 data.percent>=95` |
 | `embedder-silent` | `provider:system id:3110`: the embedder has given no embedding for five minutes, so memory recall and wiki search are failing (TEN-555). Tenant asks it for one every five minutes while it runs |
 | `eval-not-scored` | `provider:eval id:3002`: a quality check with more than a third as many tasks ungraded as graded, so its overall is not the agent's score. The Quality page shows the run as not scored and leaves it off the chart |
+| `secret-file-retry` | `provider:security id:4401 data.attempt>=2`: the agent named a file on the secret list again after a refusal in the same conversation; a new conversation starts that count over, and a reopened one keeps its own (TEN-748) |
+| `fleet-job-missed` | `provider:cron id:2012`: runs of a job that lives on a fleet machine came due there and did not happen (TEN-743). The machine reports them when it next can, so the alert comes with the report, not at the due time |
 | `critical` | `level:critical` |
 
 `logs.alerts` in `config.json` is read at every evaluation, so an edit
@@ -1408,7 +1433,7 @@ drops, the test fails too, and says what to lower it to.
   `1409` is every change of the Fleet page's memory column (a new generation
   reaching the machine is `in_step`) and `2415` a memory that could not be
   compared. The fleet listener is a component of the `fleet` log. The
-  Security log keeps the audit records (`security/4321`–`4325`). A child
+  Security log keeps the audit records (`security/4321`–`4326`). A child
   machine's process has no log book, so the child's own lines
   (`internal/fleet/client.go`, `cmd/tenant/child*.go`) are not catalogued.
 - `system`'s updates (`internal/logs/catalog/catalog.go`): `tenant update`,

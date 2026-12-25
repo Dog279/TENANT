@@ -38,6 +38,7 @@ type Broker struct {
 
 	machine *Machine
 	mustAsk bool
+	once    bool
 	limit   *askLimit
 }
 
@@ -53,6 +54,11 @@ func execCommand(action, detail string) (string, bool) {
 		return detail, true
 	case "os_exec_dangerous":
 		if i := strings.LastIndex(detail, "  [DANGER: "); i >= 0 {
+			return detail[:i], true
+		}
+		return detail, true
+	case "os_exec_around_fleet":
+		if i := strings.LastIndex(detail, "  [AROUND THE FLEET: "); i >= 0 {
 			return detail[:i], true
 		}
 		return detail, true
@@ -264,6 +270,7 @@ func (b *Broker) Confirm(ctx context.Context, action, detail string) bool {
 		return verdict(ctx, cat, action, detail, b.origin, "lock", "denied_policy", control.DenyOnce)
 	}
 
+	explicit := requiresExplicit(action) || b.once
 	if isExec && b.rules != nil {
 		if cmode, cpat, ok := b.rules.LookupCommand(cmd); ok {
 			if tmode, _, tok := b.rules.Lookup(action); tok && tmode == "deny" {
@@ -276,7 +283,7 @@ func (b *Broker) Confirm(ctx context.Context, action, detail string) bool {
 			case cmode == "allow" && action == "os_exec":
 				b.logInfo(ctx, "approval allowed by command rule", "origin", b.origin, "category", cat, "action", action, "rule", cpat)
 				return b.allowed(ctx, cat, action, detail, "rule", "", control.ApproveAlways)
-			case cmode == "ask":
+			case cmode == "ask" && !explicit:
 				b.logInfo(ctx, "approval prompt forced by command rule", "origin", b.origin, "category", cat, "action", action, "rule", cpat)
 				switch b.askDecision(ctx, "agent", cat, action, detail, false) {
 				case control.ApproveAlways:
@@ -293,7 +300,6 @@ func (b *Broker) Confirm(ctx context.Context, action, detail string) bool {
 		}
 	}
 
-	explicit := requiresExplicit(action)
 	if b.rules != nil {
 		if rmode, pat, ok := b.rules.Lookup(action); ok && (!explicit || pat == action || rmode == "deny") {
 			switch rmode {
@@ -454,7 +460,7 @@ func (b *Broker) askFrom(ctx context.Context, by, category, action, detail strin
 }
 
 func (b *Broker) askDecision(ctx context.Context, by, cat, action, detail string, sticky bool) control.ApprovalDecision {
-	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Note: agent.AskNote(ctx), KeptNote: agent.KeptNote(ctx), Once: requiresExplicit(action)}
+	req := control.ApprovalRequest{Category: cat, Action: action, Detail: detail, Note: agent.AskNote(ctx), KeptNote: agent.KeptNote(ctx), Once: requiresExplicit(action) || b.once}
 	if m := b.machine; m != nil {
 		req.Host, req.HostName = m.ID, m.Name
 	}
@@ -588,6 +594,16 @@ func (b *Broker) Permissions() []control.PermissionInfo {
 		})
 	}
 	return out
+}
+
+func (b *Broker) DropSessionGrants() {
+	b.mu.Lock()
+	n := len(b.session)
+	clear(b.session)
+	b.mu.Unlock()
+	if n > 0 {
+		b.logInfo(context.Background(), "session grants dropped", "origin", b.origin, "categories", n)
+	}
 }
 
 func (b *Broker) NewCategories() []string {

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/cmdreg"
 	"tenant/internal/httplimits"
 	"tenant/internal/logs"
 	"tenant/internal/logs/event"
@@ -26,7 +27,6 @@ const maxDashboardRequestBodyBytes = 1 << 20
 
 type AgentRunner interface {
 	Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error)
-	Interject(msg string)
 }
 
 type ToolControl interface {
@@ -56,6 +56,10 @@ type Server struct {
 	cfg          Config
 	agent        AgentRunner
 	transcript   func() []working.Message
+	chat         ChatControl
+	cmds         *cmdreg.Registry[cmdreg.Chat]
+	job          chatJob
+	chats        ChatSessionControl
 	tools        ToolControl
 	mem          MemoryControl
 	cron         CronControl
@@ -97,6 +101,8 @@ type Server struct {
 	fails  map[string]loginFails
 
 	confirmMu sync.Mutex
+
+	cronFleetMu sync.Mutex
 }
 
 type loginFails struct {
@@ -121,6 +127,8 @@ func New(cfg Config, runner AgentRunner, tools ToolControl, mem MemoryControl, b
 		log:    log,
 	}
 	s.coord = newWSCoordinator(runner, broker)
+	s.coord.live = s.anySession
+	s.cmds = cmdreg.ChatRegistry()
 	s.tmpl = parseSSR()
 	s.routes()
 	return s
@@ -290,6 +298,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) Serve(ctx context.Context, ln net.Listener) (err error) {
 	defer ln.Close()
+	defer s.endSessions()
 	ctx, act := event.Start(ctx, Serving, "addr", ln.Addr().String(), "tls", s.cfg.TLSCert != "" && s.cfg.TLSKey != "")
 	defer act.End(&err)
 	if err := s.checkBindPolicy(); err != nil {

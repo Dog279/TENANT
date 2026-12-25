@@ -20,7 +20,19 @@ const summaryInputBudgetChars = 24000
 
 const maxAllowlistItems = 48
 
-func (c *Compressor) CompactWithArchive(ctx context.Context, msgs []working.Message, reader *archive.Reader, sessionID string) ([]working.Message, bool, error) {
+const (
+	spanMaxBytes   = 8 << 20
+	spanEventBytes = 256
+)
+
+type archiveSpan struct {
+	events []archive.Event
+	size   int
+	count  int
+	first  time.Time
+}
+
+func (c *Compressor) CompactWithArchive(ctx context.Context, msgs []working.Message, reader *archive.Reader, agentID, sessionID string) ([]working.Message, bool, error) {
 	minMsgs := c.MinMessages
 	if minMsgs <= 0 {
 		minMsgs = 6
@@ -51,42 +63,15 @@ func (c *Compressor) CompactWithArchive(ctx context.Context, msgs []working.Mess
 	}
 	tail := msgs[tailStartIdx:]
 
-	var (
-		summaryText   string
-		allowText     string
-		srcCount      int
-		srcAfterUnix  int64
-		srcBeforeUnix int64
-		origin        = "working"
-	)
-	tailStart := earliestStamp(tail)
-	if reader != nil && sessionID != "" && !tailStart.IsZero() {
-		events := collectSpan(reader, sessionID, tailStart)
-		if len(events) > 0 {
-			summaryText = renderArchiveSpan(events, summaryInputBudgetChars)
-			allowText = joinArchiveContent(events)
-			srcCount = len(events)
-			srcAfterUnix = events[0].Timestamp.UTC().Unix()
-			srcBeforeUnix = tailStart.UTC().Unix()
-			origin = "archive"
-		}
-	}
-	if origin == "working" {
-		summaryText = renderTranscript(head)
-		allowText = joinMessages(head)
-		srcCount = len(head)
-		if es := earliestStamp(head); !es.IsZero() {
-			srcAfterUnix = es.UTC().Unix()
-		}
-		if !tailStart.IsZero() {
-			srcBeforeUnix = tailStart.UTC().Unix()
-		}
+	src, err := chooseSource(ctx, reader, archive.Filter{AgentID: agentID, SessionID: sessionID, Before: earliestStamp(tail)}, head)
+	if err != nil {
+		return msgs, false, err
 	}
 
 	resp, err := llm.Generate(ctx, model.GenerateRequest{
 		Messages: []model.Message{
 			{Role: "system", Content: systemPrompt},
-			{Role: "user", Content: summaryText},
+			{Role: "user", Content: src.summaryText},
 		},
 		Temperature: 0.2,
 		MaxTokens:   c.maxSummaryTokens(),
@@ -103,7 +88,7 @@ func (c *Compressor) CompactWithArchive(ctx context.Context, msgs []working.Mess
 	if ub := userRequestsBlock(head, verbatimUserTurns); ub != "" {
 		content += "\n\n" + ub
 	}
-	if vb := verbatimBlock(extractAllowlist(allowText)); vb != "" {
+	if vb := verbatimBlock(extractAllowlist(src.allowText)); vb != "" {
 		content += "\n\n" + vb
 	}
 	if ib := imageNotesBlock(head); ib != "" {
@@ -116,17 +101,48 @@ func (c *Compressor) CompactWithArchive(ctx context.Context, msgs []working.Mess
 		Kind:      KindCompactionSummary,
 		Meta: map[string]any{
 			"source_session":   sessionID,
-			"source_after":     srcAfterUnix,
-			"source_before":    srcBeforeUnix,
-			"source_msg_count": srcCount,
-			"source_origin":    origin,
+			"source_after":     src.after,
+			"source_before":    src.before,
+			"source_msg_count": src.count,
+			"source_origin":    src.origin,
 		},
 	}
 	out := make([]working.Message, 0, len(tail)+1)
 	out = append(out, summaryMsg)
 	out = append(out, tail...)
-	memory.Compacted.Log(ctx, "session", sessionID, "before", len(msgs), "after", len(out), "origin", origin, "source_messages", srcCount)
+	memory.Compacted.Log(ctx, "session", sessionID, "before", len(msgs), "after", len(out), "origin", src.origin, "source_messages", src.count)
 	return out, true, nil
+}
+
+type summarySource struct {
+	summaryText, allowText, origin string
+	count                          int
+	after, before                  int64
+}
+
+func chooseSource(ctx context.Context, reader *archive.Reader, span archive.Filter, head []working.Message) (summarySource, error) {
+	var src summarySource
+	if !span.Before.IsZero() {
+		src.before = span.Before.UTC().Unix()
+	}
+	if reader != nil && span.SessionID != "" && !span.Before.IsZero() {
+		s, err := collectSpan(ctx, reader, span, spanMaxBytes)
+		if err != nil {
+			return summarySource{}, err
+		}
+		if s.count > 0 {
+			src.summaryText = renderArchiveSpan(s.events, summaryInputBudgetChars)
+			src.allowText = joinArchiveContent(s.events)
+			src.count, src.after, src.origin = s.count, s.first.UTC().Unix(), "archive"
+			return src, nil
+		}
+	}
+	src.summaryText, src.allowText = renderTranscript(head), joinMessages(head)
+	src.count, src.origin = len(head), "working"
+	if es := earliestStamp(head); !es.IsZero() {
+		src.after = es.UTC().Unix()
+	}
+	return src, nil
 }
 
 const (
@@ -217,15 +233,46 @@ func earliestStamp(msgs []working.Message) time.Time {
 	return min
 }
 
-func collectSpan(reader *archive.Reader, sessionID string, before time.Time) []archive.Event {
-	var out []archive.Event
-	for ev, err := range reader.Stream(archive.Filter{SessionID: sessionID, Before: before}) {
-		if err != nil {
-			continue
+func collectSpan(ctx context.Context, reader *archive.Reader, filter archive.Filter, maxBytes int) (archiveSpan, error) {
+	var s archiveSpan
+	for ev, err := range reader.Stream(filter) {
+		if ctx.Err() != nil {
+			return archiveSpan{}, fmt.Errorf("compress: read the archive: %w", ctx.Err())
 		}
-		out = append(out, ev)
+		if err == nil {
+			s.add(ev, maxBytes)
+		}
 	}
-	return out
+	return s, nil
+}
+
+func (s *archiveSpan) add(ev archive.Event, maxBytes int) {
+	if s.count == 0 {
+		s.first = ev.Timestamp
+	}
+	s.count++
+	ev.Metadata = nil
+	if ev.ToolResult != nil {
+		ev.ToolResult.Read = nil
+	}
+	s.events = append(s.events, ev)
+	s.size += spanBytes(ev)
+	for len(s.events) > 1 && s.size > maxBytes {
+		s.size -= spanBytes(s.events[0])
+		s.events[0] = archive.Event{}
+		s.events = s.events[1:]
+	}
+}
+
+func spanBytes(ev archive.Event) int {
+	n := spanEventBytes + len(ev.Content)
+	for _, tc := range ev.ToolCalls {
+		n += len(tc.Name) + len(tc.Arguments)
+	}
+	if ev.ToolResult != nil {
+		n += len(ev.ToolResult.Content)
+	}
+	return n
 }
 
 func renderArchiveSpan(events []archive.Event, budgetChars int) string {

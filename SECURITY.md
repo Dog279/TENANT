@@ -73,9 +73,17 @@ of serve's secrets, and the program is excluded from Windows Error Reporting;
 on macOS a later debugger attach is denied and core files are off.
 
 This is one layer, and it is narrow. The command line stays readable on every
-system, and on macOS so does the environment the process started with. It does
-not stop an administrator or root, a kernel exploit, or a program that started
-Tenant itself and so held access to it from the first instant. On Windows two
+system, and on macOS so does the environment the process started with. The
+controls are on Tenant's own process and not on the programs it starts, whose
+environment the system can show to the user's other programs: the 1Password
+service account token is in the environment of `op` for as long as a call to it
+runs, and the `env_set` and `env_pass` values of a local MCP server are in that
+server's for as long as it runs. On macOS a command in the `restricted` sandbox
+can read all of these too (see "What a command can still reach").
+
+Process protection does not stop an administrator or root, a kernel exploit, or
+a program that started Tenant itself and so held access to it from the first
+instant. On Windows two
 routes of that kind are open and known: the starter's handle can be copied out
 of the starter by another program of the same user for as long as the starter
 keeps it, and a program that is already running can open Tenant in the instant
@@ -199,8 +207,12 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   sends use plugin-specific gates. Depending on the path, authorization is a
   per-action approval, a persisted permission mode, an `--allow-*` flag, or
   feature enablement. Ordinary SQL writes and MCP memory writes are flag-only;
-  cron mutation tools are marked gated but have no dispatcher-side confirmation
-  hook. See the approval matrix in `docs/DATAFLOW.md`.
+  every change the agent makes to the schedule passes one gate, which allows,
+  asks or refuses by what the operator set for scheduled jobs, and refuses to
+  add or edit a job so that it has more than the defaults for jobs. From a chat
+  relay, a scheduled job or a script with the API key it refuses, or leaves the
+  change to the ordinary approval. See the approval matrix in
+  `docs/DATAFLOW.md` and `docs/changes/cron-permissions.md`.
 - Interactive destructive paths ask unless the operator has already selected an
   applicable allow mode; scheduled exec runs only after separate job/global
   opt-ins and applies additional destructive-command checks.
@@ -268,6 +280,126 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     The `no-exec` ceiling refuses the pointer and the keyboard. A child that
     runs as root starts the screen programs in the logged-in user's session,
     as that user.
+    `fleet/desktop` also reports what macOS allows Tenant on a fleet Mac, and
+    can have that Mac show macOS's own permission request. The request grants
+    nothing by itself (a person at the Mac does), is refused while the switch
+    is off, and starts in two ways: Ask on its screen, from a signed-in
+    browser, and turning the switch on, which asks for what is missing. Over
+    the link a master gets one run of requests at a time, for up to five
+    minutes, and turning the switch off and on during it starts no other.
+    **What that person grants is macOS's, and goes to the Tenant binary: a
+    command the master runs on that Mac under a `full` ceiling is expected to
+    reach the screen with the switch off and without the `computer`
+    approval.** `tenant child install` asks for both permissions by default; a
+    `no-exec` or `read-only` ceiling closes this. See "What the two
+    permissions reach" in `docs/fleet-runbook.md`, section 4a.
+  - A picture leaves a fleet machine only with a call in which its tool asked
+    the master for something and was allowed. The screen tools ask for every
+    look and action, so their pictures go. An image file read
+    (`os_read_image`) and a page's screenshot (`web_screenshot`) ask nobody:
+    their pictures stay on the machine, and the call fails and says so.
+    - What bounds one, on the machine: four pictures an answer, the bytes the
+      master asked for with the call, and never more than three eighths of a
+      frame of the link (1.5 MiB). On the master: the same limits again, and
+      each picture must be a whole png or jpeg no larger than a model is
+      given. Its header is checked before it is decoded, and bytes from a
+      machine are never handed to `sips`. If one fails, none is taken.
+    - The master writes the picture's name, and the link carries none, so
+      nothing a machine chose stands outside the frame that marks its output
+      as untrusted. What the picture shows is that machine's output, and as
+      untrusted as its text.
+- **Helpers and the fleet.** A helper started with `spawn_agent` has the fleet
+  tools of the agent that started it and no more.
+  - Its tools are the starter's own entries, not a second set: one the
+    operator turned off is refused for the helper too. Only the `fleet_*`
+    names pass.
+  - The starter's origin, approver, relay lock and list of machines are copied
+    to it, so its calls meet the same checks and the same cards. The rule that
+    a fleet machine's screen is worked only from an operator's turn holds for
+    it as for its starter.
+  - What the turn has read is shared by the starter and its helpers, so work
+    split between them still asks before it writes on a second machine.
+  - Every kind of turn that may start a helper has the fleet tools itself
+    (`TestWhoMaySpawnHasTheFleetTools`), so a helper is not a way to get them.
+  - A helper started from an iMessage turn is not stopped when that turn ends.
+    It keeps its fleet tools and the ended turn's state, and what it asks
+    still goes to the iMessage approver.
+- **Going around the fleet.** A command of the agent's that opens `ssh`, `scp`
+  or `sftp` to a machine the fleet can name skips that machine's audit log,
+  pause, ceiling and approval settings. It asks every time, as
+  `os_exec_around_fleet`, whatever the `exec` category allows; only a tool rule
+  with that exact name allows it for good. A rule that denies `os_exec` or the
+  command refuses it without asking, and the agent of a scheduled job is
+  refused.
+  A command that opens several asks once and names them all. Each machine is
+  recorded (`fleet/2204`) with the answer to that request, which is not a
+  record that the command ran. **It is a rail for an agent looking for
+  another way in, not a boundary against a command written to get past it.**
+  - It sees a machine's fleet name, with or without a domain, and the address
+    its link comes from, also as a jump host (`-J`, `-o ProxyJump`) or
+    `-o HostName`, and inside `sh -c` and the like. It asks OpenSSH what the
+    destination means (`ssh -G`, which opens no connection to it), so an alias
+    from the ssh configuration is seen, and so are the jump hosts it names.
+  - A command that brings ssh settings of its own (`-F`, `-o ProxyCommand`)
+    asks whatever its destination: that file is never read here. So does one
+    whose destination is written by a `$(...)` or a backtick, one ssh gives no
+    answer about in 2 seconds, one with more than 8 destinations to look up,
+    and every one while the machine list cannot be read. With no ssh on
+    Tenant's PATH the word is compared as written, and a command that names
+    ssh, scp or sftp by its path asks.
+  - **The lookup runs before you are asked, and before a rule refuses the
+    command.** It reads the ssh configuration of the account Tenant runs as,
+    and `ssh -G` runs the `Match exec` lines in it. The command supplies one
+    word, the host name, and only letters, digits and `. _ : -`. On macOS the
+    lookup, and what those lines start, runs in the command sandbox, whatever
+    the sandbox settings say: it may write nothing and has no network. When
+    that sandbox cannot start there is no lookup, and the command asks. On
+    Linux and Windows **it runs as Tenant's account outside any sandbox**,
+    also when the command itself would be confined. Keep the configuration,
+    and every file it includes or runs, out of the folders the agent may write
+    to.
+  - It does not see another DNS name, the address of a machine that is not
+    connected to this Tenant process (also as the `HostName` of an alias), a
+    name written with a variable, a `$(...)` as the destination of an ssh that
+    another program starts (`setsid`; `sshpass` is seen) or that runs on the
+    far side, what only `Match user` or `Match tagged` would change, on macOS a
+    `Match exec` line that needs the network or writes a file, a `ProxyCommand`
+    in the configuration, `scp -S`, rsync, mosh,
+    PuTTY or PowerShell remoting, or ssh opened from `os_python`, a script, a
+    skill, a running process or a scheduled shell job of the operator's own, or
+    from one fleet machine to another. A shell job for this computer whose command does this is
+    refused when the agent adds it, edits it, turns it on or runs it now. That
+    refusal is with the scheduled-job decisions, not `fleet/2204`.
+    Nor does it see `Start-Process` arguments written as `@( )`, or a host after
+    a quoted path with a space when the line also has an escaped quote.
+    An SSH login that the agent should not use has to be taken off the
+    computer.
+- **Scheduled jobs on a fleet machine.** A command placed on a machine keeps
+  running there on its schedule, as the account the machine's Tenant runs as
+  (root or SYSTEM for the machine's own), with no link to the master and nobody
+  asked at run time.
+  - Only the operator places one, in the terminal app or from a signed-in
+    browser (the dashboard's API key alone gets 403), or the agent on the
+    operator's own turn, within what the operator set (`cron.agent_may`, the
+    defaults for jobs, the machine's own permissions). A relay, a scheduled job
+    or a script with the API key cannot. A webhook can start a job that is
+    there, with no payload.
+  - The machine takes jobs only from its master, over the pinned link, and
+    checks each before it keeps it. At every run its pause, its ceiling, its
+    tool list, its audit log and its sandbox apply as they do to a call from the
+    master, and a command that looks destructive, or that names a file on the
+    machine's own secret list, is refused. The approval a run
+    carries is for that one command and nothing else.
+  - The master can hold a job with the switch for jobs that make changes, the
+    job's own "Run commands", or a deny in the machine's permissions. **A machine
+    that cannot reach its master keeps running the jobs it was last given**,
+    after a revoke too, until it hears. `tenant child pause` on the machine stops
+    them at once.
+  - What a machine reports is its own word. The master records a result only for
+    a job it has on that machine, checks its values, limits its size, masks
+    secrets in its output and marks the output untrusted. A compromised machine
+    can lie about its own jobs, not about another's. A machine that has not
+    reported is shown as unknown, never as fine or failed.
 - **Offsite surfaces.** A turn from the Discord relay or the iMessage responder
   is approved by that surface's own broker, never the local one. iMessage modes
   default to `deny`; Discord's default to `ask`, a button in the channel. Tool
@@ -287,17 +419,34 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
 - **Execution sandbox.** Approval decides *whether* a shell command runs; an
   execution backend decides *what it can reach*.
   - Commands the agent runs (`os_exec` and scheduled shell jobs) go through a
-    backend chosen per surface (`local`, `discord`, `imessage`, `cron-exec`,
-    `cron-shell`) in the operator's `exec_profiles` in `settings.<agent>.json`.
+    backend chosen per surface (`local`, `discord`, `telegram`,
+    `imessage`, `cron-exec`, `cron-shell`) in the operator's `exec_profiles`
+    in `settings.<agent>.json`.
     No agent tool can change them, and the file tools refuse that file.
   - On macOS every surface runs the `restricted` backend (Seatbelt) by default,
-    in **dry run**: a command it refuses is logged and re-run outside the
-    sandbox, so it confines nothing yet; `exec_profiles.default.enforce: true`
-    turns enforcement on (`docs/changes/exec-defaults-dry-run.md`). Linux and
+    **enforcing**: a command writes only to Desktop, Documents, Downloads and
+    the temp folders, and never reads the file tools' secret list. A refusal
+    asks to leave the sandbox. It fails without a request in an unattended job,
+    a background command and `os_python`, and in `tenant os`,
+    `mcp-memory --tools`, `orchestrate`, `research` and the evals, which have
+    nobody to ask. When the sandbox itself cannot start, the default does not fall back to the host: a command
+    asks the same way, with the reason, and an unattended job, a background
+    command and `os_python` fail. Tenant tries the sandbox again at the next
+    command.
+    **A fleet machine is not covered**, a Mac included: its commands, and the
+    jobs placed on it, follow the `sandbox` key of its own `child.json` (set by
+    `--sandbox` at the install, read again at every call), `host` by default,
+    where the machine's own child runs them as root or SYSTEM.
+    The agent is told to use a machine only for what needs it and to do the
+    rest on the master. That is guidance to the model, not a check: what
+    stands before a command there is the machine's permissions, its ceiling
+    and its pause.
+    `"backend": "host"` turns it off, `"enforce": false` makes it a dry run
+    (`docs/changes/exec-defaults-dry-run.md`). Linux and
     Windows have no restricted backend: the default is the `host` backend, which
-    confines nothing, and `tenant doctor`, the audit and the startup feed say
-    so. A hardened `container` backend for every OS, driven through the `docker`
-    CLI, is now available and opt-in per surface (`"backend": "container"`). Its
+    confines nothing, and `tenant doctor`, the audit and the startup feed (the
+    terminal app and `tenant serve`) say so. A hardened `container` backend for
+    every OS, driven through the `docker` CLI, is now available and opt-in per surface (`"backend": "container"`). Its
     wave-1 hardening is covered by unit tests against a fake CLI; the live cases
     on a real engine, and what wave 1 still owes, are listed in
     `docs/plans/docker-sandbox-hardening.md` §9. It never mounts the Docker socket,
@@ -327,7 +476,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     account's own name does not enter it. A Tenant that itself runs as root
     keeps the image's user and never changes who owns a folder you named.
   - Commands get an environment allowlist on every backend: a safe base set plus
-    the profile's `env_pass`, never Tenant's API keys or tokens.
+    the profile's `env_pass`, never Tenant's API keys or tokens. That is what a
+    command is given. On macOS it can still read the environment of the user's
+    other processes ("What a command can still reach", below).
   - When the `restricted` backend refuses a file or network access, the
     command can re-run outside the sandbox only if `os_exec_unsandboxed` is
     approved. That action has its own `sandbox` category (ask by default, deny
@@ -345,10 +496,180 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     `dashboard-auth-token`, which hold the dashboard token, `credentials.json`,
     token and key files, and the claude CLI's login.
   - They never read or write the well-known credential stores.
-  - They never write Tenant's controls: the settings file, the soul and the
-    binary.
+  - They never write Tenant's controls: the settings file, the soul, the
+    binary, and beside it the copy an update tries out and the one a rollback
+    puts back.
   - By default they write only to Tenant's own dirs and the operator's
     Desktop, Documents, Downloads and temp dir.
+  - A shell command, Python code or a line typed into a background command that
+    names a file on the secret list (Tenant's secrets and databases, and the
+    credential stores) is refused before any approval, whatever the exec mode.
+    Each refusal of a secret, a file tool's too, is a Security record
+    (`security/4401`). The second under one entry of the list in one
+    conversation fires the built-in alert `secret-file-retry`; a new
+    conversation starts that count over, and a reopened one keeps its own.
+  - A shell job for this computer that the agent adds or edits is refused the
+    same way when its command names such a file. That refusal is recorded with
+    the scheduled-job decisions, not as `security/4401`, and does not count
+    toward the alert. A job placed on a fleet machine is read by that machine,
+    at every run, whoever placed it.
+- **What a command can still reach.** The check above reads the text of a
+  command, of code or of a typed line. **It is not a boundary.** What keeps a
+  command from a file is an enforcing sandbox profile (`exec_profiles`): the
+  `restricted` backend on macOS, or `container`. It hides Tenant's config and
+  data folders and everything on the file tools' secret list, whatever the
+  command calls them. On macOS this is the default. On Linux and Windows it is
+  not, and there the check above is all there is unless a profile names
+  `container`. Still reachable in the sandbox: a hard link to a secret file
+  made before the command ran, a file added to the list since Tenant started,
+  and what is no secret to Tenant, such as the operator's documents, which a
+  command can read and, with the network on, send. What a command writes in
+  Desktop, Documents, Downloads or a temp folder, such as a git hook or a build
+  script, runs outside the sandbox when you or another program uses it.
+  **On macOS a sandboxed command can read the starting environment and the
+  arguments of every other process of the same user**, without a request. No
+  rule of the sandbox stops it: the system call that returns them
+  (`kern.procargs2`) answers whatever the profile denies (tried on macOS
+  26.7.3). So it can get a secret of Tenant's own that is closed to it on disk:
+  the 1Password service account token while a call to `op` runs, the `env_set`
+  and `env_pass` values of a local MCP server while it runs, and any key Tenant
+  itself was started with, in a variable or as a flag (`--api-key`). To keep
+  them away: set 1Password's `auth` to `connect` or `desktop`, which give `op`
+  no token (`service_account` and `desktop_setup`, the first choice
+  `/configure onepassword` offers, both put a service account token in its
+  environment), give an MCP server its key in a file in the server's own work folder (`mcp/<name>`
+  in the data folder unless you set another), which commands cannot read, save Tenant's keys with `/configure`, or run the
+  surface's commands in `container`, which sees none of the Mac's processes.
+  **While the network is open, a sandboxed command can reach whatever listens
+  on this computer without a login**: a development server, a database, another
+  program's control port or socket, an ssh agent other than the one Tenant was
+  started with, a terminal multiplexer other than the ones named here. Through such a program
+  it can do what that program can, outside the sandbox. On macOS the sandbox
+  closes Tenant's own files and browser (its profile folder, and ports 47700 to
+  47763, one of which is its control port; Tenant's web proxy refuses these on
+  this computer and on a private network too, whatever `--web-private-network`
+  allows), the credential stores, the ssh agent Tenant was started
+  with (except as below), port 22 of this Mac, the sockets of `screen` and tmux in their usual folders
+  (`.screen`, `/tmp/uscreens`, `/tmp/screens`, `tmux-<uid>`; not one started
+  with a socket path of its own), and the container engine sockets that are in
+  a denied folder. `"network": "none"` for a surface closes the rest, at the
+  cost of every command that needs the network. It does not close a program that
+  takes orders through a file or a pipe in a folder the command may write.
+  Tenant suggests `"network": "none"`, and does not set it: `tenant sandbox
+  probe`, `tenant doctor` and `tenant security audit` name the surfaces whose
+  enforcing macOS sandbox has the network on by default. They do not name one
+  set to `"network": "full"`, or one with no enforcing sandbox, and the audit
+  names none while the agent cannot run commands: the NET POLICY column of
+  `tenant sandbox probe` shows every surface. In a chat, a command that
+  then misses the network may ask to
+  run outside the sandbox, where it has no file boundary either, so `none` suits
+  a surface whose commands do not need the network, scheduled shell jobs first.
+  **On macOS a command made only of `git` and `gh` calls gets the operator's
+  logins** (the built-in profile, scheduled jobs included; `"git_logins":
+  false` turns it off). It can use the ssh agent and read `~/.ssh/config`,
+  `config.d`, `known_hosts`, `known_hosts2` and `*.pub`, `~/.git-credentials`,
+  and gh's `hosts.yml` and `config.yml` when a token is in `hosts.yml`. Private
+  key files, the keychain, GnuPG and
+  every other credential store stay closed. This is given to the whole command,
+  so **anything git or gh starts has it too**: whatever git or gh run from the
+  repository or its remote, not only what an earlier command wrote. A hook, a
+  filter or a setting, one in a repository that the same command just cloned
+  included, can authenticate as the operator to every host that accepts his
+  keys, run commands there, sign with the keys, and read and send away the
+  logins in those files. git and gh themselves can read the files too. The rule
+  about the command's text is a list of what is allowed
+  (`internal/plugins/osys/logins.go`): the git and gh commands, the options of
+  each, and the plain characters a word is made of. Only the separate value of
+  a message, title or body option (`freeText` in that file: `git commit -m`,
+  `gh pr create --title` and the like) may hold other printable characters,
+  spaces and newlines, when it is quoted as a whole: in single quotes, or in
+  double quotes with no `$`, backtick or backslash inside. The shell passes
+  such a text on unchanged. An option that names a
+  program, writes a file the text names or reads one outside the repository is
+  not on it, nor is a wildcard, a variable, a pipe, an `http://` address for gh
+  to go to (its token would travel unencrypted; in a title, body or comment it
+  is only text) or a redirection other than to
+  `/dev/null` or `2>&1` at the end of a call; what is not on it gets the
+  sandbox without the logins. The
+  rule is not a boundary against a hostile repository. A process that a hook leaves
+  behind keeps this reach until it ends, also after `git_logins` is turned
+  off, and can pass the agent on to other commands through a socket of its
+  own. Apart from that, other commands cannot connect to the agent named in
+  Tenant's own `SSH_AUTH_SOCK`, or replace its socket, unless `env_pass` gives
+  it to them or `env_set` names that same socket; an `env_set` that names
+  another agent leaves Tenant's closed. A symbolic link in `SSH_AUTH_SOCK` is
+  followed, and the real socket is what is closed and opened. When the link, or
+  one on the way, is in a folder the command may write, git and gh do not get
+  the agent, because a command could have put the link there. An agent Tenant does not know of stays open to
+  any command that finds its socket. The sandbox closes port 22 of this Mac, so
+  the agent is no direct way out of it; another machine that accepts the key,
+  or an ssh server on another port, is not closed. A fleet machine reached this
+  way is not seen by the check that asks before `ssh` to it.
+  - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
+    `$env:APPDATA` and the like; a relative path, read from the folder the
+    command starts in, from the last four folders named earlier in the command,
+    and after `cd`, `pushd`, `Set-Location` or `os.chdir` from that folder; a
+    path with up to two spaces, quoted or escaped; any letter case; a symbolic
+    link, a hard link or a short name; a listed name that does not exist yet.
+  - Not seen: a path the command builds while it runs (a variable used inside a
+    name, command substitution, string functions, an encoded name), and a name
+    split by quotes or, on macOS and Linux, by a backslash (`~/.ss\h/...`).
+  - Not seen: a wildcard or a brace list that stands for part of a listed
+    file's name. A wildcard inside a listed folder is refused, because the
+    folder is named.
+  - Not seen: the folder a listed file is in, when the folder itself is not
+    listed. `grep -r`, `tar`, `cp -r` or `Get-ChildItem -Recurse | Get-Content`
+    over Tenant's config or data folder reads or copies what is in it, and a
+    copy is not on the list.
+  - Not seen: a script or program on disk, a scheduled shell job the operator
+    made for this computer, the arguments of `skill_script` (which asks every
+    time), and Tenant's own commands (`tenant backup --passphrase-file ...`
+    writes an archive that holds the secrets).
+  - Not seen, because the command is somewhere else than the check thinks:
+    - after a `cd` that fails: `cd /nope; cat .ssh/config` reads from the
+      folder it started in;
+    - after the word `cd`, `chdir`, `pushd`, `sl` or `Set-Location` anywhere in
+      the text, even as an argument, when the next word is not a folder:
+      relative names are not read until the next `cd` or named folder
+      (`echo cd x; cat .ssh/id_ed25519`). The same holds for a `cd` into a
+      variable or into a folder the same command makes;
+    - after a `cd` inside a subshell: `(cd /tmp && ls); cat .ssh/config` reads
+      from the folder it started in;
+    - after `cd -P` or `os.chdir` to a path with `..` behind a symbolic link;
+    - in a folder named more than four named folders earlier;
+    - in `os_python`, the folder and the variables that earlier calls left: the
+      code is read from the home folder;
+    - in a background command: a line typed into it is read from the home
+      folder, not from the folder that command is in.
+  - Not seen: another account's home folder written `~name/...`; a name with
+    `( ) { } , : ; = | & < > ! @ $ %` or a quote mark in it (when a home folder's
+    path holds one, `~`, `$HOME` and a relative path are still read, the path
+    written out is not); a path over 1,024 bytes or with more than two spaces; on
+    Windows a path that begins with two slashes or backslashes (it may be another
+    computer and is not touched, so `\\localhost\C$\...` is a way around; what
+    follows them is read from the folders above, because Python code writes
+    `"\\.ssh\\id"` for a rest); `/net/...` on macOS and Linux; on
+    macOS a path under an automount point such as `/home`, unless the home
+    folder is there.
+  - Not checked: the write-protected files and the folders the file tools
+    refuse. A command on the host can still write `settings.<agent>.json`.
+  - Not checked: the default start folder itself. Where Tenant's home folder is
+    inside a listed folder (a Windows service that runs as SYSTEM), a command
+    that names nothing (`dir`, `type *`) reads that folder.
+  - Refused though harmless: a command run from the home folder that only
+    mentions a listed name as a word (a search for `.ssh`, an `echo` of a
+    sentence that holds `.npmrc`); Python code that only holds one
+    (`['.git', '.docker']`), whatever folder its runner is in;
+    `ssh -i ~/.ssh/<key>` and other commands that name a file in a credential
+    store.
+  - Too long to check, and refused: more than 1 MiB of text; a workdir over
+    1,024 bytes; about 60 KB of code
+    with different words on every line once it has named four or more folders
+    (about 300 KB when it names none); a check that takes more than ten seconds.
+    Such a refusal is not a Security record.
+  - On a fleet machine the refusal is the same, and is in the machine's audit
+    log and the master's fleet log. The Security record and the alert are for
+    the master's own tools only.
 - Eleven plugin channels are available: OS (shell + files), web, SQL, Google
   Workspace, X, iMessage, Discord, wiki, cron, Atlassian, and MCP remote. Each
   has the gate behavior documented in the data-flow matrix.
@@ -537,7 +858,16 @@ scheduled jobs' exec switches unlock. They are proven of the values they are
 given. Not part of the proof: that the terminal app and the dashboard stamp
 what they start and nothing else does, that a helper takes its parent's
 stamps (`inheritExecSurface`), and which actions the relay's lock counts as
-guarded (`relayExecLocks`). Tests hold those.
+guarded (`relayExecLocks`). Tests hold those. The dashboard gives one stamp
+with no request behind it: when a task ends before it has read a message
+sent to it, the dashboard starts the next task from that message, with the
+stamp of the task the message was sent into. A task with the operator's
+stamp starts that way only while a dashboard sign-in is live
+(`TestChatSend_AMessageTheTaskMissedStartsTheNext`,
+`TestChatSend_NothingStartsForTheOperatorOnceSignedOut`). And a dashboard
+task reads only its own inbox, never the queue the terminal app's mid-task
+messages wait in, so neither takes a message meant for the other
+(`TestInbox_IsReadOnlyByItsOwnTurn`).
 
 The six after those (TEN-635) check the two logs kept as hash chains: a
 fleet machine's audit log, and the Security log. Both are proven with the
@@ -609,8 +939,8 @@ What a proof does not cover:
 | **Single-user model** | Tenant assumes one operator. It does not authenticate users or separate sessions. Anyone with access to the running process can issue commands as the operator. |
 | **Local secrets** | Credentials are on disk, protected by verified owner-only POSIX modes or a protected current-user-only Windows DACL. On a compromised account, this is insufficient. Use a dedicated user account and full-disk encryption. |
 | **LLM output** | The agent processes and acts on LLM-generated text. Prompt injection is a recognized risk. The read-by-default permission model limits blast radius, but a sufficiently crafted input could trick the agent into requesting an action. Gated actions ask unless the operator already granted an allow mode/flag; network reads do not prompt per request. |
-| **Execution sandbox** | **macOS** (Seatbelt): on by default in dry run, where it logs what it would refuse and re-runs it outside the sandbox, so it confines nothing until `exec_profiles.default.enforce` is `true`. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
-| **Sandbox gaps** | There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read. A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. See `docs/changes/sandbox-seam.md`. |
+| **Execution sandbox** | **macOS** (Seatbelt): on by default and enforcing on every surface; a fleet machine's own commands follow its `sandbox` setting, `host` by default, and only guidance to the model keeps other work off it. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
+| **Sandbox gaps** | The macOS sandbox lets a command reach three system services by exact name: user lookup and, only with a network, the two certificate trust services. It may signal only processes in its own sandbox, and can open no terminal device. There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read; the control port of Tenant's browser is closed to them. For other programs' listeners see "What a command can still reach". A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
 | **Supply chain** | Go dependencies are pinned in `go.sum`. Run `go vet ./...` and review `go.mod` before building from source. |
 | **Eval harness** | Tenant ships an evaluation harness with adversarial test fixtures. These are designed to probe the agent's safety boundaries. They do not contain real exploits. |
 | **Memory and transcripts** | Agent memory is stored in plaintext SQLite; raw archives, saved transcripts, wiki content/indexes, logs, screenshots, and research artifacts are plaintext files. Sensitive conversation content may persist indefinitely. The `tenant memory` commands manage memory databases but do not remove every auxiliary artifact. |
@@ -643,6 +973,28 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-24 (TEN-748): on macOS a command of only git and gh may use the ssh
+  agent and the logins kept in files; what a hook gains by it is written down.
+  The agent is closed to every other command of that profile, and this Mac's
+  ssh port to every sandboxed command.
+- 2026-12-24 (TEN-748): commands on macOS are confined by default, and the sandbox
+  denies the file tools' whole secret list. Renaming or cloning a folder above a
+  denied file no longer opens it, a socket inside a denied folder cannot be
+  reached, and the profile is no longer a file another command could change. A
+  writable folder or a work folder that is a symbolic link stops the command, and
+  a command cannot replace such a folder by a link, or change its mode, owner or
+  access list. A sandbox that cannot start no longer means the host: commands ask
+  or fail. A command can open no terminal, and the claude CLI's files of a call
+  are in the data folder, which commands cannot read.
+- 2026-12-24 (TEN-748): added to the Permission model the check that refuses a
+  command, code or a typed line that names a secret file, its Security record
+  and alert, and what a command can still reach. The Sandbox gaps row points
+  there. The same check reads a shell job the agent adds or edits, and a fleet
+  machine reads the jobs it runs with it.
+- 2026-12-24 (TEN-729, TEN-747): added to the Permission model which pictures
+  may leave a fleet machine and what bounds them, what a helper has of its
+  starter's fleet access, and the check on `ssh`, `scp` and `sftp` to a fleet
+  machine, with what that check does not see.
 - 2026-12-12 (TEN-635): added to What is machine-checked the functions that
   check the fleet audit log's chain and the Security log's, and what their
   proof leaves out: the hash functions, what the callers read and compute,

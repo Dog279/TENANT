@@ -287,6 +287,12 @@ func TestSafety_AllowConsequenceFromFacts(t *testing.T) {
 		{"sandboxed", SafetyFacts{Account: "dylan", Sandboxed: true},
 			"Let your agent run commands and programs on this computer without asking you? Commands run inside the sandbox.",
 			"Commands run as dylan, with everything that account can do. " + self, false},
+		{"sandbox down", SafetyFacts{Account: "dylan", Sandboxed: true, SandboxDown: true},
+			"Let your agent run commands and programs on this computer without asking you? The sandbox could not start: commands ask to run outside it, or fail.",
+			"Commands run as dylan, with everything that account can do. " + self, false},
+		{"scheduled jobs on the host", SafetyFacts{Account: "dylan", Sandboxed: true, Unconfined: []string{"Discord", "scheduled jobs"}},
+			"Commands run inside the sandbox. Commands from Discord, scheduled jobs run outside the sandbox.",
+			"Commands run as dylan, with everything that account can do. " + self, false},
 		{"unknown", SafetyFacts{},
 			"Commands run as the account Tenant runs under, with everything that account can do.", self, true},
 	} {
@@ -634,5 +640,23 @@ func TestSafety_States(t *testing.T) {
 	fq.add(PendingApproval{ID: "ap-1", Category: "exec"})
 	if got := uiStatus(t, withQ); !strings.Contains(got, `1 action is waiting for your OK. <a href="/safety">Answer it</a>`) {
 		t.Errorf("busy: the strip says %s", got)
+	}
+}
+
+func TestSafety_SessionGrantNamesWhatEndsIt(t *testing.T) {
+	fq := &fakeQueue{}
+	fq.add(PendingApproval{ID: "ap-write", Category: "write", Action: "os_write", Detail: "x", Origin: "local", SessionOK: true})
+	s := safetyServer(&fakeSafety{perms: safetyPerms()}, fq, SafetyFacts{})
+	const row, card = "Allowed without asking until you open an earlier conversation or Tenant restarts.",
+		"until you turn it off on this page, open an earlier conversation, or Tenant restarts."
+	if body := get(t, s, "/safety").Body.String(); strings.Contains(body, "open an earlier conversation") {
+		t.Error("a Tenant without Conversations says that opening one ends the grant")
+	}
+	s.SetChatSessions(&pastChat{})
+	body := get(t, s, "/safety").Body.String()
+	for _, want := range []string{row, card} {
+		if !strings.Contains(body, want) {
+			t.Errorf("with Conversations, the page lacks %q", want)
+		}
 	}
 }

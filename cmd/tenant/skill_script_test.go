@@ -429,9 +429,11 @@ func TestCommandWorkDir(t *testing.T) {
 		{"run folder, host", sandbox.Host(), run, "", run, ""},
 		{"run folder, sandbox", fakeBackend{}, run, "", run, ""},
 		{"named, host", sandbox.Host(), "", named, named, ""},
-		{"named, sandbox", fakeBackend{}, "", named, "", "workdir is only used when commands run on the host"},
+		{"named, restricted", fakeBackend{}, "", named, named, ""},
+		{"named, container", namedBox{}, "", named, "", "workdir is not used in the container sandbox, where the local surface's commands run"},
 		{"neither, host", sandbox.Host(), "", "", home, ""},
-		{"neither, sandbox", fakeBackend{}, "", "", profile, ""},
+		{"neither, restricted", fakeBackend{}, "", "", profile, ""},
+		{"neither, container", namedBox{}, "", "", profile, ""},
 	} {
 		ctx := context.Background()
 		if tc.run != "" {
@@ -445,7 +447,14 @@ func TestCommandWorkDir(t *testing.T) {
 			t.Errorf("%s: %q %v, want %q %q", tc.name, got, err, tc.want, tc.wantErr)
 		}
 	}
+	if got, err := commandWorkDir(context.Background(), fakeBackend{}, surfaceLocal, ""); err != nil || got != home {
+		t.Errorf("restricted, no folder anywhere: %q %v, want %q", got, err, home)
+	}
 }
+
+type namedBox struct{ fakeBackend }
+
+func (namedBox) Name() string { return "container" }
 
 func TestSurfaceRunDir(t *testing.T) {
 	restrictedOrSkip(t)
@@ -462,7 +471,7 @@ func TestSurfaceRunDir(t *testing.T) {
 	_ = os.Chtimes(stale, week, week)
 	runDir := surfaceRunDir("", data)
 	dir, err := runDir(withExecSurface(context.Background(), surfaceDiscord))
-	if err != nil || filepath.Dir(dir) != filepath.Join(data, "skill-runs") {
+	if err != nil || filepath.Dir(dir) != filepath.Join(resolvedPath(data), "skill-runs") {
 		t.Fatalf("the sandboxed surface: %q %v", dir, err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {

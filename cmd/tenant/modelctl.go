@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -321,13 +322,34 @@ func (mc *modelControl) SetRepeatGuard(n int) (string, error) {
 var (
 	fuguReasoningLevels   = []string{"high", "xhigh"}
 	claudeReasoningLevels = []string{"low", "medium", "high", "xhigh", "max"}
+	vllmReasoningLevels   = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 )
 
 func reasoningLevelsForKind(kind string) []string {
-	if kind == "claudecode" {
+	switch kind {
+	case "claudecode":
 		return claudeReasoningLevels
+	case "vllm":
+		return vllmReasoningLevels
 	}
 	return fuguReasoningLevels
+}
+
+func effortInForce(kind, effort string) string {
+	e := strings.ToLower(strings.TrimSpace(effort))
+	if kind == "vllm" && !slices.Contains(vllmReasoningLevels, e) {
+		return ""
+	}
+	return e
+}
+
+func configuredEffort(provider, kind, effort string) string {
+	used := effortInForce(kind, effort)
+	if e := strings.ToLower(strings.TrimSpace(effort)); e != used {
+		model.EffortUnavailable.Log(context.Background(), "profile", provider, "effort", e[:min(len(e), 32)],
+			"err", "not one of "+strings.Join(vllmReasoningLevels, ", ")+"; nothing is sent")
+	}
+	return used
 }
 
 func (mc *modelControl) ReasoningSupported() bool {
@@ -347,7 +369,8 @@ func (mc *modelControl) ReasoningEffort() string {
 	if err != nil || lc.Providers[lc.Provider] == nil {
 		return ""
 	}
-	return lc.Providers[lc.Provider].Reasoning
+	pc := lc.Providers[lc.Provider]
+	return effortInForce(pc.Kind, pc.Reasoning)
 }
 
 func (mc *modelControl) ReasoningLevels() []string {
@@ -364,9 +387,6 @@ func (mc *modelControl) SetReasoningEffort(effort string) (string, error) {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	effort = strings.ToLower(strings.TrimSpace(effort))
-	if effort == "off" || effort == "none" || effort == "default" {
-		effort = ""
-	}
 	lc, err := loadLaunchConfig(mc.cfgDir)
 	if err != nil {
 		return "", err
@@ -376,23 +396,17 @@ func (mc *modelControl) SetReasoningEffort(effort string) (string, error) {
 		return "", fmt.Errorf("no active provider (see /model)")
 	}
 	if !providerKinds[pc.Kind].SupportsReasoning {
-		return "", fmt.Errorf("provider %q (%s) doesn't support reasoning effort — reasoning models (Sakana Fugu) and claudecode do", lc.Provider, pc.Kind)
+		return "", fmt.Errorf("provider %q (%s) doesn't support reasoning effort — Sakana Fugu, a provider of kind vllm, and claudecode do", lc.Provider, pc.Kind)
 	}
 	levels := reasoningLevelsForKind(pc.Kind)
-	if effort == "max" && pc.Kind != "claudecode" {
+	if effort == "off" || effort == "default" || (effort == "none" && !slices.Contains(levels, "none")) {
+		effort = ""
+	}
+	if effort == "max" && !slices.Contains(levels, "max") {
 		effort = "xhigh"
 	}
-	if effort != "" {
-		valid := false
-		for _, v := range levels {
-			if v == effort {
-				valid = true
-				break
-			}
-		}
-		if !valid {
-			return "", fmt.Errorf("unknown reasoning effort %q (one of: %s, or 'off' to clear)", effort, strings.Join(levels, ", "))
-		}
+	if effort != "" && !slices.Contains(levels, effort) {
+		return "", fmt.Errorf("unknown reasoning effort %q (one of: %s, or 'off' to clear)", effort, strings.Join(levels, ", "))
 	}
 	pc.Reasoning = effort
 	if err := lc.Save(mc.cfgDir); err != nil {

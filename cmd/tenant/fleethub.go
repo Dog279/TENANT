@@ -27,7 +27,7 @@ var fleetWatchInterval = settingsWatchInterval
 var fleetListenGuard func(addr string) error
 
 func wireFleetTools() {
-	fleetDeps = &fleetToolDeps{manager: fleetManager, store: fleetStore, origin: fleetOrigin, schemes: defaultFleet, heldBy: fleetHeldElsewhere}
+	fleetDeps = &fleetToolDeps{manager: fleetManager, store: fleetStore, origin: fleetOrigin, schemes: defaultFleet, heldBy: fleetHeldElsewhere, sshGoes: sshGoes}
 }
 
 func fleetRelayRoster(surface string) string {
@@ -109,8 +109,9 @@ func fleetOrigin(ctx context.Context) approval.Origin {
 	ids, unattended := ctx.Value(fleetMachinesKey{}).([]string)
 	if unattended || surface == surfaceCronExec || surface == surfaceCronShell {
 		var allows func(action, detail string) bool
-		if offsiteConfirmFrom(ctx) != nil {
-			allows = cronExecAllows(h.cfgDir, h.dataDir, nil)
+		if modes := cronModesFrom(ctx); offsiteConfirmFrom(ctx) != nil && modes != nil {
+			home, _ := os.UserHomeDir()
+			allows = cronAllows(home, h.cfgDir, h.dataDir, nil, modes)
 		}
 		return approval.CronOrigin(ids, allows)
 	}

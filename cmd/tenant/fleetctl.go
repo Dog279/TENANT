@@ -127,11 +127,16 @@ type fleetOps struct {
 	local   func() (approval.Scheme, error)
 }
 
-func (o fleetOps) machine(ref string) (fleet.Machine, error) {
+func (o fleetOps) find(ref string) (fleet.Machine, error) {
 	m, err := o.store.ByName(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
-		m, err = o.store.Machine(ref)
+		return o.store.Machine(ref)
 	}
+	return m, err
+}
+
+func (o fleetOps) machine(ref string) (fleet.Machine, error) {
+	m, err := o.find(ref)
 	if errors.Is(err, fleet.ErrUnknown) {
 		return fleet.Machine{}, fmt.Errorf("no machine %s in this fleet (tenant fleet list)", fleetQuote(ref))
 	}
@@ -302,8 +307,8 @@ func (o fleetOps) revoke(ref string, deleteScheme bool) (fleet.Machine, error) {
 }
 
 const removeWords = "The machine deletes everything of its child's: its fleet key and child.json, the copies of its memory, its audit log, " +
-	"its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
-	"Here its record and approval settings are deleted, it leaves its groups, and its memory is moved to an archive folder. " +
+	"its scheduled jobs, its working files and its own service. Only the Tenant binary stays, as after a fresh install. " +
+	"Here its record and approval settings are deleted, it leaves its groups, and its scheduled jobs are removed. Its memory is moved to an archive folder. " +
 	"To use the machine again it has to be enrolled again."
 
 func (o fleetOps) remove(ref string) (m fleet.Machine, said string, err error) {
@@ -604,8 +609,9 @@ func fleetUsage() error {
   resume <name>           switch a paused machine on again
   revoke <name> [--keep-scheme | --delete-scheme]
   remove <name> [--yes]   take a machine out of the fleet and have it wipe itself: its child
-                          deletes its key, memory copies, audit log, files and service, and
-                          only the Tenant binary stays; its memory here goes to an archive folder
+                          deletes its key, memory copies, audit log, scheduled jobs, files and
+                          service, and only the Tenant binary stays; its scheduled jobs here are
+                          removed and its memory here goes to an archive folder
   permissions <name> [set <category> <mode> | add <pattern> <mode> | rm <pattern>]
   permissions <name> --from defaults|master
                           lay the fleet's rules and its groups' rules over one machine again,
@@ -1300,7 +1306,7 @@ func fleetRevokeCmd(args []string) error {
 		return err
 	}
 	if !*keep && !*del {
-		answer, err := fleetAsk(fmt.Sprintf("Revoke %s (%s). Keep its approval scheme under its id, or delete it? [keep/delete, Enter alone cancels]: ", fleetName(m.Name), m.ID))
+		answer, err := fleetAsk(fmt.Sprintf("Revoke %s (%s). Keep its approval scheme under its id (its scheduled jobs stay here, held), or delete it (its scheduled jobs are removed)? [keep/delete, Enter alone cancels]: ", fleetName(m.Name), m.ID))
 		switch answer = strings.ToLower(answer); {
 		case err != nil:
 			return fmt.Errorf("%w; say --keep-scheme or --delete-scheme", err)

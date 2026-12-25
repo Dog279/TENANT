@@ -24,10 +24,10 @@ func TestWebPrivateNetworkFlagWiresExactAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"grafana.internal", "buildbox.internal"}
-	if cfg := webConfig("", pf, nil); !reflectpkg.DeepEqual(cfg.PrivateNetwork, want) {
+	if cfg := webConfig("", "", pf, nil); !reflectpkg.DeepEqual(cfg.PrivateNetwork, want) {
 		t.Fatalf("private network allowlist = %v, want %v", cfg.PrivateNetwork, want)
 	}
-	if got := webConfig("", &pluginFlags{}, nil).PrivateNetwork; len(got) != 0 {
+	if got := webConfig("", "", &pluginFlags{}, nil).PrivateNetwork; len(got) != 0 {
 		t.Fatalf("default private network allowlist must be empty, got %v", got)
 	}
 }

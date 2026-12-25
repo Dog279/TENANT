@@ -122,6 +122,7 @@ type BudgetReport struct {
 	SystemTokens          int
 	ToolTokens            int
 	WorkingTokens         int
+	WorkingSlot           int
 	FactTokens            int
 	EpisodeTokens         int
 	UserQueryToks         int
@@ -143,6 +144,10 @@ const (
 
 	compactionTriggerFrac = 0.60
 )
+
+func CompactionPoint(p model.Profile) int {
+	return int(float64(p.WritableBudget()) * defaultWorkingShare * compactionTriggerFrac)
+}
 
 type Assembler struct {
 	counter TokenCounter
@@ -322,7 +327,7 @@ func (a *Assembler) Assemble(ctx context.Context, req Request) (*Result, error) 
 		queryTokens = n
 	}
 
-	r.BudgetReport.WorkingTokens = workingTokens
+	r.BudgetReport.WorkingTokens, r.BudgetReport.WorkingSlot = workingTokens, workingSlot
 	r.BudgetReport.FactTokens = factTokens
 	r.BudgetReport.EpisodeTokens = episodeTokens
 	r.BudgetReport.UserQueryToks = queryTokens

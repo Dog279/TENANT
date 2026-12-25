@@ -27,7 +27,10 @@ import (
 	"tenant/internal/secrets"
 )
 
-const childStatusFileName = "child-link.json"
+const (
+	childStatusFileName = "child-link.json"
+	notOfTheFleet       = "the master rejected this machine: it is not part of the fleet"
+)
 
 type LinkState string
 
@@ -75,8 +78,10 @@ type ClientConfig struct {
 	Update        func(ctx context.Context, u Update) (UpdateAck, error)
 	Hello         func() *UpdateReport
 	Memory        *shadow.ChildStore
+	Jobs          *JobRunner
 	DesktopBuilt  bool
 	DesktopSet    func(on bool)
+	DesktopAccess func(ctx context.Context, on, ask bool) *DesktopAccess
 	Log           *slog.Logger
 }
 
@@ -224,7 +229,7 @@ func (c *Client) Ping(ctx context.Context) error {
 func (c *Client) setStatus(state LinkState, addr, detail string) {
 	c.mu.Lock()
 	moved := c.status.State != state || c.status.Address != addr
-	write := moved || (state == LinkConnected && c.status.Detail != detail)
+	write := moved || c.status.Detail != detail && (state == LinkConnected || detail == notOfTheFleet)
 	if moved {
 		c.status = ChildStatus{State: state, Since: time.Now().UTC().Truncate(time.Second), Address: addr, Certificate: c.id.Fingerprint}
 	}
@@ -307,7 +312,7 @@ func (c *Client) dialLink(ctx context.Context, cfg *tls.Config, addr string) (*t
 	case statusRemoved:
 		return nil, LinkRemoved, errors.New("the master's operator removed this machine from the fleet")
 	case statusUnknown:
-		return nil, LinkRejected, errors.New("the master rejected this machine: it is not part of the fleet")
+		return nil, LinkRejected, errors.New(notOfTheFleet)
 	}
 	return nil, LinkOffline, fmt.Errorf("the master answered %d", int(status))
 }
@@ -360,7 +365,7 @@ func (l *childLink) HandleRequest(ctx context.Context, method string, params jso
 	case methodAddresses:
 		return c.addresses(params)
 	case methodDesktop:
-		return c.desktop(params)
+		return c.desktop(ctx, params)
 	case methodMemoryList, methodMemoryPut, methodMemoryGet, methodMemoryPurge:
 		if c.cfg.Memory == nil {
 			break
@@ -369,6 +374,14 @@ func (l *childLink) HandleRequest(ctx context.Context, method string, params jso
 			return nil, mcp.NewError(codeIncompatible, incompatible("this machine", c.linkVersion, v))
 		}
 		return c.memory(method, params)
+	case methodJobs:
+		if c.cfg.Jobs == nil {
+			break
+		}
+		if v := int(l.master.Load()); !speaks(c.linkVersion, v) {
+			return nil, mcp.NewError(codeIncompatible, incompatible("this machine", c.linkVersion, v))
+		}
+		return c.cfg.Jobs.serve(params)
 	case methodToolsList, methodToolsCall, methodResult:
 		if v := int(l.master.Load()); !speaks(c.linkVersion, v) {
 			return nil, mcp.NewError(codeIncompatible, incompatible("this machine", c.linkVersion, v))
@@ -453,9 +466,9 @@ func (l *childLink) call(ctx context.Context, params json.RawMessage) (json.RawM
 			cancel()
 		}
 	})()
-	ask := &asker{id: p.CallID, sess: l.sess}
+	ask := &asker{id: p.CallID, sess: l.sess, by: CallerName(p.By), room: min(max(p.Pictures, 0), pictureRoom(frameMax(c.ws)))}
 	res := c.dispatch(context.WithValue(tctx, askKey{}, ask), p)
-	res.Audit = ask.audit
+	res.Audit, res.Pictures, res.Unsent = ask.audit, ask.pictures, ask.unsent
 	return c.finish(p.CallID, res), nil
 }
 
@@ -491,12 +504,18 @@ func (c *Client) dispatch(ctx context.Context, p callParams) (res callResult) {
 
 func (c *Client) finish(id string, res callResult) json.RawMessage {
 	res, raw := fit(res, frameMax(c.ws))
+	kept := res
+	if len(res.Pictures) > 0 {
+		kept.Pictures, kept.Unsent, kept.IsError = nil, true, true
+		kept.Text = noPicture(lostNotKept) + "\n" + res.Text
+		kept, _ = fit(kept, frameMax(c.ws))
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.running, id)
 	c.calls.Done()
-	c.kept = append(c.kept, keptResult{id: id, at: time.Now(), res: res})
-	c.keptLen += len(res.Text)
+	c.kept = append(c.kept, keptResult{id: id, at: time.Now(), res: kept})
+	c.keptLen += len(kept.Text)
 	c.expire()
 	return raw
 }
@@ -550,17 +569,18 @@ func (c *Client) addresses(params json.RawMessage) (json.RawMessage, error) {
 	return emptyObject, nil
 }
 
-func (c *Client) desktop(params json.RawMessage) (json.RawMessage, error) {
+func (c *Client) desktop(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
 	var p desktopParams
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &p); err != nil {
-			return nil, mcp.NewError(mcp.ErrInvalidParams, "fleet: fleet/desktop takes set, true or false, or nothing")
+			return nil, mcp.NewError(mcp.ErrInvalidParams, "fleet: fleet/desktop takes set, access and ask, each true or false, or nothing")
 		}
 	}
 	cur, err := c.file.Current()
 	if err != nil {
 		return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not read its settings: "+err.Error())
 	}
+	ask := p.Ask
 	if p.Set != nil && *p.Set != cur.Desktop {
 		if *p.Set && !c.cfg.DesktopBuilt {
 			return nil, mcp.NewError(codeUnavailable, "fleet: the screen tools are not built for this machine's operating system, so there is nothing to switch on")
@@ -575,8 +595,18 @@ func (c *Client) desktop(params json.RawMessage) (json.RawMessage, error) {
 			return nil, mcp.NewError(codeUnavailable, "fleet: this machine could not save the switch: "+err.Error())
 		}
 		cur.Desktop = *p.Set
+		if cur.Desktop {
+			ask, ctx = true, context.WithoutCancel(ctx)
+		}
 	}
-	return encode(desktopResult{Built: c.cfg.DesktopBuilt, On: cur.Desktop})
+	if p.Ask && !cur.Desktop {
+		return nil, mcp.NewError(codeUnavailable, "fleet: computer use is switched off on this machine, so its system is not asked to allow it: switch it on first")
+	}
+	res := desktopResult{Built: c.cfg.DesktopBuilt, On: cur.Desktop}
+	if (p.Access || ask) && c.cfg.DesktopAccess != nil {
+		res.Access = c.cfg.DesktopAccess(ctx, cur.Desktop, ask)
+	}
+	return encode(res)
 }
 
 func (c *Client) update(ctx context.Context, params json.RawMessage) (json.RawMessage, error) {
@@ -597,12 +627,27 @@ func (c *Client) update(ctx context.Context, params json.RawMessage) (json.RawMe
 type askKey struct{}
 
 type asker struct {
-	id    string
-	sess  *mcp.Session
-	audit string
+	id       string
+	sess     *mcp.Session
+	by       string
+	audit    string
+	room     int
+	pictures []Picture
+	unsent   bool
+}
+
+type jobKey struct{}
+
+type jobGrant struct{ action, command string }
+
+func withJob(ctx context.Context, action, command string) context.Context {
+	return context.WithValue(ctx, jobKey{}, jobGrant{action, command})
 }
 
 func Confirm(ctx context.Context, action, detail string) bool {
+	if g, job := ctx.Value(jobKey{}).(jobGrant); job {
+		return action == g.action && detail == g.command
+	}
 	a, _ := ctx.Value(askKey{}).(*asker)
 	if a == nil {
 		return false

@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -253,6 +254,41 @@ func TestAgentStickyRoutePinsAfterModelEmitsToolCall(t *testing.T) {
 	}
 	if first, second := <-seenSticky, <-seenSticky; first != "" || second != testBigRole {
 		t.Fatalf("sticky roles = %q then %q, want empty then %q", first, second, testBigRole)
+	}
+}
+
+func TestClearContext_ForgetsTheOldConversationsRoute(t *testing.T) {
+	small, big, embed := testllm.New(), testllm.New(), testllm.New()
+	calls := 0
+	big.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+		calls++
+		if calls%2 == 1 {
+			return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "1", Name: "echo"}}, FinishReason: "tool_calls"}, nil
+		}
+		return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+	}
+	seen := make(chan agent.RouteRequest, 3)
+	hook := func(_ context.Context, req agent.RouteRequest) agent.RouteObservation {
+		seen <- req
+		return agent.RouteObservation{Role: testBigRole, Applied: true, StickySession: true}
+	}
+	a := newRouteTestAgent(t, hook, small, big, embed, []model.ToolSpec{{Name: "echo"}}, nil)
+	ask := func(query string) agent.RouteRequest {
+		t.Helper()
+		if _, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: query, RouteSurface: agent.RouteSurfaceTUI}); err != nil {
+			t.Fatal(err)
+		}
+		return <-seen
+	}
+	ask(strings.Repeat("long ", 2000))
+	if req := ask("again"); req.PreviousRole != testBigRole || req.StickyRole != testBigRole || !req.ContextKnown || req.ContextTokens < 10000 {
+		t.Fatalf("before the clear: previous %q, sticky %q, %d tokens (known %v)", req.PreviousRole, req.StickyRole, req.ContextTokens, req.ContextKnown)
+	}
+	if _, cleared := a.ClearContext(); !cleared {
+		t.Fatal("not cleared")
+	}
+	if req := ask("again"); req.PreviousRole != model.RolePlanner || req.StickyRole != "" || req.ContextKnown || req.ContextTokens > 1000 {
+		t.Errorf("after the clear: previous %q, sticky %q, %d tokens (known %v), want a new conversation's", req.PreviousRole, req.StickyRole, req.ContextTokens, req.ContextKnown)
 	}
 }
 

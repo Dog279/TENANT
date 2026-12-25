@@ -28,9 +28,11 @@ type DesktopControl interface {
 func (s *Server) SetDesktop(c DesktopControl) { s.desktop = c }
 
 type SafetyFacts struct {
-	Account   string
-	System    bool
-	Sandboxed bool
+	Account     string
+	System      bool
+	Sandboxed   bool
+	SandboxDown bool
+	Unconfined  []string
 }
 
 type ApprovalItem struct {
@@ -108,12 +110,13 @@ var safeID = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 type approvalQueue struct {
 	Configured bool
+	Reopens    bool
 	Items      []ApprovalItem
 	Msg, Err   string
 }
 
 func (s *Server) queue() approvalQueue {
-	q := approvalQueue{Configured: s.approvals != nil}
+	q := approvalQueue{Configured: s.approvals != nil, Reopens: s.chats != nil}
 	if s.approvals == nil {
 		return q
 	}
@@ -264,6 +267,10 @@ func (s *Server) modeRows() []ModeRow {
 	}
 	facts, perms := s.facts(), s.safety.Permissions()
 	boxed := sandboxed(facts, perms)
+	grantUntil := "Allowed without asking until Tenant restarts."
+	if s.chats != nil {
+		grantUntil = "Allowed without asking until you open an earlier conversation or Tenant restarts."
+	}
 	var rows []ModeRow
 	for _, p := range perms {
 		row := ModeRow{Category: p.Category, Title: p.Title, Can: p.Can, Mode: p.Mode, New: p.New, Session: p.Session, Discord: discord[p.Category]}
@@ -276,7 +283,7 @@ func (s *Server) modeRows() []ModeRow {
 		}
 		switch {
 		case p.Session:
-			row.Consequence = "Allowed without asking until Tenant restarts." + risk
+			row.Consequence = grantUntil + risk
 		case p.Mode == "allow":
 			row.Consequence = "Can " + p.Can + " without asking you." + risk
 		case p.Mode == "deny":
@@ -285,8 +292,20 @@ func (s *Server) modeRows() []ModeRow {
 			row.Consequence = "Asks you before it can " + p.Can + "."
 		}
 		row.Allow = "Let your agent " + p.Can + " without asking you?" + risk
-		if p.Category == "exec" && boxed {
+		switch {
+		case p.Category != "exec" || !boxed:
+		case facts.SandboxDown:
+			const down = " The sandbox could not start: commands ask to run outside it, or fail."
+			row.Consequence, row.Allow = row.Consequence+down, row.Allow+down
+		default:
 			row.Allow += " Commands run inside the sandbox."
+		}
+		if p.Category == "exec" && boxed && len(facts.Unconfined) > 0 {
+			outside := " Commands from " + strings.Join(facts.Unconfined, ", ") + " run outside the sandbox."
+			row.Allow += outside
+			if p.Mode == "allow" || p.Session {
+				row.Consequence += outside
+			}
 		}
 		rows = append(rows, row)
 	}

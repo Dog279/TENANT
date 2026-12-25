@@ -2,6 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +133,51 @@ func TestWarnUnknownGateDrops(t *testing.T) {
 	a.warnUnknownGateDrops(context.Background(), dropped, profile)
 	if es, _ := hub.Snapshot(); len(es) != 1 || len(events) != 1 {
 		t.Errorf("repeat drop must be deduped: log=%+v events=%d", es, len(events))
+	}
+}
+
+func TestExpandText(t *testing.T) {
+	ws := working.New()
+	ws.Append(working.Message{Role: "user", Content: "just a turn"})
+	aw := archive.NewWriter(t.TempDir())
+	a := &Agent{cfg: Config{Working: ws, Archive: aw, SessionID: "s1"}}
+	if got, err := a.ExpandText(context.Background()); got != "" || err != nil {
+		t.Errorf("no summary: %q, %v", got, err)
+	}
+
+	after, before := time.Unix(100000, 0), time.Unix(200000, 0)
+	for i := range 32 {
+		content := fmt.Sprintf("message %d", i)
+		if i == 31 {
+			content = strings.Repeat("é", 301)
+		}
+		if err := aw.Append(archive.Event{Timestamp: after.Add(time.Duration(i) * time.Minute), SessionID: "s1", Role: "user", Content: content}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws.Append(working.Message{Role: "user", Content: "the summary", Kind: compress.KindCompactionSummary, Meta: map[string]any{
+		"source_session": "s1", "source_after": after.Unix(), "source_before": before.Unix(), "source_msg_count": 32, "source_origin": "archive"}})
+	got, err := a.ExpandText(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(got, "\n")
+	first := "what the last summary replaced: 32 messages, " + after.Format("2006-01-02 15:04") + " – " + before.Format("2006-01-02 15:04") + " (source: archive)"
+	if len(lines) != 33 || lines[0] != first || lines[1] != "[user] message 2" || lines[30] != "[user] "+strings.Repeat("é", 300)+"…" ||
+		lines[32] != "(showing the last 30 of 32; the dashboard's Memory page shows the same 32, up to 500 characters of each)" {
+		t.Errorf("%d lines:\n%s", len(lines), got)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got, err := a.ExpandText(ctx); got != "" || !errors.Is(err, context.Canceled) {
+		t.Errorf("cancelled: %q, %v", got, err)
+	}
+	full := &CompactionExpansion{Events: make([]ExpandedEvent, expandMaxEvents)}
+	if got := full.Render(); !strings.HasSuffix(got, "(showing the last 30 of the first 500; the dashboard's Memory page shows the same 500, up to 500 characters of each)") {
+		t.Errorf("a span with more messages than are read: %q", got[max(0, len(got)-200):])
+	}
+	if got := (&CompactionExpansion{}).Render(); got != "what the last summary replaced: 0 messages, the whole session (source: working)\n(no archived messages were found for this span)" {
+		t.Errorf("nothing archived: %q", got)
 	}
 }

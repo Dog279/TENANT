@@ -41,14 +41,15 @@ const (
 type runner func(ctx context.Context, command string, timeout time.Duration) (string, error)
 
 type Config struct {
-	ExecTimeout time.Duration
-	Runner      runner
-	Starter     starter
-	ProcDir     string
-	Python      pyStarter
-	PythonKey   func(context.Context) string
-	Shell       func(context.Context) string
-	RunDir      func(context.Context) (string, error)
+	ExecTimeout   time.Duration
+	Runner        runner
+	Starter       starter
+	ProcDir       string
+	Python        pyStarter
+	PythonKey     func(context.Context) string
+	PythonProfile func(context.Context) string
+	Shell         func(context.Context) string
+	RunDir        func(context.Context) (string, error)
 }
 
 type Service struct {
@@ -62,6 +63,7 @@ type Service struct {
 
 	pyStart   pyStarter
 	pyKey     func(context.Context) string
+	pyProfile func(context.Context) string
 	pyStartMu sync.Mutex
 	pys       map[string]*pyRunner
 
@@ -83,7 +85,7 @@ func Open(cfg Config) (*Service, error) {
 		dir = filepath.Join(os.TempDir(), "tenant-proc")
 	}
 	return &Service{run: run, start: cfg.Starter, procDir: dir, timeout: to, procs: map[string]*proc{},
-		pyStart: cfg.Python, pyKey: cfg.PythonKey, pys: map[string]*pyRunner{}, shellFor: cfg.Shell, runDir: cfg.RunDir}, nil
+		pyStart: cfg.Python, pyKey: cfg.PythonKey, pyProfile: cfg.PythonProfile, pys: map[string]*pyRunner{}, shellFor: cfg.Shell, runDir: cfg.RunDir}, nil
 }
 
 func (s *Service) shell(ctx context.Context) string {

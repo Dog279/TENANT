@@ -145,6 +145,13 @@ func jsonHint(t, l string) bool {
 	return strings.IndexByte(t, '"') >= 0 && strings.IndexByte(t, ':') >= 0 && keyHint(t, l)
 }
 
+const (
+	shellGap  = "(?:\\s|[\\\\`]\\r?\\n)"
+	shellWord = `(?:\\"(?:[^"\\«]|\\[^"])*\\"|"(?:[^"\\«]|\\.)*"|'[^'«]*'|\\.|[^\s"'\\«])+`
+)
+
+var sshpassRE = regexp.MustCompile(`(\b(?i:sshpass)(?:\s*=\s*|(?i:\.exe)?` + shellGap + `+(?:-[ehvV]+` + shellGap + `+|-[fdP]` + shellGap + `*` + shellWord + shellGap + `+)*-[ehvV]*p` + shellGap + `*))` + shellWord)
+
 var detectors = []detector{
 	{27, in("PRIVATE KEY"), regexp.MustCompile(`(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\z)`), "${1}«secret:private-key»${2}"},
 	{16, in("eyJ"), regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*`), "«secret:jwt»"},
@@ -163,6 +170,7 @@ var detectors = []detector{
 		regexp.MustCompile(`(\b[A-Za-z][A-Za-z0-9+.-]*://[^\s/?#@:]*:)[^\s/?#@«][^\s/?#]*(@)`), "${1}«secret:url-password»${2}"},
 	{8, func(t, l string) bool { return strings.IndexByte(t, '=') >= 0 && keyHint(t, l) },
 		regexp.MustCompile(`(?i)([a-z0-9_.-]*` + secretKey + `=)[^\s&"'«][^\s&"']*`), "${1}«secret:param»"},
+	{11, inLower("sshpass"), sshpassRE, "${1}«secret:sshpass»"},
 	{10, jsonHint, regexp.MustCompile(`(?i)("[a-z0-9_-]*` + secretKey + `"\s*:\s*")(?:[^"\\«]|\\.)(?:[^"\\]|\\.)*`), "${1}«secret:json»"},
 	{13, func(t, l string) bool { return strings.Contains(t, `\"`) && keyHint(t, l) },
 		regexp.MustCompile(`(?i)(\\"[a-z0-9_-]*` + secretKey + `\\"\s*:\s*\\")(?:[^"\\«]|\\[^"])(?:[^"\\]|\\[^"])*`), "${1}«secret:json»"},

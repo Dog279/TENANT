@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -9,8 +10,10 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -156,12 +159,16 @@ func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
 			t.Fatal(err)
 		}
 		var wired, synced token.Pos
+		handed := false
 		for _, decl := range f.Decls {
 			d, ok := decl.(*ast.FuncDecl)
 			if !ok || d.Name.Name != fn || d.Body == nil {
 				continue
 			}
 			ast.Inspect(d.Body, func(n ast.Node) bool {
+				if lit, ok := n.(*ast.CompositeLit); ok {
+					handed = handed || handsItsOwnTools(lit)
+				}
 				if call, ok := n.(*ast.CallExpr); ok {
 					switch id, _ := call.Fun.(*ast.Ident); {
 					case id == nil:
@@ -178,7 +185,25 @@ func TestServeAndTheTerminalAppWireTheFleetTools(t *testing.T) {
 			t.Errorf("%s: %s must call wireFleetTools before it builds the main agent's tools (fleetToolSync): wired at %v, tools at %v",
 				file, fn, fset.Position(wired), fset.Position(synced))
 		}
+		if !handed {
+			t.Errorf("%s: %s must give spawn_agent the main agent's own tools (spawnTool{own: mainLocal}), or a helper has no fleet tools", file, fn)
+		}
 	}
+}
+
+func handsItsOwnTools(lit *ast.CompositeLit) bool {
+	if id, ok := lit.Type.(*ast.Ident); !ok || id.Name != "spawnTool" {
+		return false
+	}
+	return slices.ContainsFunc(lit.Elts, func(e ast.Expr) bool {
+		kv, ok := e.(*ast.KeyValueExpr)
+		if !ok {
+			return false
+		}
+		key, _ := kv.Key.(*ast.Ident)
+		val, _ := kv.Value.(*ast.Ident)
+		return key != nil && val != nil && key.Name == "own" && val.Name == "mainLocal"
+	})
 }
 
 func TestAFleetToolNamesTheProcessThatHoldsTheFleet(t *testing.T) {
@@ -244,6 +269,87 @@ func TestTheMastersRecordOfACallKeepsTheChildsAuditHash(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the master wrote no record of the call")
+	}
+}
+
+func lastFleetEvent(t *testing.T, hub *logs.Hub, event string) logs.Entry {
+	t.Helper()
+	entries, _ := hub.Snapshot()
+	for _, e := range slices.Backward(entries) {
+		if e.Source == "fleet" && e.Field("event") == event {
+			return e
+		}
+	}
+	t.Fatalf("the fleet log has no %s", event)
+	return logs.Entry{}
+}
+
+func lastCallBy(t *testing.T, dir string) (string, string) {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(fleet.AuditDir(dir), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("the machine's audit log has %d records", len(lines))
+	}
+	var call, done fleet.AuditRecord
+	for i, rec := range []*fleet.AuditRecord{&call, &done} {
+		if err := json.Unmarshal([]byte(lines[len(lines)-2+i]), rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if call.Event != fleet.AuditCall || done.Event != fleet.AuditDone || call.Call != done.Call {
+		t.Fatalf("the audit log does not end with one call: %+v, %+v", call, done)
+	}
+	return call.By, done.By
+}
+
+func TestTheFleetLogAndTheMachinesAuditNameTheAgent(t *testing.T) {
+	prevEmb := fleetEmbedder.Load()
+	setFleetEmbedder(testllm.New())
+	t.Cleanup(func() { fleetEmbedder.Store(prevEmb) })
+	l := wiredLab(t)
+	ch := l.machine("web1", true)
+	l.cards(control.ApproveOnce)
+	hub := memoryLogs(t)
+
+	local := newToolMux()
+	tools := composite{local: local, refresh: fleetToolSync(local, nil)}
+	s := newScriptedFleetAgent(t, tools, tools, fleetRoster)
+	s.turn(t, fleetCall("c1", "fleet_exec", map[string]any{"host": "web1", "command": say("named")}))
+	made := lastFleetEvent(t, hub, "fleet/1201")
+	if made.Field("agent") != "main" {
+		t.Errorf("the fleet log names the agent %q: %s", made.Field("agent"), made.Line())
+	}
+	if call, done := lastCallBy(t, ch.dir); call != "main" || done != "main" {
+		t.Errorf("the machine's records are by %q and %q, want main", call, done)
+	}
+	s.turn(t, fleetCall("c2", "fleet_process", map[string]any{"host": "web1", "action": "result", "id": made.Field("call")}))
+	if e := lastFleetEvent(t, hub, "fleet/1202"); e.Field("agent") != "main" {
+		t.Errorf("the reading of a result does not name the agent: %s", e.Line())
+	}
+	s.turn(t, fleetCall("c3", "fleet_exec", map[string]any{"host": "nas", "command": say("nowhere")}))
+	if e := lastFleetEvent(t, hub, "fleet/2202"); e.Field("agent") != "main" {
+		t.Errorf("the call that was not made does not name the agent: %s", e.Line())
+	}
+
+	helper := agent.WithCaller(fleetTurnCtx(), "main-"+strings.Repeat("r", 200)+"-7")
+	if out, isErr := fleetTool(t, helper, "fleet_exec", map[string]any{"host": "web1", "command": say("helped")}); isErr {
+		t.Fatalf("fleet_exec: %s", out)
+	}
+	by := lastFleetEvent(t, hub, "fleet/1201").Field("agent")
+	if call, done := lastCallBy(t, ch.dir); len(by) != 64 || !strings.HasSuffix(by, "r-7") || call != by || done != by {
+		t.Errorf("the fleet log says %q, the machine %q and %q", by, call, done)
+	}
+
+	eventually(t, "the machines' memory is open", func() bool { _, err := fleetMem(); return err == nil })
+	if out, isErr := fleetTool(t, helper, "fleet_note", map[string]any{"host": "web1", "fact": "web1 is the test machine"}); isErr {
+		t.Fatalf("fleet_note: %s", out)
+	}
+	if e := lastFleetEvent(t, hub, "fleet/1204"); e.Field("agent") != by {
+		t.Errorf("the note does not name the agent %q: %s", by, e.Line())
 	}
 }
 

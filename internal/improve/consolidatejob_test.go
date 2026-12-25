@@ -2,13 +2,19 @@ package improve
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"tenant/internal/memory/semantic"
 	"tenant/internal/model"
+	"tenant/internal/model/backend/vllm"
 	"tenant/internal/model/testllm"
 )
 
@@ -255,5 +261,67 @@ func TestConsolidationJob_HolisticGroupsByMeaning(t *testing.T) {
 	}
 	if !res.Changed {
 		t.Fatalf("expected Changed=true; summary=%q", res.Summary)
+	}
+}
+
+type schemaRefusingServer struct{ asked, bare atomic.Int32 }
+
+func (s *schemaRefusingServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body map[string]json.RawMessage
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body["guided_json"] != nil || body["response_format"] != nil {
+		if body["response_format"] != nil {
+			s.asked.Add(1)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"guided_json is not supported"}}`)
+		return
+	}
+	s.bare.Add(1)
+	reply, _ := json.Marshal(`Here are the groups: {"groups":[{"members":[1,2],"fact":"Tenant is a Go MCP framework"}]} Done.`)
+	_, _ = io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":`+string(reply)+`},"finish_reason":"stop"}]}`)
+}
+
+func TestConsolidationJob_CompletesWhenTheServerRefusesTheSchema(t *testing.T) {
+	ctx := context.Background()
+	ss, router, _, fakeEmb := consolidateScaffold(t)
+	srv := &schemaRefusingServer{}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+	router.RegisterBackend("vllm", func(ctx context.Context, p model.Profile, log *slog.Logger) (any, error) {
+		if p.Role == model.RoleEmbedder {
+			return fakeEmb, nil
+		}
+		if !p.SupportsGrammar {
+			t.Errorf("profile %s does not support a grammar, so it would send no shape field", p.ID)
+		}
+		p.Endpoint = ts.URL
+		return vllm.New(ctx, p, log)
+	})
+	fakeEmb.EmbedFn = func(_ context.Context, texts []string) ([][]float32, error) {
+		out := make([][]float32, len(texts))
+		for i := range texts {
+			out[i] = []float32{0.5, 0.5, 0}
+		}
+		return out, nil
+	}
+	for i, text := range []string{"Tenant is a Go MCP framework", "Tenant: an MCP framework written in Go", "User develops on Windows"} {
+		v := make([]float32, 3)
+		v[i] = 1
+		if _, err := ss.Insert(ctx, &semantic.Fact{AgentID: "main", Fact: text, EmbedderID: "e", Embedding: v, Confidence: 0.8}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	job := &ConsolidationJob{Semantic: ss, Router: router, AgentID: "main", Holistic: true}
+	res, err := job.Run(ctx)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if after, _ := ss.Count(ctx, false, false); after != 2 || !res.Changed {
+		t.Fatalf("live=%d changed=%v, want 2 facts after a merge; summary=%q", after, res.Changed, res.Summary)
+	}
+	if srv.asked.Load() != 1 || srv.bare.Load() != 1 {
+		t.Fatalf("%d requests with response_format and %d without, want one of each", srv.asked.Load(), srv.bare.Load())
 	}
 }

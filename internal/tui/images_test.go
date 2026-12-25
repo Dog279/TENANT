@@ -183,7 +183,7 @@ func TestClipboardImageLinux(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	clipGOOS = "linux"
 	runClipboardCmd = func(context.Context, string, ...string) ([]byte, error) { return nil, exec.ErrNotFound }
-	if _, err := clipboardImage(context.Background()); err != errNoClipboardTool {
+	if _, err := clipboardImage(context.Background(), t.TempDir()); err != errNoClipboardTool {
 		t.Fatalf("no xclip: err = %v, want the install hint", err)
 	}
 	pic := pngBytes(t, 4, 4)
@@ -193,8 +193,29 @@ func TestClipboardImageLinux(t *testing.T) {
 		}
 		return pic, nil
 	}
-	if got, err := clipboardImage(context.Background()); err != nil || !bytes.Equal(got, pic) {
+	if got, err := clipboardImage(context.Background(), t.TempDir()); err != nil || !bytes.Equal(got, pic) {
 		t.Fatalf("xclip image = %d bytes, %v", len(got), err)
+	}
+}
+
+func TestClipboardImageMacStaysInTheGivenFolder(t *testing.T) {
+	oldOS, oldRun := clipGOOS, runClipboardCmd
+	t.Cleanup(func() { clipGOOS, runClipboardCmd = oldOS, oldRun })
+	clipGOOS = "darwin"
+	parent := filepath.Join(t.TempDir(), "attachments")
+	pic, at := pngBytes(t, 4, 4), ""
+	runClipboardCmd = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		at = args[len(args)-1]
+		return []byte("png"), os.WriteFile(at, pic, 0o600)
+	}
+	if got, err := clipboardImage(context.Background(), parent); err != nil || !bytes.Equal(got, pic) {
+		t.Fatalf("%d bytes, %v", len(got), err)
+	}
+	if filepath.Dir(filepath.Dir(at)) != parent {
+		t.Errorf("the picture was written to %s, not under %s", at, parent)
+	}
+	if left, err := os.ReadDir(parent); err != nil || len(left) != 0 {
+		t.Errorf("left behind: %v %v", left, err)
 	}
 }
 
@@ -242,7 +263,7 @@ func TestClipboardImageLinux_JPEGAndFallback(t *testing.T) {
 		}
 		return []byte("jpeg bytes"), nil
 	}
-	b, err := clipboardImage(context.Background())
+	b, err := clipboardImage(context.Background(), t.TempDir())
 	if err != nil || string(b) != "jpeg bytes" {
 		t.Fatalf("= %q, %v (calls %q)", b, err, got)
 	}
@@ -341,18 +362,5 @@ func TestPastedPathWithSpaces(t *testing.T) {
 	}
 	if got := pastedImagePaths("look at " + p); got != nil {
 		t.Fatalf("text around a path should stay text: %v", got)
-	}
-}
-
-func TestReadImageFileAsksTheGuardFirst(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "shot.png")
-	if err := os.WriteFile(p, []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readImageFile(p, func(string) error { return errors.New("inside Tenant's data folder") }); err == nil || !strings.Contains(err.Error(), "data folder") {
-		t.Errorf("the guard refused, the read must too: %v", err)
-	}
-	if b, err := readImageFile(p, nil); err != nil || string(b) != "png" {
-		t.Errorf("without a guard the read goes ahead: %q %v", b, err)
 	}
 }

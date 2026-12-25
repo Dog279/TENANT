@@ -518,6 +518,9 @@ func TestTools(t *testing.T) {
 			t.Errorf("os_exec description lacks %q: %q", want, exec.Description)
 		}
 	}
+	if note := rsyncNote("darwin"); !strings.Contains(note, "rsync -rlt") || rsyncNote("linux") != "" {
+		t.Errorf("the note on rsync: %q", note)
+	}
 }
 
 func needSymlinks(t *testing.T) {
@@ -628,6 +631,176 @@ func FuzzClassify(f *testing.F) {
 			t.Errorf("Classify(%q) is not deterministic: %v %q, then %v %q", c, d1, r1, d2, r2)
 		}
 	})
+}
+
+func TestRunsVisitsEveryCommandALineRuns(t *testing.T) {
+	ssh := func(seen *[][]string) func(string, []string) bool {
+		return func(program string, args []string) bool {
+			if program == "ssh" {
+				*seen = append(*seen, args)
+			}
+			return program == "ssh"
+		}
+	}
+	for _, tc := range []struct {
+		command string
+		want    []string
+	}{
+		{"ssh web1 uptime", []string{"web1", "uptime"}},
+		{"  ssh -p 2222 'op@web1' \"df -h\"", []string{"-p", "2222", "op@web1", "df -h"}},
+		{"cd /tmp; ssh web1 id", []string{"web1", "id"}},
+		{"cd /tmp && ssh web1 id", []string{"web1", "id"}},
+		{"cat x | ssh web1 id", []string{"web1", "id"}},
+		{"echo $(ssh web1 id)", []string{"web1", "id"}},
+		{"sudo ssh web1 id", []string{"web1", "id"}},
+		{"env A=1 ssh web1 id", []string{"web1", "id"}},
+		{"timeout 5 ssh web1 id", []string{"web1", "id"}},
+		{"nohup ssh web1 id", []string{"web1", "id"}},
+		{`sh -c "ssh web1 id"`, []string{"web1", "id"}},
+		{`powershell -Command "ssh web1 id"`, []string{"web1", "id"}},
+		{"cmd /c ssh web1 id", []string{"web1", "id"}},
+		{"eval ssh web1 id", []string{"web1", "id"}},
+		{"Start-Process ssh -ArgumentList web1", []string{"web1"}},
+		{"Start-Process -FilePath ssh.exe -ArgumentList 'web1','id'", []string{"web1"}},
+		{"/usr/bin/ssh web1 id", []string{"web1", "id"}},
+		{`& 'C:\Program Files\OpenSSH\SSH.EXE' web1 id`, []string{"web1", "id"}},
+		{"ssh web1 id; ssh db id", []string{"web1", "id"}},
+		{"ssh \\\n  web1 uptime", []string{"web1", "uptime"}},
+		{"ssh -o StrictHostKeyChecking=no \\\n  op@web1 'df -h'", []string{"-o", "StrictHostKeyChecking=no", "op@web1", "df -h"}},
+		{"ssh -t \\\r\n web1", []string{"-t", "web1"}},
+		{"ssh -t `\n web1", []string{"-t", "web1"}},
+		{"echo `ls\nssh web1 id`\n", []string{"web1", "id"}},
+		{strings.Repeat("eval ", 8) + "ssh web1 id", []string{"web1", "id"}},
+	} {
+		var seen [][]string
+		if !Runs(tc.command, ssh(&seen)) {
+			t.Errorf("Runs(%q) = false, want the ssh in it found", tc.command)
+		}
+		if len(seen) != 1 || !slices.Equal(seen[0], tc.want) {
+			t.Errorf("Runs(%q) showed ssh with %q, want %q once", tc.command, seen, tc.want)
+		}
+	}
+	for _, command := range []string{"", `echo "ssh web1"`, "cat ssh", strings.Repeat("eval ", 9) + "ssh web1 id"} {
+		var seen [][]string
+		if Runs(command, ssh(&seen)) || len(seen) != 0 {
+			t.Errorf("Runs(%q) found ssh with %q, want none", command, seen)
+		}
+	}
+}
+
+func TestRunsShowsAllThatStartProcessPasses(t *testing.T) {
+	for command, want := range map[string][]string{
+		"Start-Process ssh -ArgumentList '-p','22','web1'":              {"-p", "22", "web1"},
+		"Start-Process ssh -ArgumentList '-p', '22', 'web1'":            {"-p", "22", "web1"},
+		"Start-Process ssh -ArgumentList '-t op@web1'":                  {"-t", "op@web1"},
+		"Start-Process ssh -ArgumentList '-t','op@web1' -Wait":          {"-t", "op@web1", "-Wait"},
+		"Start-Process -FilePath ssh -ArgumentList:'-J','web1','nas'":   {"-J", "web1", "nas"},
+		"Start-Process ssh '-p','22','web1'":                            {"-p", "22", "web1"},
+		"Start-Process -ArgumentList '-p 22 web1' -FilePath ssh -Wait":  {"-p", "22", "web1", "-FilePath", "ssh", "-Wait"},
+		"Start-Process -WindowStyle Hidden ssh -ArgumentList '-t web1'": {"-t", "web1"},
+	} {
+		if !Runs(command, func(program string, args []string) bool { return program == "ssh" && slices.Equal(args, want) }) {
+			t.Errorf("Runs(%q) never showed ssh with %q", command, want)
+		}
+	}
+}
+
+func TestRunsAnswersOnlyForItsVisitor(t *testing.T) {
+	for _, command := range []string{"tenant service install", "tenant fleet list", "sudo tenant update"} {
+		saw := false
+		if Runs(command, func(program string, _ []string) bool {
+			saw = saw || program == "tenant"
+			return false
+		}) {
+			t.Errorf("Runs(%q) = true with a visitor that never says yes", command)
+		}
+		if !saw {
+			t.Errorf("Runs(%q) did not show the visitor the tenant command", command)
+		}
+	}
+	for _, command := range []string{"tenant fleet list; ssh web1 id", "tenant service install && ssh web1"} {
+		if !Runs(command, func(program string, _ []string) bool { return program == "ssh" }) {
+			t.Errorf("Runs(%q) = false: the walk ended at the tenant command", command)
+		}
+	}
+	if Runs("ssh web1", nil) || Runs("tenant service install", nil) {
+		t.Error("Runs without a visitor must answer false")
+	}
+	if dangerous, _ := Classify("tenant service install"); !dangerous {
+		t.Error("Classify no longer finds tenant service install dangerous")
+	}
+	if dangerous, reason := Classify("ssh web1 uptime"); dangerous {
+		t.Errorf("Classify finds ssh dangerous: %s", reason)
+	}
+}
+
+func TestExecGateAsksTheHostFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name, command string
+		background    bool
+	}{
+		{"plain", "ssh web1 id", false},
+		{"dangerous", "rm -rf /", false},
+		{"background", "ssh web1 id", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			d, rr := newDisp(t, Policy{
+				Before: func(_ context.Context, command string) error {
+					got = append(got, command)
+					return errors.New("the host says no")
+				},
+				Confirm: func(_ context.Context, action, _ string) bool {
+					t.Errorf("asked for %s after the host refused", action)
+					return true
+				},
+			}, "ran")
+			out, isErr, err := d.Dispatch(context.Background(), call("os_exec", map[string]any{"command": tc.command, "background": tc.background}))
+			if err != nil || !isErr || out != "the host says no" {
+				t.Errorf("result = %q (isErr=%v, err=%v), want the host's own words as an error", out, isErr, err)
+			}
+			if len(rr.calls) != 0 || !slices.Equal(got, []string{tc.command}) {
+				t.Errorf("ran %q; the host was asked about %q", rr.calls, got)
+			}
+		})
+	}
+	t.Run("the exec permission does not skip it", func(t *testing.T) {
+		d, rr := newDisp(t, Policy{AllowExec: true, Before: func(context.Context, string) error { return errors.New("no") }}, "ran")
+		if out, isErr, _ := d.Dispatch(context.Background(), call("os_exec", map[string]any{"command": "echo hi"})); !isErr || out != "no" || len(rr.calls) != 0 {
+			t.Errorf("result = %q (isErr=%v), ran %q", out, isErr, rr.calls)
+		}
+	})
+	t.Run("a secret file is refused before it", func(t *testing.T) {
+		r, _, _, settings := protectRoots(t)
+		r.Secret = []string{settings}
+		d, rr := newDisp(t, Policy{AllowExec: true, Roots: r, Before: func(context.Context, string) error {
+			t.Error("the host was asked about a command that names a secret file")
+			return nil
+		}}, "ran")
+		if out, isErr, _ := d.Dispatch(context.Background(), call("os_exec", map[string]any{"command": "cat '" + settings + "'"})); !isErr || len(rr.calls) != 0 {
+			t.Errorf("result = %q (isErr=%v), ran %q", out, isErr, rr.calls)
+		}
+	})
+	for name, before := range map[string]func(context.Context, string) error{
+		"a yes": func(context.Context, string) error { return nil }, "no hook": nil,
+	} {
+		t.Run(name+" leaves the gate as it was", func(t *testing.T) {
+			var asked []string
+			d, rr := newDisp(t, Policy{Before: before, Confirm: func(_ context.Context, action, _ string) bool {
+				asked = append(asked, action)
+				return action == "os_exec"
+			}}, "ran")
+			for _, command := range []string{"ssh web1 id", "rm -rf /"} {
+				_, isErr, _ := d.Dispatch(context.Background(), call("os_exec", map[string]any{"command": command}))
+				if isErr != (command == "rm -rf /") {
+					t.Errorf("%q: isErr=%v", command, isErr)
+				}
+			}
+			if !slices.Equal(asked, []string{"os_exec", "os_exec_dangerous"}) || !slices.Equal(rr.calls, []string{"ssh web1 id"}) {
+				t.Errorf("asked %q, ran %q", asked, rr.calls)
+			}
+		})
+	}
 }
 
 func TestWriteFileAtomic(t *testing.T) {

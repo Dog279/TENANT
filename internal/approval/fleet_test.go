@@ -1308,3 +1308,76 @@ func TestFleet_TheOriginsReasonIsOnTheCard(t *testing.T) {
 		t.Fatalf("the card reads %q, want %q", got, want)
 	}
 }
+
+func TestFleet_AnOriginsOnceAskSavesNothing(t *testing.T) {
+	asks := func(r *fleetRig, once bool) Origin {
+		o := r.attended()
+		o.Verdict = func(string, string) Mode { return ModeAsk }
+		o.Why, o.Once = "it can change a setting", once
+		return o
+	}
+	schemes := map[string]Scheme{
+		"mode ask":         {},
+		"mode allow":       {Permissions: map[string]string{CatExec: "allow"}},
+		"command ask rule": {Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_exec(tccutil *)": "ask"}},
+		"command allow":    {ToolRules: map[string]string{"os_exec(tccutil *)": "allow"}},
+		"tool ask rule":    {Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_exec": "ask"}},
+		"glob allow rule":  {ToolRules: map[string]string{"os_*": "allow"}},
+		"tool allow rule":  {ToolRules: map[string]string{"os_exec": "allow"}},
+		"glob ask rule":    {Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_*": "ask"}},
+	}
+	for name, s := range schemes {
+		for _, answer := range []control.ApprovalDecision{control.ApproveAlways, control.ApproveSession, control.ApproveOnce} {
+			r := newFleetRig(t)
+			if err := r.fleet.Put("aaaa", s); err != nil {
+				t.Fatal(err)
+			}
+			before := schemeJSON(r.scheme("aaaa"))
+			r.answer = answer
+			for i := range 3 {
+				ok, n := r.confirm(asks(r, true), "aaaa", "os_exec", "tccutil reset All")
+				if !ok || n != 1 {
+					t.Fatalf("%s, answer %v, round %d: ok %v, %d prompt(s); a once ask asks every time", name, answer, i, ok, n)
+				}
+				if card := r.shown[len(r.shown)-1]; !card.Once || card.Detail != `[host aaaa "box-aaaa"] [asked because it can change a setting] tccutil reset All` {
+					t.Fatalf("%s: the card %+v", name, card)
+				}
+			}
+			if got := schemeJSON(r.scheme("aaaa")); got != before {
+				t.Fatalf("%s, answer %v: the scheme moved:\n%s\nwas\n%s", name, answer, got, before)
+			}
+		}
+	}
+
+	for name, s := range map[string]Scheme{
+		"mode deny":         {Permissions: map[string]string{CatExec: "deny"}},
+		"command deny rule": {Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_exec(tccutil *)": "deny"}},
+		"tool deny rule":    {Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_exec": "deny"}},
+		"glob deny rule":    {Permissions: map[string]string{CatExec: "allow"}, ToolRules: map[string]string{"os_*": "deny"}},
+	} {
+		r := newFleetRig(t)
+		if err := r.fleet.Put("aaaa", s); err != nil {
+			t.Fatal(err)
+		}
+		r.answer = control.ApproveOnce
+		if ok, n := r.confirm(asks(r, true), "aaaa", "os_exec", "tccutil reset All"); ok || n != 0 {
+			t.Fatalf("%s: ok %v, %d prompt(s); a deny stands over a once ask", name, ok, n)
+		}
+	}
+
+	r := newFleetRig(t, "aaaa")
+	r.answer = control.ApproveAlways
+	if ok, n := r.confirm(asks(r, false), "aaaa", "os_exec", "tccutil reset All"); !ok || n != 1 || r.shown[len(r.shown)-1].Once {
+		t.Fatalf("without Once: ok %v, %d prompt(s), card %+v", ok, n, r.shown[len(r.shown)-1])
+	}
+	if got := r.scheme("aaaa").ToolRules["os_exec(tccutil reset *)"]; got != "allow" {
+		t.Fatalf("without Once, always saves the command's family as before: %v", r.scheme("aaaa").ToolRules)
+	}
+
+	plain := r.attended()
+	plain.Once = true
+	r.answer = control.ApproveOnce
+	if ok, n := r.confirm(plain, "aaaa", "os_exec", "uptime"); !ok || n != 1 || r.shown[len(r.shown)-1].Once {
+		t.Fatalf("Once with no forced ask: ok %v, %d prompt(s), card %+v", ok, n, r.shown[len(r.shown)-1])
+	}
+}

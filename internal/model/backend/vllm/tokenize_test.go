@@ -130,3 +130,23 @@ func TestVLLM_TokenCountEstimateOnlyKindsNeverCallTokenize(t *testing.T) {
 		}
 	}
 }
+
+func TestVLLM_TokenCountEmptyTextMakesNoRequest(t *testing.T) {
+	for _, kind := range []string{"vllm", "llamacpp"} {
+		ts, hits := platformTokenizer(t, kind)
+		b := newTokenizeBackend(t, ts.URL, kind, false)
+		if n, err := b.TokenCount(context.Background(), ""); err != nil || n != 0 {
+			t.Errorf("%s: TokenCount of an empty text = %d, %v; want 0, nil", kind, n, err)
+		}
+		if got := hits.Load(); got != 0 {
+			t.Errorf("%s: an empty text made %d requests, want none", kind, got)
+		}
+		hits.Store(0)
+		if n, err := b.TokenCount(context.Background(), "hello world"); err != nil || n != 3 {
+			t.Errorf("%s: TokenCount = %d, %v; want the server's 3", kind, n, err)
+		}
+		if got := hits.Load(); got != 1 {
+			t.Errorf("%s: a non-empty text made %d requests, want 1", kind, got)
+		}
+	}
+}

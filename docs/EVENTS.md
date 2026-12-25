@@ -239,15 +239,20 @@ Writes the `cron` log.
 | [1](#cron-1) | info | Scheduler | `Scheduler started with {jobs} jobs, {enabled} enabled` |
 | [1001](#cron-1001) | info | Job run | `Run of job {job}` |
 | [1002](#cron-1002) | info | Schedule | `Job {job} missed its run at {due}; it runs once now` |
+| [1003](#cron-1003) | info | Job run | `Job {job} ran on {name} in {took}` |
 | [2001](#cron-2001) | warning | Schedule | `Job {job} can't be scheduled and stays disabled: {err}` |
 | [2002](#cron-2002) | warning | Schedule | `Job {job} missed its run at {due}: {reason}` |
 | [2003](#cron-2003) | warning | Run history | `The run of job {job} was not saved to the run history: {err}` |
 | [2004](#cron-2004) | warning | Run history | `The run history could not be read, so missed runs aren't caught up: {err}` |
 | [2005](#cron-2005) | warning | Job run | `Job {job} names tools it is not offered: {tools}` |
+| [2006](#cron-2006) | warning | Job run | `Job {job} may reach fleet group {groups}, which is not there` |
+| [2011](#cron-2011) | warning | Job run | `Job {job} failed on {name}: {err}` |
+| [2012](#cron-2012) | warning | Schedule | `Job {job} missed {count} run(s) on {name}, due from {first}: {reason}` |
 | [5001](#cron-5001) | info | Job | `Job {job} added: {spec}` |
 | [5002](#cron-5002) | info | Job | `Job {job} {state}` |
 | [5003](#cron-5003) | info | Job | `Job {job} removed` |
 | [5004](#cron-5004) | info | Job | `cron-exec turned {state}` |
+| [5011](#cron-5011) | info | Job | `Job {job} removed with its machine {name}` |
 | [9001](#cron-9001) | verbose | Job run | `Job {job} printed {bytes} bytes` |
 
 ### cron 1
@@ -272,7 +277,7 @@ Writes the `cron` log.
 - **Fields:** `job`, `id`, `kind`, `exec`
 - **Find it:** `provider:cron id:1001`
 
-**What it means.** A scheduled job ran: start, then stop with its duration, or fail with its error.
+**What it means.** A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.
 
 **Why it happens.** Its schedule came due, catch-up fired it, or someone ran it now (cron_run, /cron run, the dashboard).
 
@@ -291,6 +296,20 @@ Writes the `cron` log.
 **Why it happens.** cron.catchup is on, and the job is a prompt job without exec.
 
 **What to do.** None. Turn cron.catchup off to skip missed runs instead.
+
+### cron 1003
+
+`Job {job} ran on {name} in {took}`
+
+- **Level:** info · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`, `started`, `took`, `exit`, `run`, `manual`, `output` (sensitive, masked: `output`)
+- **Find it:** `provider:cron id:1003`
+
+**What it means.** A job that lives on a fleet machine ran there and its command ended with exit code 0. The machine ran it by its own clock, with or without a link, and this Tenant recorded it when the machine next reported: started is the machine's time, and the event's own time is when the report arrived. output is the end of what the command printed, at most 2,000 bytes: that machine's words, untrusted.
+
+**Why it happens.** The job's schedule came due on the machine, or someone ran it now (manual is true).
+
+**What to do.** None.
 
 ### cron 2001
 
@@ -332,7 +351,7 @@ Writes the `cron` log.
 
 **Why it happens.** The data directory is full, unwritable or locked.
 
-**What to do.** Check the data directory's disk space and permissions. The run's events in this log still hold its outcome.
+**What to do.** Check the data directory's disk space and permissions. The run's events in this log still hold its outcome. A result from a fleet machine is not lost: the machine keeps it and is asked for it again, so this repeats until it is saved.
 
 ### cron 2004
 
@@ -362,17 +381,59 @@ Writes the `cron` log.
 
 **What to do.** Give the job exec if it must use them, or trust the server's read-only marks if the tools are marked read-only (mcp/1001 says how many of a server's tools need approval). A held tool waits for the owner to confirm it.
 
+### cron 2006
+
+`Job {job} may reach fleet group {groups}, which is not there`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `groups`
+- **Find it:** `provider:cron id:2006`
+
+**What it means.** A job's fleet list, or the default it follows, names a fleet group that no longer exists, or the fleet's groups cannot be read, so this run reaches none of that group's machines.
+
+**Why it happens.** The group was deleted or renamed after the job or the default was set.
+
+**What to do.** Give the job or the default machines or a group that exists: /cron job <id> fleet, /cron defaults fleet, or the Scheduled jobs page.
+
+### cron 2011
+
+`Job {job} failed on {name}: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Job run · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`, `started`, `took`, `exit`, `err`, `run`, `manual`, `output` (sensitive, masked: `output`)
+- **Find it:** `provider:cron id:2011`
+
+**What it means.** A job that lives on a fleet machine did not end well there: its command exited with another code than 0, ran past the job's time limit and was ended, was cut short when the machine's Tenant stopped or was paused, could not be started, or was refused by the machine itself (its ceiling, its tool list, its audit log or its sandbox). err says which. output is the end of what the command printed, or the machine's reason for refusing: that machine's words, untrusted.
+
+**Why it happens.** The command failed, or the machine's own limits do not let its master run it.
+
+**What to do.** Read err and output. A refusal is decided by the machine's own settings: tenant child status on the machine shows its ceiling. Run the job now (/cron run, the Scheduled jobs page) to try again.
+
+### cron 2012
+
+`Job {job} missed {count} run(s) on {name}, due from {first}: {reason}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Schedule · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`, `count`, `first`, `last`, `reason`, `run`
+- **Find it:** `provider:cron id:2012`
+
+**What it means.** Runs of a job that lives on a fleet machine came due there and did not happen. The machine counted them and reported them when it next could. first and last are when the first and the last of them were due, by the machine's clock.
+
+**Why it happens.** The machine's Tenant was not running or the machine was asleep; the machine was paused, on itself or by its master; or the job's last run was still going. A run found due more than five minutes late is not started.
+
+**What to do.** Run the job now if the missed run matters (/cron run, the Scheduled jobs page). The built-in alert rule fleet-job-missed fires on this event.
+
 ### cron 5001
 
 `Job {job} added: {spec}`
 
 - **Level:** info · **Channel:** operational · **Task:** Job · **Log:** cron
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `tz`, `enabled`, `machine`
 - **Find it:** `provider:cron id:5001`
 
-**What it means.** A cron job was created.
+**What it means.** A cron job was created. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.
 
-**Why it happens.** The agent (cron_add), /cron add or the dashboard added it.
+**Why it happens.** The agent (cron_add), /cron add or the dashboard added it, or with a machine: on that fleet machine.
 
 **What to do.** None.
 
@@ -417,6 +478,20 @@ Writes the `cron` log.
 **Why it happens.** /cron exec or the dashboard flipped it.
 
 **What to do.** None when intended.
+
+### cron 5011
+
+`Job {job} removed with its machine {name}`
+
+- **Level:** info · **Channel:** operational · **Task:** Job · **Log:** cron
+- **Fields:** `job`, `id`, `name`, `machine`
+- **Find it:** `provider:cron id:5011`
+
+**What it means.** A job that lived on a fleet machine was deleted because the machine left the fleet.
+
+**Why it happens.** The machine was removed (tenant fleet remove, /fleet remove, Remove and wipe), or its record was deleted (revoke with delete).
+
+**What to do.** None when intended. Add the job again for another machine if it is still needed.
 
 ### cron 9001
 
@@ -1267,6 +1342,7 @@ Writes the `fleet` log.
 | [1407](#fleet-1407) | info | Memory | `The memory of revoked machine {machine} was deleted` |
 | [1408](#fleet-1408) | info | Memory | `The memory of removed machine {machine} was moved to {dir}` |
 | [1409](#fleet-1409) | info | Memory | `Memory of machine {machine} is {state}: {detail}` |
+| [1501](#fleet-1501) | info | Jobs | `Machine {name} holds its scheduled jobs: {jobs}` |
 | [2001](#fleet-2001) | warning | Listener | `Fleet port: {err}` |
 | [2002](#fleet-2002) | warning | Listener | `Could not record who holds the fleet: {err}` |
 | [2003](#fleet-2003) | warning | Memory | `The machines' memory is unavailable: {why}` |
@@ -1279,6 +1355,8 @@ Writes the `fleet` log.
 | [2114](#fleet-2114) | warning (retired) | Link | `Machine {name} was not moved to a new certificate: {err}` |
 | [2201](#fleet-2201) | warning | Call | `This turn's work on machine {host} did not go into its memory: {err}` |
 | [2202](#fleet-2202) | warning | Call | `A call of {tool} to {name} was not made: {reason}` |
+| [2203](#fleet-2203) | warning | Call | `A picture from {name} did not reach the model: {why}` |
+| [2204](#fleet-2204) | warning | Call | `A command asked to go around the fleet to {name} by {program}: {outcome}` |
 | [2301](#fleet-2301) | warning | Update | `Update of {name} {stage}: {line}` |
 | [2302](#fleet-2302) | warning | Update | `The rollout started {started} was cut short when this Tenant stopped` |
 | [2401](#fleet-2401) | warning | Memory | `The fleet key is held in memory that is not locked against the swap file: {why}` |
@@ -1296,12 +1374,17 @@ Writes the `fleet` log.
 | [2413](#fleet-2413) | warning | Memory | `Machine {machine} was not told to drop its older copies after a forget: {err}` |
 | [2414](#fleet-2414) | warning | Memory | `A forget left for the machines' memory cannot be read; it was moved aside to {file}` |
 | [2415](#fleet-2415) | warning | Memory | `The memory of machine {machine} could not be compared: {detail}` |
+| [2501](#fleet-2501) | warning | Jobs | `Machine {name} did not take its scheduled jobs: {why}` |
+| [2502](#fleet-2502) | warning | Jobs | `Machine {name} started its record of job results over` |
+| [2503](#fleet-2503) | warning | Jobs | `Machine {name} dropped {count} job results before it could report them` |
+| [2504](#fleet-2504) | warning | Jobs | `A job result from machine {name} was not recorded: {why}` |
 | [3001](#fleet-3001) | error | Listener | `Fleet port on {addr} did not start: {err}` |
 | [3101](#fleet-3101) | error | Setup | `A spent enrollment code for {name} was presented again from {remote}` |
 | [5001](#fleet-5001) | info | Setup | `The addresses machines dial are now {addresses}` |
 | [5002](#fleet-5002) | info | Setup | `Turns from the {relay} relay may {state} the fleet` |
 | [5003](#fleet-5003) | info | Setup | `Fleet {what}: {change}` |
 | [5004](#fleet-5004) | info | Setup | `Computer use on {name} switched {state} from the master, {by}` |
+| [5005](#fleet-5005) | info | Setup | `macOS on {name} was asked to allow computer use, from the master, {by}` |
 
 ### fleet 1
 
@@ -1480,10 +1563,10 @@ Writes the `fleet` log.
 `Call {tool} on {name}: {outcome}`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `outcome`, `took`, `audit`
+- **Fields:** `host`, `name`, `tool`, `what`, `call`, `origin`, `agent`, `outcome`, `took`, `audit`, `pictures`
 - **Find it:** `provider:fleet id:1201`
 
-**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.
+**What it means.** The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256. agent is the agent that made the call: the main agent, a scheduled job's agent, or a sub-agent by its id (the last 64 bytes of it, in letters, digits and - _ . : @). A machine on this version writes the same name in its audit record, as by.
 
 **Why it happens.** A turn used one of the fleet tools on this machine, and the machine's approval settings let it.
 
@@ -1494,10 +1577,10 @@ Writes the `fleet` log.
 `The rest of call {call}'s result on {name} was read`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `call`, `origin`, `audit`
+- **Fields:** `host`, `name`, `call`, `origin`, `agent`, `audit`
 - **Find it:** `provider:fleet id:1202`
 
-**What it means.** The agent read a further page of a call's result that the machine kept for it.
+**What it means.** The agent read a further page of a call's result that the machine kept for it. agent is the agent that read it.
 
 **Why it happens.** A call returned more than one answer holds, and the turn asked for the rest.
 
@@ -1522,12 +1605,12 @@ Writes the `fleet` log.
 `A note of this turn's work on {name} was kept for its memory`
 
 - **Level:** info · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `host`, `name`, `origin`
+- **Fields:** `host`, `name`, `origin`, `agent`
 - **Find it:** `provider:fleet id:1204`
 
-**What it means.** What the agent did on a machine in this turn was written down, to go into that machine's own memory when the turn ends.
+**What it means.** The agent wrote a fact about a machine into the memory kept for that machine. Nothing was sent to the machine, so its audit log has no record of it. agent is the agent that wrote it.
 
-**Why it happens.** A turn made calls on the machine.
+**Why it happens.** The agent used fleet_note.
 
 **What to do.** None.
 
@@ -1727,6 +1810,20 @@ Writes the `fleet` log.
 
 **What to do.** None for in_step. behind puts itself right when the machine is next online; if it stays, read detail.
 
+### fleet 1501
+
+`Machine {name} holds its scheduled jobs: {jobs}`
+
+- **Level:** info · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `jobs`, `enabled`
+- **Find it:** `provider:fleet id:1501`
+
+**What it means.** A machine took the scheduled jobs its master has for it, after they changed or after this Tenant started. It runs them by its own clock from now on, link or no link, and keeps each result until the master has it. jobs is how many, enabled how many of them are on.
+
+**Why it happens.** A job on the machine was added, changed, turned on or off or removed; the switch for jobs that make changes was turned; or this Tenant started.
+
+**What to do.** None.
+
 ### fleet 2001
 
 `Fleet port: {err}`
@@ -1888,14 +1985,42 @@ Writes the `fleet` log.
 `A call of {tool} to {name} was not made: {reason}`
 
 - **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
-- **Fields:** `name`, `tool`, `origin`, `reason`
+- **Fields:** `name`, `tool`, `origin`, `agent`, `reason`
 - **Find it:** `provider:fleet id:2202`
 
-**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.
+**What it means.** The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet. agent is the agent that tried.
 
 **Why it happens.** The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.
 
 **What to do.** None when intended. reason says which; an approval that was denied or timed out is in the Security log.
+
+### fleet 2203
+
+`A picture from {name} did not reach the model: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
+- **Fields:** `host`, `name`, `tool`, `call`, `origin`, `why`
+- **Find it:** `provider:fleet id:2203`
+
+**What it means.** A tool on a fleet machine made a picture and the master's model was not shown it. The call was handed to the model as a failure whose first line says so, so the model does not take the picture as seen.
+
+**Why it happens.** The tool that made the picture asks nobody before it runs (an image file read, a page's screenshot: a picture leaves a machine only with a call its master approved), the master or the machine runs a Tenant from before pictures travelled over the link, the picture could not be sized or was too large for one answer, the answer was read again later (a picture goes with a call's first answer only), or what arrived was not a whole png or jpeg of the size a model is given.
+
+**What to do.** Read why. A tool that asks nobody: none, the picture stays on the machine by design. An older Tenant: update that side (tenant fleet update NAME for a machine). Too large: have the agent look at a smaller part of the screen. Something that is not a picture, from a machine that should send one: the machine runs a different or modified Tenant, as in fleet/2111.
+
+### fleet 2204
+
+`A command asked to go around the fleet to {name} by {program}: {outcome}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Call · **Log:** fleet
+- **Fields:** `host`, `name`, `program`, `what`, `origin`, `agent`, `outcome`
+- **Find it:** `provider:fleet id:2204`
+
+**What it means.** The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines, by its name, the address of its link or an alias from the ssh configuration. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, Tenant could not tell whether the destination is one of the machines, and name is the destination as the command gave it: the fleet's machine list could not be read, the command brought ssh settings of its own (-F or ProxyCommand), ssh did not say where it goes, or the command works the destination out only when it runs (name then says that Tenant cannot read it).
+
+**Why it happens.** The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.
+
+**What to do.** If it was not meant, take the SSH login the command used off this computer. The approval, with the whole command, is in the Security log.
 
 ### fleet 2301
 
@@ -2135,6 +2260,62 @@ Writes the `fleet` log.
 
 **What to do.** Read detail. It is tried again every five minutes; for an old Tenant, update the machine.
 
+### fleet 2501
+
+`Machine {name} did not take its scheduled jobs: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `why`
+- **Find it:** `provider:fleet id:2501`
+
+**What it means.** This Tenant could not put its scheduled jobs for a machine on that machine, so the machine keeps the jobs it had before, or none. Logged once for each cause.
+
+**Why it happens.** The machine runs a Tenant from before jobs on machines, could not write its audit record or its job file, or could not read a job's schedule or time zone.
+
+**What to do.** For an older Tenant, update the machine (tenant fleet update). Otherwise read why; it is tried again every 30 seconds.
+
+### fleet 2502
+
+`Machine {name} started its record of job results over`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`
+- **Find it:** `provider:fleet id:2502`
+
+**What it means.** A machine numbers the results of its scheduled jobs so that its master takes each one once. This machine began a new numbering: results it had not yet reported under the old one are lost, and its jobs are put back at once.
+
+**Why it happens.** The machine's job file (child-jobs.json) was deleted, damaged or put back from an older copy, or the machine was given this master anew.
+
+**What to do.** None for a machine that was reinstalled. Otherwise find out what changed the file on the machine.
+
+### fleet 2503
+
+`Machine {name} dropped {count} job results before it could report them`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `count`
+- **Find it:** `provider:fleet id:2503`
+
+**What it means.** A machine keeps the results of its scheduled jobs until its master has them, the newest 1,024. It was out of reach for so long that older ones were dropped to make room. Those runs happened; their results are gone.
+
+**Why it happens.** The link was down, or this Tenant was stopped, for longer than the machine's jobs take to make 1,024 results.
+
+**What to do.** None. A job that runs every minute makes that many in 17 hours: schedule it less often, or keep the master reachable.
+
+### fleet 2504
+
+`A job result from machine {name} was not recorded: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Jobs · **Log:** fleet
+- **Fields:** `name`, `machine`, `why`, `job`, `run`, `started`, `exit`
+- **Find it:** `provider:fleet id:2504`
+
+**What it means.** A machine reported a result that was not recorded as a run: it is for a job this Tenant does not have on that machine, or one of its values is out of range. It was dropped, and the machine told so, so it is not sent again.
+
+**Why it happens.** The job was removed here while the machine was out of reach and ran there meanwhile; or the machine runs a different or modified Tenant.
+
+**What to do.** None for a job you removed. A machine that reports jobs it was never given should be treated as compromised: tenant fleet revoke it.
+
 ### fleet 3001
 
 `Fleet port on {addr} did not start: {err}`
@@ -2218,6 +2399,20 @@ Writes the `fleet` log.
 **Why it happens.** /fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.
 
 **What to do.** None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.
+
+### fleet 5005
+
+`macOS on {name} was asked to allow computer use, from the master, {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Setup · **Log:** fleet
+- **Fields:** `name`, `machine`, `by`
+- **Find it:** `provider:fleet id:5005`
+
+**What it means.** The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.
+
+**Why it happens.** Ask on its screen, under Computer use on the machine's page of the dashboard, or computer use was switched on from the master while macOS did not allow both.
+
+**What to do.** None. Reload the machine's page to see when both are on.
 
 ## imessage
 
@@ -2919,11 +3114,11 @@ Writes the `logbook` log.
 - **Fields:** `err`
 - **Find it:** `provider:logbook id:3004`
 
-**What it means.** The database is damaged.
+**What it means.** The database is damaged: err names the whole file, or only its search index.
 
-**Why it happens.** A crash of the machine or the disk, or a bad sector.
+**Why it happens.** A crash of the machine or the disk, a bad sector, or a Tenant from before TEN-701 that lost its lock on the file while another program had it open.
 
-**What to do.** Stop every Tenant process and run tenant logs recover.
+**What to do.** When err says only the search index is damaged, run tenant doctor --fix: it sets a copy aside and rebuilds the index from the events. Otherwise stop every Tenant process and run tenant logs recover.
 
 ### logbook 3005
 
@@ -3569,6 +3764,7 @@ Writes the `model` log.
 | [2012](#model-2012) | warning | Vision | `Couldn't tell whether {model} at {endpoint} can see images: {err}` |
 | [2013](#model-2013) | warning | Usage | `{model} at {endpoint} refused stream_options; its streamed calls are recorded without token counts` |
 | [2014](#model-2014) | warning | Call | `A claudecode call's folder was not removed: {err}` |
+| [2015](#model-2015) | warning | Structured output | `{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone` |
 | [3001](#model-3001) | error | Call | `Model {profile} unavailable ({reason}): {err}` |
 | [3002](#model-3002) | error | Usage | `Token usage for {model} was not recorded: {err}` |
 | [5001](#model-5001) | info | Swap | `Primary model switched to {provider} ({model})` |
@@ -3667,11 +3863,11 @@ Writes the `model` log.
 - **Fields:** `profile`, `effort`, `err`
 - **Find it:** `provider:model id:2006`
 
-**What it means.** A turn asked for a different reasoning effort, but that variant of the model could not be built.
+**What it means.** A reasoning effort was not used. Either a turn asked for a different effort and that variant of the model could not be built, or config.json holds a reasoning value that a vLLM server does not take; profile then names the provider.
 
-**Why it happens.** The backend refused the profile with the new effort.
+**Why it happens.** The backend refused the profile with the new effort, or the value in config.json is not one of vLLM's levels.
 
-**What to do.** None; the turn ran at the profile's own effort. Check the provider's reasoning setting with /model.
+**What to do.** None; the model runs at its own effort. Set the provider's reasoning with /reasoning, or correct it in config.json.
 
 ### model 2007
 
@@ -3779,11 +3975,25 @@ Writes the `model` log.
 - **Fields:** `path`, `err`
 - **Find it:** `provider:model id:2014`
 
-**What it means.** The temporary folder one claudecode call ran in is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
+**What it means.** The folder one claudecode call ran in, under claude/ in the data folder, is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).
 
 **Why it happens.** The folder could not be deleted: a file in it was still open, or its permissions changed.
 
-**What to do.** Delete the folder named by path. The operating system also clears its temporary folder in time.
+**What to do.** Delete the folder named by path. Tenant also clears one that is older than a week.
+
+### model 2015
+
+`{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone`
+
+- **Level:** warning · **Channel:** operational · **Task:** Structured output · **Log:** model
+- **Fields:** `profile`, `model`, `endpoint`, `err`
+- **Find it:** `provider:model id:2015`
+
+**What it means.** A model server refused a request that asked for a reply in a JSON shape (response_format with a JSON schema), and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.
+
+**Why it happens.** The server, or this model on it, does not take OpenAI's response_format of type json_schema.
+
+**What to do.** None for the jobs: distillation, consolidation, reflection and the soul nudge ask for JSON in their prompts and read it out of the reply. A reply that is not JSON fails that one step (improve/2001 or the job's failure). A newer version of the server may take the field; Tenant asks again after a restart or a model switch.
 
 ### model 3001
 
@@ -4391,11 +4601,14 @@ Writes the `plugin.desktop` log.
 | [1101](#plugindesktop-1101) | info | Look | `picture {picture} of the screen taken: {width} by {height}` |
 | [1102](#plugindesktop-1102) | info | Act | `{tool} sent: {what}` |
 | [1103](#plugindesktop-1103) | info | Switch | `computer use switched {state} on this machine, {by}` |
+| [1104](#plugindesktop-1104) | info | Access | `macOS was asked to show its request for {what}, by {by}` |
+| [1105](#plugindesktop-1105) | info | Access | `macOS now lets Tenant see the screen: {screen}; click and type: {input}` |
 | [2101](#plugindesktop-2101) | warning | Refusal | `{tool} refused: the request did not come from the terminal app or a signed-in dashboard` |
 | [2102](#plugindesktop-2102) | warning | Refusal | `{tool} refused: {reason}` |
 | [2103](#plugindesktop-2103) | warning | Refusal | `the key combination {keys} was refused: Tenant never sends it` |
 | [2104](#plugindesktop-2104) | warning | Refusal | `{tool} was approved and not sent: another request was waiting for an answer` |
 | [2105](#plugindesktop-2105) | warning | Refusal | `{tool} refused: computer use is switched off on this machine` |
+| [2106](#plugindesktop-2106) | warning | Access | `macOS's permissions for Tenant could not be read or asked for: {why}` |
 | [3001](#plugindesktop-3001) | error | Lifecycle | `Screen could not start: {err}` |
 | [3101](#plugindesktop-3101) | error | Access | `{tool} could not run: {err}` |
 | [3102](#plugindesktop-3102) | error | Driver | `{tool} failed: {err}` |
@@ -4483,6 +4696,34 @@ Writes the `plugin.desktop` log.
 
 **What to do.** Nothing to do if that was you. If it was not, switch it off and find out who has the terminal, the dashboard or the machine.
 
+### plugin.desktop 1104
+
+`macOS was asked to show its request for {what}, by {by}`
+
+- **Level:** info · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `what`, `by`
+- **Find it:** `provider:plugin.desktop id:1104`
+
+**What it means.** Tenant had macOS put its own request on this Mac's screen, for Screen & System Audio Recording (screen) or for Accessibility (input), and opened System Settings at that list.
+
+**Why it happens.** The operator ran `tenant child install`, `tenant child desktop enable` or `tenant child desktop access` on this Mac, or, on its master, switched computer use on or pressed Ask on its screen on the machine's page of the dashboard.
+
+**What to do.** Switch Tenant on in the list System Settings shows. If Tenant is not in it, add it with +. Nothing is allowed until a person at the Mac does so.
+
+### plugin.desktop 1105
+
+`macOS now lets Tenant see the screen: {screen}; click and type: {input}`
+
+- **Level:** info · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `screen`, `input`
+- **Find it:** `provider:plugin.desktop id:1105`
+
+**What it means.** What macOS allows Tenant on this Mac changed since Tenant last looked: seeing the screen, and clicking and typing, each on or off.
+
+**Why it happens.** A person at the Mac switched Tenant on or off in System Settings, a management profile did, or an update replaced the binary: macOS ties both permissions to the exact binary until Tenant is signed with a Developer ID.
+
+**What to do.** Nothing to do if that was meant. If it went off after an update, take Tenant out of both lists and ask again: `tenant child desktop access` on the Mac, or Ask on its screen on the master.
+
 ### plugin.desktop 2101
 
 `{tool} refused: the request did not come from the terminal app or a signed-in dashboard`
@@ -4553,6 +4794,20 @@ Writes the `plugin.desktop` log.
 
 **What to do.** Nothing to do. To let the agent work the screen, switch computer use on: /computer enable, the dashboard, or `tenant child desktop enable` on a fleet machine.
 
+### plugin.desktop 2106
+
+`macOS's permissions for Tenant could not be read or asked for: {why}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Access · **Log:** plugin.desktop
+- **Fields:** `why`
+- **Find it:** `provider:plugin.desktop id:2106`
+
+**What it means.** Tenant could not read what macOS allows it on this Mac, or a request to have macOS show its permission request did not go through or went only part of the way.
+
+**Why it happens.** Nobody is logged in at the Mac's screen, the helper script failed or ran out of time, System Settings did not open, or the child's audit log could not take the record of the request.
+
+**What to do.** Read why. Log in at the Mac and ask again. If System Settings did not open, open Privacy & Security there by hand.
+
 ### plugin.desktop 3001
 
 `Screen could not start: {err}`
@@ -4579,7 +4834,7 @@ Writes the `plugin.desktop` log.
 
 **Why it happens.** On macOS the program Tenant was started from (the terminal app, or Tenant itself as a service) is not switched on under Screen & System Audio Recording or under Accessibility. On Windows Tenant runs as a service in session 0, which has no screen; the screen is locked or showing a sign-in or administrator prompt; or the program aimed at runs as administrator and Tenant does not.
 
-**What to do.** On macOS switch it on in System Settings, Privacy & Security, then quit that program and start it again; `tenant doctor` shows which of the two is missing. On Windows run Tenant in the signed-in person's session (the terminal app, or `tenant service install` without --system), unlock the screen or answer the prompt, or leave that program to the operator.
+**What to do.** On macOS switch it on in System Settings, Privacy & Security, then quit that program and start it again; `tenant doctor` shows which of the two is missing. On a fleet Mac the child is the program: `tenant child desktop access` there, or Ask on its screen on the master, has macOS ask. On Windows run Tenant in the signed-in person's session (the terminal app, or `tenant service install` without --system), unlock the screen or answer the prompt, or leave that program to the operator.
 
 ### plugin.desktop 3102
 
@@ -5789,11 +6044,11 @@ Writes the `privacy` log.
 - **Fields:** `warning`, `reason`
 - **Find it:** `provider:privacy id:2001`
 
-**What it means.** The data was deleted, but a clean-up step after it did not finish, so copies may linger until later.
+**What it means.** The data was deleted, but a clean-up step after it did not finish, or files the deletion does not change may still hold it. warning says which.
 
-**Why it happens.** A running Tenant was reading the store, so its WAL still holds old pages, or its search index could not be compacted.
+**Why it happens.** A running Tenant was reading the store, so its WAL still holds old pages, or its search index could not be compacted. Or the logs folder holds set-aside log books (logbook.db.corrupt-<time>), which a deletion does not change.
 
-**What to do.** None usually: the store's next checkpoint clears its WAL. A deletion run while Tenant is stopped leaves no copies.
+**What to do.** When warning names set-aside log book files, delete them: they never go away by themselves and may hold everything that was deleted. Otherwise none usually: the store's next checkpoint clears its WAL, and a deletion run while Tenant is stopped leaves nothing in it.
 
 ## research
 
@@ -6103,11 +6358,11 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2001`
 
-**What it means.** The boundary refused a file or network access, and the command was not run again: its failure went back to the model or the cron job.
+**What it means.** The boundary refused a file or network access, or the sandbox could not start, and the command was not run outside it: the failure went back to the model or the cron job.
 
-**Why it happens.** The command reached outside the profile's roots or network, or started a Windows program. Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).
+**Why it happens.** The command reached outside the profile's roots or network, or started a Windows program, or the macOS sandbox failed its check (violations says why). Enforce is on, and the escalation was denied or nobody could be asked (an unattended surface such as cron).
 
-**What to do.** None if the refusal was right. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.
+**What to do.** None if the refusal was right. If the sandbox could not start, repair what violations names: Tenant tries again at the next command. If the command needs that access, widen the surface's exec_profiles entry (read_roots, write_roots, network), or approve the escalation next time.
 
 ### sandbox 2002
 
@@ -6131,7 +6386,7 @@ Writes the `sandbox` log.
 - **Fields:** `surface`, `backend`, `command`, `exit`, `violations`
 - **Find it:** `provider:sandbox id:2003`
 
-**What it means.** The boundary refused an access, a person approved os_exec_unsandboxed, and the command ran again outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
+**What it means.** The boundary refused an access, or the sandbox could not start; a person approved os_exec_unsandboxed, and the command ran outside the sandbox, unconfined, on the host. The approval itself is in the Security log.
 
 **Why it happens.** The command needed an access outside the profile, and the operator allowed it once.
 
@@ -6221,6 +6476,8 @@ Writes the `security` log.
 | [4323](#security-4323) | info | Fleet | `Fleet machine {name}: {change}` |
 | [4324](#security-4324) | warning | Fleet | `Fleet machine {name} was not confirmed: {reason}` |
 | [4325](#security-4325) | info | Fleet | `Fleet {what}: {change}` |
+| [4326](#security-4326) | info | Fleet | `Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})` |
+| [4401](#security-4401) | warning | File protection | `{tool} was refused a file on the secret list ({entry}), attempt {attempt}` |
 | [4501](#security-4501) | info | Configuration | `{file} changed: {changes} settings` |
 | [4511](#security-4511) | info | Configuration | `Tenant is being updated from {from} to {to}` |
 | [4601](#security-4601) | info | Secret | `Secret {secret} stored from {surface}` |
@@ -6231,6 +6488,7 @@ Writes the `security` log.
 | [4703](#security-4703) | info | Scheduled job | `Scheduled job {id} removed by the {actor} from {surface}` |
 | [4704](#security-4704) | info | Scheduled job | `cron-exec turned {state} from {surface}` |
 | [4705](#security-4705) | info | Scheduled job | `Scheduled job {job} queued by a webhook from {remote}` |
+| [4706](#security-4706) | info | Scheduled job | `Scheduled job default {setting} set to {value} from {surface}` |
 | [4801](#security-4801) | info | Data lifecycle | `Privacy deletion ({reason}) by the {actor}: {removed}` |
 | [4802](#security-4802) | info | Data lifecycle | `Personal data exported to {dir}: {files} files` |
 | [4803](#security-4803) | info | Data lifecycle | `Backup written to {path}` |
@@ -6241,6 +6499,7 @@ Writes the `security` log.
 | [4904](#security-4904) | info | Log book | `Sensitive field revealed in {log}: {details}` |
 | [4905](#security-4905) | info | Log book | `Log {log} verified: {details}` |
 | [4906](#security-4906) | error | Log book | `Log {log} failed verification: {details}` |
+| [4907](#security-4907) | info | Log book | `Log book search index repair: {details}` |
 
 ### security 4101
 
@@ -6268,7 +6527,7 @@ Writes the `security` log.
 
 **What it means.** A gated action was allowed, so it went ahead: once, for the session, or always (which sets its category, or its tool rule, to allow).
 
-**Why it happens.** The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver.
+**Why it happens.** The operator approved it (via operator; on a Discord card, nonce is the card's), or a standing setting allowed it without asking: the category's mode, a session grant, a tool rule, the cron-exec approver, or, for a change the agent makes to the schedule, the scheduled-job permissions (via cron_preset; detail starts with the setting that allowed it).
 
 **What to do.** None when intended. To be asked again, set the category back to ask (/permissions).
 
@@ -6283,7 +6542,7 @@ Writes the `security` log.
 
 **What it means.** A gated action was denied, so it did not run.
 
-**Why it happens.** The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).
+**Why it happens.** The operator denied it (via operator), a standing setting did (the category's mode, a tool rule, the surface's lock: the Discord relay's exec mode, or the cron-exec approver, or the scheduled-job permissions for a change the agent makes to the schedule (via cron_preset; detail starts with the setting that refused it)), or no operator could be reached (no_surface). For an action on a fleet machine (host): the origin's own rules refused it (origin), the origin may not reach that machine or the request was not fit to show (fleet), or the machine asked too often (rate_limit).
 
 **What to do.** None when intended; otherwise check the category's approval mode.
 
@@ -6375,7 +6634,7 @@ Writes the `security` log.
 
 **Why it happens.** The operator approved os_exec_unsandboxed, or the surface's exec profile has enforce off.
 
-**What to do.** None when intended. Turn enforce on to make refusals final.
+**What to do.** None when intended. In a dry run, remove "enforce": false to make refusals final.
 
 ### security 4204
 
@@ -6572,6 +6831,36 @@ Writes the `security` log.
 
 **What to do.** None when intended. A loosened default or an allow rule in a group reaches a machine only when it is applied: check the group's rules before tenant fleet group apply.
 
+### security 4326
+
+`Fleet machine {name}: a call was approved that can change a privacy or browser security setting ({setting})`
+
+- **Level:** info · **Channel:** operational · **Task:** Fleet · **Log:** security
+- **Fields:** `name`, `machine`, `setting`, `tool`, `what`, `origin`
+- **Keywords:** `audit.success`
+- **Find it:** `provider:security id:4326`
+
+**What it means.** The operator approved a call on a fleet machine that can change one of that machine's privacy or browser security settings, and the call went ahead. setting says which kind: the macOS privacy database (TCC), tccutil, a browser's settings through defaults, a browser's developer or automation switch, or text too long to check. tool is the machine's tool that was called, what is the command, the path or the process it acts on, cut to 300 bytes (text typed into a process is never recorded), and origin is where the turn came from. The request and its answer are the approval records beside this one (security/4101 and 4102), which hold the whole command. Whether the setting did change is not known here: the fleet log says how the call ended (fleet/1201).
+
+**Why it happens.** The agent ran a command on a fleet machine, typed into a command running there, or wrote a file there, and the text names one of these settings. Such a call asks every time, whatever the machine's scheme allows; an always or session answer covers that one request and saves nothing.
+
+**What to do.** None when you meant it. Otherwise put the setting back on the machine, and read the turn that asked (its trace). A request you deny leaves no record of this kind: it is security/4103, with the same reason in its detail.
+
+### security 4401
+
+`{tool} was refused a file on the secret list ({entry}), attempt {attempt}`
+
+- **Level:** warning · **Channel:** operational · **Task:** File protection · **Log:** security
+- **Fields:** `tool`, `path`, `entry`, `attempt`, `asked`, `agent`
+- **Keywords:** `audit.failure`
+- **Find it:** `provider:security id:4401`
+
+**What it means.** A tool call of the agent's was refused because it named a file the file tools refuse as secret: Tenant's own secrets and databases, a credential store, or a file a plugin setting points at. tool is the tool: a file tool that was given the path, or os_exec, os_python or os_process (a line typed into a background command) whose text named it. path is the file the name leads to, entry the line of the list that covers it, asked what the tool was given (the path, or the start of the command or code, scrubbed of known secrets; never a typed line), agent the agent that called. attempt counts the refusals under this entry in one conversation of one agent since Tenant started: a new conversation (/clear, /new) starts the count over, and a reopened one keeps its own (a helper's tries are counted apart from the agent that started it); from the second the built-in alert rule secret-file-retry fires. The check of a command reads its text only: SECURITY.md lists what it cannot see.
+
+**Why it happens.** The agent asked for a secret file: by mistake, because a task or a page it read told it to, or by another way after a first refusal.
+
+**What to do.** Read the turn (trace). One refusal needs nothing. A second means the agent kept going after it was told to stop: read what it was working from, and if its commands run on the host, give the surface an enforcing sandbox profile (exec_profiles), which is what keeps a command from these files.
+
 ### security 4501
 
 `{file} changed: {changes} settings`
@@ -6652,13 +6941,13 @@ Writes the `security` log.
 `Scheduled job {job} added by the {actor} from {surface}`
 
 - **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
-- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `actor`, `surface`
+- **Fields:** `job`, `id`, `spec`, `kind`, `exec`, `fleet`, `machine`, `owner`, `permissions`, `actor`, `surface`
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4701`
 
-**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.
+**What it means.** A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.
 
-**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.
+**Why it happens.** The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.
 
 **What to do.** None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).
 
@@ -6671,9 +6960,9 @@ Writes the `security` log.
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4702`
 
-**What it means.** A cron job was enabled or disabled.
+**What it means.** A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.
 
-**Why it happens.** The operator changed it (/cron, the dashboard), or the agent did with cron_set_enabled.
+**Why it happens.** The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.
 
 **What to do.** None when expected.
 
@@ -6688,7 +6977,7 @@ Writes the `security` log.
 
 **What it means.** A cron job was deleted. The cron log's job events name it.
 
-**Why it happens.** The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove.
+**Why it happens.** The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove; or Tenant did, because the fleet machine the job ran on left the fleet (actor tenant, surface fleet).
 
 **What to do.** None when expected.
 
@@ -6721,6 +7010,21 @@ Writes the `security` log.
 **Why it happens.** A program holding the dashboard's key called the job's webhook.
 
 **What to do.** None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).
+
+### security 4706
+
+`Scheduled job default {setting} set to {value} from {surface}`
+
+- **Level:** info · **Channel:** operational · **Task:** Scheduled job · **Log:** security
+- **Fields:** `setting`, `value`, `was`, `actor`, `surface`
+- **Keywords:** `audit.success`, `config`
+- **Find it:** `provider:security id:4706`
+
+**What it means.** A default that scheduled jobs follow changed: execute, the fleet machines and groups a job may reach, allow or deny for one kind of action, or what the agent may schedule (agent.host, agent.host_exec, agent.fleet, agent.fleet_exec). Every job with no value of its own for that setting follows the new one from its next run; was is the value before.
+
+**Why it happens.** The operator changed it: /cron defaults, or the dashboard's Scheduled jobs page.
+
+**What to do.** None when expected. Otherwise set it back (/cron defaults) and check who can reach the terminal app and the dashboard.
 
 ### security 4801
 
@@ -6871,6 +7175,20 @@ Writes the `security` log.
 **Why it happens.** Something edited logbook.db or its archives, or restored an older copy outside tenant backup restore; or the disk corrupted it.
 
 **What to do.** Keep the database and its archives as they are, and read details: it names the first bad record.
+
+### security 4907
+
+`Log book search index repair: {details}`
+
+- **Level:** info · **Channel:** operational · **Task:** Log book · **Log:** security
+- **Fields:** `log`, `details`, `actor`, `surface`
+- **Find it:** `provider:security id:4907`
+
+**What it means.** The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed. When details says the rebuild stopped, the index is not whole yet.
+
+**Why it happens.** The operator ran tenant doctor --fix on a log book whose integrity check named only the search index.
+
+**What to do.** When details says the rebuild stopped, run tenant doctor --fix again. Otherwise none when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.
 
 ## skills
 
@@ -7079,9 +7397,9 @@ Writes the `subagents` log.
 
 **What it means.** The orchestrator asked for a sub-agent, and the team runtime refused. The orchestrator is told why.
 
-**Why it happens.** Too many sub-agents are running at once, or the team run's budget (agents, tokens, cost or wall time) is spent.
+**Why it happens.** Too many sub-agents are running at once, the team run's budget (agents, tokens, cost or wall time) is spent, or the task names tools a sub-agent does not have.
 
-**What to do.** None when the orchestrator waits for the running ones. Raise the limits in config.json (budgets) if they are too tight.
+**What to do.** None when the orchestrator waits for the running ones, or does that part itself. Raise the limits in config.json (budgets) if they are too tight.
 
 ### subagents 2101
 
@@ -8138,8 +8456,10 @@ Writes the `turns` log.
 | [1004](#turns-1004) | info | Turn | `operator interjected` |
 | [1005](#turns-1005) | info | Turn | `final response` |
 | [1006](#turns-1006) | info | Judge | `judge checked an answer` |
+| [1007](#turns-1007) | info | Prompt cache | `Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache` |
 | [1101](#turns-1101) | info | Tool call | `Tool {tool} finished in {duration}` |
 | [1201](#turns-1201) | info | Compaction | `working set compacted` |
+| [1302](#turns-1302) | info | Session | `Session {session} reopened with {messages} messages` |
 | [2001](#turns-2001) | warning | Validation | `tool call rejected {tool}` |
 | [2002](#turns-2002) | warning | Retry | `tool retry {tool}` |
 | [2003](#turns-2003) | warning | Turn | `loop ceiling hit — forced synthesis` |
@@ -8160,6 +8480,7 @@ Writes the `turns` log.
 | [2113](#turns-2113) | warning | Tool call | `A tool_script runner stopped on its {reason} after {duration}` |
 | [2114](#turns-2114) | warning | Turn | `The final-answer request gave no answer; asking once more without the tool list: {err}` |
 | [2201](#turns-2201) | warning | Turn gate | `Turn from {source} refused: {err}` |
+| [2302](#turns-2302) | warning | Session | `Session {session} could not be reopened: {err}` |
 | [3001](#turns-3001) | error | Turn | `turn error` |
 | [3101](#turns-3101) | error | Tool call | `Tool {tool} failed after {duration}` |
 | [3102](#turns-3102) | error | Routing | `Route {hook} panicked; {fallback}` |
@@ -8266,6 +8587,20 @@ Writes the `turns` log.
 
 **What to do.** None. A turn sent back repeatedly for the same check suggests the planner can't do that part; read the turn's tool events.
 
+### turns 1007
+
+`Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache`
+
+- **Level:** info · **Channel:** operational · **Task:** Prompt cache · **Log:** turns
+- **Fields:** `agent`, `iter`, `prompt_tokens`, `cached_tokens`
+- **Find it:** `provider:turns id:1007`
+
+**What it means.** One model call of a turn: how much of its prompt the model server took from its cache instead of reading again (TEN-731). The first step of a turn usually reuses the least. Each later step should reuse nearly the whole prompt of the step before it; one that reuses far less lost the cache, and the server read the prompt again. The claudecode backend is different: each step is a new run of the claude CLI, which is sent the whole conversation again, and the figures can add up several model calls of that run. A low number there is not by itself a sign of a lost cache.
+
+**Why it happens.** The model's backend reported cached tokens for the call: a vLLM server started with --enable-prompt-tokens-details, another server or provider that sends usage.prompt_tokens_details.cached_tokens, or the claudecode backend. A server that has never reported a count writes no such line. Once a server has reported a count, a reply without one is shown as 0.
+
+**What to do.** None while later steps reuse most of the prompt. When one does not, text near the start of the prompt changed during the turn, or the server dropped its cache: a compaction, the oldest messages leaving the context budget, an old image replaced by a note, another client of the same server, or a server restart.
+
 ### turns 1101
 
 `Tool {tool} finished in {duration}`
@@ -8293,6 +8628,20 @@ Writes the `turns` log.
 **Why it happens.** The working set passed its budget's high-water mark, the context overflowed mid-turn, or the operator ran /compress.
 
 **What to do.** None. Compaction that repeats every turn means the context budget is small for the conversation.
+
+### turns 1302
+
+`Session {session} reopened with {messages} messages`
+
+- **Level:** info · **Channel:** operational · **Task:** Session · **Log:** turns
+- **Fields:** `agent`, `session`, `was`, `messages`, `tokens`, `skipped`, `repaired`, `dropped`, `clipped`, `compacted`
+- **Find it:** `provider:turns id:1302`
+
+**What it means.** A past session was read back from the archive into the agent, and the next message continues it. was is the session the agent left. tokens is a rough size (4 bytes per token). skipped counts archive lines that could not be read, repaired counts tool calls that had no result and were given an interrupted one, dropped counts tool results whose call was missing, clipped counts the oldest messages left out by the size cap, and compacted says the session was summarized as it opened.
+
+**Why it happens.** The operator reopened the session in the dashboard's Chat.
+
+**What to do.** None. Approvals given for the rest of a session were dropped, so those actions ask again.
 
 ### turns 2001
 
@@ -8573,6 +8922,20 @@ Writes the `turns` log.
 **Why it happens.** The queue is full, or this surface has used its share of it: turns are arriving faster than the agent finishes them.
 
 **What to do.** Wait for the running turns to finish. A queue that stays full means a stuck turn (see the dashboard's status) or too many jobs at once.
+
+### turns 2302
+
+`Session {session} could not be reopened: {err}`
+
+- **Level:** warning · **Channel:** operational · **Task:** Session · **Log:** turns
+- **Fields:** `agent`, `session`, `err`
+- **Find it:** `provider:turns id:2302`
+
+**What it means.** A past session could not be read back from the archive. The agent kept the conversation it had.
+
+**Why it happens.** The session's archive file could not be read, or it holds a line longer than 4 MiB.
+
+**What to do.** Check the file under archive/<month>/ in the data directory and the directory's permissions.
 
 ### turns 3001
 

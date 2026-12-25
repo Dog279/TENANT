@@ -65,6 +65,21 @@ func TestBuildResponsePlainText(t *testing.T) {
 	if out.Usage.PromptTokens != 12+25000+3000 || out.Usage.CompletionTokens != 40 {
 		t.Fatalf("usage mapping wrong: %+v", out.Usage)
 	}
+	if out.Usage.CachedTokens != 25000 || !out.Usage.CacheReported {
+		t.Fatalf("cached tokens = %+v, want 25000 reported", out.Usage)
+	}
+}
+
+func TestBuildResponse_SeveralInnerStepsAreASum(t *testing.T) {
+	for turns, summed := range map[int]bool{0: false, 1: false, 2: true} {
+		out, err := buildResponse(&cliResult{Result: "ok", NumTurns: turns}, toolfmt.AdapterFor("qwen"), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out.Usage.Summed != summed {
+			t.Errorf("%d inner steps: Summed = %v, want %v", turns, out.Usage.Summed, summed)
+		}
+	}
 }
 
 func TestBuildResponseExtractsQwenToolCalls(t *testing.T) {

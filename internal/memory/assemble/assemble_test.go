@@ -305,6 +305,20 @@ func TestAssemble_TruncatesOverflowingWorkingSet(t *testing.T) {
 	}
 }
 
+func TestAssemble_ReportsTheWorkingSlot(t *testing.T) {
+	a := assemble.New(fakeCounter())
+	w := working.New()
+	w.Append(working.Message{Role: "user", Content: "hello"})
+	system := strings.Repeat("s", 4000)
+	r, err := a.Assemble(context.Background(), assemble.Request{Profile: mkProfile(), SystemPrompt: system, Working: w})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := int(0.65 * float64(effWritable(1000))); r.BudgetReport.WorkingSlot != want {
+		t.Errorf("WorkingSlot = %d, want %d", r.BudgetReport.WorkingSlot, want)
+	}
+}
+
 func TestAssemble_CompactionRecommendedAt60Percent(t *testing.T) {
 	a := assemble.New(fakeCounter())
 	w := working.New()
@@ -696,5 +710,18 @@ func TestRemembered_CountsEachTextOnce(t *testing.T) {
 		if n > 1 && text != "flaky" {
 			t.Errorf("%q was counted %d times", text, n)
 		}
+	}
+}
+
+func TestCompactionPoint(t *testing.T) {
+	p := mkProfile()
+	if p.WritableBudget() != 13184 {
+		t.Fatalf("writable budget = %d", p.WritableBudget())
+	}
+	if got := assemble.CompactionPoint(p); got != 5141 {
+		t.Errorf("compaction point = %d, want 60%% of 65%% of 13184", got)
+	}
+	if got := assemble.CompactionPoint(model.Profile{}); got != 0 {
+		t.Errorf("a profile with no budget compacts at %d, want 0", got)
 	}
 }

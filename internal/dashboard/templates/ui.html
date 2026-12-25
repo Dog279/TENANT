@@ -11,7 +11,7 @@
 
 {{define "ui-empty"}}<div class="empty">{{.}}</div>{{end}}
 
-{{define "ui-busy"}}<div class="busy" role="status"><span class="busy-dot" aria-hidden="true"></span><span class="busy-text"><b>{{.Title}}</b>{{if .Since}} · {{.Since}}{{end}}{{if .Detail}} <span class="dim">{{.Detail}}</span>{{end}}{{if .Answer}} <a href="/safety">Answer it</a>{{end}}</span>{{if .Stop}}<form method="POST" action="{{.Stop}}" class="inline"><button type="submit" class="btn sm">{{.StopLabel}}</button></form>{{end}}</div>{{end}}
+{{define "ui-busy"}}<div class="busy" role="status"><span class="busy-dot" aria-hidden="true"></span><span class="busy-text"><b>{{.Title}}</b>{{if .Since}} · {{.Since}}{{end}}{{if .Detail}} <span class="dim">{{.Detail}}</span>{{end}}{{if .Answer}} <a href="/safety">Answer it</a>{{end}}</span>{{if .Stop}}<form method="POST" action="{{.Stop}}" class="inline"><button type="submit" class="btn sm chat-stop">{{.StopLabel}}</button></form>{{end}}</div>{{end}}
 
 {{define "ui-status"}}<div id="ui-status" class="status-strip"{{if .Busy}} data-on-interval__duration.3s="@get('/ui/status')"{{end}}>
 {{- with .Busy}}{{template "ui-busy" .}}{{end -}}
@@ -21,16 +21,17 @@
 
 {{/* perm-seg is one safety category's Ask / Allow / Deny control (a
      PermSeg): the current mode is a pressed, disabled button; Ask and Deny
-     are one tap (tightening); Allow, and the fleet defaults' From this
-     Tenant, are a confirm step (DESIGN.md §5 (c)). */}}
+     are one tap (tightening); Allow, and the fourth state (From this
+     Tenant, or its UnsetLabel), are a confirm step (DESIGN.md §5 (c)).
+     NoAsk leaves Ask out. */}}
 {{define "perm-seg"}}<div class="seg" role="group" aria-label="{{.Title}}">
-      {{- if eq .Mode "ask"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Ask</button>
+      {{- if .NoAsk}}{{else if eq .Mode "ask"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Ask</button>
       {{- else}}<form method="POST" action="{{.Action}}" data-on:submit__prevent__throttle.1s="@post('{{.Action}}', {contentType:'form', retryMaxCount:0})">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="hidden" name="category" value="{{.Category}}"><button type="submit" name="mode" value="ask" class="btn sm">Ask</button></form>{{end}}
       {{- if eq .Mode "allow"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Allow</button>
       {{- else}}{{template "ui-confirm" .AllowStep}}{{end}}
       {{- if eq .Mode "deny"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Deny</button>
       {{- else}}<form method="POST" action="{{.Action}}" data-on:submit__prevent__throttle.1s="@post('{{.Action}}', {contentType:'form', retryMaxCount:0})">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="hidden" name="category" value="{{.Category}}"><button type="submit" name="mode" value="deny" class="btn sm">Deny</button></form>{{end}}
-      {{- if .Unset}}{{if eq .Mode ""}}<button type="button" class="btn sm on" disabled aria-pressed="true">From this Tenant</button>{{else}}{{template "ui-confirm" .UnsetStep}}{{end}}{{end -}}
+      {{- if .Unset}}{{if eq .Mode ""}}<button type="button" class="btn sm on" disabled aria-pressed="true">{{.UnsetName}}</button>{{else}}{{template "ui-confirm" .UnsetStep}}{{end}}{{end -}}
     </div>{{end}}
 
 {{define "rule-tag"}}<span class="{{if eq . "deny"}}act-errtag{{else if eq . "ask"}}risk{{else}}tag{{end}}">{{if eq . "deny"}}blocked{{else if eq . "ask"}}asks you first{{else}}runs without asking{{end}}</span>{{end}}

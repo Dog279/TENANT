@@ -24,6 +24,7 @@ func feedbackMark(fb string) string {
 type feedbackControl struct {
 	es      *episodic.Store
 	agentID string
+	session func() string
 }
 
 func (f feedbackControl) Ack() (string, error)  { return f.set(episodic.FeedbackAck) }
@@ -34,14 +35,18 @@ func (f feedbackControl) set(fb string) (string, error) {
 		return "", fmt.Errorf("episodic store unavailable")
 	}
 	ctx := context.Background()
-	id, err := f.es.LatestID(ctx, f.agentID)
+	session := ""
+	if f.session != nil {
+		session = f.session()
+	}
+	id, err := f.es.LatestID(ctx, f.agentID, session)
 	if err != nil {
 		return "", fmt.Errorf("no recent turn to mark: %w", err)
 	}
 	if err := f.es.SetUserFeedback(ctx, id, fb); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("marked last turn (#%d) as %s", id, fb), nil
+	return fmt.Sprintf("marked the last answer (#%d) as %s", id, fb), nil
 }
 
 func cmdFeedback(ctx context.Context, args []string, feedback string) error {
@@ -58,7 +63,7 @@ func cmdFeedback(ctx context.Context, args []string, feedback string) error {
 		return fmt.Errorf("open episodes db: %w", err)
 	}
 	defer es.Close()
-	id, err := es.LatestID(ctx, c.agent)
+	id, err := es.LatestID(ctx, c.agent, "")
 	if err != nil {
 		return fmt.Errorf("no recent turn to mark for agent %q: %w", c.agent, err)
 	}

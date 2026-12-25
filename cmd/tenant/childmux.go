@@ -32,6 +32,7 @@ func childMemoryDir(dir string) string { return filepath.Join(dir, "memory") }
 
 type desktopWatch struct {
 	master atomic.Bool
+	access *accessWatch
 
 	mu      sync.Mutex
 	last    bool
@@ -48,6 +49,7 @@ func (w *desktopWatch) fromMaster(bool) { w.master.Store(true) }
 func (w *desktopWatch) look(ctx context.Context, current func() (fleet.Child, error), audit *fleet.AuditLog, mux *toolMux) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.access.look(ctx)
 	first := !w.started
 	w.started = true
 	cur, err := current()
@@ -80,15 +82,15 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	}
 	mux = newToolMux()
 
-	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current))
 	roots := childRootsNow(dir, c.lc, current)
+	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current, roots))
 	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy { return osys.Policy{Confirm: confirm, Roots: roots()} }})
 
-	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
+	browser := newLazyWeb(webConfig(dir, data, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
 	mux.Add("web", browser)
 
 	if desktop.Built {
-		mux.Add("desktop", desktop.NewDispatcher(desktop.New(desktop.Native()), desktop.Policy{
+		mux.Add("desktop", desktop.NewDispatcher(desktop.New(desktop.NativeIn(closedRunDir(data, "screen"))), desktop.Policy{
 			On: func() bool {
 				cur, err := current()
 				return err == nil && cur.Desktop
@@ -97,6 +99,8 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 			Confirm: confirm,
 			Present: func(context.Context) bool { return true },
 			Own:     ownDashboard,
+
+			HowAccess: childHowAccess(),
 		}))
 		if cur, err := current(); err != nil || !cur.Desktop {
 			_, _, _ = mux.SetEnabled("desktop", false)
@@ -159,8 +163,8 @@ func childRunsCommand(action string) bool {
 	return !declared || strings.HasPrefix(action, "os_exec") || slices.Contains(desktop.Acts, action)
 }
 
-func childExecConfig(dir, data string, confirm confirmFunc, current func() (fleet.Child, error)) osys.Config {
-	profile := func(context.Context) (execProfile, string, error) {
+func childExecProfile(dir, data string, current func() (fleet.Child, error), roots func() osys.Roots) func(context.Context) (execProfile, string, error) {
+	return func(context.Context) (execProfile, string, error) {
 		cur, err := current()
 		if err != nil {
 			return execProfile{}, surfaceChild, err
@@ -169,9 +173,15 @@ func childExecConfig(dir, data string, confirm confirmFunc, current func() (flee
 		if p.Backend != "host" {
 			p.Policy.Enforce = true
 			applyConfinedDefaults(&p)
+			p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, namedNow(roots().Secret)...)...)
 		}
 		return p, surfaceChild, nil
 	}
+}
+
+func childExecConfig(dir, data string, confirm confirmFunc, current func() (fleet.Child, error), roots func() osys.Roots) osys.Config {
+	defaultExecProfiles.SetSecrets(roots().Secret)
+	profile := childExecProfile(dir, data, current, roots)
 	return osys.Config{
 		Runner: func(ctx context.Context, command string, timeout time.Duration) (string, error) {
 			p, surface, err := profile(ctx)
@@ -265,7 +275,7 @@ func childRoots(dir string, lc *launchConfig, more []string) osys.Roots {
 	return osys.Roots{
 		Deny:    childDenyRoots(runtime.GOOS),
 		Secret:  append(secret, more...),
-		Protect: dedupeNonEmpty(append([]string{exePath()}, childUnitFiles(dir)...)...),
+		Protect: dedupeNonEmpty(append(programFiles(exePath()), childUnitFiles(dir)...)...),
 	}
 }
 

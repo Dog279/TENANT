@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"tenant/internal/memory/archive"
+	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/semantic"
 	"time"
 )
@@ -208,6 +210,58 @@ func TestForgetOneEpisodeCutsJustItsTurn(t *testing.T) {
 	}
 	if runs.Valid {
 		t.Fatalf("weather-check still cites the forgotten run: %s", runs.String)
+	}
+}
+
+func TestForgetOneEpisodeTakesLinesAddedWhileItRan(t *testing.T) {
+	fx := newFixture(t)
+	at := now.Add(-time.Hour)
+	add := func(session, role, content, trace, kind string, sec int) {
+		t.Helper()
+		ev := archive.Event{Timestamp: at.Add(time.Duration(sec) * time.Second), AgentID: "main", SessionID: session, TraceID: trace, Role: role, Content: content}
+		if kind != "" {
+			ev.Metadata = map[string]any{"kind": kind}
+		}
+		if role == "tool" {
+			ev.Content, ev.ToolResult = "", &archive.ToolResult{CallID: "c", Content: content}
+		}
+		w := archive.NewWriter(fx.d.DataDir)
+		if err := w.Append(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []struct{ id, trace, kind string }{{"sess_mid", "run-9", archive.KindMidTask}, {"sess_old", "run-8", ""}} {
+		add(s.id, "user", "gone: plan the trip", s.trace, "", 0)
+		add(s.id, "user", "gone: also a hotel", s.trace, s.kind, 1)
+		add(s.id, "tool", "gone: hotel list", s.trace, "", 2)
+		add(s.id, "user", "gone: check the price", s.trace, archive.KindJudgeNudge, 3)
+		add(s.id, "assistant", "gone: booked", s.trace, "", 4)
+	}
+	add("sess_old", "user", "stays: thanks", "run-10", "", 10)
+	eps, err := episodic.Open(fx.d.path(episodesDB))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, session := range []string{"sess_mid", "sess_old"} {
+		id, err := eps.Insert(context.Background(), &episodic.Episode{AgentID: "main", SessionID: session, Timestamp: at.Add(5 * time.Second),
+			Prompt: "gone: plan the trip", Response: "gone: booked", EmbedderID: "t/3", Embedding: vec()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	eps.Close()
+	forget(t, fx, Selector{Episodes: ids})
+	if text := fx.archiveText(t); strings.Contains(text, "gone:") || !strings.Contains(text, "stays: thanks") {
+		t.Fatalf("after the forget the archive holds:\n%s", text)
+	}
+	rows, err := archive.NewSessionIndex(archive.NewWriter(fx.d.DataDir), "main").List(30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.ContainsFunc(rows, func(r archive.SessionInfo) bool { return r.ID == "sess_mid" }) {
+		t.Fatal("the forgotten conversation is still listed")
 	}
 }
 

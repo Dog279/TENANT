@@ -4,6 +4,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/procprotect"
 )
 
 func TestEveryKeyCanBePressed(t *testing.T) {
@@ -461,6 +464,52 @@ func TestARootChildReachesTheLoggedInUsersScreen(t *testing.T) {
 	}
 }
 
+func TestAHelperLeftBehindDoesNotHoldTheCall(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a root child's command goes through launchctl and sudo")
+	}
+	short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	cmd, _, err := macCommand(short, "/bin/sh", "-c", "sleep 15 & wait")
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := procprotect.Output(cmd); err == nil {
+		t.Error("a command past its deadline returned no error")
+	}
+	if took := time.Since(start); took > 8*time.Second {
+		t.Errorf("the call took %v past a deadline of 200ms: what it left behind held it", took)
+	}
+}
+
+func TestNobodyLoggedInIsItsOwnError(t *testing.T) {
+	_, _, err := macSession(0, 0)
+	if !errors.Is(err, ErrNobody) || !errors.Is(err, ErrNoAccess) {
+		t.Fatalf("a root child with nobody logged in: %v, want ErrNobody, which is an ErrNoAccess", err)
+	}
+	if want := "the operating system has not allowed Tenant: nobody is logged in at this Mac's screen, and only a logged-in session has one"; err.Error() != want {
+		t.Errorf("it reads %q, want %q", err, want)
+	}
+}
+
+var _ Requester = mac{}
+
+func TestTheAskOpNamesEachListAndAsksNothingUnlessTold(t *testing.T) {
+	for what, want := range map[string]string{
+		AccessScreen: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+		AccessInput:  "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+	} {
+		pane, opened, err := macAsk(ctx, what, false)
+		if err != nil || pane != want || opened {
+			t.Errorf("%s: list %q, opened %v, %v; want %q, not opened", what, pane, opened, err, want)
+		}
+	}
+	if pane, opened, err := macAsk(ctx, "camera", false); err == nil || !strings.Contains(err.Error(), "unknown-permission") || pane != "" || opened {
+		t.Errorf("a permission Tenant does not use: list %q, opened %v, %v; want it refused", pane, opened, err)
+	}
+}
+
 func TestLiveDesk(t *testing.T) {
 	if os.Getenv("TENANT_LIVE_DESKTOP") != "1" {
 		t.Skip("set TENANT_LIVE_DESKTOP=1 to take real pictures, move the real pointer, switch to Finder and back, and press Escape in Finder")
@@ -829,4 +878,15 @@ func TestLiveCalculator(t *testing.T) {
 	}
 	answer("pressed as keys", keyed)
 	drv.Send(ctx, calc, press(0, "escape"))
+}
+
+func TestAPictureIsTakenInTheCallersFolder(t *testing.T) {
+	want := t.TempDir()
+	m, ok := NativeIn(func() (string, error) { return want, nil }).(mac)
+	if !ok {
+		t.Fatal("the driver is not the Mac's")
+	}
+	if got, err := m.pictureDir(-1); err != nil || got != want {
+		t.Errorf("%q %v, want %q", got, err, want)
+	}
 }

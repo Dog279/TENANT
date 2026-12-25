@@ -23,7 +23,18 @@ type Policy struct {
 	AllowWrite bool
 	Confirm    func(ctx context.Context, action, detail string) bool
 	Roots      Roots
+	OnSecret   func(ctx context.Context, r SecretRefusal)
+	Before     func(ctx context.Context, command string) error
 }
+
+type SecretRefusal struct {
+	Tool   string
+	Target string
+	Entry  string
+	Asked  string
+}
+
+const secretRecorded = ". Each refusal is recorded in the Security log, and a second one for the same file alerts the operator"
 
 func (p Policy) gateWrite(ctx context.Context, action, detail string) error {
 	if p.AllowWrite {
@@ -44,6 +55,11 @@ func errNotApproved(what string) error {
 }
 
 func (p Policy) gateExec(ctx context.Context, command string) error {
+	if p.Before != nil {
+		if err := p.Before(ctx, command); err != nil {
+			return err
+		}
+	}
 	dangerous, reason := Classify(command)
 	action, detail := "os_exec", command
 	if dangerous {
@@ -96,6 +112,23 @@ func (d *Dispatcher) WithSkillScripts(s SkillScripts) *Dispatcher {
 	return d
 }
 
+func (d *Dispatcher) refusal(ctx context.Context, tool, asked string, err error) string {
+	var s *SecretError
+	if !errors.As(err, &s) || d.policy.OnSecret == nil {
+		return err.Error()
+	}
+	d.policy.OnSecret(ctx, SecretRefusal{Tool: tool, Target: s.Target, Entry: s.Entry, Asked: asked})
+	return err.Error() + secretRecorded
+}
+
+func (d *Dispatcher) named(ctx context.Context, tool, by, text, asked string) (string, bool) {
+	err := d.policy.Roots.Named(text, WorkDir(ctx), by)
+	if err == nil {
+		return "", false
+	}
+	return d.refusal(ctx, tool, asked, err), true
+}
+
 func (d *Dispatcher) Tools() []model.ToolSpec {
 	obj := func(props string, req ...string) json.RawMessage {
 		r := ""
@@ -129,7 +162,7 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 		{Name: "os_exec", Description: "Run a shell command on this machine (PowerShell on Windows, sh on Linux/macOS) and return its combined stdout+stderr; long output keeps its start and end. The command is the script itself: don't wrap it in powershell -Command or sh -c. GATED: off unless enabled; destructive commands need explicit approval. " +
 			"Use for builds, installs, git, package managers, processes and scripts. To read or change files prefer os_read_file / os_edit_file / os_write_file over cat, sed or heredocs. " +
 			"There is no terminal: nothing can answer a prompt, so pass non-interactive flags (-y, --yes, --non-interactive, CI=1). sudo can't ask for a password; if a command needs it, ask the operator to run it. " +
-			"A command still running at its timeout is moved to the background (see os_process) instead of being killed; background: true starts it there at once (servers, watchers).",
+			"A command still running at its timeout is moved to the background (see os_process), or ended where commands run in a sandbox; background: true starts it there at once (servers, watchers, long builds)." + rsyncNote(runtime.GOOS),
 			Parameters: obj(`"command":{"type":"string"},"workdir":{"type":"string","description":"absolute directory to run in (default: the home folder)"},"timeout":{"type":"integer","description":"seconds, default 120, max 600"},"background":{"type":"boolean","description":"return at once with a process id instead of waiting"}`, "command"), Gated: true, Outbound: true},
 		{Name: "os_python", Description: "Run Python code in a runner that keeps its variables, imports and functions between calls (one runner per conversation). " +
 			"It runs where this surface's commands run: in its sandbox when it has one, else on this machine. " +
@@ -145,6 +178,13 @@ func (d *Dispatcher) Tools() []model.ToolSpec {
 	return tools
 }
 
+func rsyncNote(goos string) string {
+	if goos != "darwin" {
+		return ""
+	}
+	return " In the macOS sandbox rsync -a into Documents or another writable folder itself copies the files and then fails: use rsync -rlt, or copy into a subfolder."
+}
+
 func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
 	switch call.Name {
 	case "os_sysinfo":
@@ -154,7 +194,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, call model.ToolCall) (string,
 	case "os_read_image":
 		return d.readImage(ctx, call.Arguments)
 	case "os_list_dir":
-		return d.listDir(call.Arguments)
+		return d.listDir(ctx, call.Arguments)
 	case "os_processes":
 		out, err := d.svc.Processes(ctx)
 		if err != nil {
@@ -193,6 +233,9 @@ func (d *Dispatcher) python(ctx context.Context, args json.RawMessage) (string, 
 	}
 	if strings.TrimSpace(a.Code) == "" {
 		return "code is required", true, nil
+	}
+	if out, refused := d.named(ctx, "os_python", "this code names it", a.Code, a.Code); refused {
+		return out, true, nil
 	}
 	if d.svc.pyStart == nil {
 		return "os_python is not available here: this machine runs commands with os_exec only", true, nil
@@ -245,11 +288,11 @@ func (d *Dispatcher) readFile(ctx context.Context, args json.RawMessage) (string
 	}
 	target, err := d.policy.Roots.Resolve(a.Path, false)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_read_file", a.Path, err), true, nil
 	}
 	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, !plainPages(ctx), d.policy.Roots.CheckOpenedRead)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_read_file", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
@@ -266,14 +309,14 @@ func (d *Dispatcher) readImage(ctx context.Context, args json.RawMessage) (strin
 	}
 	target, err := d.policy.Roots.Resolve(a.Path, false)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_read_image", a.Path, err), true, nil
 	}
 	out, data, err := d.svc.ReadImageBytes(target, d.policy.Roots.CheckOpenedRead)
 	if err == nil {
 		model.AttachImage(ctx, data, filepath.Base(target))
 	}
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_read_image", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
@@ -293,7 +336,7 @@ func (d *Dispatcher) writeFile(ctx context.Context, args json.RawMessage) (strin
 	ctx = model.WithAskNote(ctx, fmt.Sprintf("Content: %d bytes.", len(a.Content)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_write_file", a.Path, err), true, nil
 	}
 	detail := "write " + a.Path
 	if d.svc.Exists(target) {
@@ -308,7 +351,7 @@ func (d *Dispatcher) writeFile(ctx context.Context, args json.RawMessage) (strin
 	}
 	out, err := d.svc.WriteFile(target, a.Content, createDirs, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_write_file", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
@@ -327,14 +370,14 @@ func (d *Dispatcher) appendFile(ctx context.Context, args json.RawMessage) (stri
 	ctx = model.WithAskNote(ctx, fmt.Sprintf("Content: %d bytes.", len(a.Content)))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_append_file", a.Path, err), true, nil
 	}
 	if err := d.policy.gateWrite(ctx, "os_append", "append to "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
 	out, err := d.svc.AppendFile(target, a.Content, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_append_file", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
@@ -359,14 +402,14 @@ func (d *Dispatcher) editFile(ctx context.Context, args json.RawMessage) (string
 	ctx = model.WithAskNote(ctx, fmt.Sprintf("Replaces %d bytes of text with %d%s.", len(a.OldString), len(a.NewString), everywhere))
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_edit_file", a.Path, err), true, nil
 	}
 	if err := d.policy.gateWrite(ctx, "os_edit", "edit "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
 	out, err := d.svc.EditFile(target, a.OldString, a.NewString, a.ReplaceAll, d.policy.Roots.CheckOpenedWrite)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_edit_file", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
@@ -383,19 +426,19 @@ func (d *Dispatcher) makeDir(ctx context.Context, args json.RawMessage) (string,
 	}
 	target, err := d.resolveWrite(ctx, a.Path)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_make_dir", a.Path, err), true, nil
 	}
 	if err := d.policy.gateWrite(ctx, "os_mkdir", "create directory "+a.Path); err != nil {
 		return err.Error(), true, nil
 	}
 	out, err := d.svc.MakeDir(target)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_make_dir", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
 
-func (d *Dispatcher) listDir(args json.RawMessage) (string, bool, error) {
+func (d *Dispatcher) listDir(ctx context.Context, args json.RawMessage) (string, bool, error) {
 	var a struct {
 		Path string `json:"path"`
 	}
@@ -404,11 +447,11 @@ func (d *Dispatcher) listDir(args json.RawMessage) (string, bool, error) {
 	}
 	target, err := d.policy.Roots.Resolve(a.Path, false)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_list_dir", a.Path, err), true, nil
 	}
 	out, err := d.svc.ListDir(target)
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_list_dir", a.Path, err), true, nil
 	}
 	return out, false, nil
 }
@@ -445,6 +488,9 @@ func (d *Dispatcher) exec(ctx context.Context, args json.RawMessage) (string, bo
 	note := ""
 	if runtime.GOOS == "windows" {
 		a.Command, note = unnestPowerShell(a.Command)
+	}
+	if out, refused := d.named(ctx, "os_exec", "this command names it", a.Command, a.Command); refused {
+		return out, true, nil
 	}
 	ctx = event.WithApproval(ctx, "")
 	if err := d.policy.gateExec(ctx, a.Command); err != nil {
@@ -591,6 +637,11 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 	case "wait":
 		out, err = d.svc.ProcessWait(ctx, a.ID, time.Duration(a.Timeout)*time.Second)
 	case "kill", "write":
+		if a.Action == "write" {
+			if out, refused := d.named(ctx, "os_process", "this input names it", a.Input, ""); refused {
+				return out, true, nil
+			}
+		}
 		if !d.policy.AllowExec {
 			ctx = d.withProcessNote(ctx, a.Action, a.ID, a.Input)
 			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+a.Action+" "+a.ID) {

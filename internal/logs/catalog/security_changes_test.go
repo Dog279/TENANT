@@ -35,6 +35,7 @@ func TestAuditLogAdminFilesTheAction(t *testing.T) {
 		{FieldRevealed, "cron", "event 1234, field output"},
 		{LogVerified, "security", "7 records"},
 		{LogVerifyFailed, "security", "record 5 (logbook.db): hash mismatch"},
+		{LogReindexed, "*", "1200 event(s) indexed; logbook.db as it was is kept as logbook.db.corrupt-20261224-070000-index"},
 	} {
 		if err := AuditLogAdmin(ctx, a.d, a.log, a.details, "operator", "dashboard"); err != nil {
 			t.Fatal(err)
@@ -51,6 +52,7 @@ func TestAuditLogAdminFilesTheAction(t *testing.T) {
 		"security audit.success Sensitive field revealed in cron: event 1234, field output",
 		"security audit.success Log security verified: 7 records",
 		"security audit.failure Log security failed verification: record 5 (logbook.db): hash mismatch",
+		"security  Log book search index repair: 1200 event(s) indexed; logbook.db as it was is kept as logbook.db.corrupt-20261224-070000-index",
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("records:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))

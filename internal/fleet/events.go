@@ -84,6 +84,11 @@ var DesktopSwitched = Events.Event(5004, event.Info, "Setup", "Computer use on {
 		"/fleet desktop in the terminal app, or Computer use on the machine's page of the dashboard. The same switch is turned on the machine itself with tenant child desktop.",
 		"None when intended. If it was not you, switch it off, and find out who has the master's terminal or dashboard.")
 
+var DesktopAsked = Events.Event(5005, event.Info, "Setup", "macOS on {name} was asked to allow computer use, from the master, {by}", "name", "machine", "by").
+	Doc("The operator had a fleet Mac show macOS's own request for Screen & System Audio Recording and for Accessibility, and open System Settings at each list. Nothing is allowed until a person at that Mac switches Tenant on.",
+		"Ask on its screen, under Computer use on the machine's page of the dashboard, or computer use was switched on from the master while macOS did not allow both.",
+		"None. Reload the machine's page to see when both are on.")
+
 var EnrollRefused = Events.Event(2101, event.Warning, "Setup", "Enrollment from {remote} refused: {reason}", "reason", "remote", "name", "machine").
 	Doc("The fleet's enroll endpoint turned an attempt away, and nothing was added. The audit record is security/4321.",
 		"A code that was mistyped or has expired, a machine enrolled twice, or something on the network probing the fleet port.",
@@ -147,18 +152,28 @@ var AddressesNotTaken = Events.Event(2113, event.Warning, "Link", "Machine {name
 		"The link dropped as the list was sent, or the machine runs a Tenant too old to take it.",
 		"None for a dropped link: the list is sent again when the machine connects. For an old Tenant, update the machine.")
 
-var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "what", "call", "origin", "outcome", "took", "audit").
-	Doc("The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side.",
+var Called = Events.Event(1201, event.Info, "Call", "Call {tool} on {name}: {outcome}", "host", "name", "tool", "what", "call", "origin", "agent", "outcome", "took", "audit", "pictures").
+	Doc("The agent made one tool call on a fleet machine. what is the command, the path or the process the call acts on, cut to 300 bytes (never a file's content; the turn's own record has the whole arguments). host is the machine's id, origin where the turn came from, and audit the hash of the record the machine wrote of the same call in its own audit log, so the two logs can be laid side by side. pictures is how many pictures the answer carried (a look at the machine's screen); the machine's audit record has each one's size and SHA-256. agent is the agent that made the call: the main agent, a scheduled job's agent, or a sub-agent by its id (the last 64 bytes of it, in letters, digits and - _ . : @). A machine on this version writes the same name in its audit record, as by.",
 		"A turn used one of the fleet tools on this machine, and the machine's approval settings let it.",
 		"None. For a call that was not done or a tool that failed, outcome says why, in the machine's words.")
 
-var CallNotMade = Events.Event(2202, event.Warning, "Call", "A call of {tool} to {name} was not made: {reason}", "name", "tool", "origin", "reason").
-	Doc("The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet.",
+var CallNotMade = Events.Event(2202, event.Warning, "Call", "A call of {tool} to {name} was not made: {reason}", "name", "tool", "origin", "agent", "reason").
+	Doc("The agent tried a fleet tool and was turned away before anything went to a machine. name is the machine as the agent named it, in quotes: it may be no machine of the fleet. agent is the agent that tried.",
 		"The machine is paused or waits to be confirmed, no machine has that name, the turn's origin is not opened for the fleet, the machine's settings do not let this origin reach it, the call was not approved, or another Tenant process holds the fleet's links.",
 		"None when intended. reason says which; an approval that was denied or timed out is in the Security log.")
 
-var CallResult = Events.Event(1202, event.Info, "Call", "The rest of call {call}'s result on {name} was read", "host", "name", "call", "origin", "audit").
-	Doc("The agent read a further page of a call's result that the machine kept for it.",
+var PictureNotShown = Events.Event(2203, event.Warning, "Call", "A picture from {name} did not reach the model: {why}", "host", "name", "tool", "call", "origin", "why").
+	Doc("A tool on a fleet machine made a picture and the master's model was not shown it. The call was handed to the model as a failure whose first line says so, so the model does not take the picture as seen.",
+		"The tool that made the picture asks nobody before it runs (an image file read, a page's screenshot: a picture leaves a machine only with a call its master approved), the master or the machine runs a Tenant from before pictures travelled over the link, the picture could not be sized or was too large for one answer, the answer was read again later (a picture goes with a call's first answer only), or what arrived was not a whole png or jpeg of the size a model is given.",
+		"Read why. A tool that asks nobody: none, the picture stays on the machine by design. An older Tenant: update that side (tenant fleet update NAME for a machine). Too large: have the agent look at a smaller part of the screen. Something that is not a picture, from a machine that should send one: the machine runs a different or modified Tenant, as in fleet/2111.")
+
+var ReachedAround = Events.Event(2204, event.Warning, "Call", "A command asked to go around the fleet to {name} by {program}: {outcome}", "host", "name", "program", "what", "origin", "agent", "outcome").
+	Doc("The agent asked to run a command on this computer that opens ssh, scp or sftp to one of the fleet's machines, by its name, the address of its link or an alias from the ssh configuration. That is not a fleet call: the machine's audit log has no record of it, and the machine's pause, ceiling and approval settings do not apply to it. The operator is asked each time; outcome is approved or not approved, and approved is the answer to this request, not a sign that the command ran: the usual approval of a command comes after it. A command that opens several machines asks once and is recorded once for each. what is the command, scrubbed and cut to 300 bytes. With no host, Tenant could not tell whether the destination is one of the machines, and name is the destination as the command gave it: the fleet's machine list could not be read, the command brought ssh settings of its own (-F or ProxyCommand), ssh did not say where it goes, or the command works the destination out only when it runs (name then says that Tenant cannot read it).",
+		"The agent looked for another way onto a machine: its link was down, it was paused, or a sub-agent was told to use tools it did not have.",
+		"If it was not meant, take the SSH login the command used off this computer. The approval, with the whole command, is in the Security log.")
+
+var CallResult = Events.Event(1202, event.Info, "Call", "The rest of call {call}'s result on {name} was read", "host", "name", "call", "origin", "agent", "audit").
+	Doc("The agent read a further page of a call's result that the machine kept for it. agent is the agent that read it.",
 		"A call returned more than one answer holds, and the turn asked for the rest.",
 		"None.")
 
@@ -167,9 +182,9 @@ var AsksFirst = Events.Event(1203, event.Info, "Call", "A call of {tool} on {nam
 		"One turn touched more than one machine, and this call is not a read.",
 		"Answer the approval card. To avoid it, keep a turn to one machine.")
 
-var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's work on {name} was kept for its memory", "host", "name", "origin").
-	Doc("What the agent did on a machine in this turn was written down, to go into that machine's own memory when the turn ends.",
-		"A turn made calls on the machine.",
+var NoteKept = Events.Event(1204, event.Info, "Call", "A note of this turn's work on {name} was kept for its memory", "host", "name", "origin", "agent").
+	Doc("The agent wrote a fact about a machine into the memory kept for that machine. Nothing was sent to the machine, so its audit log has no record of it. agent is the agent that wrote it.",
+		"The agent used fleet_note.",
 		"None.")
 
 var WorkRemembered = Events.Event(1205, event.Info, "Call", "This turn's work went into the memory of {hosts}", "hosts").
@@ -261,6 +276,31 @@ var RemovedMemoryArchived = Events.Event(1408, event.Info, "Memory", "The memory
 	Doc("A machine was removed, and the master's copy of its memory was moved out of the fleet's memory into the archive folder, still encrypted to the fleet key and the recovery key. No machine reads it there.",
 		"tenant fleet remove, /fleet remove or Remove and wipe on the Fleet page.",
 		"None. Delete the folder when you no longer want the memory kept.")
+
+var JobsPlaced = Events.Event(1501, event.Info, "Jobs", "Machine {name} holds its scheduled jobs: {jobs}", "name", "machine", "jobs", "enabled").
+	Doc("A machine took the scheduled jobs its master has for it, after they changed or after this Tenant started. It runs them by its own clock from now on, link or no link, and keeps each result until the master has it. jobs is how many, enabled how many of them are on.",
+		"A job on the machine was added, changed, turned on or off or removed; the switch for jobs that make changes was turned; or this Tenant started.",
+		"None.")
+
+var JobsNotPlaced = Events.Event(2501, event.Warning, "Jobs", "Machine {name} did not take its scheduled jobs: {why}", "name", "machine", "why").
+	Doc("This Tenant could not put its scheduled jobs for a machine on that machine, so the machine keeps the jobs it had before, or none. Logged once for each cause.",
+		"The machine runs a Tenant from before jobs on machines, could not write its audit record or its job file, or could not read a job's schedule or time zone.",
+		"For an older Tenant, update the machine (tenant fleet update). Otherwise read why; it is tried again every 30 seconds.")
+
+var JobsStartedOver = Events.Event(2502, event.Warning, "Jobs", "Machine {name} started its record of job results over", "name", "machine").
+	Doc("A machine numbers the results of its scheduled jobs so that its master takes each one once. This machine began a new numbering: results it had not yet reported under the old one are lost, and its jobs are put back at once.",
+		"The machine's job file (child-jobs.json) was deleted, damaged or put back from an older copy, or the machine was given this master anew.",
+		"None for a machine that was reinstalled. Otherwise find out what changed the file on the machine.")
+
+var JobResultsLost = Events.Event(2503, event.Warning, "Jobs", "Machine {name} dropped {count} job results before it could report them", "name", "machine", "count").
+	Doc("A machine keeps the results of its scheduled jobs until its master has them, the newest 1,024. It was out of reach for so long that older ones were dropped to make room. Those runs happened; their results are gone.",
+		"The link was down, or this Tenant was stopped, for longer than the machine's jobs take to make 1,024 results.",
+		"None. A job that runs every minute makes that many in 17 hours: schedule it less often, or keep the master reachable.")
+
+var JobResultRefused = Events.Event(2504, event.Warning, "Jobs", "A job result from machine {name} was not recorded: {why}", "name", "machine", "why", "job", "run", "started", "exit").
+	Doc("A machine reported a result that was not recorded as a run: it is for a job this Tenant does not have on that machine, or one of its values is out of range. It was dropped, and the machine told so, so it is not sent again.",
+		"The job was removed here while the machine was out of reach and ran there meanwhile; or the machine runs a different or modified Tenant.",
+		"None for a job you removed. A machine that reports jobs it was never given should be treated as compromised: tenant fleet revoke it.")
 
 var KeyNotLocked = Events.Event(2401, event.Warning, "Memory", "The fleet key is held in memory that is not locked against the swap file: {why}", "why").
 	Doc("While Tenant runs, the fleet key is in memory the system could write to its swap file. Tenant runs all the same.",

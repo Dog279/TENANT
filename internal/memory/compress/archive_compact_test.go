@@ -2,6 +2,7 @@ package compress
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -93,7 +94,7 @@ func TestCompactWithArchive_FromArchiveAndTagResolution(t *testing.T) {
 		{Role: "assistant", Content: "recent tail Z", Timestamp: at(5)},
 	}
 	c := &Compressor{Router: srcLLM{llm: echoLLM{}}, TailTokens: 8, MinMessages: 4}
-	out, changed, err := c.CompactWithArchive(context.Background(), msgs, w.Reader(), "s1")
+	out, changed, err := c.CompactWithArchive(context.Background(), msgs, w.Reader(), "", "s1")
 	if err != nil || !changed {
 		t.Fatalf("expected compaction, changed=%v err=%v", changed, err)
 	}
@@ -123,5 +124,34 @@ func TestCompactWithArchive_FromArchiveAndTagResolution(t *testing.T) {
 	}
 	if got != 5 {
 		t.Errorf("tag->archive resolution returned %d events, want 5", got)
+	}
+}
+
+func TestCollectSpan_IsBoundedFilteredAndStops(t *testing.T) {
+	w := archive.NewWriter(t.TempDir())
+	base := time.Date(2026, 3, 15, 10, 0, 0, 0, time.UTC)
+	for i := range 10 {
+		agent := "me"
+		if i%2 == 1 {
+			agent = "other"
+		}
+		ev := archive.Event{Timestamp: base.Add(time.Duration(i) * time.Second), AgentID: agent, SessionID: "s", Role: "user",
+			Content: fmt.Sprint(i) + strings.Repeat("x", 1000), Metadata: map[string]any{"arguments": "a long one"}}
+		if err := w.Append(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filter := archive.Filter{AgentID: "me", SessionID: "s"}
+	s, err := collectSpan(context.Background(), w.Reader(), filter, 3000)
+	if err != nil || s.count != 5 || !s.first.Equal(base) {
+		t.Fatalf("%d events from %s, %v; want the 5 of this agent", s.count, s.first, err)
+	}
+	if len(s.events) != 2 || s.events[0].Content[0] != '6' || s.events[1].Content[0] != '8' || s.events[0].Metadata != nil {
+		t.Errorf("held %d events, want the newest two", len(s.events))
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := collectSpan(ctx, w.Reader(), filter, 3000); !errors.Is(err, context.Canceled) {
+		t.Errorf("a cancelled read returned %v", err)
 	}
 }

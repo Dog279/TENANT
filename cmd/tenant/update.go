@@ -28,6 +28,10 @@ import (
 
 const updateUsage = "usage: tenant update [--check] [--version vX.Y.Z | --stage stable|rc|beta|alpha] [--yes] [--now] [--force] | --rollback"
 
+func updateStageDir(exe string) string {
+	return filepath.Join(filepath.Dir(exe), ".tenant-update")
+}
+
 var updatePoll, updateHealth = 3 * time.Second, 90 * time.Second
 
 var (
@@ -232,7 +236,7 @@ func runUpdate(ctx context.Context, u *updateEnv, o updateOpts) (err error) {
 		fmt.Fprintf(u.out, "update available: %s -> %s\n", version.Version, newV)
 		return exitError{code: 10}
 	}
-	stage := filepath.Join(filepath.Dir(u.exe), ".tenant-update")
+	stage := updateStageDir(u.exe)
 	if err := os.RemoveAll(stage); err != nil {
 		return err
 	}

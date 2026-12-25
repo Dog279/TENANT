@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -131,16 +132,29 @@ func (c *wsConn) readLoop(connCtx context.Context) {
 			c.notice("ignored malformed message")
 			continue
 		}
+		if (msg.Type == "turn" || msg.Type == "interject") && chatCommandLine(msg.Text) {
+			c.notice(wsNoCommands)
+			continue
+		}
 		switch msg.Type {
 		case "turn":
 			c.server.coord.startTurn(c, connCtx, msg.Text)
 		case "interject":
-			c.server.coord.interject(msg.Text, c.signedIn())
+			c.interject(msg.Text)
 		case "stop":
 			c.server.coord.stop(c)
 		default:
 			c.notice("unknown message type: " + msg.Type)
 		}
+	}
+}
+
+func (c *wsConn) interject(text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	if res := c.server.coord.interject(text, c.signedIn()); res != sendAdded {
+		c.notice("not added: " + res.reason())
 	}
 }
 

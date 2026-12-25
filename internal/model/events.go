@@ -30,9 +30,9 @@ var GatingIdle = Events.Event(2005, event.Warning, "Configuration", "health_gati
 		"Add a fallback with /model fallback, or remove health_gating.")
 
 var EffortUnavailable = Events.Event(2006, event.Warning, "Reasoning effort", "Reasoning effort {effort} unavailable for {profile}; using its default: {err}", "profile", "effort", "err").
-	Doc("A turn asked for a different reasoning effort, but that variant of the model could not be built.",
-		"The backend refused the profile with the new effort.",
-		"None; the turn ran at the profile's own effort. Check the provider's reasoning setting with /model.")
+	Doc("A reasoning effort was not used. Either a turn asked for a different effort and that variant of the model could not be built, or config.json holds a reasoning value that a vLLM server does not take; profile then names the provider.",
+		"The backend refused the profile with the new effort, or the value in config.json is not one of vLLM's levels.",
+		"None; the model runs at its own effort. Set the provider's reasoning with /reasoning, or correct it in config.json.")
 
 var SwapUnready = Events.Event(2007, event.Warning, "Swap", "Switched to {provider}, but it is not ready: {problem}", "provider", "model", "endpoint", "problem").
 	Doc("The primary model was switched, but the check right after found it unreachable or not serving the model.",
@@ -99,9 +99,9 @@ var VisionProbed = Events.Event(1001, event.Info, "Vision", "Model {model} at {e
 		"None. A model that can't see gets a note with the image's saved path instead. To override the answer, use /model vision on|off.")
 
 var ScratchNotRemoved = Events.Event(2014, event.Warning, "Call", "A claudecode call's folder was not removed: {err}", "path", "err").
-	Doc("The temporary folder one claudecode call ran in is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).",
+	Doc("The folder one claudecode call ran in, under claude/ in the data folder, is still on disk. It holds that call's system prompt, readable by this account only (TEN-692).",
 		"The folder could not be deleted: a file in it was still open, or its permissions changed.",
-		"Delete the folder named by path. The operating system also clears its temporary folder in time.")
+		"Delete the folder named by path. Tenant also clears one that is older than a week.")
 
 var VisionInconclusive = Events.Event(2012, event.Warning, "Vision", "Couldn't tell whether {model} at {endpoint} can see images: {err}", "model", "endpoint", "err").
 	Doc("The vision probe got no clear answer, so images to this model go as notes for now; it tries again in five minutes (TEN-493).",
@@ -112,3 +112,8 @@ var UsageNotSent = Events.Event(2013, event.Warning, "Usage", "{model} at {endpo
 	Doc("A model server refused a streamed request that asked for the reply's token counts, and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.",
 		"The server takes OpenAI's stream_options for an unknown field. Without it a streamed reply carries no usage.",
 		"None for the turns: they are answered. Their tokens read zero in the run records and in the usage ledger. A newer version of the server may take the field; Tenant asks again after a restart or a model switch.")
+
+var SchemaNotSent = Events.Event(2015, event.Warning, "Structured output", "{model} at {endpoint} refused response_format; JSON replies are asked for in the prompt alone", "profile", "model", "endpoint", "err").
+	Doc("A model server refused a request that asked for a reply in a JSON shape (response_format with a JSON schema), and answered the same request without that field. Tenant stopped sending the field to it; err is the refusal.",
+		"The server, or this model on it, does not take OpenAI's response_format of type json_schema.",
+		"None for the jobs: distillation, consolidation, reflection and the soul nudge ask for JSON in their prompts and read it out of the reply. A reply that is not JSON fails that one step (improve/2001 or the job's failure). A newer version of the server may take the field; Tenant asks again after a restart or a model switch.")

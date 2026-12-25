@@ -123,6 +123,11 @@ var FinalAnswer = Turns.Event(1005, event.Info, "Turn", "final response", "agent
 		"The model answered without calling another tool.",
 		"None.")
 
+var StepCache = Turns.Event(1007, event.Info, "Prompt cache", "Step {iter}: {cached_tokens} of {prompt_tokens} prompt tokens came from the model server's cache", "agent", "iter", "prompt_tokens", "cached_tokens").
+	Doc("One model call of a turn: how much of its prompt the model server took from its cache instead of reading again (TEN-731). The first step of a turn usually reuses the least. Each later step should reuse nearly the whole prompt of the step before it; one that reuses far less lost the cache, and the server read the prompt again. The claudecode backend is different: each step is a new run of the claude CLI, which is sent the whole conversation again, and the figures can add up several model calls of that run. A low number there is not by itself a sign of a lost cache.",
+		"The model's backend reported cached tokens for the call: a vLLM server started with --enable-prompt-tokens-details, another server or provider that sends usage.prompt_tokens_details.cached_tokens, or the claudecode backend. A server that has never reported a count writes no such line. Once a server has reported a count, a reply without one is shown as 0.",
+		"None while later steps reuse most of the prompt. When one does not, text near the start of the prompt changed during the turn, or the server dropped its cache: a compaction, the oldest messages leaving the context budget, an old image replaced by a note, another client of the same server, or a server restart.")
+
 var ToolDone = Turns.Event(1101, event.Info, "Tool call", "Tool {tool} finished in {duration}", "agent", "iter", "tool", "duration", "host", "via").
 	Doc("A tool call returned. Its arguments and result are in the diagnostic channel (turns 9001 and 9002). host names the fleet machine a fleet_* call worked on; via is script for a call a tool_script script made (TEN-689, TEN-715).",
 		"The model called a tool, or a tool_script script did.",
@@ -272,3 +277,14 @@ var JudgeUnavailable = Turns.Event(2111, event.Warning, "Judge", "judge unavaila
 	Doc("A judge call failed, so the turn's answer went out without a check (TEN-510); judging pauses for a minute. Logged once per outage, not every turn.",
 		"The judge server is down, unreachable, erroring, or answered in a shape it shouldn't.",
 		"Check the judge server (/judge shows it). Answers keep flowing unchecked until it is back.")
+
+var SessionReopened = Turns.Event(1302, event.Info, "Session", "Session {session} reopened with {messages} messages",
+	"agent", "session", "was", "messages", "tokens", "skipped", "repaired", "dropped", "clipped", "compacted").
+	Doc("A past session was read back from the archive into the agent, and the next message continues it. was is the session the agent left. tokens is a rough size (4 bytes per token). skipped counts archive lines that could not be read, repaired counts tool calls that had no result and were given an interrupted one, dropped counts tool results whose call was missing, clipped counts the oldest messages left out by the size cap, and compacted says the session was summarized as it opened.",
+		"The operator reopened the session in the dashboard's Chat.",
+		"None. Approvals given for the rest of a session were dropped, so those actions ask again.")
+
+var SessionReopenFailed = Turns.Event(2302, event.Warning, "Session", "Session {session} could not be reopened: {err}", "agent", "session", "err").
+	Doc("A past session could not be read back from the archive. The agent kept the conversation it had.",
+		"The session's archive file could not be read, or it holds a line longer than 4 MiB.",
+		"Check the file under archive/<month>/ in the data directory and the directory's permissions.")

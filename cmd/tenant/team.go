@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/logs/event"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
@@ -464,7 +466,7 @@ func (r *TeamRuntime) maxConcurrent() int {
 	return defaultMaxConcurrentAgents
 }
 
-func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, error) {
+func (r *TeamRuntime) Spawn(ctx context.Context, role, task string, own ...*toolMux) (string, error) {
 	role = strings.TrimSpace(role)
 	task = strings.TrimSpace(task)
 	if role == "" || task == "" {
@@ -529,7 +531,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 	if profile != nil {
 		systemPrompt = profileSystemPrompt(id, role, r.cfg.OrchID, profile.Soul)
 	}
-	tools, closeTools := r.agentTools(id)
+	tools, closeTools := r.agentTools(id, own...)
 
 	subTrace := runtrace.NewID()
 	_, act := event.Start(ctx, orchestra.SubagentRun, "agent", id, "role", role, "run", subTrace, "prompt", task)
@@ -556,6 +558,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 		Soul:                   sl,
 		Working:                working.New(),
 		Archive:                r.cfg.Stores.archive,
+		Origin:                 archive.OriginSubAgent,
 		Episodic:               r.cfg.Stores.episodic,
 		Semantic:               r.cfg.Stores.semantic,
 		Runs:                   r.cfg.Stores.runs,
@@ -589,7 +592,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 		defer cancel()
 		defer releaseAgent()
 		defer closeTools()
-		res, terr := ag.Turn(agCtx, agent.TurnRequest{UserQuery: task, ParentTraceID: parentTrace, TraceID: subTrace})
+		res, terr := ag.Turn(agCtx, agent.TurnRequest{UserQuery: task + fleetHandover(agCtx, tools), ParentTraceID: parentTrace, TraceID: subTrace})
 		var status, result string
 		var endErr error
 		switch {
@@ -615,7 +618,7 @@ func (r *TeamRuntime) Spawn(ctx context.Context, role, task string) (string, err
 	return id, nil
 }
 
-func (r *TeamRuntime) agentTools(id string) (composite, func()) {
+func (r *TeamRuntime) agentTools(id string, own ...*toolMux) (composite, func()) {
 	local := newToolMux()
 	local.Add("team", orchestra.CommsTool{Bus: r.cfg.Bus, Self: id})
 	local.Add("memory", memoryTool{sem: r.cfg.Stores.semantic, emb: r.cfg.Embedder, embedderID: r.cfg.EmbedderID, agentID: id})
@@ -644,7 +647,19 @@ func (r *TeamRuntime) agentTools(id string) (composite, func()) {
 			local.SetOnChange(r.cfg.LocalOnChange)
 		}
 	}
+	if len(own) > 0 && own[0] != nil {
+		fleetToolView(local, own[0])
+	}
 	return composite{shared: r.cfg.Shared, local: local, budget: r.budget, agentID: id}, closeTools
+}
+
+func (r *TeamRuntime) lacks(task string, own *toolMux) []string {
+	if own == nil {
+		return nil
+	}
+	helper, done := r.agentTools(r.cfg.OrchID+"-probe", own)
+	defer done()
+	return slices.DeleteFunc(toolsNotOffered(task, composite{shared: r.cfg.Shared, local: own}, helper), fanOut)
 }
 
 func (r *TeamRuntime) skillRetriever(id string) agent.SkillRetriever {
@@ -1052,6 +1067,7 @@ const orchestratorPrompt = "You are the ORCHESTRATOR of a team of AI agents. Bre
 type spawnTool struct {
 	rt      *TeamRuntime
 	timeout time.Duration
+	own     *toolMux
 }
 
 func (spawnTool) obj(props string, req ...string) json.RawMessage {
@@ -1091,7 +1107,12 @@ func (t spawnTool) Dispatch(ctx context.Context, call model.ToolCall) (string, b
 		if err := json.Unmarshal(call.Arguments, &a); err != nil {
 			return "invalid arguments: " + err.Error(), true, nil
 		}
-		id, err := t.rt.Spawn(ctx, a.Role, a.Task)
+		if missing := t.rt.lacks(a.Task, t.own); len(missing) > 0 {
+			why := "the task names tools a sub-agent does not have: " + strings.Join(missing, ", ")
+			orchestra.SpawnRefused.Log(ctx, "role", a.Role, "err", why)
+			return "spawn refused: " + why + ". Nothing was started. Do the part that needs them yourself if you have them, or hand over a task that does not name them.", true, nil
+		}
+		id, err := t.rt.Spawn(ctx, a.Role, a.Task, t.own)
 		if err != nil {
 			return "spawn failed: " + err.Error(), true, nil
 		}

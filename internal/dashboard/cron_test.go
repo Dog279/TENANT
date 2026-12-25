@@ -24,6 +24,7 @@ type fakeCronCtl struct {
 	addKind     string
 	addExec     bool
 	addTZ       string
+	added       []CronAddSpec
 	addErr      error
 	removeCalls []string
 	enableCalls []string
@@ -44,7 +45,8 @@ func (f *fakeCronCtl) Add(s CronAddSpec) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.addCalls++
-	f.addName, f.addSpec, f.addPrompt, f.addKind, f.addExec, f.addTZ = s.Name, s.Spec, s.Prompt, s.Kind, s.Exec, s.TZ
+	f.addName, f.addSpec, f.addPrompt, f.addKind, f.addExec, f.addTZ = s.Name, s.Spec, s.Prompt, s.Kind, s.Set[CronKeyChanges] == "allow", s.TZ
+	f.added = append(f.added, s)
 	if f.addErr == nil {
 		f.jobs = append(f.jobs, CronJobView{ID: fmt.Sprintf("new%d", f.addCalls), Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true})
 	}
@@ -373,6 +375,85 @@ func TestCron_Inline(t *testing.T) {
 	rec = sendForm(s.Handler(), http.MethodPost, "/cron/delete", url.Values{"job": {"j1"}}, datastar)
 	if rec.Code != http.StatusPreconditionRequired || len(fc.Jobs()) != 4 {
 		t.Errorf("Delete without its confirm step over Datastar: %d with %d jobs left, want 428 and all 4", rec.Code, len(fc.Jobs()))
+	}
+}
+
+func TestCron_PageShowsWhereAJobRuns(t *testing.T) {
+	f := newCronPerms(
+		CronJobView{ID: "bare1", Name: "df", Spec: "@daily", Prompt: "df -h", Enabled: true, Kind: "shell", Machine: "build-box", State: "unknown", Note: "build-box is offline since <3", NextRun: "2026-06-08 09:00"},
+		CronJobView{ID: "bare2", Name: "up", Spec: "@daily", Prompt: "uptime", Enabled: true, Kind: "shell", Machine: "mac-studio", State: "running"},
+		CronJobView{ID: "j3", Name: "report", Spec: "@daily", Prompt: "report", Enabled: true},
+		CronJobView{ID: "bare 4 or log:x", Name: "typed", Spec: "@daily", Prompt: "report", Enabled: true},
+	)
+	body := get(t, cronPermsServer(f), "/cron").Body.String()
+	for id, want := range map[string][]string{
+		"bare1": {`<span class="risk">unknown</span>`, `runs on build-box</div>`, `<div class="dim">build-box is offline since &lt;3</div>`, `next 2026-06-08 09:00`, `<a class="btn sm" href="/logs?q=log%3Acron&#43;data.id%3Abare1">Runs</a>`},
+		"bare2": {`<span class="on-tag">running</span>`, `runs on mac-studio</div>`},
+		"j3":    {`runs on the computer running Tenant · reaches`, `href="/logs?q=log%3Acron&#43;data.id%3Aj3">Runs</a>`},
+	} {
+		c := cronCard(body, id)
+		for _, w := range want {
+			if !strings.Contains(c, w) {
+				t.Errorf("%s is missing %q:\n%s", id, w, c)
+			}
+		}
+	}
+	if c := cronCard(body, "bare 4 or log:x"); !strings.Contains(c, "Run now") || strings.Contains(c, ">Runs<") {
+		t.Errorf("an id that is not one word gets no link to its runs:\n%s", c)
+	}
+}
+
+func TestCron_AMissedRunReadsAsMissed(t *testing.T) {
+	const missed = "missed 1 run, due 2026-06-08 09:00: the machine was paused"
+	body := get(t, cronServer(&fakeCronCtl{jobs: []CronJobView{
+		{ID: "a", Spec: "@daily", LastStatus: "missed", LastError: missed}, {ID: "b", Spec: "@daily", LastStatus: "error", LastError: "exit status 1"},
+	}}), "/cron").Body.String()
+	if !strings.Contains(body, `<div class="risk">`+missed+`</div>`) || !strings.Contains(body, `<div class="risk">last run failed: exit status 1</div>`) {
+		t.Errorf("a missed run is its own record, a failed one says it failed:\n%s", body)
+	}
+}
+
+func TestCron_AddFormOffersWhereOnlyWithMachines(t *testing.T) {
+	f := twoJobs()
+	const where = `<select name="machine">`
+	_, form, _ := strings.Cut(get(t, cronPermsServer(f), "/cron").Body.String(), where)
+	form, _, _ = strings.Cut(form, "</select>")
+	if !strings.Contains(form, `<option value="">This computer</option>`) || !strings.Contains(form, `<option value="m00000000000000a1">mac-studio</option>`) ||
+		!strings.Contains(form, "build-box") || strings.Contains(form, "web-servers") || strings.Contains(form, "old-box") {
+		t.Errorf("Where offers this computer and the fleet's machines, no group and none that left:\n%s", form)
+	}
+	f.view.Choices = f.view.Choices[2:]
+	for name, c := range map[string]CronControl{"a fleet without machines": f, "a control without settings": &fakeCronCtl{}} {
+		if body := get(t, cronPermsServer(c), "/cron").Body.String(); strings.Contains(body, where) || !strings.Contains(body, "Run a command (risky)") || !strings.Contains(body, `<option value="">the default</option>`) {
+			t.Errorf("%s: the form offers Where, or lost its words:\n%s", name, body)
+		}
+	}
+}
+
+func TestCron_AddFormSendsTheMachine(t *testing.T) {
+	f := twoJobs()
+	s := cronPermsServer(f)
+	for _, machine := range []string{"m00000000000000b2", ""} {
+		sendForm(s.Handler(), http.MethodPost, "/cron/add", url.Values{"spec": {"@daily"}, "prompt": {"uptime"}, "kind": {"shell"}, "machine": {machine}}, inPlace)
+		if n := len(f.added); n == 0 || f.added[n-1].Machine != machine || f.added[n-1].Kind != "shell" {
+			t.Fatalf("the form with machine %q reached the control as %+v", machine, f.added)
+		}
+	}
+}
+
+func TestCron_PlaceErrorReachesThePage(t *testing.T) {
+	c := installCapture(t)
+	f := twoJobs()
+	s := cronPermsServer(f)
+	add := func(err error) string {
+		f.set(func() { f.addErr = err })
+		return sendForm(s.Handler(), http.MethodPost, "/cron/add", url.Values{"spec": {"@daily"}, "prompt": {"uptime"}, "machine": {"m00000000000000a1"}}, inPlace).Body.String()
+	}
+	if body := add(PlainError("The machine has no room.")); !strings.Contains(body, `role="alert"><span class="toast-text">The machine has no room.</span>`) || c.has("2201 ", "action=cron add") {
+		t.Errorf("a refusal in plain words is shown as it is and not logged:\n%s", body)
+	}
+	if body := add(errors.New("disk full")); !strings.Contains(body, "Couldn&#39;t schedule that job.") || strings.Contains(body, "disk full") || !c.has("2201 ", "action=cron add") {
+		t.Errorf("any other error is the page's own words and a log record:\n%s", body)
 	}
 }
 

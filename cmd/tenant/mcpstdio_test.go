@@ -38,7 +38,7 @@ func TestPlanMCPServerDefaults(t *testing.T) {
 	if plan.Backend != "restricted" || plan.Label != "mcp:files" || pol.Network != sandbox.NetNone {
 		t.Errorf("plan = %+v", plan)
 	}
-	if pol.WorkDir != filepath.Join(data, "mcp", "files") {
+	if pol.WorkDir != filepath.Join(resolvedPath(data), "mcp", "files") {
 		t.Errorf("work dir = %s", pol.WorkDir)
 	}
 	for _, want := range []string{cfg, data} {

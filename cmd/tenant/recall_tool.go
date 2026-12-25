@@ -29,6 +29,7 @@ const (
 	recallGate         = "recall"
 	recallRecentWindow = 24 * time.Hour
 	maxSessionScan     = 20000
+	maxRecallSeen      = 4096
 )
 
 type recallTool struct {
@@ -121,7 +122,7 @@ func (t *recallTool) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		})
 		searchErrs = append(searchErrs, err)
 		for _, h := range hits {
-			if h.Episode == nil || !t.markNew("ep:"+itoa64(h.Episode.ID)) {
+			if h.Episode == nil || !t.markNew(ctx, "ep:"+itoa64(h.Episode.ID)) {
 				continue
 			}
 			episodes = append(episodes, fmt.Sprintf("(%s) Q: %s — A: %s",
@@ -137,7 +138,7 @@ func (t *recallTool) Dispatch(ctx context.Context, call model.ToolCall) (string,
 		})
 		searchErrs = append(searchErrs, err)
 		for _, h := range hits {
-			if h.Fact == nil || !t.markNew("fact:"+itoa64(h.Fact.ID)) {
+			if h.Fact == nil || !t.markNew(ctx, "fact:"+itoa64(h.Fact.ID)) {
 				continue
 			}
 			facts = append(facts, clipRecall(h.Fact.Fact))
@@ -161,7 +162,7 @@ func (t *recallTool) Dispatch(ctx context.Context, call model.ToolCall) (string,
 				continue
 			}
 			key := fmt.Sprintf("ar:%d:%s:%d", ev.Timestamp.UnixNano(), ev.Role, fnvHash(ev.Content))
-			if !t.markNew(key) {
+			if !t.markNew(ctx, key) {
 				continue
 			}
 			archived = append(archived, fmt.Sprintf("[%s] %s", ev.Role, clipRecall(ev.Content)))
@@ -310,16 +311,17 @@ func runeStartAt(s string, i int) int {
 	return i
 }
 
-func (t *recallTool) markNew(id string) bool {
+func (t *recallTool) markNew(ctx context.Context, id string) bool {
+	key := strings.Join([]string{agent.Caller(ctx), agent.Conversation(ctx), agent.ContextID(ctx), id}, "\x00")
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.seen == nil {
-		t.seen = map[string]bool{}
-	}
-	if t.seen[id] {
+	if t.seen[key] {
 		return false
 	}
-	t.seen[id] = true
+	if t.seen == nil || len(t.seen) >= maxRecallSeen {
+		t.seen = map[string]bool{}
+	}
+	t.seen[key] = true
 	return true
 }
 

@@ -4,6 +4,10 @@
 > removed: `restricted` is macOS-only, Linux and Windows run on `host`, and a Docker `container`
 > backend is planned for every OS ([docker-sandbox-plan.md](../plans/docker-sandbox-plan.md)).
 
+> **Changed by TEN-748 (2026-12-24).** On macOS every surface now runs `restricted` and
+> **enforcing** with no `exec_profiles` entry, and the deny list is the file tools' whole secret
+> list. See [exec-defaults-dry-run.md](exec-defaults-dry-run.md).
+
 **Branch:** `feat/sandbox-seam` · **Status:** implemented and tested; the macOS backend is
 live-tested and red-teamed, the Linux backend is live-tested and red-teamed under WSL2, and the
 Windows backend runs commands through WSL2 bubblewrap and is live-tested; not yet deployed.

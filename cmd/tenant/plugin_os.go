@@ -107,11 +107,14 @@ func launchOS(_ context.Context, e *pluginEnv) ([]plugin, func(), error) {
 		return nil, nil, nil
 	}
 	f := osFlagsOf(e.pf)
+	defaultExecProfiles.SetSecrets(execSecretRoots(e.c, e.pf, e.c.lc))
 	d := osys.NewDispatcher(svc, osys.Policy{
 		AllowExec:  e.gateAllow(f.allowExec),
 		AllowWrite: e.gateAllow(f.allowWrite),
 		Confirm:    e.confirm,
 		Roots:      resolveOSRoots(e.pf, e.c.cfgDir, e.c.dataDir, e.c.logsRoot(), e.c.lc),
+		OnSecret:   newSecretRefusals().note,
+		Before:     aroundFleet(e.confirm),
 	})
 	closeAll := svc.Close
 	if e.c.dataDir != "" && e.confirm != nil {
@@ -175,17 +178,26 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launc
 		}
 		add(cfgDir)
 		add(dataDir)
-		if home, err := os.UserHomeDir(); err == nil {
-			for _, sub := range []string{"Desktop", "Documents", "Downloads"} {
-				add(filepath.Join(home, sub))
-			}
-		}
-		if tmp := os.TempDir(); tmp != "" {
-			add(tmp)
+		home, _ := os.UserHomeDir()
+		for _, p := range userWriteRoots(home) {
+			add(p)
 		}
 	}
 	protect, secret := fileToolGuards(cfgDir, dataDir, logsRoot, pf, lc)
 	return osys.Roots{Deny: deny, Write: write, Protect: protect, Secret: secret}
+}
+
+func userWriteRoots(home string) []string {
+	var out []string
+	if home != "" {
+		for _, sub := range []string{"Desktop", "Documents", "Downloads"} {
+			out = append(out, filepath.Join(home, sub))
+		}
+	}
+	if tmp := os.TempDir(); tmp != "" {
+		out = append(out, tmp)
+	}
+	return out
 }
 
 func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launchConfig) (protect, secret []string) {
@@ -215,7 +227,8 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	for _, m := range managed {
 		add(&secret, m.path)
 	}
-	add(&protect, claudecode.LedgerPath(), exePath())
+	add(&protect, claudecode.LedgerPath())
+	add(&protect, programFiles(exePath())...)
 	home, homeErr := os.UserHomeDir()
 	if homeErr == nil && runtime.GOOS == "windows" {
 		add(&protect, filepath.Join(home, "Documents", "WindowsPowerShell"), filepath.Join(home, "Documents", "PowerShell"))

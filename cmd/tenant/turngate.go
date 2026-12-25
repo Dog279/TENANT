@@ -185,11 +185,10 @@ func (g *turnGate) cancelWaiter(entry *scheduledTurn, w *turnWaiter) {
 		return
 	}
 	entry.cancel()
-	if entry.started {
-		return
-	}
-	g.removeQueuedLocked(entry)
 	delete(g.byKey, entry.key)
+	if !entry.started {
+		g.removeQueuedLocked(entry)
+	}
 }
 
 func (g *turnGate) dispatchLocked() {
@@ -279,6 +278,22 @@ func (g *turnGate) ClearIdle() bool {
 	return ok && g.active == nil && len(g.queue) == 0 && c.ClearIdle()
 }
 
+func (g *turnGate) LoadSession(ctx context.Context, id string) (agent.LoadedSession, error) {
+	l, ok := g.inner.(interface {
+		LoadSession(ctx context.Context, id string) (agent.LoadedSession, error)
+	})
+	if !ok {
+		return agent.LoadedSession{}, agent.ErrSessionNotFound
+	}
+	g.mu.Lock()
+	busy := g.active != nil || len(g.queue) > 0
+	g.mu.Unlock()
+	if busy {
+		return agent.LoadedSession{}, agent.ErrSessionBusy
+	}
+	return l.LoadSession(ctx, id)
+}
+
 func (g *turnGate) ConversationID() string {
 	if c, ok := g.inner.(interface{ ConversationID() string }); ok {
 		return c.ConversationID()
@@ -359,7 +374,7 @@ func priorityForTurnSource(source agent.RouteSurface) turnPriority {
 func turnDedupeKey(source agent.RouteSurface, req agent.TurnRequest) string {
 	parts := []string{
 		string(source), req.UserQuery, string(req.RouteSurface),
-		string(req.RouteOverride), strconv.Itoa(req.LoopCeiling),
+		string(req.RouteOverride), strconv.Itoa(req.LoopCeiling), fmt.Sprintf("%p", req.Inbox),
 	}
 	for _, img := range req.Images {
 		parts = append(parts, img.Path)

@@ -19,6 +19,7 @@ import (
 var (
 	ErrUnsupported = errors.New("working the screen is not built for " + runtime.GOOS + " yet")
 	ErrNoAccess    = errors.New("the operating system has not allowed Tenant")
+	ErrNobody      = fmt.Errorf("%w: nobody is logged in at this Mac's screen, and only a logged-in session has one", ErrNoAccess)
 	ErrStale       = errors.New("look at the screen again first")
 	ErrBlocked     = errors.New("that key combination is never sent")
 	ErrFailed      = errors.New("the screen could not be worked")
@@ -91,6 +92,20 @@ func (t Target) allows(k kind) error {
 		return fmt.Errorf("%w, and %s has the keyboard", ErrTerminal, t.Name)
 	}
 	return fmt.Errorf("%w: in %s it sends only a plain left click and the scroll wheel, which cannot paste", ErrTerminal, t.Name)
+}
+
+const RootPictures = "/private/var/run/tenant-screen"
+
+type picturesKeeper interface {
+	keepIn(folder func() (string, error)) Driver
+}
+
+func NativeIn(folder func() (string, error)) Driver {
+	drv := Native()
+	if k, ok := drv.(picturesKeeper); ok {
+		return k.keepIn(folder)
+	}
+	return drv
 }
 
 type Driver interface {

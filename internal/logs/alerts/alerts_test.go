@@ -119,6 +119,10 @@ func TestBuiltinRules(t *testing.T) {
 		return event.Event{Provider: "logbook", ID: 2004, Level: event.Warning, Msg: "Log turns is nearly full",
 			Data: []event.Field{{Key: "log", Value: "turns"}, {Key: "percent", Value: pct}}}
 	}
+	refused := func(attempt int64) event.Event {
+		return event.Event{Provider: "security", ID: 4401, Level: event.Warning, Msg: "os_exec was refused a file on the secret list",
+			Data: []event.Field{{Key: "tool", Value: "os_exec"}, {Key: "attempt", Value: attempt}}}
+	}
 	for _, c := range []struct {
 		rule      string
 		hit, miss []event.Event
@@ -132,6 +136,9 @@ func TestBuiltinRules(t *testing.T) {
 			[]event.Event{{Provider: "system", ID: 1110, Level: event.Info, Msg: "The embedder answers again"}}},
 		{"eval-not-scored", []event.Event{{Provider: "eval", ID: 3002, Level: event.Error, Msg: "Eval full was not scored: 54 tasks were not graded and 10 were"}},
 			[]event.Event{{Provider: "eval", ID: 2001, Level: event.Warning, Msg: "Eval task adv-001 was not graded"}}},
+		{"secret-file-retry", []event.Event{refused(2)}, []event.Event{refused(1)}},
+		{"fleet-job-missed", []event.Event{{Provider: "cron", ID: 2012, Level: event.Warning, Msg: "Job nightly missed 1 run(s) on build-box"}},
+			[]event.Event{{Provider: "cron", ID: 2011, Level: event.Warning, Msg: "Job nightly failed on build-box: exit status 3"}}},
 		{"critical", []event.Event{{Provider: "discord", ID: 3001, Level: event.Critical, Msg: "boom"}},
 			[]event.Event{{Provider: "discord", ID: 3001, Level: event.Error, Msg: "boom"}}},
 	} {
@@ -313,7 +320,7 @@ func TestCompile(t *testing.T) {
 			t.Errorf("critical merged into %+v", r.Spec)
 		}
 	}
-	if want := []string{"unexpected-exit", "sandbox-unattended", "logbook-full", "embedder-silent", "eval-not-scored", "critical", "mine"}; !slices.Equal(names, want) {
+	if want := []string{"unexpected-exit", "sandbox-unattended", "logbook-full", "embedder-silent", "eval-not-scored", "secret-file-retry", "fleet-job-missed", "critical", "mine"}; !slices.Equal(names, want) {
 		t.Errorf("rules %v, want %v", names, want)
 	}
 	if len(bad) != 2 || bad["mine"] == nil || bad["broken"] == nil {

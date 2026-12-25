@@ -79,6 +79,7 @@ func RepeatGuard() int { return int(repeatGuard.Load()) }
 type Config struct {
 	AgentID                string
 	SessionID              string
+	Origin                 string
 	Router                 *model.Router
 	Soul                   *soul.Soul
 	SoulLive               *soul.Live
@@ -118,6 +119,8 @@ type Config struct {
 	Stopping func() bool
 
 	OnEpisode func(ctx context.Context, ep *episodic.Episode)
+
+	OnSessionLoad func()
 
 	EpisodeVisibility string
 
@@ -234,6 +237,8 @@ type Agent struct {
 
 	turnTrace      atomic.Pointer[string]
 	conversationID atomic.Pointer[string]
+	session        atomic.Pointer[string]
+	ctxSnap        atomic.Pointer[contextSnap]
 
 	warnedGates map[string]bool
 
@@ -291,6 +296,11 @@ func (a *Agent) projectSME() string {
 	return a.cfg.RenderProjectSME()
 }
 
+func (a *Agent) promptTop() (held *soul.Soul, userProfile, projectSME, goalHeader string) {
+	return a.soul(), a.cfg.UserProfile.Render(), a.projectSME(),
+		compress.ExtractGoalHeader(latestSummaryContent(a.cfg.Working.Messages()))
+}
+
 func (a *Agent) Interject(msg string) { a.InterjectWithImages(msg, nil) }
 
 func (a *Agent) Attachments() *attach.Store { return a.cfg.Attachments }
@@ -317,7 +327,13 @@ func (a *Agent) InterjectWithImages(msg string, images []model.Image) {
 	}
 }
 
-func (a *Agent) setIterCancel(c context.CancelFunc) {
+func (a *Agent) setIterCancel(box *Inbox, c context.CancelFunc) {
+	if box != nil {
+		if box.setWake(c) && c != nil {
+			c()
+		}
+		return
+	}
 	a.injectMu.Lock()
 	a.iterCancel = c
 	a.injectMu.Unlock()
@@ -331,7 +347,10 @@ func (a *Agent) takeInjections() []injection {
 	return out
 }
 
-func (a *Agent) hasInjections() bool {
+func (a *Agent) hasInjections(box *Inbox) bool {
+	if box != nil {
+		return len(box.Waiting()) > 0
+	}
 	a.injectMu.Lock()
 	defer a.injectMu.Unlock()
 	return len(a.injections) > 0
@@ -394,6 +413,7 @@ type TurnRequest struct {
 	NoJudge       bool
 	ParentTraceID string
 	TraceID       string
+	Inbox         *Inbox
 }
 
 type TurnQueueEntry struct {
@@ -430,6 +450,17 @@ func WithConversation(ctx context.Context, id string) context.Context {
 
 func Conversation(ctx context.Context) string {
 	id, _ := ctx.Value(conversationKey{}).(string)
+	return id
+}
+
+type contextIDKey struct{}
+
+func WithContextID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, contextIDKey{}, id)
+}
+
+func ContextID(ctx context.Context) string {
+	id, _ := ctx.Value(contextIDKey{}).(string)
 	return id
 }
 
@@ -474,9 +505,12 @@ func SkillSource(ctx context.Context) SkillRetriever {
 }
 
 func (a *Agent) turnContext(ctx context.Context, span *runtrace.Span) context.Context {
+	ctx = WithContextID(ctx, a.ConversationID())
 	ctx = WithSkillSource(WithCaller(runtrace.WithSpan(ctx, span), a.cfg.AgentID), a.cfg.Skills)
-	return WithConversation(ctx, a.cfg.SessionID)
+	return WithConversation(ctx, a.SessionID())
 }
+
+const compactionPoll = 20 * time.Millisecond
 
 type operatorKey struct{}
 
@@ -490,9 +524,22 @@ func FromOperator(ctx context.Context) bool {
 }
 
 func (a *Agent) Turn(ctx context.Context, req TurnRequest) (*TurnResult, error) {
-	a.turnMu.RLock()
+	if err := a.awaitCompaction(ctx); err != nil {
+		return nil, err
+	}
 	defer a.turnMu.RUnlock()
 	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
+}
+
+func (a *Agent) awaitCompaction(ctx context.Context) error {
+	for !a.turnMu.TryRLock() {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(compactionPoll):
+		}
+	}
+	return nil
 }
 
 func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, err error) {
@@ -525,7 +572,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		source = "headless"
 	}
 	run := runtrace.Run{
-		TraceID: traceID, ParentTraceID: req.ParentTraceID, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+		TraceID: traceID, ParentTraceID: req.ParentTraceID, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 		Source: source, StartedAt: started,
 	}
 	if a.cfg.Runs != nil {
@@ -579,7 +626,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.cfg.Working.Messages(), req.UserQuery,
 		)
 		routeReq = RouteRequest{
-			AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID, UserQuery: req.UserQuery,
+			AgentID: a.cfg.AgentID, SessionID: a.SessionID(), UserQuery: req.UserQuery,
 			Surface: req.RouteSurface, Override: req.RouteOverride,
 			PlannerRole:  a.plannerRole,
 			PreviousRole: previous, StickyRole: sticky,
@@ -624,7 +671,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		userMeta[k] = v
 	}
 	a.archiveEvent(ctx, archive.Event{
-		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 		Role: "user", Content: req.UserQuery, Metadata: userMeta,
 	})
 	jt := a.startJudge(ctx, req)
@@ -695,7 +742,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	sysPrompt += skillsSection
 	result.SkillsTokens = len(skillsSection) / toolResultCharsPerToken
 
-	goalHeader := compress.ExtractGoalHeader(latestSummaryContent(a.cfg.Working.Messages()))
+	heldSoul, userProfile, projectSME, goalHeader := a.promptTop()
 
 	defer func() {
 		if result == nil || a.cfg.Compactor == nil || ctx.Err() != nil || len(result.Reports) == 0 {
@@ -726,7 +773,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		if err := ctx.Err(); err != nil {
 			if a.cfg.Stopping != nil && a.cfg.Stopping() {
 				a.archiveEvent(ctx, archive.Event{
-					Timestamp: time.Now().UTC(), AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+					Timestamp: time.Now().UTC(), AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 					Role: "system", Content: "turn interrupted: Tenant stopped",
 					Metadata: map[string]any{"kind": "turn_interrupted", "reason": "stop", "tools_run": len(result.ToolTrace)},
 				})
@@ -748,24 +795,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			return result, nil
 		}
 
-		for _, inj := range a.takeInjections() {
-			ts := time.Now().UTC()
-			a.cfg.Working.Append(working.Message{
-				Role: "user",
-				Content: "[The user interjected mid-task. Address this now, then resume your " +
-					"original task — unless it overrides the task.]\n" + inj.text,
-				Images:    inj.images,
-				Timestamp: ts,
-			})
-			a.archiveEvent(ctx, archive.Event{
-				Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
-				Role: "user", Content: inj.text, Metadata: imagesMeta(inj.images),
-			})
-			a.emit(Event{Kind: EventInterject, Iter: iter, Text: inj.text})
-			if jt != nil {
-				jt.request.WriteString("\n" + inj.text)
-			}
-		}
+		a.foldInjections(ctx, req.Inbox, iter, jt)
 
 		result.Iterations = a.startStep(iter)
 
@@ -776,10 +806,10 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 
 		lastReq = assemble.Request{
 			Profile:       profile,
-			Soul:          a.soul(),
+			Soul:          heldSoul,
 			SystemPrompt:  sysPrompt,
-			UserProfile:   a.cfg.UserProfile.Render(),
-			ProjectSME:    a.projectSME(),
+			UserProfile:   userProfile,
+			ProjectSME:    projectSME,
 			GoalHeader:    goalHeader,
 			Tools:         iterTools,
 			Working:       a.cfg.Working,
@@ -797,24 +827,24 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		br := assembled.BudgetReport
 		contextUpper := estimateAssembledContextUpper(assembled.Messages, iterTools)
 		a.noteRouteContext(max(br.Total, contextUpper), estimateRouteContextBytes(a.cfg.Working.Messages()))
-		a.emit(Event{Kind: EventMemory, Iter: iter, Budget: &br})
+		sent := a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
 
 		iterCtx, iterCancel := context.WithCancel(ctx)
-		a.setIterCancel(iterCancel)
+		a.setIterCancel(req.Inbox, iterCancel)
 		thinkStart := a.thinking(iter)
 		resp, err := a.plan(iterCtx, planner, profile.ToolFormat, iter, model.GenerateRequest{
 			Messages: assembled.Messages,
 			Tools:    iterTools,
 		})
 		a.thought(ctx, iter, thinkStart, err)
-		a.setIterCancel(nil)
+		a.setIterCancel(req.Inbox, nil)
 		iterCancel()
 
 		if ctx.Err() != nil {
 			result.Error = ctx.Err()
 			return result, nil
 		}
-		if a.hasInjections() {
+		if a.hasInjections(req.Inbox) {
 			iter--
 			continue
 		}
@@ -829,11 +859,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 			a.emit(Event{Kind: EventError, Iter: iter, Text: err.Error()})
 			return nil, fmt.Errorf("agent: planner generate iter=%d: %w", iter, err)
 		}
-		if resp.Usage.PromptTokens > 0 || resp.Usage.CompletionTokens > 0 {
-			span.AddUsage(resp.Usage.PromptTokens, resp.Usage.CompletionTokens)
-			a.emit(Event{Kind: EventUsage, Iter: iter,
-				PromptTokens: resp.Usage.PromptTokens, CompletionTokens: resp.Usage.CompletionTokens})
-		}
+		a.noteUsage(sent, span, iter, resp.Usage)
 		if resp.Text != "" {
 			a.emit(Event{Kind: EventAssistant, Iter: iter, Text: resp.Text})
 		}
@@ -867,10 +893,10 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 				nudge, note = a.judgeFinal(ctx, jt, iter, true, result.ToolTrace, resp.Text, asstMsg.Timestamp, span)
 				if nudge != "" {
 					ts := time.Now().UTC()
-					a.cfg.Working.Append(working.Message{Role: "user", Content: "[A check of your answer] " + nudge, Timestamp: ts})
+					a.cfg.Working.Append(working.Message{Role: "user", Content: judgeNudgePrefix + nudge, Timestamp: ts})
 					a.archiveEvent(ctx, archive.Event{
-						Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
-						Role: "user", Content: nudge, Metadata: map[string]any{"kind": "judge_nudge"},
+						Timestamp: ts, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
+						Role: "user", Content: nudge, Metadata: map[string]any{"kind": archive.KindJudgeNudge},
 					})
 					iter--
 					continue
@@ -998,13 +1024,13 @@ func (a *Agent) microcompact(ctx context.Context, msgs []working.Message) ([]wor
 
 func (a *Agent) runCompact(ctx context.Context, msgs []working.Message) ([]working.Message, bool, error) {
 	if ac, ok := a.cfg.Compactor.(interface {
-		CompactWithArchive(context.Context, []working.Message, *archive.Reader, string) ([]working.Message, bool, error)
+		CompactWithArchive(context.Context, []working.Message, *archive.Reader, string, string) ([]working.Message, bool, error)
 	}); ok {
 		var rdr *archive.Reader
 		if a.cfg.Archive != nil {
 			rdr = a.cfg.Archive.Reader()
 		}
-		return ac.CompactWithArchive(ctx, msgs, rdr, a.cfg.SessionID)
+		return ac.CompactWithArchive(ctx, msgs, rdr, a.cfg.AgentID, a.SessionID())
 	}
 	return a.cfg.Compactor.Compact(ctx, msgs)
 }
@@ -1021,6 +1047,7 @@ func (a *Agent) compactWorking(ctx context.Context) {
 		CompactFailed.Log(a.ev(ctx), "agent", a.cfg.AgentID, "stage", "summary", "err", err)
 		if microChanged {
 			a.cfg.Working.Replace(msgs)
+			a.rebaseContext(true)
 		}
 		return
 	}
@@ -1031,6 +1058,7 @@ func (a *Agent) compactWorking(ctx context.Context) {
 		return
 	}
 	a.cfg.Working.Replace(msgs)
+	a.rebaseContext(true)
 	a.stickyTools = nil
 	a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", origLen, len(msgs))})
 }
@@ -1183,28 +1211,34 @@ func latestSummaryContent(msgs []working.Message) string {
 	return ""
 }
 
-func (a *Agent) CompactNow(ctx context.Context) (before, after int, err error) {
+func (a *Agent) Compacts() bool { return a.cfg.Compactor != nil }
+
+func (a *Agent) CompactNow(ctx context.Context) (before, after int, changed, busy bool, err error) {
 	if a.cfg.Compactor == nil {
-		return 0, 0, errors.New("agent: context compaction is not configured")
+		return 0, 0, false, false, errors.New("agent: context compaction is not configured")
 	}
-	a.turnMu.RLock()
-	defer a.turnMu.RUnlock()
+	if !a.turnMu.TryLock() {
+		return 0, 0, false, true, nil
+	}
+	defer a.turnMu.Unlock()
 	msgs := a.cfg.Working.Messages()
 	before = len(msgs)
 	msgs, microChanged := a.microcompact(ctx, msgs)
-	out, changed, cerr := a.runCompact(ctx, msgs)
+	out, summarized, cerr := a.runCompact(ctx, msgs)
 	if cerr != nil {
-		return before, before, cerr
+		return before, before, false, false, cerr
 	}
-	if changed {
+	if summarized {
 		msgs = out
 	}
-	if changed || microChanged {
+	changed = summarized || microChanged
+	if changed {
 		a.cfg.Working.Replace(msgs)
+		a.rebaseContext(true)
 		a.stickyTools = nil
 		a.emit(Event{Kind: EventCompact, Text: fmt.Sprintf("%d → %d messages", before, len(msgs))})
 	}
-	return before, len(msgs), nil
+	return before, len(msgs), changed, false, nil
 }
 
 func (a *Agent) Conversation() []working.Message { return a.cfg.Working.Messages() }
@@ -1220,15 +1254,28 @@ func (a *Agent) ClearContext() (messages int, cleared bool) {
 	}
 	defer a.turnMu.Unlock()
 	n := a.cfg.Working.Len()
-	a.takeInjections()
-	a.cfg.Working.Reset()
-	a.stickyTools = nil
-	if a.compaction != nil {
-		a.compaction.armed = false
-	}
+	a.switchSession(newSessionID(), nil)
 	id := strings.ToLower(rand.Text()[:8])
 	a.conversationID.Store(&id)
 	return n, true
+}
+
+func (a *Agent) switchSession(id string, msgs []working.Message) {
+	a.takeInjections()
+	a.cfg.Working.Replace(msgs)
+	a.stickyTools = nil
+	a.forgetRoute()
+	if a.compaction != nil {
+		a.compaction.armed = false
+	}
+	a.session.Store(&id)
+}
+
+func (a *Agent) SessionID() string {
+	if id := a.session.Load(); id != nil {
+		return *id
+	}
+	return a.cfg.SessionID
 }
 
 func (a *Agent) ConversationID() string {
@@ -1322,7 +1369,7 @@ func (a *Agent) synthesizeFinal(ctx context.Context, planner model.LLM, asm *ass
 		Role: "assistant", Content: text, Timestamp: now,
 	})
 	a.archiveEvent(ctx, archive.Event{
-		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 		Role: "assistant", Content: text,
 	})
 	return text, now, nil
@@ -1511,7 +1558,8 @@ func (a *Agent) thinking(iter int) time.Time {
 func (a *Agent) thought(ctx context.Context, iter int, start time.Time, err error) {
 	d := time.Since(start)
 	runtrace.SpanFromContext(ctx).AddThink(d)
-	a.emit(Event{Kind: EventThought, Iter: iter, Duration: d.Round(time.Millisecond), IsErr: err != nil})
+	a.emit(Event{Kind: EventThought, Iter: iter, Duration: d.Round(time.Millisecond),
+		IsErr: err != nil && !errors.Is(err, model.ErrCancelled) && !errors.Is(err, context.Canceled)})
 }
 
 const planMaxAttempts = 3
@@ -1522,6 +1570,9 @@ func (a *Agent) plan(ctx context.Context, planner model.LLM, format string, iter
 		if err == nil {
 			if resp != nil {
 				a.ownCallIDs(ctx, resp.ToolCalls)
+				if u := resp.Usage; u.CacheReported && u.PromptTokens > 0 {
+					StepCache.Log(a.ev(ctx), "agent", a.cfg.AgentID, "iter", iter, "prompt_tokens", u.PromptTokens, "cached_tokens", u.CachedTokens)
+				}
 			}
 			return resp, nil
 		}
@@ -1670,7 +1721,7 @@ func (a *Agent) feedValidationError(ctx context.Context, iter int, call model.To
 		Timestamp:  now,
 	})
 	a.archiveEvent(ctx, archive.Event{
-		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 		Role:       "tool",
 		ToolResult: &archive.ToolResult{CallID: call.ID, Content: errMsg, IsError: true},
 	})
@@ -1697,16 +1748,28 @@ func (a *Agent) feedToolResult(ctx context.Context, r ToolCallResult, maxResultT
 		Meta:       infoFlowMeta(r.Labels),
 	})
 	a.archiveEvent(ctx, archive.Event{
-		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 		Role: "tool", Metadata: imagesMeta(r.Images),
 		ToolResult: &archive.ToolResult{
 			CallID:  r.Call.ID,
 			Content: content,
 			IsError: r.IsError || r.Err != nil,
 			Labels:  append([]model.InfoFlowLabel(nil), r.Labels...),
+			Read:    a.archivedRead(r),
 		},
 	})
 	return body
+}
+
+func (a *Agent) archivedRead(r ToolCallResult) *archive.ToolRead {
+	if a.cfg.Tools == nil {
+		return nil
+	}
+	spec, ok := a.cfg.Tools.Get(r.Call.Name)
+	if !ok || !spec.ReportsRead {
+		return nil
+	}
+	return &archive.ToolRead{Labels: spec.ResultLabels, Text: strings.Join(r.read, "\n")}
 }
 
 func infoFlowMeta(labels []model.InfoFlowLabel) map[string]any {
@@ -1718,8 +1781,10 @@ func infoFlowMeta(labels []model.InfoFlowLabel) map[string]any {
 
 const toolResultCharsPerToken = 4
 
+const judgeNudgePrefix = "[A check of your answer] "
+
 func (a *Agent) canReadOn(profile model.Profile) bool {
-	if a.cfg.Archive == nil || a.cfg.SessionID == "" {
+	if a.cfg.Archive == nil || a.SessionID() == "" {
 		return false
 	}
 	spec, ok := a.cfg.Tools.Get("recall")
@@ -1812,7 +1877,7 @@ func (a *Agent) archiveAssistant(ctx context.Context, resp *model.GenerateRespon
 	}
 	now := time.Now().UTC()
 	ev := archive.Event{
-		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.cfg.SessionID,
+		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
 		Role: "assistant", Content: resp.Text,
 	}
 	if len(resp.ToolCalls) > 0 {
@@ -1828,6 +1893,7 @@ func (a *Agent) archiveEvent(ctx context.Context, e archive.Event) {
 	if a.cfg.Archive == nil {
 		return
 	}
+	e.Origin = a.cfg.Origin
 	e.TraceID = runtrace.IDFromContext(ctx)
 	if err := a.cfg.Archive.Append(e); err != nil {
 		RecordNotSaved.Log(a.ev(ctx), "agent", a.cfg.AgentID, "record", "archive event", "err", err)
@@ -1870,7 +1936,7 @@ func (a *Agent) persistEpisode(ctx context.Context, prompt, response string, tra
 	ep := &episodic.Episode{
 		AgentID:     a.cfg.AgentID,
 		Visibility:  visibility,
-		SessionID:   a.cfg.SessionID,
+		SessionID:   a.SessionID(),
 		SourceRunID: runtrace.IDFromContext(ctx),
 		Prompt:      prompt,
 		Response:    response,
@@ -1973,6 +2039,13 @@ func (a *Agent) noteRouteContext(tokens, workingBytes int) {
 	a.routeContextTokens = tokens
 	a.routeContextBytes = workingBytes
 	a.routeContextKnown = true
+	a.routeMu.Unlock()
+}
+
+func (a *Agent) forgetRoute() {
+	a.routeMu.Lock()
+	a.previousRoute, a.stickyRoute = "", ""
+	a.routeContextTokens, a.routeContextBytes, a.routeContextKnown = 0, 0, false
 	a.routeMu.Unlock()
 }
 
@@ -2214,16 +2287,7 @@ func compactTags(tags []string) []string {
 	return out
 }
 
-func newSessionID() string {
-	const hex = "0123456789abcdef"
-	now := time.Now().UnixNano()
-	buf := make([]byte, 16)
-	for i := range buf {
-		buf[i] = hex[now&0xf]
-		now >>= 4
-	}
-	return "sess_" + string(buf)
-}
+func newSessionID() string { return "sess_" + strings.ToLower(rand.Text()[:16]) }
 
 func episodePrompt(req TurnRequest) string {
 	switch n := len(req.Images); n {

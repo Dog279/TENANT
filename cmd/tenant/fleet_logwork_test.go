@@ -45,7 +45,7 @@ func TestFleetLogSaysWhatACallDidAndWhatWasTurnedAway(t *testing.T) {
 			}
 		}
 	}
-	if e := calls["os_write_file"]; e == nil || field(e, "what") != file || field(e, "outcome") != "ok" {
+	if e := calls["os_write_file"]; e == nil || field(e, "what") != file || field(e, "outcome") != "ok" || field(e, "pictures") != "0" {
 		t.Errorf("the write's line: %+v", e)
 	}
 	if e := calls["os_exec"]; e == nil || field(e, "what") != "uname -a" {

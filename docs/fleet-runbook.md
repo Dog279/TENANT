@@ -130,16 +130,19 @@ becomes a master, and a Tenant with no fleet has none.
 | a machine connected, disconnected and why | `fleet/1101`, `1102` |
 | each call on a machine, with the hash of the machine's own audit record | `fleet/1201` |
 | each step of an update, and one that did not go through | `fleet/1301`, `2301` |
+| a machine took its scheduled jobs, or did not; its record of their results started over, dropped some, or held one that was refused (section 3b) | `fleet/1501`, `2501` to `2504` |
 | the machines' memory: open or unavailable, copies, forgets, and what went wrong | `fleet/3`, `2003`, `1401` to `1408`, `2401` to `2414` |
 
 The Security log keeps the audit record of each operator change and each refusal
-(`security/4321` to `4324`): who made it and from where. No line in either holds an enrollment
-code or the recovery identity. A change made by a `tenant fleet` command while nothing runs
-is still written to the fleet log before the command returns. `docs/EVENTS.md` has every
-event's meaning, cause and what to do.
+(`security/4321` to `4326`): who made it and from where. `4326` is an approved call that can
+change a privacy or browser security setting of a machine. No line in either log holds an
+enrollment code or the recovery identity. A change made by a `tenant fleet` command while
+nothing runs is still written to the fleet log before the command returns. `docs/EVENTS.md`
+has every event's meaning, cause and what to do.
 
 A child machine's own process has no log book: it keeps its audit log and writes to its own
-log and the system's.
+log and the system's. The results of its scheduled jobs reach the master's `cron` log
+(section 3b).
 
 ## 1a. Where the machines reach the master: three routes (TEN-541)
 
@@ -369,10 +372,81 @@ machine in its context (name, OS, online or not). `host` is always a machine's n
 | `fleet_write`, `fleet_edit`, `fleet_copy` | change a file; copy one text file between the master and the machine |
 | `fleet_tools`, `fleet_call` | what else the machine serves (browser, SQL, wiki, local MCP servers), and a call to it |
 
-Every shell command on a machine asks, on the master, until you answer **always**: that
-saves a rule for that machine alone. It does not carry to another machine or to the master.
+A helper your agent starts with `spawn_agent` gets the fleet tools your agent has on at that
+moment. Each of its calls is decided as your agent's would be: the same origin, the same
+machine settings, the same cards. A tool you turned off is off for the helper too, at once; one
+you turn on later is not offered to a helper that is already running. Research runs,
+`tenant orchestrate` and the MCP bridge give their helpers no fleet tools. A task that names a
+tool your agent has and the helper would not have is refused before anything starts, with the
+names.
+
+**Where a command runs.** The agent is told to use a machine only when the task or you name it,
+when the job was given it, or when only it has what the work needs, and to do the rest on the
+master. On a Mac, commands on the master run in the sandbox by default; on Linux and Windows
+they run on the master's own host,
+with no sandbox, unless a profile names `container`. This is guidance to the model and not a
+check. What decides a call on a machine is still that machine's scheme, its ceiling and its
+pause. To be sure where something runs, name the machine in the task, and in the prompt of a
+scheduled prompt job too: the job's list of machines says what it may reach, not where each step
+runs. A shell job you place on a machine runs there.
+
+**A command that does run on a machine is not sandboxed, on a Mac either**, unless that
+machine's own `sandbox` setting says so (section 4).
+
+A shell command on a machine follows that machine's own scheme, which starts as a copy of the
+master's: with `exec` on Allow there it runs unasked. On Ask it asks, on the master, until you
+answer **always**: that saves a rule for that machine alone. It does not carry
+to another machine or to the master.
 A card for a machine names it: the detail starts `[host <id> "<name>"]`, and the dashboard's
 headline says "on your fleet machine <name>".
+
+A call that names a **privacy or browser security setting** asks every time, whatever the
+machine's scheme allows (TEN-734). The settings are:
+
+| What the card says | What names it |
+|---|---|
+| `the macOS privacy database (TCC)` | `TCC.db` or `com.apple.TCC`: a read or a copy of it too |
+| `tccutil, which resets macOS privacy permissions` | `tccutil` |
+| `a browser's settings (defaults)` | `defaults` with `write`, `delete`, `rename` or `import`, and a browser: Safari, Chrome, Chromium, Edge, Firefox, Brave, Arc, Opera, Vivaldi; or the name of its preferences file (`com.apple.Safari.plist`), a read or a copy of it too |
+| `a browser's developer or automation switch` | "Allow JavaScript from Apple Events", "Allow Remote Automation", the Develop menu, `safaridriver --enable` |
+
+- The card's detail says why: `[asked because this can change a privacy or browser security
+  setting: <which>]`.
+- **always** and a session answer cover that one request and save nothing, and an allow rule does
+  not answer it. A `deny` in the scheme or a rule still refuses without asking. A scheduled job is
+  refused, because there is nobody to ask.
+- An approved call is `security/4326`; a denied one is `security/4103`, with the reason in its
+  detail. If the `4326` cannot be written while the Security log is set to refuse, the call is
+  refused.
+- Read are the command, the folder it runs in, text typed into a running process, and the path a
+  file tool writes. Each is read up to 64 KiB; a longer one asks without being read
+  (`text too long to check`). A file's content is not read, and a plain read (`fleet_read`,
+  `fleet_list_dir`) asks nobody, as before.
+
+The check runs on the master (`osys.SettingsChange`), so it holds for a machine on an older
+Tenant too. It reads each simple command twice, as `sh` and as PowerShell, with quotes and
+escapes removed. It matches names in text and is not a boundary:
+
+- Not seen: a name built from a variable, a wildcard or command substitution; an encoded command;
+  a name cut in two by a backslash and a line break; a `defaults` command whose words are on
+  separate lines (a multi-line script) or on both sides of a pipe; a script already on the machine, or written
+  there with `fleet_write` and run by its file name; a program that changes the setting without
+  naming it; a profile that is opened or installed.
+- With computer use on for a machine, the agent can click through System Settings or a browser's
+  menus. Those tools have their own category.
+- Only the names above count. Gatekeeper (`spctl`), System Integrity Protection (`csrutil`), the
+  macOS firewall (`socketfilterfw`), remote login, Windows Defender, UAC, the Windows firewall,
+  SELinux, AppArmor, `ufw`, the files in a browser's profile folder, and its policy files and registry
+  keys do not (a policy file named like the preferences file, `com.google.Chrome.plist`, does). For one of them
+  add a rule: `tenant fleet permissions <name> add "os_exec(spctl *)" ask`.
+- It asks about a mention: `grep tccutil notes.txt` raises a card.
+- The master's own computer is not covered: the same commands there follow the host's modes.
+- Only a call the master makes is read, and the command of a scheduled job the agent places on a
+  machine, when the agent adds the job, turns it on or runs it now. What a machine runs by itself
+  is not read, so the job's own runs ask nobody. Nor is what the operator adds, turns on or runs.
+- `4326` is one record for each approved request, not for each call: a command that the machine's
+  sandbox refuses, and that then asks to run outside it, leaves two. One setting is named when a
+  call matches two. No setting adds a name to the list or turns the check off.
 
 A request over 8,188 bytes is refused without asking, by the machine or, for a machine on an
 older version, by the master: its end could not be shown, and no rule could read it. This
@@ -389,15 +463,136 @@ tenant fleet permissions --group web set exec ask           # the same change to
 ```
 
 A relay (Discord, iMessage) or a cron job reaches no machine, reads included, until you open
-it: `tenant fleet relay discord on`; `/cron fleet <job-id> <machine>...` in the terminal app.
+it. For a relay: `tenant fleet relay discord on`. For a job you set the list, in the terminal
+app or on the dashboard's Scheduled jobs page:
+
+```
+/cron fleet <job-id> <machine|group>...        # this job's own list
+/cron job <job-id> fleet default               # back on the default list
+/cron defaults fleet <machine|group>...|none   # what every job on the default list may reach
+```
+
+A job from before the update keeps the list it has, an empty one too: it reaches nothing new
+until `/cron job <job-id> fleet default`. So does a job added with the dashboard's API key.
+
+A group in a list is its members at each run, so a machine you add to the group is reached from
+the next run by every job that names it. The agent may name machines (never a group) for a job it
+schedules on your own turn, within the default list and only if you let it
+(`/cron defaults agent fleet ask`; `fleet-exec` for a job with execute; both start at deny). Each
+call the job makes still meets that machine's own scheme, and with nobody there, ask means no.
+
+That is reach: the job runs on the master and works on the machine through the `fleet_*`
+tools, so it needs the link. A job can also be **placed** on a machine, which then runs it by
+itself: section 3b.
 
 What comes back from a machine is framed (`[fleet web1 (m…, linux): os_exec. …]` down to
 `[/fleet …]`) and labelled untrusted. Text one machine returned that turns up in a later
 outbound call meets the egress check; after a turn has read from one machine, anything but a
-plain read on another asks, whatever that machine's scheme says.
+plain read on another asks, whatever that machine's scheme says. A turn and the helpers it
+started count as one here: what a helper read on one machine makes a write on another ask,
+whichever of them makes it. A helper started from an iMessage turn is not stopped when that turn
+ends, and it keeps the ended turn's state: what the next turn reads does not make its writes ask.
 
-A picture a tool makes on a machine (a screenshot, an image file read) stays there: the link
-carries text. The result says so.
+The picture a screen tool makes on a machine (a look, and the picture after each action) comes
+back with the result of `fleet_call`, and the master's model is shown it, under a name the master
+writes (`web1: picture 1 of 1`).
+
+- A picture leaves a machine only with a call in which the tool asked the master for something
+  and was allowed. An image file read (`os_read_image`) and a page's screenshot
+  (`web_screenshot`) ask nobody, so their pictures stay on the machine, and the call fails and
+  says so. The file was still read and the screenshot is still saved on the machine.
+- The machine sizes a picture before it sends it: at most 1568 pixels on the long side and 1.15
+  megapixels, as a png or a jpeg. The master says with each call how much it takes. One answer
+  carries at most four pictures and 1.5 MiB of them, and the master takes a whole png or jpeg of
+  that size and nothing else. A jpeg of more than 100 scans is refused before it is decoded: each
+  scan costs the sender a few bytes and the master a pass over the whole picture.
+- A picture goes with a call's first answer only: `fleet_process` with `result` has none.
+- When a picture cannot go, none of that call's pictures do, the call fails, and its first line
+  says why. A master or a machine on v0.4.3-rc.2 or older carries text only: the look fails and
+  says which side to update. With an older machine that is known only after the call, so you may
+  approve a look that then fails.
+- `fleet/2203` records each time a picture did not reach the model.
+
+### A command that goes around the fleet
+
+`ssh`, `scp` or `sftp` run on the master to one of its machines is not a fleet call: the
+machine's audit log has no record of it, and its pause, ceiling and approval settings do not
+apply. So a command of the agent's that opens one of the three to a machine's fleet name (with or
+without a domain: `web1`, `web1.example.com`), or to the address its link comes from, or to an
+alias of either in the ssh configuration (Tenant asks `ssh -G`, which opens no connection to it),
+asks first, every time. The request is `os_exec_around_fleet`, in the `exec` category. `exec` on allow, a
+session answer, an **always** answer or a rule for the ssh command does not answer it; `exec` on
+deny, or a rule that denies `os_exec` or the command (`os_exec(ssh *)`), refuses it without a card,
+and a tool rule with that exact name allows it for good. After a yes the command goes through the
+usual approval of a command, so with `exec` on ask there are two cards. The agent of a scheduled
+job is refused, and so is a shell job the agent would make for this computer.
+
+The card shows the command, and after it one of these:
+
+- `[AROUND THE FLEET: ssh to web1 (m…), one of your fleet machines. Sent this way the command is
+  not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
+  approval settings do not apply.]`
+- `[AROUND THE FLEET: ssh to web1 (m…, "build" in the ssh configuration), one of your fleet
+  machines. Sent this way …]`, the rest as above: `build` is what the command says, and the ssh
+  configuration leads from it to web1, as its host or as a jump host.
+- `[AROUND THE FLEET: ssh to "nas". The command brings ssh settings of its own (-F or
+  ProxyCommand), which Tenant does not read, so Tenant cannot tell whether this is one of your
+  fleet machines. If it is, the command is not a fleet call: …]` Any destination asks, once the
+  fleet has a machine. The way out for a scheduled job's agent, which is refused: put the host in
+  the default ssh configuration.
+- `[AROUND THE FLEET: ssh to "nas". Tenant could not find out from ssh (ssh -G) where this goes, so
+  Tenant cannot tell whether this is one of your fleet machines. If it is, the command is not a
+  fleet call: …]` ssh failed (an error in the configuration, or a `${VARIABLE}` in it that Tenant
+  does not pass on), gave no answer in 2 seconds, or the command has more than 8 destinations to
+  look up.
+- `[AROUND THE FLEET: ssh to a destination Tenant cannot read. The command works it out only when it
+  runs, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
+  not a fleet call: …]` The destination is written by a `$(...)` or a backtick. A name in a variable
+  (`ssh $h` in a loop) does not ask. With `-F` as well, the reason given is the one about settings.
+- `[AROUND THE FLEET: ssh to "web1". The fleet's machine list (fleet.json) cannot be read right
+  now, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
+  not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
+  approval settings do not apply.]` While the list cannot be read, every `ssh`, `scp` and `sftp`
+  with a destination asks.
+
+To see what Tenant sees: `ssh -G <alias>`, the lines `hostname` and `proxyjump`. The lookup runs
+before the card, and before a rule refuses the command. It reads the ssh configuration of the
+account Tenant runs as, and runs the `Match exec` lines in it. The command supplies one word, the
+host name, and only letters, digits and `. _ : -`. On macOS the lookup and what `Match exec` starts
+run in the command sandbox, whatever the sandbox settings say, with no network and nothing to write
+to; when that sandbox cannot start there is no lookup, and the command asks. On Linux and Windows they
+run as Tenant's account outside any sandbox, also when the command itself would be confined. Keep the
+configuration, and every file it includes or runs, out of the folders the agent may write to. With no
+ssh on Tenant's PATH the word is compared as written, and a command that names ssh, scp or sftp by
+its path asks.
+
+A command that opens several machines asks once: the one card names them all (at most 16, then how
+many more). `fleet/2204` records each named machine with the answer to this request. Approved there
+does not mean the command ran: the usual approval of a command comes after it.
+
+It catches an agent looking for another way in. It does not stop a command written to get past
+it. Not seen:
+
+- a DNS name that is not the machine's fleet name, also as the `HostName` of an alias, the address
+  of a machine that is not connected to this process (a paused one is not), also as the `HostName`
+  of an alias, an IPv6 address without brackets, and any `-o` option but `HostName`, `ProxyJump`
+  and `ProxyCommand`;
+- a name written with a variable, what only `Match user` or `Match tagged` would change, on macOS a
+  `Match exec` line that needs the network or writes a file (it counts as not matching), a
+  `ProxyCommand` in the configuration, and `scp -S`;
+- a `$(...)` or a backtick as the destination of an ssh that another program starts (`setsid`;
+  `sshpass` is seen) or that runs on the far side, or as the program itself (`$(which ssh) web1`);
+- a machine that is not confirmed yet;
+- rsync, mosh, PuTTY's tools and PowerShell remoting;
+- ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running
+  process, or a scheduled shell job of the operator's own (the agent may not add, edit, turn on or
+  run now a shell job for this computer that does it, whatever it may schedule);
+- a command on one fleet machine that opens ssh to another;
+- PowerShell's `Start-Process` with its arguments written as an array, `@('-t','web1')`;
+- a host that comes after a quoted path with a space, on a line that also has an escaped quote
+  (`ssh -i "/keys/my key" web1 "echo \"hi\""`).
+
+If the agent should have no such way in at all, take the SSH login off the master.
 
 ## 3a. Groups and default categories (TEN-546)
 
@@ -521,11 +716,89 @@ These changes take a signed-in browser. The API key gets no more than it had: it
 update one machine (`tenant fleet update` uses it), and it makes none of the changes in this
 section.
 
+## 3b. Scheduled jobs on a machine (TEN-743)
+
+A job placed on a machine is one command. The machine runs it by its own clock, link or no
+link, and reports every run to the master once. Place one from the terminal app, with
+**Where** on the dashboard's Scheduled jobs page, or let the agent do it (`runs_on`, within
+what you let it schedule: `docs/changes/cron-permissions.md`):
+
+```
+/cron add on=web1 @daily | df -h /
+/cron                       # where each job runs, how it stands there, its next run
+/cron run <job-id>          # now, on the machine; refused when it is offline
+/cron rm <job-id>
+```
+
+It is a command and not a prompt, because only the master has a model. It is not edited or
+moved: remove it and add it again.
+
+**What the machine does.** It keeps its jobs and their results in `child-jobs.json` in the
+child's folder. A command runs as the account the child runs as (root or SYSTEM for the
+machine's own child), through the same gate as a call from the master: pause, the ceiling, the
+tool list, the audit log and the sandbox. A command that looks destructive is refused at every
+run, and so is one that names a file the machine keeps secret (the child's folder, the credential
+stores, its `secret_paths`), as a call of `os_exec` is; the run's output then says which file.
+A job never overlaps itself, and ends at the time limit for jobs (`cron.per_run_minutes`).
+Its schedule is read in the job's time zone, else in `cron.timezone`, else in the machine's own.
+The output also says when the sandbox ended the command at a limit or refused it a write.
+
+No job starts while `child-jobs.json` cannot be saved: the machine then answers `could not save
+its jobs` with the reason, and sends no result until a save works. A machine that
+waits for its running work to finish before an update starts no job either, nor does the update's
+trial run. Both leave the schedule as it is, so the process that follows starts what came due.
+`/cron run` during an update is refused; ask again in a minute.
+
+**What the master does.** Every 30 seconds, and at once after a change, the Tenant that holds
+the fleet's links sends each connected machine its whole list of jobs and takes the results it
+does not have yet. The machine numbers its results and keeps each until the master says it has
+it, so a lost link loses none and repeats none. A result is a run in the `cron` log
+(`cron/1003`, `cron/2011` when it failed): start, duration, exit code and the last 2,000 bytes
+of output, with secrets masked, marked as that machine's words and untrusted. **Runs** on the
+job's card opens them; `log:cron data.name:web1` finds every run of one machine. How far the
+master has taken each machine's results is in `<data dir>/fleet-jobs.json`.
+
+**Missed and unknown.** A run found due more than 5 minutes late is not started. It is counted
+as missed, and so is one that came due while the machine was paused or while the job's last run
+was still going. The machine reports it when it next can: `cron/2012`, and the built-in alert
+`fleet-job-missed`. While a machine is out of reach the master does not guess: the job is
+`unknown`, not failed.
+
+**What holds a job.** A held job stays on the machine, turned off, and its runs are not counted
+as missed. Three things on the master hold one: the switch (`/cron exec off`), **Run commands**
+on Deny for the job, and a deny for the command in the machine's own scheme. Ask in that scheme
+does not hold a job you placed.
+
+| You do | Its jobs |
+|---|---|
+| `tenant child pause` on the machine | what runs is ended; nothing starts until `resume` |
+| pause it on the master | the same, once the machine has heard; the jobs show as `unknown` |
+| revoke it, and keep its scheme | they stay on the master as `unknown`; the machine's child stops |
+| revoke it and delete its scheme, or remove it | they are removed on the master (`security/4703`, `cron/5011`) |
+| `tenant child rehome` to another master | the machine drops the old master's jobs and results |
+| `tenant child uninstall`, or a wipe | `child-jobs.json` is deleted |
+
+**A machine that cannot hear its master keeps its last jobs.** A job turned off or removed, the
+switch, and a pause or revoke on the master all wait for a link. On the machine itself
+`tenant child pause` stops them at once, and a lower ceiling or a shorter tool list refuses the
+next run. A run the machine refuses is reported as failed, with the reason.
+
+**Limits.** 16 jobs a machine; 8,188 bytes a command (put a longer script in a file there and
+run the file); 24 hours a run; the newest 1,024 results kept while the master is away. A
+machine on an older Tenant takes no jobs: they show as `not placed` until you update it.
+`tenant child status` does not list the jobs. A crontab, launchd job or scheduled task made on
+the machine by hand, or by a command, is not seen or touched.
+
+**In the logs.** Who added, changed or removed a job is in the Security log (`security/4701`
+to `4703`; `4701` names the machine and the account). Whether the machine took its jobs is in
+the `fleet` log (`fleet/1501`, `2501` to `2504`). The machine's audit log has each change of its
+jobs (`fleet/jobs`) and each run (`os_exec`), written before it happens.
+
 ## 4. On the machine
 
 ```
 tenant child status      # connected / waiting for confirmation (with the digits) / paused / rejected / offline; exit 3 unless connected
-tenant child pause       # drops the link, stops running calls and background commands; survives restarts
+tenant child pause       # drops the link, stops running calls, background commands and scheduled jobs; survives restarts
 tenant child resume
 tenant child audit       # checks the chain of the audit log of the master's calls
 tenant child uninstall   # removes the service and the machine's key; the audit log stays
@@ -556,9 +829,39 @@ operator on the master is not asked.
 `no-exec` and `read-only` are limits the master cannot lift. `full` with the host sandbox is
 advisory: a command runs as the account that owns `child.json`.
 
+`"sandbox"` is what the machine's commands, and the jobs placed on it, run in. It is `host`
+unless `tenant child install --sandbox` said otherwise, and `host` confines nothing. To change
+it, edit the key in `child.json` on the machine, as the account that owns the file (root or an
+administrator for the machine's own child): `restricted` (macOS only) or `container` (needs
+Docker). The next call uses it, with no restart and no new enrollment. `tenant child status`
+shows it at once; the master's Fleet page shows it after the machine's next connection. A
+backend the machine does not have runs nothing, and while the file is not valid the machine
+serves nothing.
+
+Know what `restricted` costs on a machine you manage. A command there has no folder it may
+write to, the temp folders included, so many ordinary scripts fail. When a refused write shows
+in the output, the machine asks to run the command again outside the sandbox, each time:
+**always** saves nothing for a fleet machine. A command that hides the error just fails. A
+scheduled job placed there, and a background command, are refused the write with nobody asked,
+and a command still running at its timeout is ended. The network stays open, and files that are
+not on the secret lists can still be read. Look at the machine's `sandbox` category too: on
+Allow, which a new machine copies from the master, the second run happens outside the sandbox
+and asks nobody. It suits a machine the agent mostly looks at. For one it may only read, the
+`read-only` ceiling is firmer.
+
+With `container`, a command runs in a container with no network and none of the machine's
+folders, so it cannot manage the machine.
+
 Every call is in the machine's audit log (`<child dir>/audit/audit.jsonl`, hash-chained, and a
 line in the system log) before it runs. The master's own record of the call (`fleet` log,
 event `fleet/1201`) carries the hash of that record, so the two can be laid side by side.
+
+Both of a call's audit records, the one before it runs and the one after (`done`), have `by`: the
+agent on the master that made the call, by the last 64 bytes of its id. A master on an older
+Tenant sends no name, and then there is no `by`. It is a label; nothing is decided on it.
+`fleet/1201` has the same string as `agent`, and `pictures`, how many pictures the answer carried.
+The `done` record of a call that made a picture says in `note` how many went and each one's size
+and SHA-256, or why none went. The picture itself is never in the log.
 
 ## 4a. Computer use on a machine
 
@@ -570,6 +873,7 @@ until it is switched on, on the machine or from its master:
 tenant child desktop enable      # on the machine: an elevated terminal, for the machine's own child
 tenant child desktop disable
 tenant child desktop             # how it stands; `tenant child status` says so too
+tenant child desktop access      # on a Mac: macOS asks, on its screen, for the two permissions this needs
 
 /computer enable --fleet web1    # on the master, in the terminal app; the machine has to be connected
 /computer disable --fleet web1
@@ -594,7 +898,9 @@ turned over the link, and only the process that holds the fleet has the links.
   log while it runs: a `desktop` record whose `from` and `to` are `on` and `off` (a child that
   starts with the switch on writes one with an empty `from`) and whose `by` says whether a
   command on the machine or the master, over the link, made it. The master's side is event
-  5004 in the fleet log.
+  5004 in the fleet log. On a Mac the same kind of record also carries `macOS asked for access`
+  (with whose request it was, written before macOS is asked) and, when what macOS allows
+  changes, `access: screen on, input off` and the like, `by` macOS.
 - With it on, the master's agent lists the machine's tools with `fleet_tools` and calls one
   with `fleet_call`. The master refuses the call unless the turn was started at its
   terminal app or in a signed-in browser, on the master or elsewhere: not Discord, iMessage, a
@@ -612,11 +918,88 @@ turned over the link, and only the process that holds the fleet has the links.
 A child installed as the machine's own service runs as root, and root has no screen. On a Mac
 it starts `screencapture`, `osascript` and `open` through `launchctl asuser <uid> sudo -u #<uid>`,
 in the session of the user logged in at the console, as that user; with nobody logged in the
-tools answer that there is no screen. macOS then decides, for that user, whether Tenant may
-record the screen and control the computer. **This path has not been run on a real machine's
-service.** Expect to switch Tenant on under Screen & System Audio Recording and under
-Accessibility on that Mac; if macOS will not grant a service, the next step is a small agent
-in the user's session that the child talks to.
+tools answer that there is no screen.
+
+**macOS's two permissions.** To see the screen Tenant needs Screen & System Audio Recording, and
+to click and type it needs Accessibility. macOS takes either only from a person at that Mac, or
+in part from a management profile (below); no command grants them, `sudo` included. macOS gives a
+permission to the program responsible for the process that asks. Under `sudo` in a terminal that
+is the terminal app, so the running child asks, not the install command. **The request has not
+yet been seen on a real Mac's service**: whether macOS shows it for one, names Tenant in it, and
+lists Tenant is still to be tried.
+
+- `tenant child install` ends by asking for both, with computer use still off. At a terminal it
+  waits for the answer; without one it asks, says so and returns. It asks only for what is off;
+  with both on it says so and ends.
+- Turning computer use on, on the Mac or from its master, checks both once and asks for what is
+  off. With both on nothing is asked. `tenant child desktop enable` at a terminal then waits for
+  the answer, up to about five minutes, as `access` does. Ctrl-C ends the wait and not the
+  requests, and the command exits 0 whatever the answer. A switch turned on from the master
+  still asks if the master stops waiting for the check. A child that starts with the switch
+  already on asks nothing.
+  Turning the switch off does not end a request that is open.
+- `tenant child desktop access`, in an elevated terminal for the machine's own child, asks again
+  and waits. Run during a wait, it opens the list again.
+- On the master, **Ask on its screen** on the machine's page (Fleet, the machine, Computer use)
+  asks for the same. It takes a signed-in browser, not the API key, and computer use switched on
+  for that machine. Pressed again during a wait it changes nothing. The page shows what macOS
+  allows; reload it to see an answer. With computer use off it shows what the Mac last saw.
+- System Settings opens at the list, macOS shows its request, and the person at the Mac switches
+  Tenant on: first Screen & System Audio Recording, then Accessibility. If Tenant is not in the
+  list, press **+** under it, then Command-Shift-G, and enter the binary's path, which the command
+  prints (`/usr/local/bin/tenant` for the usual install).
+- With nobody logged in at the Mac's screen nothing is asked, and the command and the page say so.
+  Log in there and ask again.
+- A child held with `tenant child run` is the terminal app to macOS: the switches are then the
+  terminal app's, not Tenant's.
+
+The command reaches the child through a marker file in the child's directory, `child-access-ask`,
+which the child takes away as it reads it; one older than two minutes is dropped. The child may
+take it the moment it is there, so its protection is checked before it is put in place
+(`secrets.HandOver`) and a marker that is gone again is not a failure. The trial run
+of an update leaves the marker for the process that follows, and asks for nothing. The child reads
+what macOS allows first: with both on it asks nothing and leaves no `macOS asked for access`
+record. It writes what macOS allows to `child-access.json`, which `tenant child status` reads. One
+wait runs at a time, for 5 minutes from the last request made on the machine, with a check every
+2 seconds; a wait ends early when both are on. Outside a wait the child checks only when a request
+is left on the machine, when its master asks, and when its master turns computer use on; not at all
+for its master while computer use is off.
+
+If a switch is on and Tenant still says off, restart the child and ask again:
+
+```sh
+sudo launchctl kickstart -k system/com.tenant.child        # the machine's own child
+launchctl kickstart -k gui/$(id -u)/com.tenant.child       # a child installed with --dir
+```
+
+**After an update** expect both to be off again, until Tenant is signed with a Developer ID: macOS
+ties them to the exact binary, and an update replaces it. The lists may still show Tenant as on.
+Remove its row from both (select it, press **-**), then ask again.
+
+**A managed Mac.** `scripts/macos/tenant-computer-use.mobileconfig` is a template of a privacy
+profile; the comment at its top says what to fill in. macOS takes it only from a device-management
+(MDM) server, not installed by hand. It allows Accessibility with nobody asked. No profile can
+allow Screen & System Audio Recording: this one lets a standard user switch it on without an
+administrator's password. Until Tenant is signed with a Developer ID the profile names the hash of
+one binary, so it differs on every Mac and has to be filled in again after every update. Apple
+marks this kind of profile deprecated from macOS 27.
+
+**What the two permissions reach.** macOS gives Screen & System Audio Recording and Accessibility
+to the Tenant binary, not to the screen tools. Every process the child starts is expected to hold
+them, a command run through `fleet_exec` included: such a command can start `screencapture`, or
+post keys, in the logged-in user's session the way the child itself does. It does not pass the
+computer-use switch, the `computer` approval, the rule about where a turn came from, or the
+terminal guard. It passes what any command passes: the machine's ceiling, and that machine's
+`exec` setting on the master. Since `tenant child install` asks for both while the switch is off,
+this holds on every Mac whose person approved them; before, it held only where someone had added
+Tenant by hand. A `no-exec` or `read-only` ceiling closes it, because no command runs. Of the
+sandboxes other than `host`, `container` runs the command away from the Mac's session;
+`restricted` has not been tried against this. All of this is expected from how macOS assigns the
+permission and has not been tried on a Mac. The marker `child-access-ask` is as protected as the
+child's directory: the file tools refuse it, but a command under a `full` ceiling with the `host`
+sandbox can create it. The child then asks macOS for what is off, and the audit record says
+`a command on this machine`, which is where it ran; the `call` record before it in the same log
+shows the master's command. Asking grants nothing.
 
 With both switched on, macOS may still put up a dialog of its own, the first time the screen
 is read and again from time to time: the program "is requesting to bypass the system private
@@ -636,8 +1019,8 @@ An older Tenant's `tenant child audit` also refuses a log that holds a `desktop`
 
 ```
 tenant fleet revoke web1                    # at a terminal: asks whether to keep or delete its scheme
-tenant fleet revoke web1 --keep-scheme      # the record and the scheme stay under its id
-tenant fleet revoke web1 --delete-scheme    # both go
+tenant fleet revoke web1 --keep-scheme      # the record and the scheme stay under its id; its scheduled jobs stay, held
+tenant fleet revoke web1 --delete-scheme    # both go, and its scheduled jobs here
 ```
 
 From then on the master refuses the machine's certificate. The process that holds the fleet
@@ -677,8 +1060,8 @@ child then deletes, in this order:
 
 1. its fleet key and `child.json`: from here it cannot connect, whatever else fails;
 2. the rest of its own files: the copies of its memory, its audit log, `config.json` and
-   `credentials.json`, its link and update records, the pause mark, its working directory
-   (`<child dir>-data`), and the Tenant binary kept from before the last update;
+   `credentials.json`, its scheduled jobs, its link and update records, the pause mark, its
+   working directory (`<child dir>-data`), and the Tenant binary kept from before the last update;
 3. its directory: the machine's own (`/etc/tenant/child` and the like) goes whole; one you named
    with `--dir` goes only if nothing else is in it, and what is not the child's stays;
 4. its own service, from inside it: the unit file first, then the job (launchd), a disable and
@@ -1137,6 +1520,9 @@ A call made while the machine is offline fails at once; nothing is queued. A cal
 when the link drops returns "OUTCOME UNKNOWN" (below). The machine dials again by itself and is
 online as soon as a link is made; there is no command to bring it back.
 
+Jobs placed on the machine go on without the link; their results come with the next one
+(section 3b).
+
 ## 7. When things go wrong
 
 | You see | It means |
@@ -1144,6 +1530,11 @@ online as soon as a link is made; there is no command to bring it back.
 | `fleet: <name> is offline: offline since …` | no link. Nothing was sent, nothing is queued. A dead link is noticed within a minute (two missed 30 s pings). |
 | `fleet: OUTCOME UNKNOWN … call <id>` | the link dropped mid-call. The call was not sent again. When the machine is back: `fleet_process {"host":…,"action":"result","id":"<id>"}`. The machine keeps the last 32 results (2 MiB at most) for ten minutes; a pause or a restart of its child drops them. The id of a call is also in the machine's audit log. |
 | `fleet: OUTCOME UNKNOWN. <name> answered call <id> at a moment when this master could not read its fleet.json` | nothing a machine sends is read while `fleet.json` cannot be read, a tool's result included; a machine's ask whether it may take a gated action is answered no. The call ran and was not sent again; the machine still has the result: `fleet_process {"host":…,"action":"result","id":"<id>"}` once `fleet.json` reads again (`tenant fleet list` says why it does not). |
+| a job on Scheduled jobs: `unknown` | nothing can be said about it now: the machine is offline, paused, revoked or gone, or this Tenant does not hold the fleet's links (another process does). The line under it says which. An offline machine still runs it, and the results come when it links again. |
+| a job on Scheduled jobs: `not placed` | the machine did not take the job. `fleet/2501` in the `fleet` log says why: a Tenant from before jobs on machines (update it), a schedule or time zone it cannot read, its `child-jobs.json` that it could not save (then none of its jobs starts). It is tried again every 30 seconds. |
+| `fleet/2502`: a machine "started its record of job results over" | its `child-jobs.json` was deleted, damaged or put back from an older copy. Results it had not reported are lost; its jobs are put back at once. Expected after a reinstall; otherwise find out what changed the file. |
+| `fleet/2503`: a machine "dropped … job results" | it was away for longer than 1,024 results. The runs happened; the oldest results are gone. Schedule the job less often, or keep the master reachable. |
+| `fleet/2504`: a job result "was not recorded" | the job was removed here while the machine was away and still ran there: nothing to do. For a job the machine was never given, treat the machine as compromised and revoke it. |
 | `tenant serve (process N) holds the fleet, on …` | this process does not hold the links; work from that one. |
 | every call refused: "fleet.json cannot be read: fleet.json was here and is gone" | `fleet.json` was moved or deleted while this Tenant was running. Tenant does not take that for an empty fleet: no machine is told it is revoked and none loses its link (a machine that asks to take a gated action is told no), calls and enrollments are refused, and no new file is written in its place. Put the file back and the fleet carries on by itself. Until it is back, run no `tenant fleet` command that changes the fleet from a shell: a command started without the file sees no fleet and writes a new, empty `fleet.json`, which the running master then reads as its fleet, and every connected machine is told it is revoked. To start the fleet over on purpose, move `fleet-identity.pem` away as well and run `fleet init`, from a shell or in the running Tenant. |
 | Update page: ERROR 31, and on the machine's page "has not redialled since …" | the machine took an update, never said how it went, and has no link now. It may be restarting, rolled back and unable to reach the master, or off. Look at it: `tenant child status` on the machine shows its last update. Its word is recorded here when it links again. |

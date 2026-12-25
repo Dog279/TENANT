@@ -27,6 +27,8 @@ type dashboardManager struct {
 	cfg          dashboard.Config
 	runner       dashboard.AgentRunner
 	transcript   func() []working.Message
+	chat         dashboard.ChatControl
+	chats        dashboard.ChatSessionControl
 	tools        dashboard.ToolControl
 	mem          dashboard.MemoryControl
 	cron         dashboard.CronControl
@@ -149,9 +151,7 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 		return m.cfg.Addr, err
 	}
 	srv := dashboard.New(m.cfg, m.runner, m.tools, m.mem, m.broker, m.log)
-	if m.transcript != nil {
-		srv.SetTranscript(m.transcript)
-	}
+	m.wireChat(srv)
 	if m.cron != nil {
 		srv.SetCron(m.cron)
 	}
@@ -261,6 +261,14 @@ func (m *dashboardManager) enable(wait time.Duration) (string, error) {
 		}
 	}
 	return m.addr, nil
+}
+
+func (m *dashboardManager) wireChat(srv *dashboard.Server) {
+	srv.SetTranscript(m.transcript)
+	srv.SetChat(m.chat)
+	if m.chats != nil {
+		srv.SetChatSessions(m.chats)
+	}
 }
 
 func (m *dashboardManager) Disable() error {

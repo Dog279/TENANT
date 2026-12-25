@@ -2,7 +2,22 @@ package archive
 
 import "time"
 
+const (
+	KindMidTask    = "mid_task"
+	KindJudgeNudge = "judge_nudge"
+)
+
 const turnWindow = time.Minute
+
+type TaskStarts struct{ trace string }
+
+func (s *TaskStarts) Next(role, kind, traceID string) bool {
+	if role != "user" || kind == KindMidTask || kind == KindJudgeNudge || traceID != "" && traceID == s.trace {
+		return false
+	}
+	s.trace = traceID
+	return true
+}
 
 func (r *Reader) Turn(sessionID, prompt string, at time.Time) ([]Event, error) {
 	if sessionID == "" {
@@ -15,21 +30,21 @@ func (r *Reader) Turn(sessionID, prompt string, at time.Time) ([]Event, error) {
 		}
 		events = append(events, ev)
 	}
-	start := -1
+	start, end := -1, len(events)
+	var tasks TaskStarts
 	for i, ev := range events {
-		if ev.Role == "user" && ev.Content == prompt && !ev.Timestamp.After(at.Add(turnWindow)) {
-			start = i
+		kind, _ := ev.Metadata["kind"].(string)
+		if !tasks.Next(ev.Role, kind, ev.TraceID) {
+			continue
+		}
+		if ev.Content == prompt && !ev.Timestamp.After(at.Add(turnWindow)) {
+			start, end = i, len(events)
+		} else if start >= 0 && end == len(events) {
+			end = i
 		}
 	}
 	if start < 0 {
 		return nil, nil
-	}
-	end := len(events)
-	for i := start + 1; i < len(events); i++ {
-		if events[i].Role == "user" {
-			end = i
-			break
-		}
 	}
 	return events[start:end], nil
 }

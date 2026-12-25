@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +56,7 @@ func TestChildClipsResults(t *testing.T) {
 	}
 	res := big(3<<20, "b")
 	again, err := r.mgr.Result(ctxFor(t), id, res.CallID)
-	if err != nil || again != res {
+	if err != nil || !reflect.DeepEqual(again, res) {
 		t.Errorf("the kept result: %d bytes, clipped=%v, %v", len(again.Text), again.Clipped, err)
 	}
 	r.echo(t, id)
@@ -375,4 +377,177 @@ func TestChildKeepsFewResults(t *testing.T) {
 		t.Errorf("a call over the limit = %v", err)
 	}
 	c.finish("now", callResult{})
+}
+
+type accessCall struct{ on, ask bool }
+
+func desktopKid(t *testing.T) (ask func(params string) (map[string]any, error), k *kid, calls *[]accessCall) {
+	t.Helper()
+	k = newRig(t).kid(t, "box", StateConfirmed)
+	k.c.cfg.DesktopBuilt = true
+	calls = new([]accessCall)
+	k.c.cfg.DesktopAccess = func(_ context.Context, on, ask bool) *DesktopAccess {
+		*calls = append(*calls, accessCall{on, ask})
+		return &DesktopAccess{Screen: true, Asking: ask}
+	}
+	l := &childLink{c: k.c}
+	return func(params string) (map[string]any, error) {
+		t.Helper()
+		raw, err := l.HandleRequest(context.Background(), methodDesktop, json.RawMessage(params))
+		if err != nil {
+			return nil, err
+		}
+		var res map[string]any
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatal(err)
+		}
+		return res, nil
+	}, k, calls
+}
+
+func TestDesktopAnswersWithAccessOnlyWhenAsked(t *testing.T) {
+	ask, k, calls := desktopKid(t)
+	for _, params := range []string{``, `{}`, `{"set":false}`, `{"access":false,"ask":false}`} {
+		res, err := ask(params)
+		if _, has := res["access"]; err != nil || has || res["on"] != false {
+			t.Errorf("%q = %v, %v", params, res, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("the machine was asked for its access %d times without a request", len(*calls))
+	}
+	read := func(on bool) {
+		t.Helper()
+		*calls = nil
+		res, err := ask(`{"access":true}`)
+		access, _ := res["access"].(map[string]any)
+		if err != nil || res["on"] != on || access["screen"] != true || access["input"] != false {
+			t.Errorf("a read with the switch %v = %v, %v", on, res, err)
+		}
+		if !slices.Equal(*calls, []accessCall{{on: on}}) {
+			t.Errorf("a read with the switch %v called %+v", on, *calls)
+		}
+	}
+	read(false)
+	if _, err := ask(`{"set":true}`); err != nil {
+		t.Fatal(err)
+	}
+	read(true)
+
+	k.c.cfg.DesktopAccess = func(context.Context, bool, bool) *DesktopAccess { return nil }
+	if res, err := ask(`{"access":true}`); err != nil || len(res) != 2 {
+		t.Errorf("a machine with nothing of the kind = %v, %v", res, err)
+	}
+	k.c.cfg.DesktopAccess = nil
+	if res, err := ask(`{"access":true,"ask":true}`); err != nil || len(res) != 2 {
+		t.Errorf("a machine without the callback = %v, %v", res, err)
+	}
+}
+
+func TestASwitchOnStillAsksWhenTheMasterHangsUp(t *testing.T) {
+	_, k, _ := desktopKid(t)
+	for _, step := range []struct {
+		params string
+		ended  bool
+	}{
+		{`{"set":true}`, false},
+		{`{"access":true}`, true},
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		calls := 0
+		k.c.cfg.DesktopAccess = func(ctx context.Context, _, _ bool) *DesktopAccess {
+			calls++
+			cancel()
+			if ended := ctx.Err() != nil; ended != step.ended {
+				t.Errorf("%s: the check ended with the master's request: %v, want %v", step.params, ended, step.ended)
+			}
+			return nil
+		}
+		if _, err := (&childLink{c: k.c}).HandleRequest(ctx, methodDesktop, json.RawMessage(step.params)); err != nil || calls != 1 {
+			t.Errorf("%s: %d checks, %v", step.params, calls, err)
+		}
+	}
+}
+
+func TestSwitchingOnAsksForAccessOnce(t *testing.T) {
+	ask, k, calls := desktopKid(t)
+	for i, step := range []struct {
+		params string
+		asks   bool
+	}{
+		{`{"set":true}`, true},
+		{`{"set":true}`, false},
+		{`{"set":false}`, false},
+		{`{"set":true}`, true},
+	} {
+		*calls = nil
+		res, err := ask(step.params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access, has := res["access"].(map[string]any)
+		var want []accessCall
+		if step.asks {
+			want = []accessCall{{on: true, ask: true}}
+		}
+		if !slices.Equal(*calls, want) || has != step.asks || has && access["asking"] != true {
+			t.Errorf("step %d, %s: called %+v and answered %v, want asked %v", i, step.params, *calls, res, step.asks)
+		}
+	}
+	if _, err := ask(`{"set":false}`); err != nil {
+		t.Fatal(err)
+	}
+	k.c.cfg.DesktopAccess = func(context.Context, bool, bool) *DesktopAccess {
+		if cur, err := LoadChild(ChildPath(k.dir)); err != nil || !cur.Desktop {
+			t.Errorf("asked before the switch was saved: %+v, %v", cur, err)
+		}
+		return nil
+	}
+	if res, err := ask(`{"set":true}`); err != nil || len(res) != 2 {
+		t.Errorf("switching on a machine with nothing to ask for = %v, %v", res, err)
+	}
+}
+
+func TestDesktopAskIsRefusedWhileTheSwitchIsOff(t *testing.T) {
+	ask, k, calls := desktopKid(t)
+	for _, params := range []string{`{"ask":true}`, `{"access":true,"ask":true}`} {
+		if _, err := ask(params); code(err) != codeUnavailable || !strings.Contains(err.Error(), "switched off") {
+			t.Errorf("%s with the switch off = %v", params, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("a refused request reached the machine's system: %+v", *calls)
+	}
+	want := []accessCall{{on: true, ask: true}}
+	res, err := ask(`{"set":true,"ask":true}`)
+	if access, _ := res["access"].(map[string]any); err != nil || res["on"] != true || access["asking"] != true {
+		t.Errorf("switched on and asked = %v, %v", res, err)
+	}
+	if !slices.Equal(*calls, want) {
+		t.Errorf("switched on and asked called %+v", *calls)
+	}
+	if cur, err := LoadChild(ChildPath(k.dir)); err != nil || !cur.Desktop {
+		t.Errorf("the switch was not saved: %+v, %v", cur, err)
+	}
+	*calls = nil
+	if _, err := ask(`{"ask":true}`); err != nil || !slices.Equal(*calls, want) {
+		t.Errorf("a request with the switch on = %v, called %+v", err, *calls)
+	}
+	*calls = nil
+	if _, err := ask(`{"set":false,"ask":true}`); code(err) != codeUnavailable || len(*calls) != 0 {
+		t.Errorf("switched off and asked = %v, called %+v", err, *calls)
+	}
+}
+
+func TestDesktopRefusesParamsItCannotRead(t *testing.T) {
+	ask, _, calls := desktopKid(t)
+	for _, params := range []string{`{"ask":"yes"}`, `{"access":1}`, `{"set":"on"}`, `[]`} {
+		if _, err := ask(params); code(err) != mcp.ErrInvalidParams {
+			t.Errorf("%s = %v", params, err)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Errorf("params nobody can read reached the machine's system: %+v", *calls)
+	}
 }

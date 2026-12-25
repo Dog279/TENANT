@@ -339,6 +339,7 @@ code{font-family:ui-monospace,monospace;color:var(--fg)}
   .msg{max-width:100%}
   .toast-wrap{top:10px;left:16px;right:88px;max-width:none} /* clear of Menu */
   .page:has(.confirm-step[open]){padding-bottom:50vh} /* room to scroll a step's Cancel above its sheet */
+  #jobs-edit .modal-card:has(.perm~.perm):has(.confirm-step[open]){padding-bottom:50vh} /* the same, in a tall popup */
   .confirm-step[open] .confirm-box{bottom:16px}
 }
 /* touch: 44px targets */
@@ -483,6 +484,8 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 /* The activity rail beside the chat (TEN-520). */
 .chat-new{flex:none;display:flex;justify-content:flex-end;margin-bottom:6px}
 .chat-new:empty{display:none}
+.chat-wait{flex:none;display:flex;flex-direction:column;gap:6px;max-height:25vh;overflow:auto;margin-top:8px}
+.chat-wait:empty{display:none}
 .chat-row{flex:1;min-height:0;display:flex;gap:12px;align-items:stretch}
 .chat-row .chat{flex:1}
 .activity{flex:none;display:flex;flex-direction:column;min-height:0;max-width:40%;overflow:auto}
@@ -597,6 +600,7 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .trow .btn{min-width:48px}
 @media (min-width:641px){.menu-btn{display:none}}
 .risk,.tag,.on-tag,.tag-new,.act-errtag,.pill{white-space:nowrap}
+div.risk{white-space:normal;overflow-wrap:anywhere}
 /* The page has its own light and dark. "only" tells a browser set to darken
    every site (Chromium's forced dark mode, Auto Dark Theme) to leave it
    alone: darkened again, the light scheme came out as dark grey with black
@@ -694,11 +698,9 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .when-repeat label:has(input:checked){background:var(--brand);color:var(--on-brand)}
 .when-repeat label:has(input:focus-visible){outline:var(--wa-focus-ring);outline-offset:-2px}
 .when-repeat input{position:absolute;opacity:0;pointer-events:none}
-.cronadd .when-date,.when-help span{display:none}
+.cronadd .when-date{display:none}
 .when-card:has([name=repeat][value=monthly]:checked,[name=repeat][value=yearly]:checked) .when-date{display:flex}
-.when-card:has([value=weekly]:checked) .h-weekly,.when-card:has([value=daily]:checked) .h-daily,.when-card:has([value=monthly]:checked) .h-monthly,.when-card:has([value=yearly]:checked) .h-yearly{display:inline}
-.when-help{margin:10px 0 8px}
-.wk{display:grid;grid-template-columns:44px repeat(7,minmax(0,1fr));gap:2px;user-select:none}
+.wk{margin-top:10px;display:grid;grid-template-columns:44px repeat(7,minmax(0,1fr));gap:2px;user-select:none}
 .wk-d{padding-bottom:2px;text-align:center;font-size:11px;font-weight:700;color:var(--label)}
 .wk-h{padding-right:6px;text-align:right;font-size:10.5px;line-height:18px;color:var(--label);font-variant-numeric:tabular-nums}
 .wk input[type=checkbox]{appearance:none;display:block;width:100%;height:18px;min-height:0;margin:0;padding:0;border:0;border-radius:3px;background:color-mix(in oklab,var(--fg) 13%,transparent);box-shadow:none;cursor:pointer}
@@ -708,6 +710,16 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .wk input[type=checkbox]:focus-visible{outline:var(--wa-focus-ring)}
 .cronjob .prompt{margin:8px 0;white-space:pre-wrap}
 .cronjob .ghead{margin:-16px -18px 10px;border-radius:var(--wa-border-radius-l) var(--wa-border-radius-l) 0 0;flex-wrap:wrap}
+/* Scheduled jobs (TEN-746): the lines of the defaults card, a new job's
+   own settings (not offered for a job that runs a command), and the popup's
+   list of machines */
+.cronfact{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:3px 0}
+.cronfact>.dim{flex:none;min-width:104px}
+.cronfact>.dim+span,.cronfact>span:first-child:not(.dim){flex:1 1 180px;min-width:0}
+.cronperms>label{margin-top:12px}
+.cronadd:has(select[name=kind] option[value=shell]:checked) .cronperms,
+.cronadd:has(select[name=machine] option:not([value=""]):checked) .cronperms{display:none}
+#jobs-edit .ghead{padding:8px 0;border-bottom:1px solid var(--line3);background:none}
 /* == end TEN-547 == */
 /* == Overview (overview.go): what needs the operator, the range's figures,
    a chart of tokens and what happened. The chart is bars sized on the
@@ -772,3 +784,55 @@ summary.btn::after,details.tool summary::after,.activity summary::after{content:
 .ov-split span{flex:0 1 0;min-width:2px;border-radius:4px 0 0 4px;background:var(--ov-in)}
 .ov-split span.out{border-radius:0 4px 4px 0}
 
+/* == TEN-737 context meter, popup, command menu == */
+.ctx-meter{flex:none;min-width:52px;justify-content:center;font-variant-numeric:tabular-nums;background:linear-gradient(to right,color-mix(in srgb,var(--cyan) 22%,transparent) var(--p,0%),transparent 0),var(--raised)}
+.ctx-pop{width:min(440px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;padding:16px 18px;border:1px solid var(--line2);border-radius:var(--wa-border-radius-l);background:var(--card);color:var(--fg);box-shadow:var(--wa-shadow-l)}
+.ctx-pop::backdrop{background:rgba(0,0,0,.5)}
+.ctx-total{font-size:15px;font-weight:650}
+.ctx-bar{display:flex;gap:1px;height:12px;margin:10px 0;border-radius:6px;overflow:hidden}
+.ctx-bar span{flex:0 1 0;min-width:2px;background:var(--ctx)}
+.ctx-rows{margin:0;display:grid;gap:2px}
+.ctx-rows>div{display:flex;justify-content:space-between;gap:12px}
+.ctx-rows dt{display:flex;align-items:center;gap:8px}
+.ctx-rows dt i{flex:none;width:10px;height:10px;border-radius:2px;background:var(--ctx)}
+.ctx-rows dd{margin:0;font-variant-numeric:tabular-nums}
+.p-conv{--ctx:var(--ov-in)}.p-tools{--ctx:var(--ov-out)}
+.p-sys{--ctx:color-mix(in srgb,var(--ov-in) 55%,var(--card))}.p-soul{--ctx:color-mix(in srgb,var(--ov-out) 55%,var(--card))}
+.p-skills{--ctx:color-mix(in srgb,var(--ov-in) 30%,var(--card))}.p-facts{--ctx:color-mix(in srgb,var(--ov-out) 30%,var(--card))}
+.p-past{--ctx:var(--dim)}.p-reply{--ctx:var(--line2)}.p-free{--ctx:var(--raised)}
+.ctx-line{margin-top:8px}
+.ctx-actions{margin-top:14px}
+.ctx-idle,.ctx-held{display:contents}
+/* The list lies over the conversation: in the flow, a full approval queue would push the message box off a phone's screen. */
+.cmd-wrap{flex:none;position:relative;z-index:5}
+.cmd-menu{position:absolute;inset:auto 0 0;display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:11px;background:var(--card)}
+.cmd-menu:not(:has(>:not([style*=none]))){display:none}
+.cmd-opt{flex:none;display:flex;justify-content:flex-start;gap:10px;align-items:baseline;height:auto;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;cursor:pointer}
+.cmd-opt .nm{flex:0 0 10ch}
+.cmd-opt:hover,.cmd-opt:focus-visible{background:var(--raised)}
+@media (pointer:coarse){.cmd-opt,.ctx-meter{min-height:44px}}
+/* == end TEN-737 == */
+
+/* == TEN-742 chat conversations == */
+.chat-bar{flex:none;display:flex;justify-content:flex-end;gap:8px;margin-bottom:6px}
+.chat-bar:not(:has(.btn)){display:none}
+.chat-bar .chat-new{margin:0}
+/* Chat's toast starts under the bar and Show activity, so it covers no button. */
+@media (min-width:641px){.app:has(.chat-bar)~.toast-wrap{top:162px}}
+#chat-sessions:empty{display:none}
+.sess-head{position:sticky;top:-18px;z-index:1;display:flex;align-items:center;gap:10px;margin-top:-18px;padding:18px 0 6px;background:var(--card)}
+.sess-head .card-head{flex:1;margin:0}
+.sess-row{flex-wrap:wrap}
+.sess-open{flex:1 1 200px;min-width:0;margin:0}
+.sess-pick{display:block;width:100%;height:auto;min-height:44px;padding:6px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere;cursor:pointer}
+.sess-pick>.dim{display:block}
+.sess-pick:hover,.sess-pick:focus-visible{background:var(--raised)}
+.sess-pick:focus-visible{outline:var(--wa-focus-ring);outline-offset:-2px}
+.sess-pick:disabled{opacity:.45;cursor:default;background:none}
+.sess-row[aria-current] .sess-pick:disabled{opacity:1}
+.sess-rename[open]{flex-basis:100%}
+.sess-rename>summary{display:inline-flex;align-items:center;list-style:none}
+.sess-rename>summary::-webkit-details-marker{display:none}
+.sess-rename>form{margin:8px 0 0}
+.sess-rename .cinput{flex:1 1 200px;width:auto;min-width:0}
+/* == end TEN-742 == */

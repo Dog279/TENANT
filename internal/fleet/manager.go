@@ -403,13 +403,14 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	}()
 
 	deadline, _ := ctx.Deadline()
+	room := pictureRoom(frameMax(m.ws))
 	var res callResult
 	err = l.request(ctx, 0, methodToolsCall, callParams{CallID: callID, Name: c.Tool, Arguments: c.Arguments,
-		TimeoutMS: max(1, time.Until(deadline).Milliseconds())}, &res)
+		TimeoutMS: max(1, time.Until(deadline).Milliseconds()), Pictures: room, By: CallerName(c.By)}, &res)
 	if err != nil {
 		return Result{CallID: callID}, &CallError{Machine: id, CallID: callID, Err: err}
 	}
-	out := res.result(callID)
+	out := res.result(callID, room)
 	l.mu.Lock()
 	if asks.tooLong {
 		out.Text += "\n" + RefusedByMaster + tooLongToAsk + "]"
@@ -418,12 +419,22 @@ func (m *Manager) Call(ctx context.Context, id string, c Call) (Result, error) {
 	return out, nil
 }
 
-func (r callResult) result(callID string) Result {
+func (r callResult) result(callID string, room int) Result {
 	text, clipped := cut(r.Text, maxResultText)
-	res := Result{CallID: callID, Text: text, IsError: r.IsError, Clipped: r.Clipped || clipped}
+	res := Result{CallID: callID, Text: text, IsError: r.IsError, Clipped: r.Clipped || clipped, Unsent: r.Unsent}
 	if _, err := parseDigest(r.Audit, 32); err == nil {
 		res.Audit = r.Audit
 	}
+	switch n := len(r.Pictures); {
+	case r.Unsent || n == 0:
+	case n > maxPictures || room <= 0 || pictureBytes(r.Pictures) > room:
+		res.Unsent = true
+		res.Text, clipped = cut(noPicture(lostUnasked)+"\n"+text, maxResultText)
+		res.Clipped = res.Clipped || clipped
+	default:
+		res.Pictures = r.Pictures
+	}
+	res.IsError = res.IsError || res.Unsent
 	return res
 }
 
@@ -441,7 +452,7 @@ func (m *Manager) Result(ctx context.Context, id, callID string) (Result, error)
 	}
 	switch res.State {
 	case callDone:
-		return res.result(callID), nil
+		return res.result(callID, 0), nil
 	case callRunning:
 		return Result{CallID: callID}, ErrCallRunning
 	}
@@ -449,24 +460,46 @@ func (m *Manager) Result(ctx context.Context, id, callID string) (Result, error)
 }
 
 type DesktopState struct {
-	Built bool
-	On    bool
+	Built  bool
+	On     bool
+	Access *DesktopAccess
 }
 
 var ErrNoDesktopSwitch = errors.New("fleet: this machine's Tenant is older than computer use, so it has no switch for it: update the machine first")
 
+var ErrNoDesktopAccess = errors.New("fleet: this machine has no permission of its system's to ask for, or its Tenant is older than asking: update the machine first")
+
 func (m *Manager) Desktop(ctx context.Context, id string, set *bool) (DesktopState, error) {
+	return m.desktop(ctx, id, desktopParams{Set: set})
+}
+
+func (m *Manager) DesktopAccess(ctx context.Context, id string) (DesktopState, error) {
+	return m.desktop(ctx, id, desktopParams{Access: true})
+}
+
+func (m *Manager) DesktopAsk(ctx context.Context, id string) (DesktopState, error) {
+	st, err := m.desktop(ctx, id, desktopParams{Access: true, Ask: true})
+	if err == nil && st.Access == nil {
+		return st, ErrNoDesktopAccess
+	}
+	return st, err
+}
+
+func (m *Manager) desktop(ctx context.Context, id string, p desktopParams) (DesktopState, error) {
 	l, err := m.live(id, false)
 	if err != nil {
 		return DesktopState{}, err
 	}
 	var res desktopResult
-	if err := l.request(ctx, requestTime, methodDesktop, desktopParams{Set: set}, &res); err != nil {
-		var rpc *mcp.Error
-		if errors.As(err, &rpc) && rpc.Code == mcp.ErrMethodNotFound {
+	if err := l.request(ctx, requestTime, methodDesktop, p, &res); err != nil {
+		if errors.Is(err, errNotServed) {
 			return DesktopState{}, ErrNoDesktopSwitch
 		}
 		return DesktopState{}, err
+	}
+	if res.Access != nil {
+		clean := res.Access.cleaned()
+		res.Access = &clean
 	}
 	return DesktopState(res), nil
 }

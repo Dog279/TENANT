@@ -30,22 +30,22 @@ var SecretDeleted = Security.Event(4603, event.Info, "Secret", "Secret {secret} 
 		"The operator removed a key or a model, cleared a skill field, or forgot a connected service (tenant privacy forget --connector).",
 		"None when expected. The integration that used it stops working until a new one is stored.")
 
-var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "actor", "surface").
+var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Scheduled job {job} added by the {actor} from {surface}", "job", "id", "spec", "kind", "exec", "fleet", "machine", "owner", "permissions", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command.",
-		"The operator added it (/cron add, the dashboard), or the agent did with cron_add after the operator approved it (TEN-670); the record names that approval.",
+	Doc("A cron job was created. A job runs unattended: a prompt job as a turn of the agent, a shell job as a command. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes. fleet lists the ids of the fleet machines it may reach, when it has any. permissions lists the job's own allow or deny for each kind of action (destructive=allow), when it has any; the other kinds follow the defaults. A job with a machine runs its command on that fleet machine, as the account in owner, by that machine's clock.",
+		"The operator added it (/cron add, the dashboard), or the agent did with cron_add: the scheduled-job permissions allowed it unasked (the approval it names has via cron_preset), or the operator approved it. The record names that approval.",
 		"None when expected. Otherwise remove it (/cron remove, the dashboard), and read the turn that added it (its trace).")
 
 var ScheduledJobChanged = Security.Event(4702, event.Info, "Scheduled job", "Scheduled job {job} {state} by the {actor} from {surface}", "job", "id", "state", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was enabled or disabled.",
-		"The operator changed it (/cron, the dashboard), or the agent did with cron_set_enabled.",
+	Doc("A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.",
+		"The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.",
 		"None when expected.")
 
 var ScheduledJobRemoved = Security.Event(4703, event.Info, "Scheduled job", "Scheduled job {id} removed by the {actor} from {surface}", "id", "actor", "surface").
 	Keywords("audit.success", "config").
 	Doc("A cron job was deleted. The cron log's job events name it.",
-		"The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove.",
+		"The operator removed it (/cron remove, the dashboard), or the agent did with cron_remove; or Tenant did, because the fleet machine the job ran on left the fleet (actor tenant, surface fleet).",
 		"None when expected.")
 
 var CronExecSwitched = Security.Event(4704, event.Info, "Scheduled job", "cron-exec turned {state} from {surface}", "state", "actor", "surface").
@@ -59,6 +59,12 @@ var ScheduledJobTriggered = Security.Event(4705, event.Info, "Scheduled job", "S
 	Doc("A webhook queued a run of a scheduled job: POST /api/cron/{id}/run with the dashboard's key (TEN-593). bytes is the size of the payload it sent with the run, 0 for none; the payload goes to that run as data, never to a job that runs commands, and the run keeps nothing for later.",
 		"A program holding the dashboard's key called the job's webhook.",
 		"None when expected. If nothing should be calling it, the dashboard's key is known outside: replace it (dashboard-auth-token in the config folder, or dashboard.auth in config.json).")
+
+var ScheduledJobDefaultChanged = Security.Event(4706, event.Info, "Scheduled job", "Scheduled job default {setting} set to {value} from {surface}", "setting", "value", "was", "actor", "surface").
+	Keywords("audit.success", "config").
+	Doc("A default that scheduled jobs follow changed: execute, the fleet machines and groups a job may reach, allow or deny for one kind of action, or what the agent may schedule (agent.host, agent.host_exec, agent.fleet, agent.fleet_exec). Every job with no value of its own for that setting follows the new one from its next run; was is the value before.",
+		"The operator changed it: /cron defaults, or the dashboard's Scheduled jobs page.",
+		"None when expected. Otherwise set it back (/cron defaults) and check who can reach the terminal app and the dashboard.")
 
 var DataDeleted = Security.Event(4801, event.Info, "Data lifecycle", "Privacy deletion ({reason}) by the {actor}: {removed}", "reason", "removed", "actor", "surface", "err").
 	Keywords("audit.success").
@@ -125,6 +131,11 @@ var LogVerifyFailed = Security.Event(4906, event.Error, "Log book", "Log {log} f
 	Doc("An integrity check of the log failed: a record was changed, removed or forged, or the log was cut short.",
 		"Something edited logbook.db or its archives, or restored an older copy outside tenant backup restore; or the disk corrupted it.",
 		"Keep the database and its archives as they are, and read details: it names the first bad record.")
+
+var LogReindexed = Security.Event(4907, event.Info, "Log book", "Log book search index repair: {details}", "log", "details", "actor", "surface").
+	Doc("The log book's search index was emptied and filled again from the events, after a copy of logbook.db was set aside. No event was changed. When details says the rebuild stopped, the index is not whole yet.",
+		"The operator ran tenant doctor --fix on a log book whose integrity check named only the search index.",
+		"When details says the rebuild stopped, run tenant doctor --fix again. Otherwise none when expected. The copy (logbook.db.corrupt-<time>-index in the logs folder) holds every event the log book held, the Security log included: delete it once it is no longer needed.")
 
 func AuditLogAdmin(ctx context.Context, d *event.Def, log, details, actor, surface string) error {
 	return d.Audit(ctx, "log", log, "details", details, "actor", actor, "surface", surface)

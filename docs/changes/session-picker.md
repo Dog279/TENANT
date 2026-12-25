@@ -1,0 +1,258 @@
+# Change: reopen a past conversation from the dashboard's Chat
+
+**Tickets:** TEN-738 (TEN-739, TEN-740, TEN-741, TEN-742) · **Status:** implemented and tested; the checks
+that need a person are still to do.
+
+## What changed
+
+- **A clear starts a new session.** New conversation and `/clear` give the agent a new session id, so what
+  follows goes to its own archive file. Before, one file held everything since Tenant started, and a
+  compaction after a clear could summarise the cleared conversation back into the prompt.
+- **Each archive line says where its session came from** (`origin`).
+- **`archive.SessionIndex`** lists an agent's most recent operator sessions and renames one.
+- **`Agent.LoadSession`** rebuilds a session from the archive and keeps writing to it.
+- **Conversations**, on the Chat page of `tenant serve`, lists the last 30. One click opens one, and every
+  open Chat page follows.
+
+```
+GET  /chat?sessions=1         the popup's list
+POST /chat/sessions/open      session=<id>
+POST /chat/sessions/rename    session=<id>, title=<1 to 80 characters>
+```
+
+All three need a signed-in browser. With only the API key the list is empty, and the two posts get a 403
+and a Security record.
+
+## A session and its ids
+
+A session is one conversation with one agent. It starts when Tenant starts and again at each clear. A clear
+with nothing said writes no file.
+
+There are two ids, and they stay separate:
+
+| Id | Example | Used for |
+|---|---|---|
+| Session id (`Agent.SessionID`) | `sess_` + 16 random characters | the archive file, compaction, episodes, run records, the route hook, the id a tool sees |
+| Conversation id (`Agent.ConversationID`) | 8 random characters | what the pages compare to see that the conversation changed; what `memory_recall` has returned already, so a new or reopened conversation can be given a match again |
+
+With one id, the pages would redraw before a load has made its summary. With two, the id in page markup is
+always one the agent made itself, never one read from disk. A load changes the conversation id last, after
+the messages are in place.
+
+Session ids are random because they were the clock in hex, and two made close together could be the same.
+`SessionID()` falls back to the id in `agent.Config` until the first clear or load. After that the configured
+id is only the first session's, so nothing but `New` and `SessionID()` may read it
+(`TestSessionID_IsReadThroughTheAccessor`).
+
+### Origins
+
+| `origin` | Who writes it |
+|---|---|
+| `operator` | the main agent, and every command the operator types |
+| `relay` | the Discord and iMessage agents |
+| `sub-agent` | a helper |
+| `cron` | scheduled jobs name it, but keep no archive today, so nothing is written |
+| absent | lines from before this change, and eval runs: the origin is unknown |
+
+`TestSessionOrigin_EveryArchivingAgentNamesIt` fails for a new agent that keeps an archive and names no
+origin.
+
+### What a switch resets, and what it leaves
+
+`switchSession` serves both a clear and a load. It replaces the working messages, drops messages that waited
+for the agent, the tools kept from earlier turns and the route memory (the pinned route and the token
+estimate), and sets the id. The route is reset because it was chosen for the conversation that was left.
+
+These do not follow the id:
+
+- **Approvals for the rest of the session.** A clear keeps them. A load drops them (`OnSessionLoad`, below).
+- **The sensitive-data tracker.** What the left session read stays guarded. A load adds the reopened
+  session's last 16 tracked results as the newest (`docs/design/infoflow-labels.md`).
+- **Helpers, the Python runner and the fleet memory gate** are kept per session and left alone. The new
+  session starts without them; a helper still counts toward the limit until it finishes, and the Python
+  runner ends after 30 idle minutes.
+
+## The list
+
+`SessionIndex.List` reads the archive folder, not `episodes.db`: that database misses a session with no
+finished turn and can show one whose file is gone.
+
+- **Whose:** the last line of the session's newest file is this agent's, and its origin is `operator` or
+  absent.
+- **Order and "last used":** that line's own time. A privacy rewrite or a restore changes a file's time.
+- **Title:** the name it was given, else the start of its first message, at most 80 characters.
+- **Messages:** the operator's messages and the answers with text. Tool calls and a judge's nudges are not
+  counted.
+- **Size:** the bytes of its lines divided by 4, each tool result counted up to 32 KiB.
+- **Left out:** a session with no message of the operator's left, because a load starts at the first one
+  and would refuse it.
+- **More than one month:** a session in several months' folders is one entry.
+
+A line is judged by its first 512 bytes, where the writer puts the time, the agent, the origin and the role,
+so a large tool result is not decoded. On a 24 MB archive that took 23 ms against 177 ms for decoding every
+line. If those keys are elsewhere the whole line is decoded: slower, never wrong. What was read of a file is
+kept in memory until its size or time changes. A file that could not be read is left out of that call and
+tried again at the next.
+
+### A name
+
+A name is one more line in the session's newest file:
+
+```json
+{"ts":"<the last line's time>","agent_id":"main","session_id":"sess_…","origin":"operator","role":"system","meta":{"at":"<now>","kind":"session_title","title":"…"}}
+```
+
+The archive stays append-only, and `tenant privacy` needs no change: the name leaves the disk with the
+session. `ts` is copied from the last line so that the name lands in the right month, the order of the list
+does not move, and a forget by date takes the name with the message it was given after. `meta.at` is the real
+time. The newest name wins. In the archive an empty one puts the first message back; the page does not
+accept an empty one.
+
+## Reopening
+
+`LoadSession` runs under the turn lock. It refuses:
+
+- a call not marked as the operator's (`ErrNotOperator`);
+- a call while a task or a compaction runs (`ErrSessionBusy`);
+- an id this agent has no conversation under (`ErrSessionNotFound`). A line of this agent's with another
+  origin counts as that.
+
+The session that is already open is a no-op.
+
+| In the archive | In the working set |
+|---|---|
+| a message, an answer | the same; a judge's nudge gets its prefix back |
+| a tool result | cut again to the current model's limit, its data labels kept |
+| a picture | a note that names the saved file; the file is not opened |
+| a call a script made, a stop marker, a name | nothing: these never were messages |
+| a line that is not JSON | skipped and counted |
+| a line over 4 MiB, or a read error | the load fails, the agent stays as it was, `turns/2302` |
+
+**Pairs.** A model server refuses a tool call without its result. `pairToolCalls` leaves exactly one result
+per call, in call order, right after the message that made it. A call with no result gets an error that
+begins "interrupted:" and says it may or may not have taken effect; dropping the call would hide a possible
+side effect. A result with no call is dropped.
+
+**Size.** At most 20,000 messages or 8 MiB are kept. The oldest tool results are shortened first, then the
+oldest messages go, but the question of a task that is cut in the middle stays. The session is summarised as
+it opens when its size, at 4 bytes a token, reaches the point where the assembler would ask for it
+(`assemble.CompactionPoint`), and always when messages were left out. The summary may take two minutes. If it
+fails, the session opens without it (`turns/2106`). If messages were left out as well, a note on the first
+message says how many and quotes the last request among them.
+
+**`OnSessionLoad`** runs under the turn lock, so it must not call back into the agent: a turn would wait for
+a lock its own caller holds, and a clear or another load would be refused. `tenant serve` sets it to
+`Broker.DropSessionGrants` of the main broker. A fleet machine's broker never keeps such a grant, so it has
+nothing to drop.
+
+`turns/1302` records a reopened session. Nothing records a clear.
+
+## The dashboard
+
+- **Chat is held while a conversation opens.** The agent holds the opened conversation before the pages show
+  it. A message sent then would wait for the turn lock and be archived in a conversation its sender does not
+  see, for as long as a summary takes. So the coordinator is held (`wsCoordinator.hold`): no page or socket
+  starts a task, clears, or opens another one. The alerts bell says "Your agent is opening a conversation".
+- **Stop ends an open.** While the archive is read, nothing changes. During the summary, the conversation
+  opens without one. The popup shows a Stop beside "Opening", and Chat's Stop buttons are the only taps the
+  page that asked takes until the answer is there.
+- **One request.** An open may take 150 seconds, and the request moves its own write deadline for that.
+- **The id is checked against the list.** An id reaches the agent only when the list holds it now, among its
+  first 30.
+- **No confirm step.** The conversation that is left stays in the list, so nothing is lost.
+- **Every page shows the switch** the way it shows a clear. `internal/dashboard/DESIGN.md` has the details.
+- **A rename works while a task runs**, because it does not touch the agent. It takes the lock of the
+  agent's archive writer, so an answer saved at the same moment is not lost, and a name that was cut short
+  is removed before the next line is written.
+- **Images that wait** for the next message are let go, as at a clear. So is one whose `/image` was still
+  being read when the conversation changed, and the command says so.
+- **`/ack` and `/undo` on Chat** mark the last answer of the open conversation. In the terminal app, and as
+  `tenant ack` and `tenant undo`, they still mark the agent's newest answer.
+- **New conversation** says that the conversation stays under Conversations, where that list is wired, and
+  that the agent may still recall it. `/clear` and `/new` are the same operation; the popup has one button.
+
+### Why only under `tenant serve`
+
+A message typed in the terminal app does not pass the dashboard's coordinator, so the hold cannot cover it.
+A load between two steps of `/goal` would move the loop to another conversation, and the terminal's
+scrollback would not follow. The terminal app's own dashboard therefore has no Conversations button.
+
+To turn it on there: make the terminal's own turns respect the hold, then set `chats` and `OnSessionLoad` in
+`cmd/tenant/commands.go` and change `TestChatSessions_WiredInServeOnly`. That test fails when a file sets
+`chats` without `OnSessionLoad`, because a reopened session would then keep the other one's approvals.
+
+## Known limits
+
+Sessions:
+
+- What a left session holds in memory stays until Tenant restarts: up to 16 finished helper records and its
+  running ones, a fleet memory gate entry, and one pending route suggestion.
+- The origin is per agent, not per message. A message sent with the API key in the operator's session is
+  recorded as `operator`.
+- One-shot commands (`tenant chat "…"`, `goal`, `review`) are the operator's, so they are listed.
+- Session approvals and data labels pass from one conversation to a new one.
+- Two Tenants on one data folder can both list, rename and write the same session.
+
+The list:
+
+- After a restart the first call reads the last line of every session file in the months it walks, and all
+  of up to 30 sessions (about 1 ms per MB). With fewer than 30 sessions it walks every month on every call.
+- It stops at 50,000 files, and at 1 GiB of one file. A line over 4 MiB is not counted.
+- A file from before this change that two agents share is not listed when its last line is the other agent's.
+- A session with a line over 4 MiB is listed, but does not open. The page points to Logs.
+- A session whose own messages were all forgotten is not offered. Its answers stay on disk, for `recall` and
+  `tenant privacy`.
+- The size is an estimate, and does not know the current model's limit for a tool result.
+- A name is lost while its session stays when a forget or retention removes the message it was given after.
+- The fact inspector can show an empty `system` row for a name at the end of a session's last turn.
+- `tenant privacy sessions` lists by episode and shows no names.
+
+Reopening:
+
+- The model no longer sees the pictures, recent ones included, and is not told that the session was reopened
+  or that time has passed.
+- A summary, a judge's notes and shortened results are not saved, so each open starts from the raw record.
+- "Too large" is an estimate that can run low on dense text.
+- The summary reads the session's files a second time. It keeps the newest 8 MiB, but reading a very large
+  file takes time; Stop or the two minutes end it.
+- A turn stopped before the model answered leaves two user messages in a row, as in a live session.
+- A reply whose tool arguments were not valid JSON was never archived, so its error result is dropped.
+- Only the last 16 tracked results are guarded, as in a live session. After a load, the reopened session's
+  are the newest.
+- Pairing assumes one writer. Turns that were interleaved on one agent come back with interrupted results.
+
+The page:
+
+- Chat can be held for up to 150 seconds. The page that asked takes only Stop meanwhile.
+- A message or a clear refused during an open says the agent "is still answering".
+- Chat shows the last 20 exchanges of the conversation. The popup has 30 rows and no search.
+- A popup open on another page keeps its `open` mark and an old name until it is opened again.
+- A name cannot be taken off from the page.
+- The open conversation is not in the list until it has a message.
+- The API key is also the sign-in key, so whoever holds it can sign in and is then the operator.
+- `serveOnce` cannot be built in a test, so its two lines (`chats`, `OnSessionLoad`) are held by a scan of the
+  source, not by behaviour.
+- Headless Chrome hides a second tab, so the two-page test uses a second window that a script drives.
+
+## Checks against real data
+
+Both skip unless their variables are set.
+
+`TestSessions_RealArchive` compares the list with a plain reading of every listed file. It only reads, but
+use a copy of the data folder:
+
+```sh
+TENANT_LIVE_ARCHIVE=<data folder> go test ./internal/memory/archive -run TestSessions_RealArchive -count=1 -v -timeout 30m
+```
+
+`TENANT_LIVE_ARCHIVE_AGENT` names another agent than `main`.
+
+`TestLoadSession_LiveModel` reopens three sessions (with a tool call, cut off, and compacted) and asks a real
+model server to continue each. It makes about 15 small requests:
+
+```sh
+TENANT_LIVE_MODEL_URL=<address, without /v1> TENANT_LIVE_MODEL=<name> \
+  go test ./internal/agent -run TestLoadSession_LiveModel -count=1 -v -timeout 20m
+```
+
+`TENANT_LIVE_MODEL_TOOL_FORMAT` defaults to `openai`.

@@ -405,6 +405,7 @@ func buildIMessageAgent(d imessageAgentDeps) (*agent.Agent, error) {
 		SoulLive:               d.soulLive,
 		Working:                working.New(),
 		Archive:                d.archive,
+		Origin:                 archive.OriginRelay,
 		Episodic:               d.episodic,
 		Semantic:               d.semantic,
 		Runs:                   d.runs,

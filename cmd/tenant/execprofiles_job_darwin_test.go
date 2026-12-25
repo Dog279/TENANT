@@ -27,8 +27,13 @@ func TestProfileStarterRunsSandboxedJobsOnlyWhenAskedFor(t *testing.T) {
 	if err := proc.Wait(); err != nil || !strings.Contains(string(out), "in-the-sandbox") {
 		t.Fatalf("the job: %q %v (stderr %q)", out, err, log.String())
 	}
-	ctx := osys.WithWorkDir(osys.AsBackground(context.Background()), t.TempDir())
-	if _, err := start(ctx, "echo hi", &log); err == nil || !strings.Contains(err.Error(), "cd inside the command") {
+	dir := realTemp(t)
+	proc, err = start(osys.WithWorkDir(osys.AsBackground(context.Background()), dir), "pwd -P", &log)
+	if err != nil {
 		t.Fatalf("a model-chosen work dir on a sandboxed surface: %v", err)
+	}
+	out, _ = io.ReadAll(proc.Stdout())
+	if err := proc.Wait(); err != nil || strings.TrimSpace(string(out)) != dir {
+		t.Fatalf("the job ran in %q (%v), want %s", out, err, dir)
 	}
 }

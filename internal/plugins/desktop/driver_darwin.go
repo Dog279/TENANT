@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,7 +38,7 @@ func macSession(euid int, console uint32) (prefix []string, uid int, err error) 
 	case euid != 0:
 		return nil, -1, nil
 	case console == 0:
-		return nil, -1, fmt.Errorf("%w: nobody is logged in at this Mac's screen, and only a logged-in session has one", ErrNoAccess)
+		return nil, -1, ErrNobody
 	}
 	id := strconv.FormatUint(uint64(console), 10)
 	return []string{launchctl, "asuser", id, sudo, "-n", "-u", "#" + id, "--"}, int(console), nil
@@ -57,13 +58,16 @@ func macCommand(ctx context.Context, name string, args ...string) (*exec.Cmd, in
 	if prefix != nil {
 		name, args = prefix[0], append(append(prefix[1:], name), args...)
 	}
-	return exec.CommandContext(ctx, name, args...), uid, nil
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = macWaitDelay
+	return cmd, uid, nil
 }
 
 const (
-	askTimeout  = 15 * time.Second
-	sendTimeout = 30 * time.Second
-	macCharGap  = 5
+	askTimeout   = 15 * time.Second
+	sendTimeout  = 30 * time.Second
+	macWaitDelay = time.Second
+	macCharGap   = 5
 )
 
 //go:embed darwin.js
@@ -73,7 +77,34 @@ const Built = true
 
 func Native() Driver { return mac{} }
 
-type mac struct{}
+type mac struct {
+	pictures func() (string, error)
+}
+
+func (m mac) keepIn(folder func() (string, error)) Driver { return mac{pictures: folder} }
+
+func (m mac) pictureDir(uid int) (string, error) {
+	if uid < 0 {
+		if m.pictures == nil {
+			return os.MkdirTemp("", "tenant-screen-")
+		}
+		return m.pictures()
+	}
+	if err := os.Mkdir(RootPictures, 0o711); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	if fi, err := os.Lstat(RootPictures); err != nil || !fi.IsDir() {
+		return "", fmt.Errorf("%s is not a folder (%v)", RootPictures, err)
+	}
+	if err := os.Chmod(RootPictures, 0o711); err != nil {
+		return "", err
+	}
+	dir, err := os.MkdirTemp(RootPictures, "run-")
+	if err != nil {
+		return "", err
+	}
+	return dir, os.Chown(dir, uid, -1)
+}
 
 func (mac) State(ctx context.Context) (State, error) {
 	var r struct {
@@ -97,6 +128,28 @@ func (mac) State(ctx context.Context) (State, error) {
 		}
 	}
 	return st, nil
+}
+
+func macAsk(ctx context.Context, what string, post bool) (pane string, opened bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
+	var r struct {
+		Pane   string
+		Opened bool
+	}
+	err = osa(ctx, macRequest{Op: "ask", What: what, Post: post}, &r)
+	return r.Pane, r.Opened, err
+}
+
+func (mac) Request(ctx context.Context, what string) error {
+	_, opened, err := macAsk(ctx, what, true)
+	if err != nil {
+		return err
+	}
+	if !opened {
+		return fmt.Errorf("%w: macOS did not open System Settings", ErrFailed)
+	}
+	return nil
 }
 
 const macAlert = "With both switched on, macOS may still ask in a dialog of its own whether that program may " +
@@ -124,29 +177,21 @@ func macGrant(screen, input bool) string {
 	return words
 }
 
-func (mac) Capture(ctx context.Context, r Rect) ([]byte, error) {
+func (m mac) Capture(ctx context.Context, r Rect) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	dir := ""
 	_, uid, err := macCommand(ctx, screencapture)
 	if err != nil {
 		return nil, err
 	}
-	if uid >= 0 {
-		dir = "/private/tmp"
+	dir, err := m.pictureDir(uid)
+	if dir != "" {
+		defer func() { _ = os.RemoveAll(dir) }()
 	}
-	f, err := os.CreateTemp(dir, "tenant-screen-*.png")
 	if err != nil {
 		return nil, err
 	}
-	path := f.Name()
-	f.Close()
-	defer os.Remove(path)
-	if uid >= 0 {
-		if err := os.Chown(path, uid, -1); err != nil {
-			return nil, err
-		}
-	}
+	path := filepath.Join(dir, "screen.png")
 	cmd, _, err := macCommand(ctx, screencapture, "-x", "-C", "-t", "png",
 		fmt.Sprintf("-R%d,%d,%d,%d", int(r.X), int(r.Y), int(r.W), int(r.H)), path)
 	if err != nil {
@@ -341,6 +386,7 @@ type macRequest struct {
 	Where string    `json:"where,omitempty"`
 	Win   int       `json:"win,omitempty"`
 	Title string    `json:"title,omitempty"`
+	What  string    `json:"what,omitempty"`
 }
 
 type macStep struct {

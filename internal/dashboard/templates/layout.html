@@ -21,11 +21,13 @@
        under the finger (the next row, the page under a phone's confirm sheet
        that just closed, the Turn on step where Turn off was), or on the Yes
        of the sheet it just opened. An open confirm step's Cancel still
-       works, and the toasts sit outside .app. Datastar sends finished from a
+       works, and the toasts sit outside .app. Chat's Stop (.chat-stop) works
+       while a post waits for its answer, because it may be what ends the
+       wait; not in the 400ms after, when things move. Datastar sends finished from a
        finally block, and no post retries, so an error or a lost connection
        ends it at once; without JavaScript there is no guard. The chat box
        (a form with no action) and the GET streams don't start it. */}}
-  <div class="app" data-on:datastar-fetch="evt.detail.el.matches('form[action], button') && (evt.detail.type === 'started' ? (el.tapUntil = Infinity) : evt.detail.type === 'finished' && (el.tapUntil = performance.now() + 400))" data-on:click__capture="performance.now() < el.tapUntil && !evt.target.closest('.confirm-step[open] > summary') ? (evt.preventDefault(), evt.stopPropagation()) : evt.target.closest('.confirm-step:not([open]) > summary') && (el.tapUntil = performance.now() + 400)">
+  <div class="app" data-on:datastar-fetch="evt.detail.el.matches('form[action], button') && (evt.detail.type === 'started' ? (el.tapUntil = Infinity) : evt.detail.type === 'finished' && (el.tapUntil = performance.now() + 400))" data-on:click__capture="performance.now() < el.tapUntil && !evt.target.closest('.confirm-step[open] > summary') && !(el.tapUntil === Infinity && evt.target.closest('.chat-stop')) ? (evt.preventDefault(), evt.stopPropagation()) : evt.target.closest('.confirm-step:not([open]) > summary') && (el.tapUntil = performance.now() + 400)">
     <aside class="side">
       <div class="brand"><span class="logo">t</span> tenant <span class="dim">control</span><button type="button" class="btn menu-btn" popovertarget="nav" aria-label="Open the menu">Menu</button></div>
       <nav class="nav" id="nav" popover>

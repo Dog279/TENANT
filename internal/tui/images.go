@@ -18,6 +18,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"tenant/internal/attach"
+	"tenant/internal/fsperm"
 	modelpkg "tenant/internal/model"
 	"tenant/internal/procprotect"
 )
@@ -63,7 +64,7 @@ func (m *model) pasteImageCmd() tea.Cmd {
 		}
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		data, err := clipboardImage(cctx)
+		data, err := clipboardImage(cctx, store.Dir())
 		if err != nil {
 			return imagesAttachedMsg{notes: []string{"image paste: " + err.Error()}, then: textarea.Paste}
 		}
@@ -88,7 +89,7 @@ func (m *model) attachFilesCmd(paths []string) tea.Cmd {
 		}
 		var out imagesAttachedMsg
 		for _, p := range paths {
-			data, err := readImageFile(p, refuse)
+			data, err := attach.ReadSource(p, refuse)
 			if err == nil {
 				var img modelpkg.Image
 				if img, err = store.Add(ctx, data, filepath.Base(p)); err == nil {
@@ -125,25 +126,6 @@ func (m *model) finderPasteCmd(name string) tea.Cmd {
 		}
 		return imagesAttachedMsg{text: name}
 	}
-}
-
-func readImageFile(p string, refuse func(string) error) ([]byte, error) {
-	if refuse != nil {
-		if err := refuse(p); err != nil {
-			return nil, err
-		}
-	}
-	fi, err := os.Stat(p)
-	if err != nil {
-		return nil, err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("not a file")
-	}
-	if fi.Size() > attach.MaxSourceBytes {
-		return nil, attach.ErrTooLarge
-	}
-	return os.ReadFile(p)
 }
 
 func (m *model) addAttachments(imgs []modelpkg.Image) {
@@ -297,8 +279,11 @@ func isImageFile(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-func clipboardImage(ctx context.Context) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "tenant-clip-")
+func clipboardImage(ctx context.Context, parent string) ([]byte, error) {
+	if err := fsperm.MkdirAll(parent); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, "tenant-clip-")
 	if err != nil {
 		return nil, err
 	}

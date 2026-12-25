@@ -71,7 +71,7 @@ func TestChatClear(t *testing.T) {
 	}
 
 	c.idle = false
-	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); c.cleared != 2 || strings.Contains(body, emptied) || !strings.Contains(body, "Not cleared: your agent is still answering.") {
+	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); c.cleared != 2 || strings.Contains(body, emptied) || !strings.Contains(body, "Not started: your agent is still answering.") {
 		t.Errorf("busy: cleared %d:\n%s", c.cleared, body)
 	}
 
@@ -79,8 +79,23 @@ func TestChatClear(t *testing.T) {
 	if page := get(t, s, "/chat").Body.String(); strings.Contains(page, "/chat/clear") {
 		t.Error("the control is offered where the conversation can't be cleared")
 	}
-	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); strings.Contains(body, emptied) || !strings.Contains(body, "use /clear") {
+	if body := sendForm(s.Handler(), http.MethodPost, "/chat/clear", yes, datastar).Body.String(); strings.Contains(body, emptied) || !strings.Contains(body, "use /new") {
 		t.Errorf("no clearer:\n%s", body)
+	}
+}
+
+func TestChatClear_AnotherPageOpensOneBeforeTheAnswer(t *testing.T) {
+	s, l := liveChatServer()
+	l.idle = true
+	press := func() string {
+		return sendForm(s.Handler(), http.MethodPost, "/chat/clear", url.Values{"confirm": {"yes"}}, datastar).Body.String()
+	}
+	if body := press(); !strings.Contains(body, string(clearedChat("conv1"))) {
+		t.Errorf("a clear alone does not empty the page:\n%s", body)
+	}
+	s.SetChat(ChatControl{Drop: func() { l.show("opened", talk("opened question", "opened answer")...) }})
+	if body := press(); !strings.Contains(body, drawnAs("opened", l.transcript())) || strings.Contains(body, "may still recall the earlier one") {
+		t.Errorf("not the conversation the agent is in:\n%s", body)
 	}
 }
 
@@ -139,14 +154,14 @@ func TestChatStream_AClearEndsWhatWasOpen(t *testing.T) {
 	cs.patches(agent.Event{Kind: agent.EventToolCall, Tool: "a", ToolCallID: "1"})
 	cs.patches(agent.Event{Kind: agent.EventToken, Text: "old"})
 	cs.lost = true
-	cs.sync("new", 0)
+	cs.sync("new", 0, func() []working.Message { return nil })
 	if !cs.lost {
 		t.Error("a clear forgets that events were dropped")
 	}
 	if cs.run != nil || cs.open || cs.cur.Len() != 0 {
 		t.Errorf("the old conversation's state is still there: %+v", cs)
 	}
-	if got := cs.sync("new", 0); got != nil {
+	if got := cs.sync("new", 0, func() []working.Message { return nil }); got != nil {
 		t.Errorf("the same conversation again: %q", got)
 	}
 }
@@ -177,6 +192,14 @@ func (l *liveChat) clear() {
 	l.msgs = nil
 	l.mu.Unlock()
 	l.clearRunner.clear()
+}
+
+func (l *liveChat) show(conv string, msgs ...working.Message) {
+	l.mu.Lock()
+	l.msgs = nil
+	l.mu.Unlock()
+	l.add(msgs...)
+	l.conv.Store(&conv)
 }
 
 func liveChatServer() (*Server, *liveChat) {

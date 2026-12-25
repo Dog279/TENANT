@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"tenant/internal/agent"
@@ -26,6 +28,7 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
+	"tenant/internal/selfupdate"
 )
 
 var execSurfaces = []string{surfaceLocal, surfaceDiscord, surfaceTelegram, surfaceIMessage, surfaceCronExec, surfaceCronShell}
@@ -55,9 +58,16 @@ func inheritExecSurface(to, from context.Context) context.Context {
 	if c := offsiteConfirmFrom(from); c != nil {
 		to = withOffsiteConfirm(to, c)
 	}
+	if modes := cronModesFrom(from); modes != nil {
+		to = withCronModes(to, modes)
+	}
 	if l, _ := from.Value(offsiteLockKey{}).(func(string) bool); l != nil {
 		to = withOffsiteLock(to, l)
 	}
+	if ids, ok := from.Value(fleetMachinesKey{}).([]string); ok {
+		to = withFleetMachines(to, ids)
+	}
+	to = fleetInherit(to, from)
 	if s, _ := from.Value(execSurfaceKey{}).(string); s != "" {
 		return withExecSurface(to, s)
 	}
@@ -68,12 +78,14 @@ type execProfile struct {
 	Backend  string
 	Policy   sandbox.Policy
 	Fallback string
+	Builtin  bool
 }
 
 type execProfileStore struct {
 	mu              sync.RWMutex
 	m               map[string]execProfileSetting
 	ex              map[string][]string
+	secrets         []string
 	cfgDir, dataDir string
 }
 
@@ -81,6 +93,18 @@ func (s *execProfileStore) SetDirs(cfgDir, dataDir string) {
 	s.mu.Lock()
 	s.cfgDir, s.dataDir = cfgDir, dataDir
 	s.mu.Unlock()
+}
+
+func (s *execProfileStore) SetSecrets(entries []string) {
+	s.mu.Lock()
+	s.secrets = slices.Clone(entries)
+	s.mu.Unlock()
+}
+
+func (s *execProfileStore) secretRoots() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Clone(s.secrets)
 }
 
 func (s *execProfileStore) dirs() (cfgDir, dataDir string) {
@@ -255,8 +279,8 @@ func containerGrantError(surface string, p execProfileSetting) error {
 
 func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	backend, why := builtinExec()
-	if _, configured := defaultExecProfiles.lookup(surface); !configured && surface != surfaceCronExec && surface != surfaceCronShell {
-		backend, why = "host", ""
+	if backend != "host" {
+		why = ""
 	}
 	p := execProfile{
 		Backend:  backend,
@@ -274,26 +298,29 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 		p.Backend, p.Fallback = o.Backend, ""
 		p.Policy.Enforce, p.Policy.Network = true, sandbox.NetInherit
 	}
-	switch {
-	case o.Enforce != nil:
-		p.Policy.Enforce = *o.Enforce
-	case o.Backend == "":
-		if on := defaultExecProfiles.defaultEnforce(); on != nil {
-			p.Policy.Enforce = *on
-		}
+	on := o.Enforce
+	if on == nil && o.Backend == "" {
+		on = defaultExecProfiles.defaultEnforce()
+	}
+	if on != nil {
+		p.Policy.Enforce = *on
+	}
+	envSet := o.EnvSet
+	if p.Backend == "restricted" && o.Backend == "" && (on == nil || !*on) {
+		envSet = applyBuiltinProfile(&p, surface, on == nil, o.EnvSet)
 	}
 	if o.Network != "" {
 		p.Policy.Network, _ = sandbox.ParseNetworkMode(o.Network)
 	}
 	p.Policy.Allow = o.Allow
 	p.Policy.ReadRoots = expandRoots(o.ReadRoots)
-	p.Policy.WriteRoots = append(expandRoots(o.WriteRoots), liveExceptions(surface)...)
+	p.Policy.WriteRoots = slices.Concat(p.Policy.WriteRoots, expandRoots(o.WriteRoots), liveExceptions(surface))
 	p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, expandRoots(o.DenyRoots)...)...)
 	pass := o.EnvPass
 	if p.Backend == "host" {
 		pass = append([]string{"SSH_AUTH_SOCK"}, pass...)
 	}
-	p.Policy.Env = envAllowlist(pass, o.EnvSet)
+	p.Policy.Env = envAllowlist(pass, envSet)
 	p.Policy.Limits.CPU = time.Duration(o.CPUSeconds) * time.Second
 	p.Policy.Limits.MemoryBytes = int64(o.MemoryMB) << 20
 	p.Policy.Limits.MaxPIDs = o.MaxPIDs
@@ -303,9 +330,86 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	return p
 }
 
-var builtinExec = sync.OnceValues(func() (backend, why string) {
-	return chooseBuiltinExec(sandbox.Restricted)
-})
+func applyBuiltinProfile(p *execProfile, surface string, enforce bool, set map[string]string) map[string]string {
+	p.Builtin, p.Policy.Enforce, p.Policy.Network = true, enforce, sandbox.NetInherit
+	p.Policy.WriteRoots = builtinWriteRoots()
+	if surface != surfaceCronExec && surface != surfaceCronShell {
+		p.Policy.HostPass = []string{"SSH_AUTH_SOCK"}
+	}
+	out := map[string]string{}
+	if home, err := os.UserHomeDir(); err == nil {
+		out["HOME"] = home
+	}
+	maps.Copy(out, set)
+	return out
+}
+
+func builtinWriteRoots() []string {
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		home = resolvedPath(home)
+	}
+	return append(userWriteRoots(home), "/tmp")
+}
+
+const (
+	sandboxCheckKept  = time.Minute
+	sandboxCheckRetry = 5 * time.Second
+)
+
+var builtinExec = recheckedExec(func() (backend, why string) { return chooseBuiltinExec(sandbox.Restricted) }, time.Now)
+
+func recheckedExec(check func() (backend, why string), now func() time.Time) func() (backend, why string) {
+	var mu sync.Mutex
+	var backend, why string
+	var until time.Time
+	return func() (string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		if backend == "" || !now().Before(until) {
+			backend, why = check()
+			keep := sandboxCheckKept
+			if why != "" {
+				keep = sandboxCheckRetry
+			}
+			until = now().Add(keep)
+		}
+		return backend, why
+	}
+}
+
+type sandboxDownError struct{ why string }
+
+func (e sandboxDownError) Error() string { return "the sandbox could not start: " + e.why }
+
+func sandboxDown(backend string) error {
+	if backend != "restricted" {
+		return nil
+	}
+	if builtin, why := builtinExec(); builtin == backend && why != "" {
+		return sandboxDownError{why}
+	}
+	return nil
+}
+
+type downBackend struct {
+	sandbox.Backend
+	down error
+}
+
+func (b downBackend) Run(context.Context, sandbox.Command, sandbox.Policy) (sandbox.Result, error) {
+	return sandbox.Result{ExitCode: 126, ExitStatus: "the command was not run",
+		Violations: []sandbox.Violation{{Kind: "sandbox", Detail: b.down.Error()}}}, nil
+}
+
+func commandBackend(ctx context.Context, p execProfile, surface string) (sandbox.Backend, error) {
+	if down := sandboxDown(p.Backend); down != nil && p.Policy.Enforce {
+		if be, err := sandbox.For(p.Backend); err == nil {
+			return downBackend{be, down}, nil
+		}
+	}
+	return profileBackend(ctx, p, surface)
+}
 
 func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why string) {
 	be, err := restricted()
@@ -319,7 +423,7 @@ func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why
 		err = fmt.Errorf("%s: %s", exitText(res), strings.TrimSpace(res.Output))
 	}
 	if err != nil {
-		return "host", "the restricted backend could not run a test command: " + err.Error()
+		return "restricted", "a test command failed: " + err.Error()
 	}
 	return "restricted", ""
 }
@@ -327,7 +431,7 @@ func chooseBuiltinExec(restricted func() (sandbox.Backend, error)) (backend, why
 func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
 		ProcDir: filepath.Join(dataDir, "proc"),
-		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey,
+		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey, PythonProfile: pythonProfile(cfgDir, dataDir),
 		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir)}
 }
 
@@ -337,7 +441,7 @@ func surfaceRunDir(cfgDir, dataDir string) func(context.Context) (string, error)
 		if err != nil || be.Isolation() == sandbox.IsolationNone {
 			return "", nil
 		}
-		return newRunDir(filepath.Join(dataDir, "skill-runs"), be.Name() == "container")
+		return newRunDir(filepath.Join(resolvedPath(dataDir), "skill-runs"), be.Name() == "container")
 	}
 }
 
@@ -367,16 +471,49 @@ func commandWorkDir(ctx context.Context, be sandbox.Backend, surface, profileDir
 	switch {
 	case osys.RunDir(ctx) != "":
 		return osys.RunDir(ctx), nil
-	case be.Isolation() == sandbox.IsolationNone:
+	case be.Isolation() == sandbox.IsolationNone || be.Name() == "restricted":
 		if dir := osys.WorkDir(ctx); dir != "" {
 			return dir, nil
+		}
+		if be.Name() == "restricted" && profileDir != "" {
+			return profileDir, nil
 		}
 		home, _ := os.UserHomeDir()
 		return home, nil
 	case osys.WorkDir(ctx) != "":
-		return "", fmt.Errorf("workdir is only used when commands run on the host; the %s surface runs them in the %s sandbox, so cd inside the command instead", surface, be.Name())
+		return "", fmt.Errorf("workdir is not used in the %[2]s sandbox, where the %[1]s surface's commands run; cd inside the command instead", surface, be.Name())
 	}
 	return profileDir, nil
+}
+
+func placeCommand(ctx context.Context, be sandbox.Backend, surface string, pol *sandbox.Policy) error {
+	dir, err := commandWorkDir(ctx, be, surface, pol.WorkDir)
+	if err != nil {
+		return err
+	}
+	if be.Name() == "restricted" && osys.RunDir(ctx) == "" {
+		pol.StartDir = dir
+	} else {
+		pol.WorkDir = dir
+	}
+	return nil
+}
+
+func commandStart(ctx context.Context, cfgDir, dataDir string) (string, error) {
+	surface := execSurfaceFrom(ctx)
+	p := resolveExecProfile(surface, cfgDir, dataDir, "")
+	be, err := readyBackend(ctx, p.Backend)
+	if err != nil {
+		if p.Policy.Enforce {
+			return "", err
+		}
+		be = sandbox.Host()
+	}
+	dir, err := commandWorkDir(ctx, be, surface, p.Policy.WorkDir)
+	if err == nil && dir == "" {
+		return os.Getwd()
+	}
+	return dir, err
 }
 
 func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
@@ -399,6 +536,16 @@ func pythonRunnerKey(ctx context.Context) string {
 	return execSurfaceFrom(ctx) + "\x00" + agent.Conversation(ctx)
 }
 
+func pythonProfile(cfgDir, dataDir string) func(context.Context) string {
+	return func(ctx context.Context) string {
+		surface := execSurfaceFrom(ctx)
+		p := resolveExecProfile(surface, cfgDir, dataDir, "")
+		o, _ := defaultExecProfiles.lookup(surface)
+		p.Policy.DenyRoots = slices.Concat(o.DenyRoots, defaultExecProfiles.secretRoots())
+		return fmt.Sprintf("%+v", p)
+	}
+}
+
 func profilePython(resolve func(ctx context.Context) (execProfile, string, error)) func(ctx context.Context, stderr io.Writer) (osys.Proc, error) {
 	return func(ctx context.Context, stderr io.Writer) (osys.Proc, error) {
 		p, surface, err := resolve(ctx)
@@ -416,8 +563,13 @@ func profilePython(resolve func(ctx context.Context) (execProfile, string, error
 			if py, err = hostPython(); err != nil {
 				return nil, err
 			}
-			if be.Isolation() == sandbox.IsolationNone && pol.WorkDir == "" {
-				pol.WorkDir, _ = os.UserHomeDir()
+			home, _ := os.UserHomeDir()
+			switch {
+			case pol.WorkDir != "":
+			case be.Name() == "restricted":
+				pol.StartDir = home
+			case be.Isolation() == sandbox.IsolationNone:
+				pol.WorkDir = home
 			}
 		}
 		argv := append(py, "-u", "-I", "-c", osys.PythonDriver)
@@ -442,10 +594,12 @@ func pickPython(candidates [][]string, look func(string) (string, error), standI
 }
 
 func sandboxStarter(cfgDir, dataDir string) func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
-	return profileStarter(func(ctx context.Context) (execProfile, string, error) {
-		surface := execSurfaceFrom(ctx)
-		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
-	})
+	return func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
+		return profileStarter(func(ctx context.Context) (execProfile, string, error) {
+			surface := execSurfaceFrom(ctx)
+			return withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, nil
+		})(ctx, command, log)
+	}
 }
 
 func profileStarter(resolve func(ctx context.Context) (execProfile, string, error)) func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
@@ -454,8 +608,15 @@ func profileStarter(resolve func(ctx context.Context) (execProfile, string, erro
 		if err != nil {
 			return nil, err
 		}
+		down := sandboxDown(p.Backend)
+		if down != nil && p.Policy.Enforce && !osys.IsBackground(ctx) {
+			return nil, osys.ErrNoBackground
+		}
 		be, err := profileBackend(ctx, p, surface)
 		if err != nil {
+			if down != nil {
+				return nil, fmt.Errorf("the command was not started in the background: %w", err)
+			}
 			return nil, osys.ErrNoBackground
 		}
 		confined := be.Isolation() != sandbox.IsolationNone
@@ -464,7 +625,7 @@ func profileStarter(resolve func(ctx context.Context) (execProfile, string, erro
 		}
 		pol := p.Policy
 		pol.Stderr = log
-		if pol.WorkDir, err = commandWorkDir(ctx, be, surface, pol.WorkDir); err != nil {
+		if err := placeCommand(ctx, be, surface, &pol); err != nil {
 			return nil, err
 		}
 		return startExec(ctx, be, sandbox.Command{Shell: command, Surface: surface}, pol)
@@ -513,7 +674,7 @@ func (p *loggedProc) Wait() error {
 }
 
 func tenantDenyRoots(cfgDir, dataDir string, more ...string) []string {
-	roots := []string{cfgDir, dataDir, exePath()}
+	roots := append([]string{cfgDir, dataDir}, programFiles(exePath())...)
 	if cfgDir != "" {
 		roots = append(roots, chainKeyPath(cfgDir), chainAnchorPath(cfgDir))
 	}
@@ -522,6 +683,9 @@ func tenantDenyRoots(cfgDir, dataDir string, more ...string) []string {
 
 func withBackend(p execProfile, backend string) execProfile {
 	p.Backend = backend
+	if p.Builtin && backend == "container" {
+		p.Builtin, p.Policy.WriteRoots = false, p.Policy.WriteRoots[len(builtinWriteRoots()):]
+	}
 	if backend != "host" {
 		applyConfinedDefaults(&p)
 	}
@@ -529,9 +693,12 @@ func withBackend(p execProfile, backend string) execProfile {
 }
 
 func applyConfinedDefaults(p *execProfile) {
-	p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, credentialStoreRoots()...)...)
+	p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, confinedDenyRoots()...)...)
 	if !envScoped(p.Policy.Env) {
 		p.Policy.Env = envAllowlist(nil, nil)
+	}
+	if p.Builtin && p.Backend == "restricted" && !givesAgent(p.Policy.Env) {
+		p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, agentPath())...)
 	}
 }
 
@@ -621,6 +788,22 @@ func credentialStoreRoots() []string {
 	return append(sandbox.MachineSecretRoots(), homeCredentialStores()...)
 }
 
+func confinedDenyRoots() []string {
+	return append(credentialStoreRoots(), namedNow(defaultExecProfiles.secretRoots())...)
+}
+
+func namedNow(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		if strings.Contains(e, "*") {
+			out = append(out, osys.NamedPaths([]string{e})...)
+		} else {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func homeCredentialStores() []string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
@@ -662,7 +845,7 @@ func credentialStoresIn(home, roaming, local string) []string {
 func expandHome(p string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
 		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, p[1:])
+			return filepath.Join(resolvedPath(home), p[1:])
 		}
 	}
 	return p
@@ -687,20 +870,20 @@ type (
 func sandboxRunner(cfgDir, dataDir string, confirm confirmFunc) runnerFunc {
 	return func(ctx context.Context, command string, timeout time.Duration) (string, error) {
 		surface := execSurfaceFrom(ctx)
-		return profileRunner(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, confirm)(ctx, command, timeout)
+		return profileRunner(withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, confirm)(ctx, command, timeout)
 	}
 }
 
 func profileRunner(p execProfile, surface string, confirm confirmFunc) runnerFunc {
 	return func(ctx context.Context, command string, timeout time.Duration) (string, error) {
-		be, err := profileBackend(ctx, p, surface)
+		be, err := commandBackend(ctx, p, surface)
 		if err != nil {
 			return "", fmt.Errorf("sandbox: the %s exec profile's backend %q is unavailable, so the command was not run (fail closed): %w",
 				surface, p.Backend, err)
 		}
 		pol := p.Policy
 		pol.Limits.Wall = timeout
-		if pol.WorkDir, err = commandWorkDir(ctx, be, surface, pol.WorkDir); err != nil {
+		if err := placeCommand(ctx, be, surface, &pol); err != nil {
 			return "", err
 		}
 		cmd := sandbox.Command{Shell: command, Surface: surface}
@@ -749,6 +932,9 @@ func profileBackend(ctx context.Context, p execProfile, surface string) (sandbox
 func readyBackend(ctx context.Context, name string) (sandbox.Backend, error) {
 	be, err := sandbox.For(name)
 	if err == nil {
+		err = sandboxDown(name)
+	}
+	if err == nil {
 		if a, ok := be.(sandbox.Available); ok {
 			err = a.Available(ctx)
 		}
@@ -777,7 +963,10 @@ func execEscalator(confirm confirmFunc, pol sandbox.Policy, be sandbox.Backend) 
 func rerunNote(be sandbox.Backend, pol sandbox.Policy, refused sandbox.Result) string {
 	_, inside := be.(sandbox.TierEscalator)
 	inside = inside && !slices.ContainsFunc(refused.Violations, func(v sandbox.Violation) bool { return v.Kind == "program" })
-	dir := pol.WorkDir
+	dir := pol.StartDir
+	if dir == "" {
+		dir = pol.WorkDir
+	}
 	if dir == "" && inside {
 		return "In a new empty folder inside the sandbox"
 	}
@@ -952,7 +1141,7 @@ func refusedPath(output string) string {
 }
 
 func runSandboxShell(ctx context.Context, command string, p execProfile) (string, error) {
-	be, err := profileBackend(ctx, p, surfaceCronShell)
+	be, err := commandBackend(ctx, p, surfaceCronShell)
 	if err != nil {
 		return "", fmt.Errorf("sandbox: the cron-shell exec profile's backend %q is unavailable, so the job was not run (fail closed): %w",
 			p.Backend, err)
@@ -1030,19 +1219,32 @@ func execute(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol s
 }
 
 func outputTail(s string) string {
-	const n = 512
-	if len(s) > n+8<<10 {
-		s = s[len(s)-(n+8<<10):]
+	tail, clipped := clipTail(s, 512)
+	if clipped {
+		return "…" + tail
 	}
-	s = strings.TrimSpace(logs.Scrub(s))
+	return tail
+}
+
+func clipTail(s string, n int) (tail string, clipped bool) {
+	const window = 8 << 10
+	if clipped = len(s) > n+window; clipped {
+		s = s[len(s)-(n+window):]
+	}
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return ' '
+		}
+		return r
+	}, logs.Scrub(s)))
 	if len(s) <= n {
-		return s
+		return s, clipped
 	}
 	i := len(s) - n
-	for !utf8.RuneStart(s[i]) {
+	for i < len(s) && !utf8.RuneStart(s[i]) {
 		i++
 	}
-	return "…" + s[i:]
+	return s[i:], true
 }
 
 func logSandboxRun(ctx context.Context, surface, backend string, enforce bool, cmd sandbox.Command, res sandbox.Result) {
@@ -1124,9 +1326,18 @@ func execExceptionsEqual(file, live map[string][]string) bool {
 	return true
 }
 
-func loadExecSettings(c *commonFlags, stg *settings, mu *sync.Mutex, notify func(string)) {
+func execSecretRoots(c *commonFlags, pf *pluginFlags, lc *launchConfig) []string {
+	cc := *c
+	cc.lc = lc
+	logsRoot := cc.logsRoot()
+	_, secret := fileToolGuards(c.cfgDir, c.dataDir, logsRoot, pf, lc)
+	return append(secret, logsRoot)
+}
+
+func loadExecSettings(c *commonFlags, pf *pluginFlags, stg *settings, mu *sync.Mutex, notify func(string)) {
 	cfgDir, agentID := c.cfgDir, c.agent
 	defaultExecProfiles.SetDirs(c.cfgDir, c.dataDir)
+	defaultExecProfiles.SetSecrets(execSecretRoots(c, pf, c.lc))
 	n, skipped := defaultExecProfiles.Load(stg.ExecProfiles)
 	ne, skippedEx := defaultExecProfiles.LoadExceptions(stg.ExecExceptions)
 	if skipped = append(skipped, skippedEx...); n > 0 || ne > 0 || len(skipped) > 0 {
@@ -1163,15 +1374,33 @@ func loadExecSettings(c *commonFlags, stg *settings, mu *sync.Mutex, notify func
 	}
 }
 
-func loadExecProfilesFromSettings(cfgDir, dataDir, agentID string) (int, []string, error) {
-	stg, err := loadSettings(cfgDir, agentID)
-	if err != nil {
-		return 0, nil, err
+func loadExecProfilesFromSettings(c *commonFlags, pf *pluginFlags) (int, []string, error) {
+	lc := c.lc
+	var lcErr error
+	if lc == nil {
+		if lc, lcErr = loadLaunchConfig(c.cfgDir); lcErr != nil {
+			lc, lcErr = nil, fmt.Errorf("config.json could not be read, so files it points at are missing from the deny list: %w", lcErr)
+		}
 	}
-	defaultExecProfiles.SetDirs(cfgDir, dataDir)
+	defaultExecProfiles.SetDirs(c.cfgDir, c.dataDir)
+	defaultExecProfiles.SetSecrets(execSecretRoots(c, pf, lc))
+	stg, err := loadSettings(c.cfgDir, c.agent)
+	if err != nil {
+		return 0, nil, errors.Join(lcErr, err)
+	}
 	n, skipped := defaultExecProfiles.Load(stg.ExecProfiles)
 	_, skippedEx := defaultExecProfiles.LoadExceptions(stg.ExecExceptions)
-	return n, append(skipped, skippedEx...), nil
+	return n, append(skipped, skippedEx...), lcErr
+}
+
+func ensureExecProfiles(e *pluginEnv) {
+	if cfgDir, _ := defaultExecProfiles.dirs(); cfgDir == e.c.cfgDir {
+		return
+	}
+	_, skipped, err := loadExecProfilesFromSettings(e.c, e.pf)
+	if e.log != nil && (err != nil || len(skipped) > 0) {
+		e.log.Warn("exec profiles were not all loaded", "err", err, "skipped", strings.Join(skipped, "; "))
+	}
 }
 
 func exePath() string {
@@ -1180,6 +1409,14 @@ func exePath() string {
 		return ""
 	}
 	return exe
+}
+
+func programFiles(exe string) []string {
+	if exe == "" {
+		return nil
+	}
+	real := resolvedPath(exe)
+	return []string{exe, selfupdate.PrevPath(real), updateStageDir(real), childStageDir(real)}
 }
 
 func exeDir() string {

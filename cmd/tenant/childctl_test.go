@@ -23,6 +23,7 @@ import (
 	"tenant/internal/config"
 	"tenant/internal/fleet"
 	"tenant/internal/model"
+	"tenant/internal/plugins/desktop"
 	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
 	"tenant/internal/secrets"
@@ -37,6 +38,7 @@ func init() {
 	registerChildOSLog = func() error { return nil }
 	unregisterChildOSLog = func() error { return nil }
 	childPoll = 20 * time.Millisecond
+	childScreen = func() desktop.Driver { return noScreen{} }
 }
 
 type lineRecorder struct {
@@ -661,7 +663,7 @@ func TestChildFileBoundaryLists(t *testing.T) {
 	dir := filepath.Join(realTemp(t), "child")
 	roots := childRoots(dir, nil, []string{"/operator/vault"})
 	if len(roots.Write) != 0 || !slices.Contains(roots.Secret, dir) || !slices.Contains(roots.Secret, "/operator/vault") ||
-		!slices.Contains(roots.Protect, exePath()) || !slices.Contains(roots.Secret, filepath.Join(home, ".ssh")) {
+		!slices.Contains(roots.Protect, exePath()) || !slices.Contains(roots.Protect, childStageDir(resolvedPath(exePath()))) || !slices.Contains(roots.Secret, filepath.Join(home, ".ssh")) {
 		t.Errorf("roots: %d write roots; protect %v", len(roots.Write), roots.Protect)
 	}
 }
@@ -1078,7 +1080,7 @@ func TestChildEndToEnd(t *testing.T) {
 		}
 	}
 	for where, known := range map[string][]string{
-		dir:                 {"child.json", "child.json.lock", "child-identity.pem", "child-link.json", "child-paused", "audit", "memory"},
+		dir:                 {"child.json", "child.json.lock", "child-identity.pem", "child-link.json", "child-jobs.json", "child-paused", "child-access.json", "child-access-ask", "audit", "memory"},
 		fleet.AuditDir(dir): {"audit.jsonl", "audit.lock"},
 		childDataDir(dir):   {"proc", "screenshots", "wiki", "mcp", "logs"},
 	} {
@@ -1214,10 +1216,11 @@ func TestChildSecretList(t *testing.T) {
 	m.refused(id, "os_write_file", map[string]any{"path": filepath.Join(vault, "new.txt"), "content": "x"}, "holds secrets")
 	m.refused(id, "os_list_dir", map[string]any{"path": vault}, "holds secrets")
 
-	for _, own := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir),
-		filepath.Join(fleet.AuditDir(dir), "audit.jsonl"), launchConfigPath(dir)} {
-		m.refused(id, "os_read_file", map[string]any{"path": own}, "holds secrets")
-		m.refused(id, "os_write_file", map[string]any{"path": own, "content": "{}"}, "holds secrets")
+	own := []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.ChildJobsPath(dir),
+		filepath.Join(fleet.AuditDir(dir), "audit.jsonl"), launchConfigPath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir)}
+	for _, p := range own {
+		m.refused(id, "os_read_file", map[string]any{"path": p}, "holds secrets")
+		m.refused(id, "os_write_file", map[string]any{"path": p, "content": "{}"}, "holds secrets")
 	}
 	m.refused(id, "os_write_file", map[string]any{"path": fleet.PausedPath(dir), "content": "x"}, "holds secrets")
 	if exe := exePath(); exe != "" {
@@ -1233,6 +1236,11 @@ func TestChildSecretList(t *testing.T) {
 		}
 		m.refused(id, "os_read_file", map[string]any{"path": device}, "protected directory")
 		m.refused(id, "os_read_file", map[string]any{"path": passwords}, "holds secrets")
+	}
+	for _, p := range append(own, secret) {
+		if res := m.refused(id, "os_exec", map[string]any{"command": printFile(p)}, "holds secrets"); strings.Contains(res.Text, "Security log") {
+			t.Errorf("a machine keeps no Security log, but it says so: %q", res.Text)
+		}
 	}
 	if m.askedCount() != asked {
 		t.Errorf("the master was asked %d times about what the machine refuses outright", m.askedCount()-asked)
@@ -1297,13 +1305,19 @@ func TestChildUninstall(t *testing.T) {
 	m.awaitOnline(mach.ID, true)
 	m.ok(mach.ID, "os_sysinfo", nil)
 	stop()
+	for _, p := range []string{fleet.AccessPath(dir), fleet.AccessAskPath(dir), fleet.ChildJobsPath(dir)} {
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rec := &cmdRecorder{}
 	rec.install(t)
 	var out bytes.Buffer
 	if err := childUninstall(context.Background(), &out, dir); err != nil {
 		t.Fatalf("uninstall: %v\n%s", err, out.String())
 	}
-	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir), childDataDir(dir)} {
+	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir),
+		fleet.AccessPath(dir), fleet.AccessAskPath(dir), fleet.ChildJobsPath(dir), childDataDir(dir)} {
 		if exists(gone) {
 			t.Errorf("uninstall left %s", gone)
 		}
@@ -1663,7 +1677,7 @@ func TestChildWipe(t *testing.T) {
 	exe := filepath.Join(t.TempDir(), "tenant")
 	notes := filepath.Join(dir, "notes.txt")
 	for _, p := range []string{exe, selfupdate.PrevPath(exe), notes, filepath.Join(dir, "config.json"), config.CredentialsPath(dir),
-		filepath.Join(childMemoryDir(dir), "copy"), fleet.PausedPath(dir)} {
+		filepath.Join(childMemoryDir(dir), "copy"), fleet.PausedPath(dir), fleet.AccessPath(dir), fleet.AccessAskPath(dir), fleet.ChildJobsPath(dir)} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -1688,7 +1702,7 @@ func TestChildWipe(t *testing.T) {
 		t.Errorf("the wipe left this process in %s, not %s", now, wd)
 	}
 	for _, gone := range []string{fleet.ChildPath(dir), fleet.ChildIdentityPath(dir), fleet.ChildStatusPath(dir), fleet.PausedPath(dir),
-		fleet.AuditDir(dir), childMemoryDir(dir), filepath.Join(dir, "config.json"), config.CredentialsPath(dir), childDataDir(dir), selfupdate.PrevPath(exe)} {
+		fleet.AccessPath(dir), fleet.AccessAskPath(dir), fleet.ChildJobsPath(dir), fleet.AuditDir(dir), childMemoryDir(dir), filepath.Join(dir, "config.json"), config.CredentialsPath(dir), childDataDir(dir), selfupdate.PrevPath(exe)} {
 		if exists(gone) {
 			t.Errorf("the wipe left %s", gone)
 		}
@@ -1714,5 +1728,26 @@ func TestChildWipe(t *testing.T) {
 	}
 	if err := childRun(context.Background(), dir, quietLog, childRunOpts{}); err == nil || !strings.Contains(err.Error(), "no child is enrolled") {
 		t.Errorf("a wiped machine still runs a child: %v", err)
+	}
+}
+
+func TestChildKeepsAPictureNobodyApproved(t *testing.T) {
+	m, dir, mach := upChild(t, childInstallOpts{})
+	file := filepath.Join(realTemp(t), "shot.png")
+	if err := os.WriteFile(file, fleetPNG(t, 80, 60, 10), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := m.refused(mach.ID, "os_read_image", map[string]any{"path": file}, "")
+	first, rest, _ := strings.Cut(res.Text, "\n")
+	if !strings.HasPrefix(first, "[fleet: NO PICTURE REACHED THE MODEL: nothing in this call was approved by the machine's master") || rest == "" ||
+		!res.Unsent || len(res.Pictures) != 0 || m.askedCount() != 0 {
+		t.Errorf("%d pictures, unsent %v, asked %d times, %q", len(res.Pictures), res.Unsent, m.askedCount(), res.Text)
+	}
+	if _, err := fleet.VerifyAudit(dir); err != nil {
+		t.Error(err)
+	}
+	if rec := lastAuditRecord(t, dir); rec.Tool != "os_read_image" || rec.Outcome != fleet.AuditError ||
+		!strings.HasPrefix(rec.Note, "pictures not in the answer: nothing in this call was approved") {
+		t.Errorf("the record: %+v", rec)
 	}
 }

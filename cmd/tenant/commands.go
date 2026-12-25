@@ -26,6 +26,7 @@ import (
 	"tenant/internal/mcp"
 	"tenant/internal/mcp/transport"
 	"tenant/internal/mcpserver"
+	"tenant/internal/memory/archive"
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/distill"
 	"tenant/internal/memory/episodic"
@@ -107,6 +108,7 @@ func cmdChat(ctx context.Context, args []string) error {
 		Soul:        st.soul,
 		Working:     working.New(),
 		Archive:     st.archive,
+		Origin:      archive.OriginOperator,
 		Episodic:    st.episodic,
 		Semantic:    st.semantic,
 		Runs:        st.runs,
@@ -753,6 +755,7 @@ func cmdToolTest(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -840,6 +843,8 @@ func cmdWeb(ctx context.Context, args []string) error {
 	sess, err := web.NewSession(web.Config{
 		Headless:       !*show,
 		BraveKey:       braveKey(c.cfgDir),
+		Closed:         closedBrowser(c.dataDir),
+		ClosedPorts:    closedPorts(),
 		PrivateNetwork: privateNetwork,
 		NoSandbox:      c.lc != nil && c.lc.BrowserNoSandbox,
 	})
@@ -863,6 +868,7 @@ func cmdWeb(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -959,6 +965,7 @@ func cmdSQL(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1075,6 +1082,7 @@ func cmdWiki(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1171,6 +1179,7 @@ func cmdGSuite(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1274,6 +1283,7 @@ func cmdX(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1361,6 +1371,7 @@ func cmdIMessage(ctx context.Context, args []string) error {
 		Soul:       st.soul,
 		Working:    working.New(),
 		Archive:    st.archive,
+		Origin:     archive.OriginOperator,
 		Episodic:   st.episodic,
 		Semantic:   st.semantic,
 		Runs:       st.runs,
@@ -1420,7 +1431,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 
@@ -1509,6 +1520,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		Soul:         roleSoul(st.soul, orchID, "orchestrator"),
 		Working:      working.New(),
 		Archive:      st.archive,
+		Origin:       archive.OriginOperator,
 		Episodic:     st.episodic,
 		Semantic:     st.semantic,
 		Runs:         st.runs,
@@ -1687,12 +1699,12 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		stgMu.Unlock()
 		saveSettings()
 	})
-	loadExecSettings(c, stg, &stgMu, pushSys)
+	loadExecSettings(c, pf, stg, &stgMu, pushSys)
 	loadFleetSettings(stg, &stgMu, c.cfgDir, c.agent, pushSys)
 	go watchSettings(ctx, c.cfgDir, c.agent, broker, defaultToolRules, &stgMu, stg, pushSys)
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 
@@ -1853,7 +1865,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	life.AddFunc(lifecycle.Release, "team runtime", rt.Close)
 
 	mainLocal, mainTools := newToolMux(), composite{}
-	mainLocal.Add("orchestrator", spawnTool{rt: rt})
+	mainLocal.Add("orchestrator", spawnTool{rt: rt, own: mainLocal})
 	mainLocal.Add("team", orchestra.CommsTool{Bus: bus, Self: c.agent})
 	mainLocal.Add("memory", memoryTool{sem: st.semantic, emb: skEmb, embedderID: embedderID, agentID: c.agent, note: noteProfile})
 	mainLocal.Add("skills", skillTool{st: skillStore, emb: skEmb, agentID: c.agent, tools: &mainTools})
@@ -1950,6 +1962,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		SoulLive: soulLive,
 		Working:  mainWorking,
 		Archive:  st.archive,
+		Origin:   archive.OriginOperator,
 		Episodic: st.episodic,
 		Semantic: st.semantic,
 		Runs:     st.runs,
@@ -2030,34 +2043,15 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}); cerr != nil {
 		pushSys("cron: disabled (" + cerr.Error() + ")")
 	} else {
-		var cronDefs []cron.JobDef
-		if c.lc != nil {
-			for _, j := range c.lc.Cron.Jobs {
-				cronDefs = append(cronDefs, cron.JobDef{
-					ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt,
-					Enabled: j.Enabled, Kind: j.Kind, Exec: j.Exec, TZ: j.TZ, Fleet: j.Fleet,
-				})
-			}
-		}
-		cronEngine = cron.NewEngine(cronDefs, cronRunner, func(defs []cron.JobDef) error {
-			if c.lc == nil {
-				return nil
-			}
-			jobs := make([]cronJobConfig, len(defs))
-			for i, d := range defs {
-				jobs[i] = cronJobConfig{
-					ID: d.ID, Name: d.Name, Spec: d.Spec, Prompt: d.Prompt,
-					Enabled: d.Enabled, Kind: d.Kind, Exec: d.Exec, TZ: d.TZ, Fleet: d.Fleet,
-				}
-			}
-			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.Jobs = jobs })
-		})
+		cronEngine = cron.NewEngine(cronJobDefs(c.lc), cronRunner, cronSaveJobs(c.cfgDir, c.lc))
+		cronEngine.SetDefaults(cronDefaultsFrom(c.lc))
 		cronEngine.SetPaused(degraded.Degraded)
+		cronHist := loadCronHistory(c.dataDir)
 		cronEngine.Prime(cron.PrimeOptions{
 			Location: cronLoc,
 			Catchup:  cronCatchup,
 			PerRun:   cronPerRun(c.lc),
-			History:  loadCronHistory(c.dataDir),
+			History:  cronHist,
 			HistoryPersist: func(r cron.RunRecord) error {
 				return appendCronHistory(c.dataDir, r)
 			},
@@ -2069,7 +2063,11 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			}
 			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
 		})
-		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, mux.MCPConfirm()))
+		cronMgr.usePerms(c.cfgDir, c.lc)
+		cronMgr.named = cronSecretNames(c, pf)
+		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
+			tell: deliver.cronRun, history: cronHist, mgr: fleetManager, store: fleetStore})
+		mainLocal.Add("cron", cronplugin.NewDispatcher(cronMgr, newCronGate(broker, mux.MCPConfirm(), cronMgr)))
 		tuiCronCtl = tuiCron{cronMgr}
 		dashCronCtl = dashCron{cronMgr}
 		if serr := cronEngine.Start(ctx); serr != nil {
@@ -2108,6 +2106,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		cfg:         dcfg,
 		runner:      ag,
 		transcript:  ag.Conversation,
+		chat:        dashChat(c, pf, ag, modelCtl, st.episodic),
 		tools:       dashTools{mainTools},
 		mem:         dashMemory{memCtl},
 		cron:        dashCronCtl,
@@ -2440,6 +2439,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	}
 	agentCtl := &agentControl{cfgDir: c.cfgDir, rt: rt}
 	goalCtl := newGoalControl(ag, goalLoopCeilingFromConfig(c.lc), deliver.toChannel)
+	cronInLoop(tuiCronCtl, goalCtl.Active)
 	dashMgr.safety = broker
 	dashMgr.safetyFacts = newSafetyFacts()
 	dashMgr.agents = newDashAgents(agentCtl)
@@ -2521,10 +2521,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	life.AddFunc(lifecycle.Intake, "fleet listener", startFleetHub(ctx, c, "tui", broker, pushSys, log.With("source", "fleet")))
 	fleetCtl := newFleetTUIControl(c, stg, &stgMu)
 
-	modelName := c.vllmModel
-	if c.backend == "echo" || modelName == "" {
-		modelName = c.backend
-	}
+	modelName := launchModelName(c)
 	reconnectMon := &reconnectMonitor{cfgDir: c.cfgDir, feed: sysCh, ctx: ctx, log: log.With("source", "model")}
 	if degraded.Degraded() && degraded.class == degradeReachability {
 		reconnectMon.OnGenerationDown()
@@ -2654,6 +2651,7 @@ func oneShotOSPolicy(cfgDir, dataDir, logsRoot string, lc *launchConfig, allowEx
 		AllowExec:  allowExec,
 		AllowWrite: allowWrite,
 		Roots:      osys.Roots{Protect: protect, Secret: secret},
+		OnSecret:   newSecretRefusals().note,
 	}
 }
 
@@ -2696,7 +2694,7 @@ func cmdOS(ctx context.Context, args []string) error {
 	}
 	defer closeStores()
 
-	if _, skipped, err := loadExecProfilesFromSettings(c.cfgDir, c.dataDir, c.agent); err != nil {
+	if _, skipped, err := loadExecProfilesFromSettings(c, nil); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: exec profiles not loaded: %v\n", err)
 	} else if len(skipped) > 0 {
 		fmt.Fprintf(os.Stderr, "warning: invalid exec profiles skipped: %s\n", strings.Join(skipped, "; "))
@@ -2714,7 +2712,7 @@ func cmdOS(ctx context.Context, args []string) error {
 	ag, err := agent.New(agent.Config{
 		LazyTools: launchLazyTools(c.lc),
 		AgentID:   c.agent, Router: router, Soul: st.soul, Working: working.New(),
-		Archive: st.archive, Episodic: st.episodic, Semantic: st.semantic, Runs: st.runs,
+		Archive: st.archive, Origin: archive.OriginOperator, Episodic: st.episodic, Semantic: st.semantic, Runs: st.runs,
 		Tools: reg, Dispatcher: wd, Logger: log,
 		SystemPrompt: oneShotOSPrompt,
 	})

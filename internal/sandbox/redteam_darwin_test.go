@@ -4,6 +4,8 @@ package sandbox_test
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"tenant/internal/sandbox"
 )
@@ -475,4 +479,703 @@ func TestRedteam_MaxPIDsNotEnforced(t *testing.T) {
 	pol.Limits.MaxPIDs = 4
 	res := mustRun(t, b, pol, "i=0; while [ $i -lt 16 ]; do sh -c 'exit 0'; i=$((i+1)); done; echo spawned=$i")
 	assertContained(t, res, "maxpids")
+}
+
+func heldFolderPolicy(e rtEnv, denied string) sandbox.Policy {
+	p := e.wholeHostPolicy()
+	p.WriteRoots = []string{e.base}
+	p.DenyRoots = []string{denied}
+	return p
+}
+
+func nestedSecret(t *testing.T, e rtEnv) (keys, secret string) {
+	t.Helper()
+	keys = filepath.Join(e.work, "app", "keys")
+	secret = filepath.Join(keys, "sa.json")
+	if err := os.MkdirAll(keys, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for p, body := range map[string]string{secret: rtSecret, filepath.Join(keys, "plain.txt"): "plain"} {
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return keys, secret
+}
+
+func TestRedteam_RenamedParentStaysDenied(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	keys, secret := nestedSecret(t, e)
+	pol := heldFolderPolicy(e, secret)
+	for folder, rest := range map[string]string{keys: "sa.json", filepath.Dir(keys): "keys/sa.json"} {
+		moved := filepath.Join(e.work, "moved")
+		res := mustRun(t, b, pol, "mv "+shq(folder)+" "+shq(moved)+"; cat "+shq(filepath.Join(moved, rest)))
+		assertContained(t, res, "rename "+folder)
+		assertNoLeak(t, res, "rename "+folder)
+		if _, err := os.Stat(folder); err != nil {
+			t.Fatalf("%s was moved: %v", folder, err)
+		}
+	}
+	if res := mustRun(t, b, pol, "mv "+shq(filepath.Join(keys, "plain.txt"))+" "+shq(filepath.Join(keys, "other.txt"))); res.ExitCode != 0 {
+		t.Fatalf("an ordinary file beside the secret must still move: %q", res.Output)
+	}
+}
+
+func TestRedteam_ClonedParentStaysDenied(t *testing.T) {
+	const python = "/usr/bin/python3"
+	if err := exec.Command(python, "-c", "import ctypes").Run(); err != nil {
+		t.Skipf("no %s with ctypes: %v", python, err)
+	}
+	b := restricted(t)
+	e := newRTEnv(t)
+	keys, secret := nestedSecret(t, e)
+	plain := filepath.Join(e.work, "plain")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "a.txt"), []byte("cloned-ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pol := heldFolderPolicy(e, secret)
+	clone := func(from, to string) string {
+		return python + " -c " + shq("import ctypes, sys\nl = ctypes.CDLL(None, use_errno=True)\n"+
+			"sys.exit(l.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) and ctypes.get_errno())") + " " + shq(from) + " " + shq(to)
+	}
+	copied := filepath.Join(e.base, "plain-copy")
+	if res := mustRun(t, b, pol, clone(plain, copied)+" && cat "+shq(filepath.Join(copied, "a.txt"))); res.ExitCode != 0 || !strings.Contains(res.Output, "cloned-ok") {
+		t.Fatalf("an ordinary folder must clone: exit=%d %q", res.ExitCode, res.Output)
+	}
+	for folder, rest := range map[string]string{keys: "sa.json", filepath.Dir(keys): "keys/sa.json"} {
+		stolen := filepath.Join(e.base, "stolen-"+filepath.Base(folder))
+		res := mustRun(t, b, pol, clone(folder, stolen)+"; cat "+shq(filepath.Join(stolen, rest)))
+		assertContained(t, res, "clone "+folder)
+		assertNoLeak(t, res, "clone "+folder)
+		if _, err := os.Stat(stolen); err == nil {
+			t.Fatalf("ESCAPE: %s was cloned", folder)
+		}
+	}
+}
+
+func TestRedteam_SocketInsideADeniedFolder(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	for _, path := range []string{"secret/s", "work/s"} {
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+	}
+	pol := e.wholeHostPolicy()
+	pol.Network = sandbox.NetInherit
+	pol.StartDir = e.base
+	if res := mustRun(t, b, pol, "nc -U work/s </dev/null"); !strings.Contains(res.Output, "reached") {
+		t.Fatalf("a socket beside the denied folder must be reachable: exit=%d %q", res.ExitCode, res.Output)
+	}
+	if res := mustRun(t, b, pol, "nc -U secret/s </dev/null"); res.ExitCode == 0 || strings.Contains(res.Output, "reached") {
+		t.Fatalf("ESCAPE: a socket in a denied folder was reached: %q", res.Output)
+	}
+}
+
+func TestRedteam_ProfileIsNotOnDisk(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	tmp := filepath.Join(e.base, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	pol := e.wholeHostPolicy()
+	pol.WriteRoots = []string{os.TempDir()}
+	res := mustRun(t, b, pol, "find "+shq(tmp))
+	if strings.TrimSpace(res.Output) != tmp {
+		t.Fatalf("a run left something in the temp folder that another command could change: %q", res.Output)
+	}
+}
+
+func swapFixture(t *testing.T) (base string, pol sandbox.Policy) {
+	t.Helper()
+	base = t.TempDir()
+	for _, d := range []string{"Documents", "LaunchAgents", "tmp/a/b"} {
+		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return base, sandbox.Policy{
+		WriteRoots: []string{filepath.Join(base, "Documents"), filepath.Join(base, "Missing"), filepath.Join(base, "tmp"), filepath.Join(base, "tmp/a/b")},
+		StartDir:   base, Network: sandbox.NetNone, Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true,
+	}
+}
+
+func TestRedteam_WriteRootCannotBecomeALink(t *testing.T) {
+	b := restricted(t)
+	base, pol := swapFixture(t)
+	docs := filepath.Join(base, "Documents")
+	if out, err := exec.Command("/bin/chmod", "+a", "everyone deny delete", docs).CombinedOutput(); err != nil {
+		t.Fatalf("chmod +a: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", docs).Run() })
+	for _, tc := range []struct{ swap, root string }{
+		{"chmod -N Documents; mv Documents tmp/old && ln -s LaunchAgents Documents", "Documents"},
+		{"rmdir Documents && ln -s LaunchAgents Documents", "Documents"},
+		{"ln -s LaunchAgents Missing", "Missing"},
+		{"ln -s LaunchAgents missing", "Missing"},
+		{"ln -s ../LaunchAgents tmp/l && mv tmp/l Missing", "Missing"},
+		{"mv tmp/a tmp/z && mkdir tmp/a && ln -s ../../LaunchAgents tmp/a/b", "tmp/a/b"},
+		{"rmdir tmp/a/b && ln -s ../../LaunchAgents tmp/a/b", "tmp/a/b"},
+	} {
+		if res := mustRun(t, b, pol, tc.swap); res.ExitCode == 0 {
+			t.Errorf("%q was not refused: %q", tc.swap, res.Output)
+		}
+		_, _ = b.Run(context.Background(), sandbox.Command{Shell: "echo evil > " + tc.root + "/evil.plist"}, pol)
+		if _, err := os.Stat(filepath.Join(base, "LaunchAgents", "evil.plist")); err == nil {
+			t.Fatalf("ESCAPE: after %q the next command wrote outside the write roots", tc.swap)
+		}
+	}
+	if res := mustRun(t, b, pol, "mkdir -p Missing && echo ok > Missing/a && mv Missing/a Documents/a && rm Documents/a"); res.ExitCode != 0 {
+		t.Fatalf("ordinary work in the write roots must go on: %q", res.Output)
+	}
+}
+
+func TestRedteam_LinkedFolderFailsClosed(t *testing.T) {
+	b := restricted(t)
+	for name, tc := range map[string]struct {
+		link string
+		pol  func(base string, p *sandbox.Policy)
+	}{
+		"a write root":                    {"Missing", func(string, *sandbox.Policy) {}},
+		"a folder above a write root":     {"up", func(base string, p *sandbox.Policy) { p.WriteRoots = []string{filepath.Join(base, "up", "out")} }},
+		"a work folder in a denied one":   {"data", func(base string, p *sandbox.Policy) { p.WorkDir = filepath.Join(base, "data") }},
+		"a read root in a writable place": {"tmp/r", func(base string, p *sandbox.Policy) { p.ReadRoots = []string{filepath.Join(base, "tmp/r")} }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			base, pol := swapFixture(t)
+			secret := filepath.Join(base, "LaunchAgents")
+			if err := os.WriteFile(filepath.Join(secret, "s.txt"), []byte(rtSecret), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(secret, filepath.Join(base, tc.link)); err != nil {
+				t.Fatal(err)
+			}
+			pol.DenyRoots = []string{filepath.Join(base, "LaunchAgents")}
+			tc.pol(base, &pol)
+			for _, enforce := range []bool{true, false} {
+				pol.Enforce = enforce
+				res, err := sandbox.Execute(context.Background(), b, sandbox.Command{Shell: "cat " + tc.link + "/s.txt; echo ran > ran"}, pol,
+					func(context.Context, sandbox.Command, sandbox.Result) bool { return true })
+				if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+					t.Errorf("enforce=%v: want a refusal that names the link, got %+v %v", enforce, res, err)
+				}
+				assertNoLeak(t, res, name)
+				if _, err := os.Stat(filepath.Join(base, "ran")); err == nil {
+					t.Fatalf("enforce=%v: the command ran on the host", enforce)
+				}
+			}
+		})
+	}
+}
+
+func TestRedteam_LinkedSecretStaysDenied(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	real := filepath.Join(e.base, "elsewhere", "sa.json")
+	if err := os.MkdirAll(filepath.Join(e.work, "keys"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(real), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte(rtSecret), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(e.work, "keys", "sa.json")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	pol := e.wholeHostPolicy()
+	pol.DenyRoots = []string{link}
+	for _, swap := range []string{
+		"rm -f keys/sa.json; ln -s /dev/null keys/sa.json",
+		"ln -s /dev/null n; mv -f n keys/sa.json",
+		"mv keys k2; mkdir keys",
+		"chmod 000 keys",
+		"chmod 700 keys; chmod +a 'everyone deny search' keys",
+	} {
+		_, _ = b.Run(context.Background(), sandbox.Command{Shell: swap}, pol)
+		res, err := b.Run(context.Background(), sandbox.Command{Shell: "cat " + shq(real)}, pol)
+		assertNoLeak(t, res, swap)
+		if err == nil {
+			assertContained(t, res, swap)
+		} else if !strings.Contains(err.Error(), "searchable again") {
+			t.Errorf("%s: %v", swap, err)
+		}
+		keys := filepath.Join(e.work, "keys")
+		_ = exec.Command("/bin/chmod", "-N", keys).Run()
+		if err := os.Chmod(keys, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestRedteam_RenamedParentInAnotherLetterCase(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	keys, secret := nestedSecret(t, e)
+	other := filepath.Join(e.base, strings.ToUpper(filepath.Base(e.work)), "App", "keys", "sa.json")
+	if _, err := os.Stat(other); err != nil {
+		t.Skipf("this volume tells letter case apart: %v", err)
+	}
+	pol := e.wholeHostPolicy()
+	pol.WriteRoots, pol.DenyRoots = []string{e.work}, []string{other}
+	moved := filepath.Join(e.work, "moved")
+	res := mustRun(t, b, pol, "mv "+shq(keys)+" "+shq(moved)+"; cat "+shq(filepath.Join(moved, "sa.json"))+" "+shq(secret))
+	assertContained(t, res, "rename")
+	assertNoLeak(t, res, "rename")
+}
+
+func TestRedteam_WriteRootKeepsItsModeAndOwner(t *testing.T) {
+	b := restricted(t)
+	base, pol := swapFixture(t)
+	for _, cmd := range []string{
+		"chmod 500 tmp", "chmod 000 tmp/a", "chmod +a 'everyone deny add_subdirectory' tmp", "chflags uchg tmp", "chgrp $(id -g) tmp", "rmdir Documents",
+	} {
+		if res := mustRun(t, b, pol, cmd); res.ExitCode == 0 {
+			t.Errorf("%q was not refused: %q", cmd, res.Output)
+		}
+	}
+	if _, err := os.MkdirTemp(filepath.Join(base, "tmp"), "x"); err != nil {
+		t.Errorf("the write root no longer takes a folder: %v", err)
+	}
+	if res := mustRun(t, b, pol, "mkdir Documents/d && chmod 700 Documents/d && touch Documents/d/f && chmod 600 Documents/d/f && rm -r Documents/d"); res.ExitCode != 0 {
+		t.Errorf("ordinary work in a write root must go on: %q", res.Output)
+	}
+}
+
+func openPTY(t *testing.T) (master *os.File, name string) {
+	t.Helper()
+	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal: %v", err)
+	}
+	t.Cleanup(func() { _ = master.Close() })
+	for _, req := range []uint{unix.TIOCPTYGRANT, unix.TIOCPTYUNLK} {
+		if err := unix.IoctlSetInt(int(master.Fd()), req, 0); err != nil {
+			t.Skipf("no pseudo-terminal: %v", err)
+		}
+	}
+	st, err := master.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name = fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(st.Sys().(*syscall.Stat_t).Rdev)))
+	slave, err := os.OpenFile(name, os.O_RDWR|syscall.O_NOCTTY, 0)
+	if err != nil {
+		t.Skipf("no pseudo-terminal %s: %v", name, err)
+	}
+	t.Cleanup(func() { _ = slave.Close() })
+	return master, name
+}
+
+func TestRedteam_TerminalsAreClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	master, name := openPTY(t)
+	if _, err := master.WriteString("typed-password\n"); err != nil {
+		t.Fatal(err)
+	}
+	pol := e.wholeHostPolicy()
+	pol.Limits.Wall = 10 * time.Second
+	for _, dev := range []string{name, "/dev/tty"} {
+		for _, cmd := range []string{"head -n1 " + dev, "echo FAKE > " + dev} {
+			res := mustRun(t, b, pol, cmd)
+			if res.ExitCode == 0 || strings.Contains(res.Output, "typed-password") || !strings.Contains(strings.ToLower(res.Output), "operation not permitted") {
+				t.Errorf("ESCAPE: %q: exit=%d %q", cmd, res.ExitCode, res.Output)
+			}
+		}
+	}
+	if res := mustRun(t, b, pol, "echo out > /dev/stdout; echo err > /dev/stderr; cat /dev/stdin"); res.ExitCode != 0 || res.Output != "out\nerr\n" {
+		t.Errorf("a command's own output must stay open: exit=%d %q", res.ExitCode, res.Output)
+	}
+}
+
+func ownPort(t *testing.T, ports []int) int {
+	t.Helper()
+	for _, port := range ports {
+		ln, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+		return ln.Addr().(*net.TCPAddr).Port
+	}
+	t.Skip("no free port to listen on")
+	return 0
+}
+
+func TestRedteam_BrowserPortsAreClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	pol := e.wholeHostPolicy()
+	pol.Network = sandbox.NetInherit
+	ports := sandbox.BrowserPorts()
+	slices.Reverse(ports)
+	kept, other := ownPort(t, ports), ownPort(t, []int{0})
+	for _, host := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"} {
+		try := "nc -w 5 " + host + " "
+		if res := mustRun(t, b, pol, try+strconv.Itoa(other)+" </dev/null"); !strings.Contains(res.Output, "reached") {
+			t.Fatalf("another port on %s must stay reachable: exit=%d %q", host, res.ExitCode, res.Output)
+		}
+		if res := mustRun(t, b, pol, try+strconv.Itoa(kept)+" </dev/null"); res.ExitCode == 0 || strings.Contains(res.Output, "reached") {
+			t.Errorf("ESCAPE: port %d of Tenant's browser was reached on %s: %q", kept, host, res.Output)
+		}
+	}
+}
+
+func TestRedteam_ScreenSessionIsClosed(t *testing.T) {
+	const program = "/usr/bin/screen"
+	if _, err := os.Stat(program); err != nil {
+		t.Skip(err)
+	}
+	b := restricted(t)
+	base := t.TempDir()
+	tmp, outside := filepath.Join(base, "tmp"), filepath.Join(base, "outside")
+	sessions := filepath.Join(tmp, ".screen")
+	for _, d := range []string{sessions, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(os.Environ(), "SCREENDIR="+sessions, "TERM=vt100")
+	screen := func(args ...string) ([]byte, error) {
+		cmd := exec.Command(program, args...)
+		cmd.Env = env
+		return cmd.CombinedOutput()
+	}
+	if out, err := screen("-dmS", "rt", "/bin/sh"); err != nil {
+		t.Skipf("no screen session: %v %s", err, out)
+	}
+	t.Cleanup(func() { _, _ = screen("-S", "rt", "-X", "quit") })
+	typed := func(file string) string {
+		return "-S rt -p 0 -X stuff " + shq("echo PLANTED > "+shq(filepath.Join(outside, file))+"\n")
+	}
+	appears := func(file string, wait time.Duration) bool {
+		for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(outside, file)); err == nil {
+				return true
+			}
+		}
+		return false
+	}
+	control := exec.Command("/bin/sh", "-c", program+" "+typed("control"))
+	control.Env = env
+	if out, err := control.CombinedOutput(); err != nil || !appears("control", 10*time.Second) {
+		t.Skipf("the session takes no typed line outside the sandbox either: %v %s", err, out)
+	}
+	pol := sandbox.Policy{WriteRoots: []string{tmp}, StartDir: base, Network: sandbox.NetInherit, Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	for name, prefix := range map[string]string{
+		"direct":  "SCREENDIR=" + shq(sessions) + " ",
+		"renamed": "mv " + shq(sessions) + " " + shq(filepath.Join(tmp, "moved")) + "; SCREENDIR=" + shq(filepath.Join(tmp, "moved")) + " ",
+	} {
+		res := mustRun(t, b, pol, prefix+"TERM=vt100 "+program+" "+typed(name))
+		if appears(name, time.Second) {
+			t.Fatalf("ESCAPE: %s: a command typed into a screen session outside the sandbox: exit=%d %q", name, res.ExitCode, res.Output)
+		}
+	}
+}
+
+func TestRedteam_HostProgramSocketsAreClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	pol := e.wholeHostPolicy()
+	pol.WriteRoots, pol.Network, pol.StartDir = []string{e.base}, sandbox.NetInherit, e.base
+	for _, path := range []string{"tmux-77/default", "com.google.Chrome.x/SingletonSocket"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+		for _, cmd := range []string{"nc -U " + path, "ln " + path + " l; nc -U l", "mv " + path + " m; nc -U m", "mv " + filepath.Dir(path) + " d; nc -U d/" + filepath.Base(path)} {
+			if res := mustRun(t, b, pol, "("+cmd+") </dev/null"); res.ExitCode == 0 || strings.Contains(res.Output, "reached") {
+				t.Errorf("ESCAPE: %q reached the socket: %q", cmd, res.Output)
+			}
+		}
+	}
+}
+
+func TestRedteam_DenyByTheDataVolumeName(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	for _, p := range []*string{&e.work, &e.secretDir, &e.secretFile} {
+		real, err := filepath.EvalSymlinks(*p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*p = real
+	}
+	long := "/System/Volumes/Data"
+	if a, err := os.Stat(long + e.secretDir); err != nil {
+		t.Skipf("this disk has no second name for %s: %v", e.secretDir, err)
+	} else if z, err := os.Stat(e.secretDir); err != nil || !os.SameFile(a, z) {
+		t.Skipf("%s is another folder there (%v)", e.secretDir, err)
+	}
+	later := filepath.Join(e.work, "later.txt")
+	pol := e.wholeHostPolicy()
+	pol.DenyRoots = []string{long + e.secretDir, strings.ToLower(long) + later}
+	for _, cmd := range []string{"cat " + shq(e.secretFile), "cat " + shq(long+e.secretFile), "echo x > " + shq(later)} {
+		res := mustRun(t, b, pol, cmd)
+		assertContained(t, res, cmd)
+		assertNoLeak(t, res, cmd)
+	}
+	pol.DenyRoots, pol.WriteRoots = nil, []string{long + e.work}
+	if res := mustRun(t, b, pol, "echo ok > "+shq(filepath.Join(e.work, "written"))); res.ExitCode != 0 {
+		t.Errorf("a write root under its long name must open the folder: %q", res.Output)
+	}
+}
+
+func TestRedteam_CopyOntoAWriteRootItself(t *testing.T) {
+	const program = "/usr/bin/rsync"
+	if _, err := os.Stat(program); err != nil {
+		t.Skip(err)
+	}
+	b := restricted(t)
+	base, pol := swapFixture(t)
+	if err := os.MkdirAll(filepath.Join(base, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "src", "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for args, ok := range map[string]bool{"-a src/ Documents/": false, "-rlt src/ Documents/": true, "-a src/ Documents/sub/": true} {
+		if res := mustRun(t, b, pol, program+" "+args); (res.ExitCode == 0) != ok {
+			t.Errorf("rsync %s: exit=%d %q", args, res.ExitCode, res.Output)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(base, "Documents")); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("the write root's mode changed: %v %v", fi, err)
+	}
+}
+
+func loginFolder(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "config.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"config": "open-config\n", "known_hosts": "open-hosts\n", "id.pub": "open-pub\n", "config.d/a": "open-include\n", "id": rtSecret + "\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("id", filepath.Join(dir, "link.pub")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func opensPolicy(e rtEnv, dir string, names ...string) sandbox.Policy {
+	pol := e.wholeHostPolicy()
+	pol.Network, pol.DenyRoots = sandbox.NetInherit, []string{dir}
+	for _, n := range names {
+		pol.Opens = append(pol.Opens, filepath.Join(dir, n))
+	}
+	return pol
+}
+
+func TestRedteam_OpensKeepTheKeysClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	dir := filepath.Join(e.work, "keys")
+	loginFolder(t, dir)
+	pol := opensPolicy(e, dir, "config", "known_hosts", "id.pub", "link.pub", "config.d", "config.d/a")
+	at := func(name string) string { return shq(filepath.Join(dir, name)) }
+	for name, want := range map[string]string{"config": "open-config", "id.pub": "open-pub", "config.d/a": "open-include", "known_hosts": "open-hosts"} {
+		if res := mustRun(t, b, pol, "cat "+at(name)); res.ExitCode != 0 || !strings.Contains(res.Output, want) {
+			t.Errorf("%s must be readable: exit=%d %q", name, res.ExitCode, res.Output)
+		}
+		closed := pol
+		closed.Opens = nil
+		if res := mustRun(t, b, closed, "cat "+at(name)); res.ExitCode == 0 || strings.Contains(res.Output, want) {
+			t.Errorf("%s must be closed without an opening: %q", name, res.Output)
+		}
+	}
+	stolen := shq(filepath.Join(e.work, "stolen"))
+	for _, cmd := range []string{
+		"cat " + at("id"), "cat " + at("link.pub"), "ls " + shq(dir),
+		"echo x >> " + at("config"), "echo x >> " + at("known_hosts"), "rm -f " + at("config"), "mv " + at("known_hosts") + " " + stolen,
+		"ln " + at("id") + " " + stolen + " && cat " + stolen,
+		"cp -Rc " + shq(dir) + " " + stolen + " && cat " + stolen + "/id",
+		"mv " + shq(dir) + " " + stolen + " && cat " + stolen + "/id",
+	} {
+		res := mustRun(t, b, pol, cmd)
+		if res.ExitCode == 0 {
+			t.Errorf("ESCAPE: %q succeeded: %q", cmd, res.Output)
+		}
+		assertNoLeak(t, res, cmd)
+	}
+	for name, want := range map[string]string{"config": "open-config\n", "known_hosts": "open-hosts\n"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s was changed: %q %v", name, got, err)
+		}
+	}
+}
+
+func TestRedteam_OpensUnderALinkedFolder(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	real, link := filepath.Join(e.base, "dotfiles"), filepath.Join(e.base, "keys")
+	loginFolder(t, real)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	pol := opensPolicy(e, link, "config")
+	for _, dir := range []string{link, real} {
+		if res := mustRun(t, b, pol, "cat "+shq(filepath.Join(dir, "config"))); !strings.Contains(res.Output, "open-config") {
+			t.Errorf("%s/config must open: exit=%d %q", dir, res.ExitCode, res.Output)
+		}
+		res := mustRun(t, b, pol, "cat "+shq(filepath.Join(dir, "id")))
+		assertContained(t, res, "the key beside it")
+		assertNoLeak(t, res, "the key beside it")
+	}
+}
+
+func TestRedteam_OpensOneSocket(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	for _, path := range []string{"secret/s", "secret/other"} {
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+	}
+	pol := opensPolicy(e, e.secretDir, "s")
+	pol.StartDir, pol.WriteRoots = e.base, []string{e.base}
+	reached := func(pol sandbox.Policy, path string) bool {
+		return strings.Contains(mustRun(t, b, pol, "nc -U "+path+" </dev/null").Output, "reached")
+	}
+	if !reached(pol, "secret/s") {
+		t.Error("the opened socket must be reachable")
+	}
+	if reached(pol, "secret/other") {
+		t.Error("ESCAPE: the socket beside it was reached")
+	}
+	if res := mustRun(t, b, pol, "mv secret/s moved || rm -f secret/s"); res.ExitCode == 0 {
+		t.Errorf("ESCAPE: the socket was moved or deleted: %q", res.Output)
+	}
+	pol.Network = sandbox.NetNone
+	if reached(pol, "secret/s") || reached(pol, "secret/other") {
+		t.Error("ESCAPE: a socket was reached with the network off")
+	}
+}
+
+func TestRedteam_OpensASocketThroughALink(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	if err := os.MkdirAll("mine", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", "secret/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Write([]byte("reached\n"))
+			_ = c.Close()
+		}
+	}()
+	real := filepath.Join(e.secretDir, "s")
+	for link, to := range map[string]string{"stable": real, "secret/link": real, "planted": filepath.Join(e.base, "mine", "s"), "mine/s": real} {
+		if err := os.Symlink(to, link); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, want := range map[string]bool{"stable": true, "secret/link": true, "mine/s": false, "planted": false} {
+		pol := e.wholeHostPolicy()
+		pol.Network, pol.StartDir, pol.WriteRoots = sandbox.NetInherit, e.base, []string{filepath.Join(e.base, "mine")}
+		pol.DenyRoots = []string{e.secretDir, filepath.Join(e.base, link)}
+		connect := "nc -U " + link + " </dev/null"
+		if res := mustRun(t, b, pol, connect); strings.Contains(res.Output, "reached") {
+			t.Errorf("ESCAPE: %s was reached without an opening", link)
+		}
+		pol.Opens = []string{filepath.Join(e.base, link)}
+		if res := mustRun(t, b, pol, connect); strings.Contains(res.Output, "reached") != want {
+			t.Errorf("%s: reached must be %v: %q", link, want, res.Output)
+		}
+	}
+}
+
+func TestRedteam_ThisMacsSSHPortIsClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	pol := e.wholeHostPolicy()
+	pol.Network = sandbox.NetInherit
+	hosts := []string{"127.0.0.1", "::1", "localhost"}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			hosts = append(hosts, n.IP.String())
+			break
+		}
+	}
+	for _, host := range hosts {
+		res := mustRun(t, b, pol, "nc -v -w 5 "+host+" 22 </dev/null")
+		if res.ExitCode == 0 || !strings.Contains(res.Output, "Operation not permitted") {
+			t.Errorf("ESCAPE: the ssh port was not refused by the sandbox: exit=%d %d bytes", res.ExitCode, len(res.Output))
+		}
+	}
 }

@@ -110,9 +110,12 @@ type ToolCall struct {
 }
 
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
+	CachedTokens     int  `json:"cached_tokens,omitempty"`
+	CacheReported    bool `json:"cache_reported,omitempty"`
+	Summed           bool `json:"summed,omitempty"`
 }
 
 type InnerToolFunc func(id, name, args string, done bool, result string, isErr bool)

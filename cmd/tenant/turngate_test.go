@@ -156,6 +156,84 @@ func TestTurnGate_ClearsOnlyWhenIdle(t *testing.T) {
 	}
 }
 
+type loadFakeRunner struct {
+	*gateFakeRunner
+	loads chan string
+	held  chan struct{}
+}
+
+func (r *loadFakeRunner) LoadSession(_ context.Context, id string) (agent.LoadedSession, error) {
+	r.loads <- id
+	<-r.held
+	return agent.LoadedSession{SessionID: id, Messages: 3}, nil
+}
+
+func TestTurnGate_LoadsOnlyWhenIdle(t *testing.T) {
+	ctx := context.Background()
+	r := &loadFakeRunner{gateFakeRunner: newGateFakeRunner(), loads: make(chan string, 4), held: make(chan struct{})}
+	release := r.block("active")
+	g := newTurnGate(r)
+	refused := func(when string) {
+		t.Helper()
+		if _, err := g.LoadSession(ctx, "sess_a"); !errors.Is(err, agent.ErrSessionBusy) || len(r.loads) != 0 {
+			t.Errorf("%s: err %v, forwarded %d times; want ErrSessionBusy and none", when, err, len(r.loads))
+		}
+	}
+
+	active := startGateTurn(g, ctx, "active", agent.RouteSurfaceDashboard)
+	awaitStarted(t, r.gateFakeRunner, "active")
+	refused("a turn runs")
+	close(release)
+	awaitTurn(t, active)
+
+	g.mu.Lock()
+	g.queue = append(g.queue, &scheduledTurn{})
+	g.mu.Unlock()
+	refused("a turn is queued")
+	g.mu.Lock()
+	g.queue = nil
+	g.mu.Unlock()
+
+	type loaded struct {
+		s   agent.LoadedSession
+		err error
+	}
+	done := make(chan loaded, 1)
+	go func() {
+		s, err := g.LoadSession(ctx, "sess_a")
+		done <- loaded{s, err}
+	}()
+	select {
+	case id := <-r.loads:
+		if id != "sess_a" {
+			t.Errorf("forwarded %q, want sess_a", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an idle gate did not forward the load")
+	}
+	free := make(chan bool, 1)
+	go func() {
+		running, _ := g.ActiveTurn()
+		free <- running
+	}()
+	select {
+	case running := <-free:
+		if running {
+			t.Error("a load counts as an active turn")
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("ActiveTurn waits for the load: the gate's mutex is held")
+	}
+	close(r.held)
+	if got := <-done; got.err != nil || got.s.SessionID != "sess_a" || got.s.Messages != 3 || len(r.loads) != 0 {
+		t.Errorf("load = %+v, %v, with %d more calls; want the runner's answer, once", got.s, got.err, len(r.loads))
+	}
+
+	if _, err := newTurnGate(newGateFakeRunner()).LoadSession(ctx, "sess_a"); !errors.Is(err, agent.ErrSessionNotFound) {
+		t.Errorf("a runner that cannot load: %v, want ErrSessionNotFound", err)
+	}
+}
+
 func TestTurnGate_FIFOFairnessWithinClass(t *testing.T) {
 	r := newGateFakeRunner()
 	release := r.block("active")
@@ -392,6 +470,81 @@ func TestTurnGate_InterjectNotGated(t *testing.T) {
 	}
 	close(release)
 	_ = awaitTurn(t, active)
+}
+
+type inboxFakeRunner struct {
+	*gateFakeRunner
+	inbox *agent.Inbox
+}
+
+func (r *inboxFakeRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
+	r.inbox = req.Inbox
+	return r.gateFakeRunner.Turn(ctx, req)
+}
+
+func TestTurnGate_HandsTheInboxToTheAgent(t *testing.T) {
+	r := &inboxFakeRunner{gateFakeRunner: newGateFakeRunner()}
+	box := &agent.Inbox{}
+	if _, err := newTurnGate(r).Turn(context.Background(), agent.TurnRequest{UserQuery: "q", Inbox: box}); err != nil {
+		t.Fatal(err)
+	}
+	if r.inbox != box {
+		t.Fatalf("the runner got inbox %p, want %p", r.inbox, box)
+	}
+}
+
+type slowStopRunner struct {
+	started chan *agent.Inbox
+	release chan struct{}
+}
+
+func (r *slowStopRunner) Turn(ctx context.Context, req agent.TurnRequest) (*agent.TurnResult, error) {
+	r.started <- req.Inbox
+	<-r.release
+	return &agent.TurnResult{Error: ctx.Err()}, nil
+}
+
+func (r *slowStopRunner) Interject(string) {}
+
+func TestTurnGate_TheSameTextAfterAStopRunsAgain(t *testing.T) {
+	for _, c := range []struct {
+		what    string
+		inboxes [2]*agent.Inbox
+	}{{"with an inbox", [2]*agent.Inbox{{}, {}}}, {"without one", [2]*agent.Inbox{}}} {
+		r := &slowStopRunner{started: make(chan *agent.Inbox, 2), release: make(chan struct{})}
+		g := newTurnGate(r)
+		ask := func(ctx context.Context, box *agent.Inbox) <-chan asyncTurn {
+			done := make(chan asyncTurn, 1)
+			go func() {
+				res, err := g.Turn(ctx, agent.TurnRequest{UserQuery: "same", RouteSurface: agent.RouteSurfaceDashboard, Inbox: box})
+				done <- asyncTurn{res, err}
+			}()
+			return done
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		first := ask(ctx, c.inboxes[0])
+		<-r.started
+		cancel()
+		if out := awaitTurn(t, first); !errors.Is(out.err, context.Canceled) {
+			t.Fatalf("%s: the stopped task ended with %v", c.what, out.err)
+		}
+		second := ask(context.Background(), c.inboxes[1])
+		waitFor(t, func() bool { return g.TurnQueueStatus().Depth == 1 })
+		close(r.release)
+		if out := awaitTurn(t, second); out.err != nil || out.result.Error != nil {
+			t.Fatalf("%s: the second task got the stopped one's outcome: %+v", c.what, out)
+		}
+		if box := <-r.started; box != c.inboxes[1] {
+			t.Fatalf("%s: the second task ran with inbox %p, want %p", c.what, box, c.inboxes[1])
+		}
+	}
+}
+
+func TestTurnDedupeKey_Inbox(t *testing.T) {
+	a, b := agent.TurnRequest{UserQuery: "q", Inbox: &agent.Inbox{}}, agent.TurnRequest{UserQuery: "q", Inbox: &agent.Inbox{}}
+	if turnDedupeKey(agent.RouteSurfaceDashboard, a) == turnDedupeKey(agent.RouteSurfaceDashboard, b) {
+		t.Fatal("two tasks with their own inboxes coalesced into one")
+	}
 }
 
 func waitFor(t *testing.T, cond func() bool) {

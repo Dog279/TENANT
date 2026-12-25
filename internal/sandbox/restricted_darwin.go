@@ -5,9 +5,11 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,20 +46,13 @@ func (seatbelt) Probe(context.Context) Capabilities {
 }
 
 func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process, error) {
-	scratch, err := os.MkdirTemp("", "tenant-sbx-")
+	profile, err := confine(pol)
 	if err != nil {
 		return nil, err
 	}
-	profPath := filepath.Join(scratch, "profile.sb")
-	if err := os.WriteFile(profPath, []byte(seatbeltProfile(pol, scratch)), 0o600); err != nil {
-		os.RemoveAll(scratch)
-		return nil, err
-	}
 	argv = posixLimitArgv(argv, pol.Limits)
-	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-f", profPath}, argv...)...)
-	if pol.WorkDir != "" {
-		c.Dir = pol.WorkDir
-	}
+	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", append([]string{"-p", profile}, argv...)...)
+	c.Dir = pol.startDir()
 	env := pol.Env.materialize(os.Environ())
 	if envScoped(pol.Env) && pol.WorkDir != "" {
 		env = setEnv(env, "HOME", pol.WorkDir)
@@ -71,7 +66,6 @@ func (seatbelt) Start(ctx context.Context, argv []string, pol Policy) (*Process,
 		if pid != 0 {
 			reapGroup(pid)
 		}
-		os.RemoveAll(scratch)
 	}
 	var stopWatch func()
 	p, err := startProcess(c, pol.Stderr, func(p int) error {
@@ -99,29 +93,23 @@ func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error
 		defer cancel()
 	}
 
-	scratch, err := os.MkdirTemp("", "tenant-sbx-")
+	profile, err := confine(pol)
 	if err != nil {
-		return Result{}, err
-	}
-	defer os.RemoveAll(scratch)
-
-	profPath := filepath.Join(scratch, "profile.sb")
-	if err := os.WriteFile(profPath, []byte(seatbeltProfile(pol, scratch)), 0o600); err != nil {
 		return Result{}, err
 	}
 
 	shell, sargs := shellArgs(cmd)
-	argv := append([]string{"-f", profPath, shell}, sargs...)
+	argv := append([]string{"-p", profile, shell}, sargs...)
 	c := exec.CommandContext(ctx, "/usr/bin/sandbox-exec", argv...)
 	if strings.TrimSpace(cmd.Stdin) != "" {
 		c.Stdin = strings.NewReader(cmd.Stdin)
 	}
-	if pol.WorkDir != "" {
-		c.Dir = pol.WorkDir
-	}
+	c.Dir = pol.startDir()
 	env := pol.Env.materialize(os.Environ())
 	if envScoped(pol.Env) && pol.WorkDir != "" && pol.Enforce {
-		env = setEnv(env, "HOME", pol.WorkDir)
+		if _, own := pol.Env.Set["HOME"]; !own {
+			env = setEnv(env, "HOME", pol.WorkDir)
+		}
 		env = setEnv(env, "TMPDIR", pol.WorkDir)
 	}
 	c.Env = env
@@ -158,9 +146,7 @@ func (seatbelt) Run(ctx context.Context, cmd Command, pol Policy) (Result, error
 	if err != nil && ee == nil {
 		return res, err
 	}
-	if v, ok := attributeDenial(res.Output, pol); ok {
-		res.Violations = append(res.Violations, v)
-	}
+	res.Violations = append(res.Violations, attributeDenial(res.Output, pol)...)
 	return res, nil
 }
 
@@ -185,7 +171,44 @@ var systemReadRoots = []string{
 	"/etc",
 }
 
-func seatbeltProfile(pol Policy, scratch string) string {
+func confine(pol Policy) (profile string, err error) {
+	f, err := resolveFolders(pol)
+	if err != nil {
+		return "", err
+	}
+	opens, err := seatbeltOpens(pol, f.writes)
+	return seatbeltProfile(pol, f) + opens, err
+}
+
+func seatbeltOpens(pol Policy, writes []string) (string, error) {
+	if pol.Network == NetNone || pol.Network == NetAllowlist {
+		return "", nil
+	}
+	var b strings.Builder
+	for _, p := range pol.Opens {
+		if fi, err := os.Stat(p); err == nil && fi.Mode()&os.ModeSocket != 0 {
+			real, links, err := followLinks(p)
+			if err != nil {
+				return "", err
+			}
+			if slices.ContainsFunc(links, func(l string) bool { return withinAny(l, writes) }) {
+				continue
+			}
+			for _, l := range links {
+				b.WriteString("(allow file-read-metadata (literal " + sbplStr(l) + "))\n")
+			}
+			p = real
+		}
+		dir, _, err := followLinks(filepath.Dir(p))
+		if err != nil {
+			return "", err
+		}
+		b.WriteString("(allow file-read* file-read-metadata network-outbound (literal " + sbplStr(filepath.Join(dir, filepath.Base(p))) + "))\n")
+	}
+	return b.String(), nil
+}
+
+func seatbeltProfile(pol Policy, f seatbeltFolders) string {
 	var b strings.Builder
 	w := func(s string) { b.WriteString(s); b.WriteByte('\n') }
 
@@ -212,36 +235,30 @@ func seatbeltProfile(pol Policy, scratch string) string {
 	w(`(allow file-read* (literal "/dev/random"))`)
 	w(`(allow file-read* (literal "/dev/urandom"))`)
 	w(`(allow file-read* file-write* (literal "/dev/dtracehelper"))`)
-	w(`(allow file-read* file-write* (literal "/dev/tty"))`)
+	w(`(allow file-write* (subpath "/dev/fd"))`)
 
-	reads := resolveAll(pol.ReadRoots)
-	if len(reads) == 0 {
+	if len(f.reads) == 0 {
 		w(`(allow file-read* (subpath "/"))`)
 	} else {
-		for _, p := range reads {
+		for _, p := range f.reads {
 			w("(allow file-read* (subpath " + sbplStr(p) + "))")
 		}
 	}
 
-	writes := resolveAll(pol.WriteRoots)
-	rw := dedupPaths([]string{resolvePath(pol.WorkDir), resolvePath(scratch)})
-	writes = append(writes, rw...)
-	for _, p := range dedupPaths(writes) {
+	for _, p := range f.writes {
 		w("(allow file-write* (subpath " + sbplStr(p) + "))")
 	}
-	for _, p := range rw {
+	for _, p := range f.own {
 		w("(allow file-read* (subpath " + sbplStr(p) + "))")
 	}
+	w(`(deny file-read-data file-write* (regex #"^/dev/(tty|cu\.|pty|ptmx|console)"))`)
 
-	denies := resolveAll(append(MachineSecretRoots(), pol.DenyRoots...))
-	for _, p := range denies {
-		w("(deny file-read* (subpath " + sbplStr(p) + "))")
-		w("(deny file-read-metadata (subpath " + sbplStr(p) + "))")
-		w("(deny file-write* (subpath " + sbplStr(p) + "))")
+	for _, p := range f.denies {
+		w("(deny file-read* file-read-metadata file-write* (subpath " + sbplStr(p) + "))")
 	}
-	for _, p := range rw {
-		for _, d := range denies {
-			if p != "" && p != d && within(p, d) {
+	for _, p := range f.own {
+		for _, d := range f.denies {
+			if p != d && under(p, d) {
 				for _, a := range ancestorsBetween(d, p) {
 					w("(allow file-read-metadata (literal " + sbplStr(a) + "))")
 				}
@@ -251,9 +268,9 @@ func seatbeltProfile(pol Policy, scratch string) string {
 			}
 		}
 	}
-	for _, d := range denies {
-		for _, p := range rw {
-			if p != "" && within(d, p) {
+	for _, d := range f.denies {
+		for _, p := range f.own {
+			if within(d, p) {
 				w("(deny file-read* file-write* (subpath " + sbplStr(d) + "))")
 				w("(deny file-read-metadata (subpath " + sbplStr(d) + "))")
 				break
@@ -261,16 +278,73 @@ func seatbeltProfile(pol Policy, scratch string) string {
 		}
 	}
 
-	switch pol.Network {
-	case NetNone:
-		w("(deny network*)")
-	case NetAllowlist:
-		w("(deny network*)")
-	default:
-		w("(allow network*)")
-	}
+	seatbeltOwnProcess(w)
+	seatbeltNetwork(w, pol.Network, f.denies)
+	seatbeltHostPrograms(w)
+	seatbeltHoldFolders(w, slices.Concat(f.denies, f.links), f.writes)
+	seatbeltHoldRoots(w, f)
 
 	return b.String()
+}
+
+func seatbeltOwnProcess(w func(string)) {
+	w("(allow signal (target same-sandbox))")
+	w(`(allow mach-lookup (global-name "com.apple.system.opendirectoryd.libinfo"))`)
+}
+
+func seatbeltNetwork(w func(string), n NetworkMode, denies []string) {
+	if n == NetNone || n == NetAllowlist {
+		w("(deny network*)")
+		return
+	}
+	w("(allow network*)")
+	for _, d := range denies {
+		w("(deny network-outbound (subpath " + sbplStr(d) + "))")
+	}
+	w(`(allow mach-lookup (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent"))`)
+}
+
+func seatbeltHostPrograms(w func(string)) {
+	w("(deny network-outbound")
+	w(`  (remote tcp "localhost:22")`)
+	for _, port := range BrowserPorts() {
+		w(`  (remote tcp "*:` + strconv.Itoa(port) + `")`)
+	}
+	w(")")
+	w(`(deny file-read-data file-write* network-outbound (regex #"/(\.screen|tmux-[0-9]+)(/|$)" #"^/private/tmp/u?screens(/|$)" #"/SingletonSocket$"))`)
+}
+
+func seatbeltHoldFolders(w func(string), denies, writes []string) {
+	held := map[string]bool{}
+	for _, d := range denies {
+		for _, a := range ancestorsBetween("/", d) {
+			if held[a] {
+				continue
+			}
+			held[a] = true
+			w("(when (defined? 'file-clone) (deny file-clone (literal " + sbplStr(a) + ")))")
+			if withinAny(a, writes) {
+				w("(deny file-write-unlink (literal " + sbplStr(a) + "))")
+			}
+		}
+	}
+}
+
+func seatbeltHoldRoots(w func(string), f seatbeltFolders) {
+	for _, l := range f.links {
+		w("(deny file-write* (literal " + sbplStr(l) + "))")
+	}
+	held := map[string]bool{}
+	for _, root := range f.writes {
+		for _, a := range append(ancestorsBetween("/", root), root) {
+			if held[a] || !withinAny(a, f.writes) {
+				continue
+			}
+			held[a] = true
+			w("(deny file-write-unlink file-write-mode file-write-owner file-write-acl file-write-flags (literal " + sbplStr(a) + "))")
+			w("(deny file-write-create (require-all (literal " + sbplStr(a) + ") (vnode-type SYMLINK)))")
+		}
+	}
 }
 
 func envScoped(e EnvPolicy) bool {
@@ -288,31 +362,91 @@ func setEnv(env []string, key, val string) []string {
 	return append(out, prefix+val)
 }
 
-func attributeDenial(output string, pol Policy) (Violation, bool) {
+func attributeDenial(output string, pol Policy) []Violation {
 	low := strings.ToLower(output)
-	network := Violation{Kind: "network", Detail: "sandbox blocked a network operation"}
-	if strings.Contains(low, "operation not permitted") {
-		if strings.Contains(low, "/dev/tcp") || strings.Contains(low, "connect") ||
-			strings.Contains(low, "network") || strings.Contains(low, "socket") {
-			return network, true
+	cut := pol.Network == NetNone || pol.Network == NetAllowlist
+	network := Violation{Kind: "network", Detail: "sandbox blocked a network operation (network disabled for this profile)"}
+	files := Violation{Kind: "filesystem", Detail: "sandbox blocked access outside the policy's read/write roots"}
+	netRefused, fileRefused := cut && containsAny(low, netCutSignatures), false
+	for line := range strings.Lines(low) {
+		if !strings.Contains(line, "operation not permitted") || containsAny(line, notSaved) {
+			continue
 		}
-		return Violation{Kind: "filesystem", Detail: "sandbox blocked access outside the policy's read/write roots"}, true
+		if strings.Contains(line, ".config/gh/") {
+			files.Detail = ghLoginClosed.detail(pol.Logins)
+		}
+		if cut && containsAny(line, []string{"/dev/tcp", "connect", "network", "socket"}) {
+			netRefused = true
+		} else {
+			fileRefused = true
+		}
 	}
-	if pol.Network == NetNone || pol.Network == NetAllowlist {
-		for _, sig := range netCutSignatures {
-			if strings.Contains(low, sig) {
-				network.Detail = "sandbox blocked a network operation (network disabled for this profile)"
-				return network, true
+	if !netRefused {
+		for _, g := range loginRefusals {
+			if strings.Contains(low, g.said) {
+				files.Detail, fileRefused = g.text.detail(pol.Logins), true
+				break
 			}
 		}
 	}
-	return Violation{}, false
+	switch {
+	case netRefused && fileRefused:
+		return []Violation{files, network}
+	case fileRefused:
+		return []Violation{files}
+	case netRefused:
+		return []Violation{network}
+	}
+	return nil
+}
+
+func containsAny(s string, subs []string) bool {
+	return slices.ContainsFunc(subs, func(sub string) bool { return strings.Contains(s, sub) })
 }
 
 var netCutSignatures = []string{
 	"could not resolve host", "could not resolve hostname", "nodename nor servname provided",
 	"couldn't connect to server", "failed to connect to", "unable to resolve host",
 	"cannot resolve", "no such host", "network is unreachable", "no route to host",
+}
+
+var notSaved = []string{"update_known_hosts: known hosts file", "unable to get credential storage lock", "unable to write credential store"}
+
+type loginText struct{ closed, offered, given string }
+
+func (t loginText) detail(a LoginAccess) string {
+	switch a {
+	case LoginsOffered:
+		return t.closed + t.offered
+	case LoginsGiven:
+		return t.closed + t.given
+	}
+	return t.closed
+}
+
+var (
+	ghLoginClosed = loginText{"gh's login is closed in the sandbox",
+		". A command of only gh and git can use it when gh keeps it in a file, not in the keychain (gh auth login --insecure-storage)",
+		". This command can use one that gh keeps in a file, not in the keychain (gh auth login --insecure-storage), and that deny_roots does not close"}
+	gitLoginClosed = loginText{"git could not reach a saved login: the keychain is closed in the sandbox",
+		". A command of only git and gh can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git)",
+		". This command can use a login kept in a file (~/.git-credentials, or gh's with gh auth setup-git) that deny_roots does not close"}
+	gitSSHClosed = loginText{"git could not log in to the remote, or could not reach it: key files are closed in the sandbox",
+		". A command of only git and gh can use the ssh agent, once the key is in it (ssh-add)",
+		". This command can use a key only through the ssh agent, once the key is in it (ssh-add) and when SSH_AUTH_SOCK " +
+			"does not lead through a link in a folder commands may write"}
+	gitSigningClosed = loginText{closed: "git could not sign: signing keys are closed in the sandbox"}
+)
+
+var loginRefusals = []struct {
+	said string
+	text loginText
+}{
+	{"could not read from remote repository", gitSSHClosed},
+	{"could not read username for", gitLoginClosed},
+	{"could not read password for", gitLoginClosed},
+	{"failed to write commit object", gitSigningClosed},
+	{"unable to sign the tag", gitSigningClosed},
 }
 
 func ancestorsBetween(root, p string) []string {
@@ -331,41 +465,143 @@ func sbplStr(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
-func resolvePath(p string) string {
-	if p == "" {
-		return ""
-	}
+const maxLinks = 255
+
+func followLinks(p string) (real string, links []string, err error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
-		abs = p
+		abs = filepath.Clean(p)
 	}
-	abs = filepath.Clean(abs)
-	if r, err := filepath.EvalSymlinks(abs); err == nil {
-		return r
-	}
-	var tail []string
-	cur := abs
-	for {
-		parent := filepath.Dir(cur)
-		tail = append([]string{filepath.Base(cur)}, tail...)
-		if parent == cur {
-			return abs
+	at, rest, followed := "/", strings.Split(abs, "/"), 0
+	for len(rest) > 0 {
+		next := filepath.Join(at, rest[0])
+		rest = rest[1:]
+		target, err := os.Readlink(next)
+		if err != nil {
+			if !plainPath(at, err) {
+				return "", nil, fmt.Errorf("the sandbox cannot tell whether %s is a symbolic link (%w), so nothing was run; "+
+					"make the folder %s searchable again (chmod u+x), or take the entry out of the settings", next, err, at)
+			}
+			at = next
+			continue
 		}
-		if r, err := filepath.EvalSymlinks(parent); err == nil {
-			return filepath.Join(append([]string{r}, tail...)...)
+		if followed++; followed > maxLinks {
+			return "", nil, fmt.Errorf("the sandbox does not open %s: it leads through more than %d symbolic links, so nothing was run", p, maxLinks)
 		}
-		cur = parent
+		if at != "/" {
+			links = append(links, next)
+		}
+		if filepath.IsAbs(target) {
+			at = "/"
+		}
+		rest = append(strings.Split(target, "/"), rest...)
 	}
+	for i, l := range links {
+		links[i] = shortName(l)
+	}
+	return shortName(at), links, nil
 }
 
-func resolveAll(ps []string) []string {
-	out := make([]string, 0, len(ps))
-	for _, p := range ps {
-		if r := resolvePath(p); r != "" {
-			out = append(out, r)
+const dataVolume = "/System/Volumes/Data"
+
+func shortName(p string) string {
+	if len(p) <= len(dataVolume) || !strings.EqualFold(p[:len(dataVolume)], dataVolume) || p[len(dataVolume)] != '/' {
+		return p
+	}
+	short := p[len(dataVolume):]
+	for at := short; at != "/"; at = filepath.Dir(at) {
+		long, err := os.Lstat(dataVolume + at)
+		if err != nil {
+			continue
+		}
+		if fi, err := os.Lstat(at); err == nil && os.SameFile(long, fi) {
+			return short
+		}
+		return p
+	}
+	return p
+}
+
+func plainPath(folder string, err error) bool {
+	for _, known := range []error{syscall.EINVAL, syscall.ENOENT, syscall.ENOTDIR, syscall.EPERM} {
+		if errors.Is(err, known) {
+			return true
 		}
 	}
-	return out
+	if !errors.Is(err, syscall.EACCES) {
+		return false
+	}
+	fi, serr := os.Stat(folder)
+	if serr != nil {
+		return true
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && int(st.Uid) != os.Geteuid()
+}
+
+type seatbeltFolders struct {
+	reads, writes, own, denies, links []string
+}
+
+func resolveFolders(pol Policy) (seatbeltFolders, error) {
+	var f seatbeltFolders
+	for _, p := range append(slices.Clone(pol.WriteRoots), pol.WorkDir) {
+		if p == "" {
+			continue
+		}
+		real, links, err := followLinks(p)
+		if err != nil {
+			return f, err
+		}
+		if len(links) > 0 {
+			return f, linkedFolderError(p, links[0])
+		}
+		f.writes = append(f.writes, real)
+		if p == pol.WorkDir {
+			f.own = append(f.own, real)
+		}
+	}
+	f.writes, f.own = dedupPaths(f.writes), dedupPaths(f.own)
+	for _, p := range pol.ReadRoots {
+		if p == "" {
+			continue
+		}
+		real, links, err := followLinks(p)
+		if err != nil {
+			return f, err
+		}
+		for _, l := range links {
+			if withinAny(l, f.writes) {
+				return f, linkedFolderError(p, l)
+			}
+		}
+		f.reads = append(f.reads, real)
+	}
+	for _, p := range slices.Concat(MachineSecretRoots(), pol.DenyRoots) {
+		if p == "" {
+			continue
+		}
+		real, links, err := followLinks(p)
+		if err != nil {
+			return f, err
+		}
+		f.denies, f.links = append(f.denies, real), append(f.links, links...)
+	}
+	f.links = dedupPaths(f.links)
+	return f, nil
+}
+
+func linkedFolderError(folder, link string) error {
+	at := "it is a symbolic link"
+	if link != folder {
+		at = "it is reached through the symbolic link " + link
+	}
+	return fmt.Errorf("the sandbox does not open %s: %s, which a sandboxed command could have put there, so nothing was run; "+
+		"put a real folder in its place, or name the real folder in the settings", folder, at)
+}
+
+func withinAny(p string, roots []string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool { return within(p, root) })
 }
 
 func dedupPaths(ps []string) []string {
