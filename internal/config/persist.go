@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,11 +16,16 @@ import (
 func Path(cfgDir string) string { return filepath.Join(cfgDir, "config.json") }
 
 func Load(cfgDir string) (*Launch, error) {
+	lc, err := Read(cfgDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &Launch{}, nil
+	}
+	return lc, err
+}
+
+func Read(cfgDir string) (*Launch, error) {
 	lc := &Launch{}
 	b, err := os.ReadFile(Path(cfgDir))
-	if os.IsNotExist(err) {
-		return lc, nil
-	}
 	if err != nil {
 		return lc, err
 	}

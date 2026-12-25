@@ -78,6 +78,8 @@ type TeamRuntime struct {
 	cfg    TeamConfig
 	budget *orchestra.Governor
 
+	budgetsOnDisk func() (orchestra.Budgets, error)
+
 	mu      sync.Mutex
 	order   []string
 	agents  map[string]*member
@@ -128,8 +130,9 @@ func newTeamRuntime(cfg TeamConfig) *TeamRuntime {
 		r.cfg.Observe(r.cfg.OrchID, agent.Event{Kind: agent.EventTeamBudget, Text: st.String(), TeamBudget: &st})
 	})
 	if cfg.CfgDir != "" {
+		r.budgetsOnDisk = budgetsOnDisk(cfg.CfgDir)
 		r.budget.Follow(func() (orchestra.Budgets, error) {
-			b, err := budgetsOnDisk(cfg.CfgDir)
+			b, err := r.budgetsOnDisk()
 			if err != nil && cfg.Log != nil {
 				cfg.Log.Info("run limits: config.json could not be read, so the last ones stay", "err", err)
 			}
@@ -139,9 +142,12 @@ func newTeamRuntime(cfg TeamConfig) *TeamRuntime {
 	return r
 }
 
-func budgetsOnDisk(cfgDir string) (orchestra.Budgets, error) {
-	lc, err := loadLaunchConfig(cfgDir)
-	return configuredBudgets(lc), err
+func budgetsOnDisk(cfgDir string) func() (orchestra.Budgets, error) {
+	read := followLaunchConfig(cfgDir)
+	return func() (orchestra.Budgets, error) {
+		lc, err := read()
+		return configuredBudgets(lc), err
+	}
 }
 
 func (r *TeamRuntime) SetAgentProfiles(profiles map[string]*agentProfile) {

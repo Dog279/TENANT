@@ -110,9 +110,15 @@ A change needs no restart. Every team runtime reads `budgets` from `config.json`
 when a run begins (`Governor.Follow`), so it applies from the next run in every
 Tenant process that uses that file, whether the page, another process or an editor
 wrote it; a run already going keeps the limits it started with. While `config.json`
-can't be read, the last limits stay. The page never replaces a `config.json` it
-can't read: the save fails and the file is left alone. The history cap reaches the
-team's message bus with the first status of the run.
+can't be read, the last limits stay, and a line in the log says so. A file that was
+there and is gone counts as one that can't be read; a Tenant that never had one runs
+on the defaults. The page never replaces a `config.json` it can't read: the save fails
+and the file is left alone. Without a `config.json` a save is refused too, because a
+file with only `budgets` in it would keep `tenant setup` from being offered at the next
+start. The history cap reaches the team's message bus with the first status of the run.
+
+A save from the page and another program writing `config.json` at the same instant can
+lose one of the two changes, because the file has no shared lock.
 
 Run limits (off unless set):
 

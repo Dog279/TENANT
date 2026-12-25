@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"runtime"
 	"strings"
 
@@ -29,6 +32,9 @@ func (d dashAgents) SetLimit(key, value string) (orchestra.LimitRow, error) {
 	}
 	d.ac.mu.Lock()
 	defer d.ac.mu.Unlock()
+	if _, err := os.Stat(launchConfigPath(d.ac.cfgDir)); errors.Is(err, fs.ErrNotExist) {
+		return orchestra.LimitRow{}, dashboard.PlainError("There is no config.json to save this limit in. Run setup on the computer running Tenant first.")
+	}
 	var row orchestra.LimitRow
 	err := persistLaunchConfig(d.ac.cfgDir, nil, func(lc *launchConfig) {
 		lc.Budgets, _ = lc.Budgets.With(key, value)

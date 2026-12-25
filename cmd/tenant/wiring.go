@@ -646,8 +646,9 @@ func titlesOn(lc *launchConfig) bool {
 func followTitles(cfgDir string, lc *launchConfig) func() bool {
 	var on atomic.Bool
 	on.Store(titlesOn(lc))
+	read := followLaunchConfig(cfgDir)
 	return func() bool {
-		if lc, err := loadLaunchConfig(cfgDir); err == nil {
+		if lc, err := read(); err == nil {
 			on.Store(titlesOn(lc))
 		}
 		return on.Load()

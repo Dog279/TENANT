@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"runtime"
 	"strings"
@@ -191,5 +193,83 @@ func TestSetLimit_AppliesFromTheNextRun(t *testing.T) {
 				t.Errorf("%d messages kept, want 3", got)
 			}
 		})
+	}
+}
+
+func TestRunLimits_StayWhenConfigJSONGoesMissing(t *testing.T) {
+	d, _, dir := dashTeam(t)
+	echo, _ := echoTeam(t, orchestra.Budgets{}, 0)
+	var logged bytes.Buffer
+	cfg := echo.cfg
+	cfg.CfgDir, cfg.Log = dir, slog.New(slog.NewTextHandler(&logged, nil))
+	rt := newTeamRuntime(cfg)
+	t.Cleanup(rt.Close)
+	d.ac.rt = rt
+	next := func() int {
+		rt.BeginRun(context.Background())
+		defer rt.EndRun()
+		return rt.budget.Limits().MaxTokensPerRun
+	}
+	setLimit(t, d, "max_tokens_per_run", "5000")
+	if got := next(); got != 5000 || logged.Len() != 0 {
+		t.Fatalf("with the file: a limit of %d and the log %q", got, &logged)
+	}
+	if err := os.Remove(launchConfigPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if got := next(); got != 5000 || !strings.Contains(logged.String(), "config.json could not be read, so the last ones stay") {
+		t.Errorf("without the file: a limit of %d and the log %q, want the last 5000 and a line that says so", got, &logged)
+	}
+	if rows, err := d.Limits(); err == nil {
+		t.Errorf("the page shows %+v while the last limits hold", rows)
+	}
+	refusesToSave(t, d, dir)
+	if err := (&launchConfig{Budgets: orchestra.Budgets{MaxTokensPerRun: 7}}).Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := next(); got != 7 {
+		t.Errorf("with the file back: a limit of %d, want its 7", got)
+	}
+}
+
+func refusesToSave(t *testing.T, d dashAgents, dir string) {
+	t.Helper()
+	var pe dashboard.PlainError
+	if _, err := d.SetLimit("max_tokens_per_run", "7"); !errors.As(err, &pe) || !strings.Contains(err.Error(), "no config.json") {
+		t.Errorf("saving a limit with no config.json: %v, want a sentence for the page", err)
+	}
+	if left, err := os.ReadDir(dir); err != nil || len(left) != 0 {
+		t.Errorf("the refused save left %v, %v", left, err)
+	}
+}
+
+func TestRunLimits_WithoutAConfigJSONFromTheStart(t *testing.T) {
+	d, _, _ := dashTeam(t)
+	echo, _ := echoTeam(t, orchestra.Budgets{}, 0)
+	dir := t.TempDir()
+	var logged bytes.Buffer
+	cfg := echo.cfg
+	cfg.CfgDir, cfg.Log = dir, slog.New(slog.NewTextHandler(&logged, nil))
+	rt := newTeamRuntime(cfg)
+	t.Cleanup(rt.Close)
+	d.ac.cfgDir, d.ac.rt = dir, rt
+	rt.BeginRun(context.Background())
+	rt.EndRun()
+	if rows, err := d.Limits(); err != nil || len(rows) == 0 || logged.Len() != 0 {
+		t.Errorf("a first run on defaults shows %+v, %v and logs %q", rows, err, &logged)
+	}
+	refusesToSave(t, d, dir)
+	if err := (&launchConfig{Budgets: orchestra.Budgets{MaxTokensPerRun: 9}}).Save(dir); err != nil {
+		t.Fatal(err)
+	}
+	rt.BeginRun(context.Background())
+	rt.EndRun()
+	if err := os.Remove(launchConfigPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	rt.BeginRun(context.Background())
+	rt.EndRun()
+	if got := rt.budget.Limits().MaxTokensPerRun; got != 9 {
+		t.Errorf("a file made after the start and then lost: a limit of %d, want its 9", got)
 	}
 }

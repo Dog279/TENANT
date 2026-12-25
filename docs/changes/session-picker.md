@@ -171,8 +171,9 @@ whatever the order of the lines; without a name the newest title is shown.
 - **Off:** `"conversation_titles": false` in `config.json`, because a title sends the model server another
   prompt, and a self-hosted server that keeps one prompt cached may then have to read the whole conversation again
   for the next message. The key is on when it is absent. A running Tenant reads it before each title and each
-  list, and keeps the last value while the file can't be read. While it is off no model is asked, and the list
-  shows names and first messages; titles already written stay in the archive and show again when it is on.
+  list, and keeps the last value while the file can't be read or has gone missing. While it is off no model is
+  asked, and the list shows names and first messages; titles already written stay in the archive and show again
+  when it is on.
 - **Forgetting:** `tenant privacy` drops the titles that come after a line it removes in the same file, because
   they may retell it. A name stays, as before.
 

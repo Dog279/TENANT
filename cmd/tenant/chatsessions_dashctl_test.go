@@ -99,6 +99,12 @@ func TestConversationTitles_FollowConfigJSON(t *testing.T) {
 	dir := t.TempDir()
 	write := func(body string) {
 		t.Helper()
+		if body == "" {
+			if err := os.Remove(launchConfigPath(dir)); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
 		if err := os.WriteFile(launchConfigPath(dir), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -108,7 +114,7 @@ func TestConversationTitles_FollowConfigJSON(t *testing.T) {
 		body string
 		on   bool
 	}{
-		{`{}`, true}, {`{"conversation_titles":false}`, false}, {`{cut`, false}, {`{"conversation_titles":true}`, true}, {`{cut`, true},
+		{`{}`, true}, {`{"conversation_titles":false}`, false}, {`{cut`, false}, {``, false}, {`{"conversation_titles":true}`, true}, {`{cut`, true},
 	} {
 		write(c.body)
 		want := "question in sess_a"
