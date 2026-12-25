@@ -451,6 +451,8 @@ type cronRunLab struct {
 	reach   []string
 	prompt  string
 	called  func(context.Context)
+	result  string
+	asked   [][]model.Message
 }
 
 func (l *cronRunLab) Tools() []model.ToolSpec {
@@ -464,12 +466,13 @@ func (l *cronRunLab) Dispatch(ctx context.Context, _ model.ToolCall) (string, bo
 		l.called(ctx)
 	}
 	l.reach, _ = ctx.Value(fleetMachinesKey{}).([]string)
-	return fmt.Sprintf("allowed: %v", ok), !ok, nil
+	return fmt.Sprintf("allowed: %v%s", ok, l.result), !ok, nil
 }
 
 func (l *cronRunLab) generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 	offered := slices.ContainsFunc(req.Tools, func(sp model.ToolSpec) bool { return sp.Name == cronProbeTool })
 	l.offered = l.offered || offered
+	l.asked = append(l.asked, slices.Clone(req.Messages))
 	if last := req.Messages[len(req.Messages)-1]; offered && last.Role == "user" {
 		l.prompt = last.Content
 		return &model.GenerateResponse{ToolCalls: []model.ToolCall{{ID: "c1", Name: cronProbeTool, Arguments: []byte("{}")}}}, nil

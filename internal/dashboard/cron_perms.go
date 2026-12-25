@@ -320,9 +320,9 @@ func cronAllowSaid(job bool, st CronSetting) string {
 	const tail = " without asking you, even while nobody is watching."
 	switch {
 	case st.Key == CronKeySandbox:
-		return "When the sandbox stops a command of this job, the command runs again outside it" + tail + " Out there it can read and change whatever your account can."
+		return "When the sandbox stops a command of this job, the command runs again outside it" + tail + " Out there it can read and change whatever your account can, Tenant's own settings included."
 	case st.Key == CronKeyStarts:
-		return "Every command of this job then runs outside the sandbox, from the first one," + tail + " Out there it can read and change whatever your account can."
+		return "Every command of this job then runs outside the sandbox, from the first one," + tail + " Out there it can read and change whatever your account can, Tenant's own settings included."
 	case st.Key == CronKeyComputer:
 		return "When it makes changes and computer use is on, this job can then see this computer's screen, and click and type in any program," + tail
 	case st.Key == CronKeyChanges && job:

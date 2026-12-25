@@ -385,7 +385,7 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - **Leave the sandbox** (`sandbox`), for an agent job and a shell job. A
     command of that job that the sandbox refuses runs again outside it, with
     nobody asked. Out there it can reach whatever Tenant's account can,
-    Tenant's own files included. The run is recorded as any other command that
+    Tenant's own files and settings included. The run is recorded as any other command that
     left the sandbox (`sandbox/2003`, and the approval in the Security log).
   - **Use the computer** (`computer`), for an agent job. Its `desktop_*` calls
     run with nobody asked, while computer use is switched on, while scheduled
@@ -398,10 +398,29 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     the page, `/cron job <id> starts outside`). Not a kind of action: every
     command of that job runs on the host from the first one, as if
     `exec_profiles` named `"backend": "host"` for its surface, with the network
-    and what the account can reach. No other job and no conversation is
-    changed. Run commands, the check for destructive commands and the switch
-    for jobs that make changes still hold. Each run says where it started
-    (`starts` in `cron/1001`).
+    and what the account can reach, Tenant's own settings included. No other job and no conversation is
+    changed. Run commands and the switch for jobs that make changes still
+    hold. The check for destructive commands holds for `os_exec` and for a
+    shell job's command. It does not hold for `os_python`: Python code is never
+    read for what it destroys, in this job or any other. Each run says where it
+    started (`starts` in `cron/1001`).
+  - **A run of such an agent job has a conversation of its own.** It starts
+    empty, and no later run sees it, not even the same job's next one. If it
+    cannot be emptied, the run fails and says so. Runs of scheduled jobs take
+    turns, so none runs beside it. Jobs without a power still share one
+    conversation per kind (one for jobs that make changes, one for the rest).
+    What jobs share outside a conversation, such as files, memory and skills,
+    is shared by these jobs too.
+  - **What it leaves running outside is closed to tasks inside.** A task whose
+    own commands run in a sandbox cannot list, read, write to, stop or wait on
+    a background command that another conversation started outside the sandbox,
+    nor read its log with the file tools. That holds for one a chat started
+    outside too. The refusal is `security/4202`. The conversation that started
+    it keeps full use of it, and so does any task whose own commands run on the
+    host. A fleet machine does not make this check: its commands all run under
+    the one `sandbox` setting it has.
+  - **Limit: a sub-agent such a job starts has what the job has**, the start
+    outside the sandbox included.
   - None of the three reaches a fleet machine, and a job placed on one takes none.
   - The agent cannot give any of them. A job that has one is not edited or turned on
     by the agent, only turned off or removed; and the agent runs one now only

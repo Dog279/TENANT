@@ -42,7 +42,7 @@ func TestCronPowers_OneJobAtATime(t *testing.T) {
 	}
 	const greyed = `<button type="button" class="btn sm on" disabled aria-pressed="true">Deny</button>`
 	said := map[string]string{
-		"Leave the sandbox": "When the sandbox stops a command of this job, the command runs again outside it without asking you, even while nobody is watching. Out there it can read and change whatever your account can.",
+		"Leave the sandbox": "When the sandbox stops a command of this job, the command runs again outside it without asking you, even while nobody is watching. Out there it can read and change whatever your account can, Tenant's own settings included.",
 		"Use the computer":  "When it makes changes and computer use is on, this job can then see this computer's screen, and click and type in any program, without asking you, even while nobody is watching.",
 	}
 	for title, line := range said {
@@ -54,8 +54,8 @@ func TestCronPowers_OneJobAtATime(t *testing.T) {
 		}
 	}
 	const inside = `<button type="button" class="btn sm on" disabled aria-pressed="true">In the sandbox</button>`
-	const starts = "Every command of this job then runs outside the sandbox, from the first one, without asking you, even while nobody is watching. Out there it can read and change whatever your account can."
-	if row := popupRow(popup("job=j1"), "Starts"); !strings.Contains(row, inside) || !strings.Contains(row, `<span class="c-open">Outside the sandbox</span>`) || !strings.Contains(row, "<p>"+starts+"</p>") {
+	const starts = "Every command of this job then runs outside the sandbox, from the first one, without asking you, even while nobody is watching. Out there it can read and change whatever your account can, Tenant's own settings included."
+	if row := popupRow(popup("job=j1"), "Starts"); !strings.Contains(row, inside) || !strings.Contains(row, `<span class="c-open">Outside the sandbox</span>`) || !strings.Contains(row, "<p>"+html.EscapeString(starts)+"</p>") {
 		t.Errorf("Starts on a job: want two choices, the second behind its step:\n%s", row)
 	}
 	if row := popupRow(popup("job=bare2"), "Starts"); !strings.Contains(row, inside) || strings.Contains(row, "Outside") {

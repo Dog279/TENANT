@@ -614,6 +614,21 @@ func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 			t.Fatalf("caller A's payload is still there in caller B's run: %q", m.Content)
 		}
 	}
+	held := croneng.Job{JobDef: croneng.JobDef{Prompt: "tidy up", Exec: true, Outside: true}}
+	ag, _, err := ags.forRun(context.Background(), held)
+	if err != nil || ag != ags.heldExec {
+		t.Fatalf("a job with a power did not get its own agent: %v", err)
+	}
+	refused, during = 0, func() {
+		if ag, _, err := ags.forRun(context.Background(), held); ag != nil || !errors.Is(err, errPowerNotCleared) {
+			t.Errorf("a run with a power while the last one is still going: agent %v, err %v", ag != nil, err)
+		}
+		refused++
+	}
+	if _, err := ag.Turn(context.Background(), agent.TurnRequest{UserQuery: held.Prompt, RouteSurface: agent.RouteSurfaceCron}); err != nil || refused == 0 {
+		t.Errorf("the run with a power: %v, %d tries during it", err, refused)
+	}
+	during = func() {}
 	if ag, _, _ := ags.forRun(context.Background(), job); ag != ags.safe {
 		t.Error("a run with no payload did not get the safe agent")
 	}

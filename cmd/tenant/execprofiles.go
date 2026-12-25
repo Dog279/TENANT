@@ -464,7 +464,14 @@ func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
 		ProcDir: filepath.Join(dataDir, "proc"),
 		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey, PythonProfile: pythonProfile(cfgDir, dataDir),
-		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir)}
+		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir), Caller: processCaller(cfgDir, dataDir)}
+}
+
+func processCaller(cfgDir, dataDir string) func(context.Context) (conversation string, confined bool) {
+	return func(ctx context.Context) (string, bool) {
+		p, _ := turnExecProfile(ctx, cfgDir, dataDir)
+		return agent.Conversation(ctx), p.Backend != "host"
+	}
 }
 
 func surfaceRunDir(cfgDir, dataDir string) func(context.Context) (string, error) {
@@ -673,7 +680,7 @@ func startExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol
 		auditExec(ctx, be.Name(), cmd, pol.Enforce, sandbox.Result{}, err)
 		return nil, err
 	}
-	return &loggedProc{Process: p, log: func(werr error) {
+	return &loggedProc{Process: p, confined: be.Isolation() != sandbox.IsolationNone, log: func(werr error) {
 		res := sandbox.Result{PID: p.Pid()}
 		var ee *exec.ExitError
 		if errors.As(werr, &ee) {
@@ -691,9 +698,12 @@ func startExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol
 
 type loggedProc struct {
 	*sandbox.Process
-	once sync.Once
-	log  func(err error)
+	confined bool
+	once     sync.Once
+	log      func(err error)
 }
+
+func (p *loggedProc) Confined() bool { return p.confined }
 
 func (p *loggedProc) Wait() error {
 	err := p.Process.Wait()

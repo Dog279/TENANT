@@ -6615,11 +6615,11 @@ Writes the `security` log.
 - **Keywords:** `audit.failure`
 - **Find it:** `provider:security id:4202`
 
-**What it means.** A confining exec backend refused what a command tried to reach, and the command was not re-run outside it.
+**What it means.** A confining exec backend refused what a command tried to reach, and the command was not re-run outside it. Or a task whose commands run in a sandbox named a background process that another conversation started outside it (command is then the os_process action and the process's id, or os_read_file and the path of its log; the text to type is not recorded).
 
-**Why it happens.** The command read or wrote outside its profile's roots, or used the network where the profile forbids it.
+**Why it happens.** The command read or wrote outside its profile's roots, or used the network where the profile forbids it; or the task tried to read, write to, stop or wait on such a process.
 
-**What to do.** None when the refusal is right. Otherwise widen the surface's exec profile (exec_profiles in settings), or approve the escalation when asked.
+**What to do.** None when the refusal is right. For a process, use it from the conversation that started it. Otherwise widen the surface's exec profile (exec_profiles in settings), or approve the escalation when asked.
 
 ### security 4203
 

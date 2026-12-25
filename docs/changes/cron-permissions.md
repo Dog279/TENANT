@@ -116,6 +116,18 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   started outside never serves a job that is inside.
 - **`starts` on `cron/1001` is what the profile resolved to**, not the setting: on a computer with no
   sandbox it says `outside` for a job set to start inside.
+- **A run with a power has a conversation of its own.** `cronAgents.forRun` gives a job for which
+  `Held` is not empty an agent apart (`heldExec`, or `heldSafe` for one that makes no changes) and
+  clears it before each run, as it does for a webhook's payload. If it cannot be cleared the run fails.
+  So nothing an ordinary job read is there, and what the run read never reaches the agent the others
+  share. A separate agent, and not a clear of the shared one, because the other jobs keep the
+  conversation they share. `Engine.execute` holds one lock for a whole run, so runs never overlap.
+- **A background process is marked when it starts** with the conversation that started it and whether
+  it runs outside a sandbox (`osys`, `proc.owner` and `proc.outside`; a process that does not say it is
+  confined counts as outside). `Service.find`, which every call with a process id goes through, and
+  `ProcessList` ask `mayReach`: a task whose resolved profile is not `host` reaches one started outside
+  only from the same conversation. The file tools ask too before they read a file in the folder of the
+  logs. The refusal comes before any question and is `security/4202`.
 - **A shell job gets an escalator only when it may leave the sandbox**, so a job that may not
   leaves the records it always left.
 
@@ -333,7 +345,14 @@ links again and takes the jobs off. Results from that time are logged as `fleet/
 - **The API key can still turn the switch on and add a command job**, as before.
 - **The agent cannot** name a group or set a job's kinds of action. A card records the asker as
   `tenant`. A refusal on a relay's turn is not in the Security log.
-- **`tenant permissions` and `tenant security audit` do not show these settings.**
+- **`tenant permissions` does not show these settings.** `tenant security audit` lists every job that
+  holds a power (leaves the sandbox, uses the computer, starts outside), and none of the other settings.
+- **A sub-agent a job starts has what the job has**, its powers and its start outside the sandbox
+  included.
+- **A job with a power still shares files, memory and skills with the other jobs.** Only the
+  conversation is its own.
+- **The check for destructive commands does not read Python.** It holds for `os_exec` and a shell job's
+  command, not for `os_python`, wherever the job starts.
 - **While the fleet's machines or groups cannot be read**, the page refuses a change to a list of
   machines, and says why. Every other setting can still be changed.
 - **A hand edit that cannot be read closes without a message.** `/cron defaults` and the page show

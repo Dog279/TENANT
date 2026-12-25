@@ -102,38 +102,63 @@ func mirrorObserver(events func(agent.Event), id, source string) func(agent.Even
 
 type cronAgents struct {
 	safe, hook, exec          *agent.Agent
+	heldSafe, heldExec        *agent.Agent
 	safeReg, hookReg, execReg agent.ToolRegistry
 }
 
 func (ags cronAgents) forRun(ctx context.Context, job croneng.Job) (*agent.Agent, agent.ToolRegistry, error) {
+	held := len(job.Held()) > 0
 	switch {
+	case held && job.Exec:
+		return emptied(ags.heldExec, ags.execReg, errPowerNotCleared)
 	case job.Exec:
 		return ags.exec, ags.execReg, nil
 	case croneng.PayloadOf(ctx) != "":
-		if _, cleared := ags.hook.ClearContext(); !cleared {
-			return nil, nil, errPayloadNotCleared
-		}
-		return ags.hook, ags.hookReg, nil
+		return emptied(ags.hook, ags.hookReg, errPayloadNotCleared)
+	case held:
+		return emptied(ags.heldSafe, ags.safeReg, errPowerNotCleared)
 	}
 	return ags.safe, ags.safeReg, nil
 }
 
-var errPayloadNotCleared = errors.New("not run: the last webhook call's conversation could not be cleared, because a run with it is still going")
+func emptied(ag *agent.Agent, reg agent.ToolRegistry, busy error) (*agent.Agent, agent.ToolRegistry, error) {
+	if _, cleared := ag.ClearContext(); !cleared {
+		return nil, nil, busy
+	}
+	return ag, reg, nil
+}
+
+var (
+	errPayloadNotCleared = errors.New("not run: the last webhook call's conversation could not be cleared, because a run with it is still going")
+	errPowerNotCleared   = errors.New("not run: the conversation of the last job with a power of its own could not be cleared, because a run with it is still going")
+)
 
 func (d cronAgentDeps) newCronAgents() (ags cronAgents, err error) {
 	safeReg, safeDisp := restrictReadComms(d.fullReg, d.fullDisp, "scheduled cron jobs", notCron)
 	hookReg, hookDisp := restrictSurface(d.fullReg, d.fullDisp, "a scheduled job given a webhook's payload", payloadSafe, notForPayload)
 	execReg, execDisp := restrictExec(d.fullReg, d.fullDisp, "scheduled cron jobs (exec)", notCron)
 	ags.safeReg, ags.hookReg, ags.execReg = safeReg, hookReg, execReg
-	if ags.safe, err = agent.New(d.agentConfig("tenant-cron", safeReg, safeDisp, cronSysSuffix)); err != nil {
+	newSafe := func() (*agent.Agent, error) {
+		return agent.New(d.agentConfig("tenant-cron", safeReg, safeDisp, cronSysSuffix))
+	}
+	newExec := func() (*agent.Agent, error) {
+		execCfg := d.agentConfig("tenant-cron-exec", execReg, execDisp, cronExecSysSuffix)
+		execCfg.ConfirmSensitiveEgress = originConfirm(nil)
+		return agent.New(execCfg)
+	}
+	if ags.safe, err = newSafe(); err != nil {
+		return ags, err
+	}
+	if ags.heldSafe, err = newSafe(); err != nil {
 		return ags, err
 	}
 	if ags.hook, err = agent.New(d.agentConfig("tenant-cron", hookReg, hookDisp, cronSysSuffix)); err != nil {
 		return ags, err
 	}
-	execCfg := d.agentConfig("tenant-cron-exec", execReg, execDisp, cronExecSysSuffix)
-	execCfg.ConfirmSensitiveEgress = originConfirm(nil)
-	ags.exec, err = agent.New(execCfg)
+	if ags.exec, err = newExec(); err != nil {
+		return ags, err
+	}
+	ags.heldExec, err = newExec()
 	return ags, err
 }
 

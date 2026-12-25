@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	stdreflect "reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -21,6 +24,7 @@ import (
 	"tenant/internal/model"
 	cronp "tenant/internal/plugins/cron"
 	"tenant/internal/plugins/desktop"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
 )
 
@@ -419,10 +423,36 @@ func TestAJobOutsideKeepsItsOtherLimits(t *testing.T) {
 		croneng.JobDef{ID: "denied", Kind: croneng.KindShell, Prompt: "echo hi", Outside: true, Permissions: map[string]string{catExec: croneng.ModeDeny}},
 		croneng.JobDef{ID: "flagged", Kind: croneng.KindShell, Prompt: "echo mkfs", Outside: true},
 		croneng.JobDef{ID: "agent", Exec: true, Outside: true, Permissions: map[string]string{catWrite: croneng.ModeDeny}})
+	withBuiltinExec(t, "restricted", "")
+	cfg, data := t.TempDir(), t.TempDir()
+	conf := osExecConfig(cfg, data, originConfirm(nil))
+	var ran []string
+	conf.Starter = nil
+	conf.Runner = func(ctx context.Context, command string, _ time.Duration) (string, error) {
+		p, _ := turnExecProfile(ctx, cfg, data)
+		ran = append(ran, p.Backend+": "+command)
+		return "", nil
+	}
+	svc, err := osys.Open(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	commands := osys.NewDispatcher(svc, osys.Policy{Confirm: originConfirm(nil)})
+	var flagged string
+	l.called = func(ctx context.Context) {
+		if out, isErr, err := commands.Dispatch(ctx, fleetCall("c1", "os_exec", map[string]any{"command": "echo hi"})); isErr || err != nil {
+			t.Errorf("a plain command: %q %v", out, err)
+		}
+		flagged, _, _ = commands.Dispatch(ctx, fleetCall("c2", "os_exec", map[string]any{"command": "mkfs /dev/sdz9"}))
+	}
 	for id, want := range map[string]string{"denied": errCronShellDenied.Error(), "flagged": "looks destructive", "agent": "refused"} {
 		if got := l.run(id); !strings.Contains(got, want) {
 			t.Errorf("%s: %q, want %q", id, got, want)
 		}
+	}
+	if !slices.Equal(ran, []string{"host: echo hi"}) || !strings.Contains(flagged, "looks destructive") {
+		t.Errorf("the agent job that starts outside ran %q; its destructive command got %q", ran, flagged)
 	}
 	l.gate.set(false)
 	if got := l.run("flagged"); got != errCronSwitchOff.Error() {
@@ -527,6 +557,163 @@ func TestARunSaysWhereItsCommandsStart(t *testing.T) {
 			if got != j.want {
 				t.Errorf("%s, job %s: starts %v, want %v", c.name, j.job.ID, got, j.want)
 			}
+		}
+	}
+}
+
+func TestAJobWithAPowerSharesNoConversation(t *testing.T) {
+	powers := map[string]croneng.JobDef{
+		"leaves the sandbox":           {Exec: true, Permissions: map[string]string{catSandbox: croneng.ModeAllow}},
+		"uses the computer":            {Exec: true, Permissions: map[string]string{catComputer: croneng.ModeAllow}},
+		"starts outside":               {Exec: true, Outside: true},
+		"starts outside, only reading": {Outside: true},
+	}
+	for name, held := range powers {
+		t.Run(name, func(t *testing.T) {
+			held.ID, held.Prompt = "held", "HELD-PROMPT tidy up"
+			l := newCronRunLab(t, held, croneng.JobDef{ID: "plain", Exec: held.Exec, Prompt: "PLAIN-PROMPT read the page"})
+			first := func(id, result string) (text string, turns int) {
+				t.Helper()
+				l.asked, l.result = nil, " "+result
+				if rec, err := l.engine.RunNow(context.Background(), id); err != nil || !rec.OK || len(l.asked) == 0 {
+					t.Fatalf("%s: %+v %v", id, rec, err)
+				}
+				for _, m := range l.asked[0] {
+					text += m.Role + ": " + m.Content + "\n"
+					if m.Role != "system" {
+						turns++
+					}
+				}
+				return text, turns
+			}
+			first("plain", "PLAIN-RESULT")
+			for range 2 {
+				if text, turns := first("held", "HELD-RESULT"); turns != 1 || strings.Contains(text, "PLAIN-") || strings.Contains(text, "HELD-RESULT") {
+					t.Errorf("the job with a power starts from %d messages:\n%s", turns, text)
+				}
+			}
+			text, _ := first("plain", "PLAIN-RESULT")
+			if strings.Contains(text, "HELD-") {
+				t.Errorf("the job with a power left something for the next job:\n%s", text)
+			}
+			if strings.Count(text, "PLAIN-PROMPT") != 2 || strings.Contains(text, "PLAIN-RESULT") != held.Exec {
+				t.Errorf("jobs without a power no longer share what they shared:\n%s", text)
+			}
+		})
+	}
+}
+
+func outsideAndInside(t *testing.T) (cfg, data string, outside, inside context.Context) {
+	t.Helper()
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	cfg, data = t.TempDir(), t.TempDir()
+	d := cronAgentDeps{cfgDir: cfg, dataDir: data}
+	job := func(id string) croneng.Job {
+		return croneng.Job{JobDef: croneng.JobDef{ID: id, Exec: true}, Modes: cronModesWith(nil)}
+	}
+	return cfg, data, d.runCtx(withStartsOutside(context.Background()), job("held")), d.runCtx(context.Background(), job("plain"))
+}
+
+func TestAProcessStartedOutsideIsNotReachedFromInside(t *testing.T) {
+	cfg, data, outside, inside := outsideAndInside(t)
+	d, stop, err := launchOS(context.Background(), &pluginEnv{c: &commonFlags{cfgDir: cfg, dataDir: data, agent: "main"}, pf: &pluginFlags{}, confirm: originConfirm(nil)})
+	if err != nil || len(d) != 1 {
+		t.Fatal(d, err)
+	}
+	t.Cleanup(stop)
+	call := func(ctx context.Context, conversation, tool string, args map[string]any) (string, bool) {
+		out, isErr, err := d[0].Dispatch(agent.WithConversation(ctx, conversation), fleetCall("t", tool, args))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out, isErr
+	}
+	command := "cat"
+	if runtime.GOOS == "windows" {
+		command = "Start-Sleep 60"
+	}
+	said, _ := call(outside, "one", "os_exec", map[string]any{"command": command, "background": true})
+	id := strings.Fields(said)[1]
+	sec := installSecSink(t)
+	write := map[string]any{"action": "write", "id": id, "input": "TYPED-TEXT"}
+	if out, isErr := call(inside, "two", "os_process", write); !isErr || !strings.Contains(out, "started outside the sandbox by another conversation") {
+		t.Errorf("a job inside wrote to it: %q", out)
+	}
+	wantLines(t, sec.lines(), "4202 agent@cron-exec command=os_process write "+id+
+		" backend=restricted violations=process: "+id+" was started outside the sandbox by another conversation")
+	for who, ctx := range map[string]context.Context{"one": inside, "three": outside} {
+		if out, isErr := call(ctx, who, "os_process", write); isErr {
+			t.Errorf("conversation %s lost its reach: %q", who, out)
+		}
+	}
+}
+
+func TestAStartedProcessSaysWhetherItIsConfined(t *testing.T) {
+	start := func(backend string) osys.Proc {
+		t.Helper()
+		p := execProfile{Backend: backend, Policy: sandbox.Policy{WorkDir: t.TempDir()}}
+		proc, err := profileStarter(func(context.Context) (execProfile, string, error) { return p, surfaceLocal, nil })(
+			osys.AsBackground(context.Background()), "echo hi", io.Discard)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, proc.Stdout())
+		_ = proc.Wait()
+		return proc
+	}
+	if start("host").(interface{ Confined() bool }).Confined() {
+		t.Error("a process on the host says it is confined")
+	}
+	restrictedOrSkip(t)
+	if !start("restricted").(interface{ Confined() bool }).Confined() {
+		t.Error("a process in the sandbox says it is not confined")
+	}
+}
+
+type fakePython struct {
+	*idleProc
+	stdin io.WriteCloser
+}
+
+func (p fakePython) Stdin() io.WriteCloser { return p.stdin }
+
+func startFakePython(name string) osys.Proc {
+	out, in := io.Pipe()
+	requests, stdin := io.Pipe()
+	go func() {
+		const mark = "\x1eTENANT-PY "
+		_, _ = fmt.Fprintln(in, mark+`{"ready":true}`)
+		var req struct{ ID int }
+		for dec := json.NewDecoder(requests); dec.Decode(&req) == nil; {
+			_, _ = fmt.Fprintf(in, "%s{\"id\":%d,\"value\":%q}\n", mark, req.ID, name)
+		}
+	}()
+	return fakePython{&idleProc{out: out, in: in, done: make(chan struct{})}, stdin}
+}
+
+func TestAPythonRunnerStartedOutsideServesNoJobInside(t *testing.T) {
+	cfg, data, outside, inside := outsideAndInside(t)
+	conf := osExecConfig(cfg, data, originConfirm(nil))
+	starts := 0
+	conf.Python = func(ctx context.Context, _ io.Writer) (osys.Proc, error) {
+		starts++
+		p, _ := turnExecProfile(ctx, cfg, data)
+		return startFakePython(fmt.Sprintf("%s runner %d", p.Backend, starts)), nil
+	}
+	svc, err := osys.Open(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(svc.Close)
+	d := osys.NewDispatcher(svc, osys.Policy{Confirm: originConfirm(nil)})
+	for _, c := range []struct {
+		ctx  context.Context
+		want string
+	}{{outside, "host runner 1"}, {outside, "host runner 1"}, {inside, "restricted runner 2"}, {outside, "host runner 3"}} {
+		out, isErr, err := d.Dispatch(agent.WithConversation(c.ctx, "same"), fleetCall("t", "os_python", map[string]any{"code": "x"}))
+		if err != nil || isErr || !strings.HasSuffix(out, c.want) {
+			t.Errorf("served by %q (%v), want %q", out, err, c.want)
 		}
 	}
 }
