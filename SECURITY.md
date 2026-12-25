@@ -578,10 +578,17 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   logins in those files. git and gh themselves can read the files too. The rule
   about the command's text is a list of what is allowed
   (`internal/plugins/osys/logins.go`): the git and gh commands, the options of
-  each, and the plain characters a word is made of. An option that names a
+  each, and the plain characters a word is made of. Only the separate value of
+  a message, title or body option (`freeText` in that file: `git commit -m`,
+  `gh pr create --title` and the like) may hold other printable characters,
+  spaces and newlines, when it is quoted as a whole: in single quotes, or in
+  double quotes with no `$`, backtick or backslash inside. The shell passes
+  such a text on unchanged. An option that names a
   program, writes a file the text names or reads one outside the repository is
-  not on it, nor is a wildcard, a variable, a pipe or a redirection other than
-  to `/dev/null`; what is not on it gets the sandbox without the logins. The
+  not on it, nor is a wildcard, a variable, a pipe, an `http://` address for gh
+  (its token would travel unencrypted) or a redirection other than to
+  `/dev/null` or `2>&1` at the end of a call; what is not on it gets the
+  sandbox without the logins. The
   rule is not a boundary against a hostile repository. A process that a hook leaves
   behind keeps this reach until it ends, also after `git_logins` is turned
   off, and can pass the agent on to other commands through a socket of its

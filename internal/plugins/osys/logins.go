@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type loginVerb struct {
@@ -12,9 +14,13 @@ type loginVerb struct {
 	options string
 }
 
+type loginWord struct {
+	text          string
+	quoted, plain bool
+}
+
 const (
 	manyWords = 64
-	ghEvery   = " -R= --repo="
 	fetchOpts = "--all --prune -p --prune-tags --tags -t --no-tags --force -f --depth= --deepen= --unshallow --jobs= -j= " +
 		"--recurse-submodules --no-recurse-submodules --quiet -q --verbose -v --dry-run"
 	listOpts = "--stat --shortstat --numstat --summary --name-only --name-status --color --no-color --no-ext-diff --no-textconv"
@@ -26,7 +32,23 @@ const (
 )
 
 var (
-	plainWord = regexp.MustCompile(`^[A-Za-z0-9._/:@=+,~-]+$`)
+	plainWord    = regexp.MustCompile(`^[A-Za-z0-9._/:@=+,~-]+$`)
+	shortOptions = regexp.MustCompile(`^-[A-Za-z]{2,}$`)
+
+	freeText = map[string]string{
+		"git commit":       "-m --message",
+		"git tag":          "-m",
+		"git merge":        "-m",
+		"git stash push":   "-m",
+		"gh pr create":     "--title --body",
+		"gh pr comment":    "--body",
+		"gh pr review":     "--body",
+		"gh pr merge":      "--subject --body",
+		"gh issue create":  "--title --body",
+		"gh issue comment": "--body",
+	}
+
+	takesAttached = []string{"git pull -r", "git checkout -t", "git switch -t"}
 
 	loginVerbs = map[string]loginVerb{
 		"git clone": {true, 2, "--quiet -q --verbose -v --progress --no-checkout -n --branch= -b= --single-branch --no-single-branch " +
@@ -60,8 +82,10 @@ var (
 		"git tag":         {false, manyWords, "--list -l --annotate -a --message= -m= --delete -d --force -f"},
 		"git log": {false, manyWords, logOpts + " --graph --all --branches --tags --remotes --merges --no-merges --first-parent --reverse --follow " +
 			"--max-count= -n= -1 -2 -3 -5 -10 -20 --since= --until= --after= --before= --author= --grep="},
-		"git show": {false, manyWords, logOpts},
-		"git diff": {false, 1, listOpts + " -p --patch --cached --staged --check --exit-code --quiet"},
+		"git show":      {false, manyWords, logOpts},
+		"git remote":    {false, 0, "--verbose -v"},
+		"git rev-parse": {false, 1, "--short --abbrev-ref --show-toplevel --verify"},
+		"git diff":      {false, 1, listOpts + " -p --patch --cached --staged --check --exit-code --quiet"},
 
 		"gh pr list":     {true, 0, ghFilter + " --base= -B= --head= -H= --draft -d --search= -S="},
 		"gh pr view":     {true, 1, "--json= --comments -c"},
@@ -121,39 +145,73 @@ var (
 )
 
 func UsesLogins(command string) bool {
+	calls, ok := loginCalls(command)
 	uses := false
-	for _, text := range strings.Split(strings.NewReplacer("&&", "\n", ";", "\n").Replace(command), "\n") {
-		words, plain := callWords(text)
-		if !plain {
-			return false
-		}
-		if len(words) == 0 || (words[0] == "cd" && len(words) == 2 && words[1][0] != '-') {
-			continue
-		}
+	for _, words := range calls {
 		known, login := loginCall(words)
-		if !known {
-			return false
-		}
-		uses = uses || login
+		ok, uses = ok && known, uses || login
 	}
-	return uses
+	return ok && uses
 }
 
-func callWords(text string) (words []string, plain bool) {
-	raw := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == '\t' })
+func loginCalls(command string) (calls [][]loginWord, ok bool) {
+	var raw []loginWord
+	for rest := command + "\n"; rest != ""; {
+		n := wordEnd(rest)
+		switch {
+		case n > 0 && (rest[0] == '"' || rest[0] == '\''):
+			text, after, closed := strings.Cut(rest[1:], rest[:1])
+			if !closed || wordEnd(after) != 0 || !literalText(text, rest[0]) {
+				return nil, false
+			}
+			raw, rest = append(raw, loginWord{text: text, quoted: true}), after
+		case n > 0:
+			raw, rest = append(raw, loginWord{text: rest[:n]}), rest[n:]
+		case rest[0] == ' ' || rest[0] == '\t':
+			rest = rest[1:]
+		default:
+			words, plain := callWords(raw)
+			if !plain {
+				return nil, false
+			}
+			if len(words) > 0 {
+				calls = append(calls, words)
+			}
+			raw, rest = nil, strings.TrimPrefix(rest, "&")[1:]
+		}
+	}
+	return calls, true
+}
+
+func wordEnd(text string) int {
+	for i := range len(text) {
+		if strings.IndexByte(" \t\n;", text[i]) >= 0 || strings.HasPrefix(text[i:], "&&") {
+			return i
+		}
+	}
+	return len(text)
+}
+
+func literalText(text string, quote byte) bool {
+	return utf8.ValidString(text) && (quote == '\'' || !strings.ContainsAny(text, "$`\\")) &&
+		!strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && !unicode.IsPrint(r) })
+}
+
+func callWords(raw []loginWord) (words []loginWord, plain bool) {
 	for i := 0; i < len(raw); i++ {
 		w := raw[i]
-		if slices.Contains([]string{">", "1>", "2>"}, w) && i+1 < len(raw) && raw[i+1] == "/dev/null" {
-			i++
-			continue
+		if !w.quoted {
+			if slices.Contains([]string{">", "1>", "2>"}, w.text) && i+1 < len(raw) && raw[i+1] == (loginWord{text: "/dev/null"}) {
+				i++
+				continue
+			}
+			if slices.Contains([]string{">/dev/null", "1>/dev/null", "2>/dev/null"}, w.text) || (w.text == "2>&1" && i == len(raw)-1) {
+				continue
+			}
 		}
-		if slices.Contains([]string{">/dev/null", "1>/dev/null", "2>/dev/null"}, w) {
-			continue
-		}
-		if n := len(w); len(words) > 0 && n > 2 && (w[0] == '"' || w[0] == '\'') && w[n-1] == w[0] {
-			w = w[1 : n-1]
-		}
-		if !plainWord.MatchString(w) || (w[0] == '~' && w != "~" && w[1] != '/') || otherTransport(w) || namesControlFile(w) {
+		t := w.text
+		w.plain = plainWord.MatchString(t) && (t[0] != '~' || t == "~" || t[1] == '/') && !otherTransport(t) && !namesControlFile(t)
+		if !w.plain && !w.quoted || w.quoted && len(words) == 0 {
 			return nil, false
 		}
 		words = append(words, w)
@@ -173,32 +231,52 @@ func namesControlFile(word string) bool {
 	})
 }
 
-func loginCall(words []string) (known, login bool) {
-	program, args := words[0], words[1:]
-	for program == "git" && len(args) > 0 {
-		if args[0] == "--no-pager" {
-			args = args[1:]
-		} else if args[0] == "-C" && len(args) > 1 && args[1][0] != '-' {
-			args = args[2:]
+func loginCall(words []loginWord) (known, login bool) {
+	var texts []string
+	for _, w := range words {
+		if !w.plain {
+			break
+		}
+		texts = append(texts, w.text)
+	}
+	if len(texts) == 0 {
+		return false, false
+	}
+	program, at := texts[0], 1
+	if program == "cd" {
+		return len(words) == 2 && len(texts) == 2 && texts[1][0] != '-', false
+	}
+	if program == "gh" && slices.ContainsFunc(words, func(w loginWord) bool { return w.plain && strings.HasPrefix(w.text, "http://") }) {
+		return false, false
+	}
+	for program == "git" && at < len(texts) {
+		if texts[at] == "--no-pager" {
+			at++
+		} else if texts[at] == "-C" && at+1 < len(texts) && texts[at+1][0] != '-' {
+			at += 2
 		} else {
 			break
 		}
 	}
-	for n := min(2, len(args)); n > 0; n-- {
-		if v, ok := loginVerbs[program+" "+strings.Join(args[:n], " ")]; ok {
-			options := v.options
-			if program == "gh" {
-				options += ghEvery
-			}
-			return listedArgs(args[n:], strings.Fields(options), v.most), v.login
+	for n := min(2, len(texts)-at); n > 0; n-- {
+		verb := program + " " + strings.Join(texts[at:at+n], " ")
+		if v, ok := loginVerbs[verb]; ok {
+			return listedArgs(verb, v, words[at+n:]), v.login
 		}
 	}
 	return false, false
 }
 
-func listedArgs(args, options []string, most int) bool {
+func listedArgs(verb string, v loginVerb, args []loginWord) bool {
+	options, free, most := strings.Fields(v.options), strings.Fields(freeText[verb]), v.most
+	if strings.HasPrefix(verb, "gh ") {
+		options = append(options, "-R=", "--repo=")
+	}
 	for i := 0; i < len(args); i++ {
-		a := args[i]
+		a := args[i].text
+		if !args[i].plain {
+			return false
+		}
 		if a[0] != '-' {
 			most--
 			continue
@@ -208,11 +286,24 @@ func listedArgs(args, options []string, most int) bool {
 		case strings.HasSuffix(a, "="):
 			return false
 		case slices.Contains(options, a), value && strings.HasPrefix(a, "--") && slices.Contains(options, name+"="):
-		case slices.Contains(options, a+"=") && i+1 < len(args) && args[i+1][0] != '-':
+		case slices.Contains(free, a) && i+1 < len(args) && args[i+1].quoted:
 			i++
+		case slices.Contains(options, a+"=") && i+1 < len(args) && args[i+1].plain && args[i+1].text[0] != '-':
+			i++
+		case shortOptions.MatchString(a) && combined(verb, a[1:], options):
 		default:
 			return false
 		}
 	}
 	return most >= 0
+}
+
+func combined(verb, letters string, options []string) bool {
+	for _, l := range letters {
+		o := "-" + string(l)
+		if !slices.Contains(options, o) || slices.Contains(takesAttached, verb+" "+o) {
+			return false
+		}
+	}
+	return true
 }

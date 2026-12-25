@@ -296,10 +296,15 @@ refused in a dry run too.
   error of the command. The same goes for every command of `tenant os`, `mcp-memory --tools`,
   `orchestrate`, `research` and the evals, which have nobody to ask.
 - **git and gh keep asking when the login is in the keychain**, and so does a command with
-  anything in it that is not on the list in `internal/plugins/osys/logins.go`: a pipe, `2>&1`, a
-  variable, `$(...)`, a heredoc, a wildcard, a quoted text with a space or a sign such as `(` or `#`,
-  `git config`, `git lfs`, `git -c`, an option that is not listed, or another program. A commit with such a
-  message needs no login: run it on its own, and `git push` after it. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
+  anything in it that is not on the list in `internal/plugins/osys/logins.go`: a pipe, a
+  variable, `$(...)`, a heredoc, a wildcard, `git config`, `git lfs`, `git -c`, an `http://` address for
+  gh, an option that is not listed, or another program. A quoted text with a space or a sign such as `(`
+  or `#` is accepted only as the separate value of `git commit -m` or `--message`, of `-m` in `git tag`,
+  `git merge` and `git stash push`, of `--title` and `--body` in `gh pr create` and `gh issue create`, of
+  `--body` in `gh pr comment`, `gh pr review` and `gh issue comment`, and of `--subject` and `--body` in
+  `gh pr merge`; quoted as a whole, with no `$`, backtick or backslash inside double quotes and no tab or
+  other control character. `--title="two words"`, `-am "two words"` and `-t "two words"` keep asking.
+  `2>&1` is accepted at the end of a call. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
   fails, and signed commits ask. When `SSH_AUTH_SOCK` is a link in a folder commands may write, or
   leads through one, git and gh do not get the agent: name the socket itself, or keep the link elsewhere.
 - **In every `restricted` profile a failed ssh login of git and a failed signature count as refused**,

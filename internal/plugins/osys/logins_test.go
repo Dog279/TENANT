@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,17 @@ var loginCommands = []string{
 	"gh pr list", "gh pr create --fill", `gh pr create --title "msg" --body=x --base main`, "gh pr view 12 --json state",
 	"gh pr view 12 -R o/r --json state,title", "gh pr checks 12 --watch", "gh pr merge 12 --squash --delete-branch",
 	"gh repo clone org/repo", "gh issue list --state open -L 5", "gh run view 12 --log-failed", "gh api repos/o/r", "gh auth status",
+	`git commit -m "fix: handle the empty case (TEN-1)" && git push`, "git add -A && git commit -m 'two words' && git push -u origin feature/x",
+	`gh pr create --title "Add the thing" --body "Closes #12. Does X, then Y."`, `gh pr comment 12 --body "done"`, "git push 2>&1",
+	`cd repo && git add -A && git commit -m "fix(x): y; #1" && git push`, "git -C ~/Documents/r fetch 2>&1", "git fetch 2>&1; git push >/dev/null 2>&1",
+	"git commit --message 'costs $5, `x`, a\\b, \"q\" && more | > * ~ !' && git push", "git commit -m \"first line\n\n- caf\u00e9 \u2192 b; git push\n\"; git push",
+	`git commit -m "one line" -m "--amend is text here" 2>/dev/null && git push`, `git commit -m "-x" && git push`, `git commit "-m" "a b" && git push`,
+	"git tag -a v1 -m 'version 1: see ftp://x, a::b and .git/config' && git push --tags", `git fetch && git merge -m "bring it in" origin/main && git push`,
+	`git stash push -m "half done" && git pull && git stash pop`, `gh issue create --title "a b" --body ""`, "gh issue comment 3 --body 'two words' 2>&1",
+	`gh pr merge 12 --squash --subject "Add it (#12)" --body "x y"`, `gh pr review 12 --approve --body "Looks good!"`,
+	`gh pr create --base main --title "http://x.invalid is plain http" --body x`,
+	"git remote -v; git fetch", "git remote && git fetch", "git fetch && git rev-parse HEAD", "git rev-parse --abbrev-ref HEAD && git push",
+	"git rev-parse --show-toplevel; git rev-parse --verify --short origin/main; git fetch", "git fetch -pt", "git push -fu origin x", "gh pr merge 12 -sd",
 }
 
 var otherCommands = []string{
@@ -60,7 +72,7 @@ var otherCommands = []string{
 	"git clone -u cmd host:r", "git clone -ucmd host:r", "git clone -qu cmd host:r", "git clone -c core.x=y url",
 	"git clone -ccore.x=y url", "git clone -qc core.x=y url", "git clone --config core.x=y url", "git clone --conf=core.x=y url",
 	"git clone --template=dir url", "git clone --t=dir url", "gh repo clone o/r -- -u cmd", "gh repo clone o/r -- --template=dir",
-	"gh pr list | head", "git push > log", "git push >log", "git push 2>&1", "git push >>/dev/null", "git push < /dev/null", "git push >/dev/nullx",
+	"gh pr list | head", "git push > log", "git push >log", "git push >>/dev/null", "git push < /dev/null", "git push >/dev/nullx",
 	"git push $(cmd)", "git push `cmd`", "git push <<EOF\nx\nEOF", "git push $VARIABLE", `git push "$VARIABLE"`, "git push # note",
 	"git push orig\u00edn", "git push\u00a0--exec=cmd", "FOO=1 git push", "export PATH=/tmp/x; git push", "env git push", `sh -c "git push"`,
 	"/tmp/git push", "./git push", "/usr/bin/git push", `\git push`, "'git' push", `g"i"t push`, "git pu'sh'", "git push ''",
@@ -68,10 +80,35 @@ var otherCommands = []string{
 	"git status", "git commit -m x", "git", "gh", "git -C r", "git -C", "", "  ", "cd x", "cd - && git push", "cd a b && git push", "cd; git push",
 	"git credential fill", "git push # '\ncmd\n#'", "git push <<X\n'\nX\ncmd\n'", `git push $'\'; cmd #'`,
 	"git() { cmd; }; git push", "function git { cmd; }\ngit push",
-	"git push\rcmd", "git push\r", "git push\x00", "git push 'x", `git push "x`, "git push x2>&1", "git push 2>&1>log",
+	"git push\rcmd", "git push\r", "git push\x00", "git push 'x", `git push "x`, "git push 2>&1>log",
 	"(git push)", "{ git push; }", "! git push", "time git push", "git push; cmd", "git push && cmd", "git push\ncmd", "git push & cmd",
 	"git push &", "git push || git status", "git push &&& cmd", "git push 'a'\\''; cmd'", "git fetch \\\n origin",
 	"git commit -m 'a; git push' x", "git commit -m; git push", "git commit -m 2>/dev/null && git push",
+	`git commit -m "a b"; cmd" && git push`, `git commit -m "a" b" && git push`, `git commit -m "a b"c && git push`, `git commit -m a"b c" && git push`,
+	`git commit -m "a b"'c d' && git push`, `git commit -m "a b""c d" && git push`, `git commit -m 'a b'"$(cmd)" && git push`, `git commit -m "a b"$(cmd) && git push`,
+	`git commit -m "$(cmd)" && git push`, "git commit -m \"a `cmd` b\" && git push", `git commit -m "$VARIABLE b" && git push`, `git commit -m "a \" b" && git push`,
+	`git commit -m "a \\" && git push`, "git commit -m \"a \\\n b\" && git push", `git commit -m 'a'\''b c' && git push`, `git commit -m \"a b\" && git push`,
+	"git commit -m \"a\nb\"; cmd; git push", "git commit -m \"a\nb\"\ncmd\ngit push", "git commit -m \"a b\" | cmd; git push",
+	"git commit -m \"a\x00b c\" && git push", "git commit -m 'a\x1b[2Kb c' && git push", "git commit -m 'a\rb c' && git push", "git commit -m 'a\tb c' && git push",
+	"git commit -m 'a\x7fb c' && git push", "git commit -m 'a \u202eb' && git push", "git commit -m 'a \xff b' && git push", "git commit -m 'a\u00a0b' && git push",
+	`git commit -m "a b && git push`, `git commit -m 'a b && git push`, `git push && git commit -m "a b" "`, "git commit -m $'a b' && git push", `git commit -m $"a b" && git push`,
+	`git commit -m $'a\'; cmd #' && git push`, `git push <<<"a b"`, `git push <<< "a b"`, `git commit -m <<<"a b" && git push`, `git commit -m <(cmd) && git push`,
+	`git commit --message="a b" && git push`, `git commit "--message=a b" && git push`, `git commit -m"a b" && git push`, `git commit "-ma b" && git push`,
+	`git commit "-m a b" && git push`, `gh pr create --title="a b" --body x`, `gh pr create --title "a b" --body="c d"`, `gh pr create --title "a b" "--body=c d"`,
+	`git commit -m -m "a b" && git push`, `git commit --message -m "a b" x && git push`, `git commit -m x "a b" && git push`, `git commit "a b" && git push`,
+	`git commit -m "a b" -F x && git push`, `git commit -m "a b" "--file=x" && git push`, `git commit "a b" -m && git push`, `git commit -am "a b" && git push`,
+	`git push "a b"`, `git push -m "a b"`, `git push origin "a b"`, `git push ""`, `git "push x"`, `"git push"`, `git "" push`, `gh "pr create" --title x`,
+	`git "stash push" -m "a b"; git push`, `cd "a b" && git push`, `cd "" && git push`, `git -C "a b" push`, `git -C "" push`, `git -c "core.x=a b" push`,
+	`git clone -b "a b" url`, `git checkout -b "a b" && git push`, `git log --author "a b"; git push`, `git tag "a b" -m x; git push`, `git tag -m "a b" --file "c d"; git push`,
+	`gh pr create --body-file "a b"`, `gh pr create --base "a b"`, `gh pr create --label "a b" --title x`, `gh pr list --search "a b"`, `gh pr edit 1 --title "a b"`,
+	`gh pr view "a b"`, `gh api "a b"`, `gh workflow run x -f "a=b c"`, `gh pr comment 12 --body "a b" --body-file x`, `gh pr comment 12 --body "a b" | cmd`,
+	`git push "2>&1"`, "git push 2>&1 origin", "git push 2>&1 >/dev/null", "git push 2>&1x", "git push x2>&1", "git push 2>& 1", "git push 2>&1 | cmd", "git push 2>&1 & cmd",
+	"git push 1>&2", "git push >&2", "git push &>/dev/null", "git push 2>&-", "git commit -m 2>&1 && git push", "git push 2>&1 2>&1",
+	"gh api http://api.github.com/user", "gh api 'http://api.github.com/user'", "gh api HTTP://api.github.com/user", "gh repo clone http://github.com/o/r",
+	"gh pr list -R http://github.com/o/r", "gh pr list --repo=http://github.com/o/r",
+	"git remote add x url; git fetch", "git remote -v update; git fetch", "git remote update", "git remote set-url origin x; git push",
+	"git rev-parse --git-path x; git fetch", "git rev-parse a b; git fetch", "git rev-parse --parseopt; git fetch",
+	"git pull -rq", "git checkout -tq x; git push", "git switch -tq x; git push", "git fetch -pj", "git fetch -pj4", "git clone -qb x url", "git commit -qam msg && git push",
 }
 
 func TestUsesLogins(t *testing.T) {
@@ -138,6 +175,13 @@ func TestUsesLogins_OnlyListedOptions(t *testing.T) {
 		for range 2000 {
 			o := word()
 			bare, valued := slices.Contains(listed, o), slices.Contains(listed, o+"=")
+			if len(o) > 2 && !strings.Contains(o[1:], "-") && !strings.ContainsAny(o, "0123456789") {
+				all := true
+				for _, l := range strings.Split(o[1:], "") {
+					all = all && slices.Contains(listed, "-"+l) && !(verb == "git pull" && l == "r") && !((verb == "git checkout" || verb == "git switch") && l == "t")
+				}
+				bare = bare || all
+			}
 			for text, may := range map[string]bool{o: bare, o + " x": bare || valued, o + "=x": valued && strings.HasPrefix(o, "--") || slices.Contains(listed, o+"=x")} {
 				got := UsesLogins(verb + " " + text + " && git push")
 				if got && !may {
@@ -151,6 +195,136 @@ func TestUsesLogins_OnlyListedOptions(t *testing.T) {
 	}
 	if taken < 1000 {
 		t.Fatalf("only %d listed options were accepted", taken)
+	}
+}
+
+func TestUsesLogins_FreeTextOptionsAreListed(t *testing.T) {
+	for verb, options := range freeText {
+		for _, o := range strings.Fields(options) {
+			if !slices.Contains(strings.Fields(loginVerbs[verb].options), o+"=") {
+				t.Errorf("%s: %s takes a free text and is not an option with a value", verb, o)
+			}
+		}
+	}
+	for verb, v := range loginVerbs {
+		for _, o := range strings.Fields(v.options) {
+			o = strings.TrimSuffix(o, "=")
+			want := slices.Contains(strings.Fields(freeText[verb]), o)
+			if text := verb + " " + o + ` "two words" && git push`; UsesLogins(text) != want {
+				t.Errorf("%q: accepted %v, want %v", text, !want, want)
+			}
+		}
+	}
+}
+
+func recordedCalls(t *testing.T) (run func(text string) (calls [][]string, out string, err error)) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs /bin/sh")
+	}
+	bin, dir, record := t.TempDir(), t.TempDir(), filepath.Join(t.TempDir(), "record")
+	for _, name := range []string{"git", "gh"} {
+		body := "#!/bin/sh\nprintf '%s\\0' " + name + ` "$#" "$@" >> '` + record + "'\n"
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "repo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func(text string) (calls [][]string, out string, err error) {
+		t.Helper()
+		if err := os.WriteFile(record, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", text)
+		cmd.Dir, cmd.Env = dir, []string{"PATH=" + bin, "HOME=/home/op"}
+		b, err := cmd.CombinedOutput()
+		raw, readErr := os.ReadFile(record)
+		left, dirErr := os.ReadDir(dir)
+		if ctx.Err() != nil || readErr != nil || dirErr != nil || len(left) != 1 {
+			t.Fatalf("%q: %v %v %v, the folder holds %v", text, ctx.Err(), readErr, dirErr, left)
+		}
+		fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+		for i := 0; len(raw) > 0 && i < len(fields); {
+			n, convErr := strconv.Atoi(fields[i+1])
+			if convErr != nil || i+2+n > len(fields) {
+				t.Fatalf("%q: the record is broken: %q", text, raw)
+			}
+			calls = append(calls, slices.Concat(fields[i:i+1], fields[i+2:i+2+n]))
+			i += 2 + n
+		}
+		return calls, string(b), err
+	}
+}
+
+func readCalls(t *testing.T, text string) (calls [][]string) {
+	t.Helper()
+	read, ok := loginCalls(text)
+	if !ok {
+		t.Fatalf("%q was accepted and cannot be read", text)
+	}
+	for _, words := range read {
+		if words[0].text == "cd" {
+			continue
+		}
+		var call []string
+		for _, w := range words {
+			if !w.quoted && strings.HasPrefix(w.text, "~/") {
+				w.text = "/home/op" + w.text[1:]
+			}
+			call = append(call, w.text)
+		}
+		calls = append(calls, call)
+	}
+	return calls
+}
+
+func sameCalls(a, b [][]string) bool { return slices.EqualFunc(a, b, slices.Equal[[]string]) }
+
+func TestUsesLogins_TheShellPassesTheWordsThatWereRead(t *testing.T) {
+	run := recordedCalls(t)
+	for _, text := range loginCommands {
+		got, out, err := run(text)
+		if want := readCalls(t, text); err != nil || out != "" || len(got) == 0 || !sameCalls(got, want) {
+			t.Errorf("%q\nread %q\nran  %q\n%v %s", text, want, got, err, out)
+		}
+	}
+}
+
+func TestUsesLogins_AnyQuotedTextIsReadAsTheShellReadsIt(t *testing.T) {
+	run := recordedCalls(t)
+	parts := []string{"'", "'", `"`, `"`, "' ", `" `, ` "`, " '", `\`, "$", "$(git x)", "`git x`", "$HOME", " ", " ", "\n", ";", "&&", "&", "|", "#", "*", "~", "!", "(", ")", "{a,b}", "<", ">",
+		"2>&1", " 2>&1", ">/dev/null", "a", "b c", "git x", "-m", "--body", "-F", "=", "\t", "\r", "\x01", "\x7f", "\u00e9", "\u4e2d", "\xff",
+		"\ngit commit -m '", `" && git commit -m "`, `" --body "`, "' && git push\n"}
+	starts := [][2]string{{`git commit -m "`, `" && git push`}, {"git commit --message '", "'; git push"}, {`gh pr create --title "`, `" --body 'x y'`}, {"gh pr comment 1 --body '", "' 2>&1"}, {"git push ", ""}}
+	rnd := rand.New(rand.NewPCG(748, 7))
+	ran, quoted := 0, 0
+	for i := 0; i < 400000 && ran < 400; i++ {
+		s := starts[rnd.IntN(len(starts))]
+		text := s[0]
+		for n := 1 + rnd.IntN(8); n > 0; n-- {
+			text += parts[rnd.IntN(len(parts))]
+		}
+		if text += s[1]; !UsesLogins(text) {
+			continue
+		}
+		got, out, err := run(text)
+		want := readCalls(t, text)
+		if err != nil && len(got) == 0 && strings.Contains(out, "syntax error") {
+			continue
+		}
+		if ran++; err != nil || out != "" || !sameCalls(got, want) {
+			t.Fatalf("%q\nread %q\nran  %q\n%v %s", text, want, got, err, out)
+		}
+		if strings.ContainsAny(strings.Join(want[0], ""), "$`\\;&|#*\n\"'") {
+			quoted++
+		}
+	}
+	if ran < 400 || quoted < 100 {
+		t.Fatalf("only %d texts were accepted and run, %d with a sign in a quoted text", ran, quoted)
 	}
 }
 
@@ -192,11 +366,13 @@ func TestUsesLogins_RunsNoOtherProgram(t *testing.T) {
 	}
 	parts := []string{"git push", "git push", "git", "gh pr view", "gh", "third", "third", "push", "cd .", " ", " ", " ", "\t", "\n", ";", "&&", "||", "|", "&",
 		">/dev/null", "2> /dev/null",
-		"'", "'", `"`, `"`, `\`, "\\\n", "#", "$", "`", "(", ")", "{", "}", "<", ">", "2>&1", "=", "x", "-", "*", "~", "!", "\r", "é"}
+		"'", "'", `"`, `"`, `\`, "\\\n", "#", "$", "`", "(", ")", "{", "}", "<", ">", "2>&1", "=", "x", "-", "*", "~", "!", "\r", "é",
+		` -m "third; `, `" `, " --body 'third\nthird' ", "\ngit commit -m ", ` "a third" `}
+	starts := []string{"git push ", `git push; git commit -m "`, "gh pr create --title '"}
 	rnd := rand.New(rand.NewPCG(748, 5))
 	ran := 0
 	for i := 0; i < 400000 && ran < 300; i++ {
-		text := "git push "
+		text := starts[rnd.IntN(len(starts))]
 		for n := 2 + rnd.IntN(9); n > 0; n-- {
 			text += parts[rnd.IntN(len(parts))]
 		}

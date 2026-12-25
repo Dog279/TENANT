@@ -1314,7 +1314,9 @@ background processes.
   nothing else, and `git_logins` is not off. The reader accepts only what is
   in its table (the command, its options, how many words) and refuses the
   rest, so a new option is added there only once git's or gh's manual shows
-  that it names no program and no file outside the repository. It passes `SSH_AUTH_SOCK` and
+  that it names no program and no file outside the repository. `freeText`
+  lists the options whose separate, wholly quoted value may be any printable
+  text; an option goes there only when git or gh uses the value as text. It passes `SSH_AUTH_SOCK` and
   fills `Policy.Opens`: single files, and the agent's socket, that open
   although a deny root covers them. `seatbeltOpens` writes them last, for
   reading and connecting only; no other backend reads the field. A file that is
