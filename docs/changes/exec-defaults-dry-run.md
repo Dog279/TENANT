@@ -295,9 +295,11 @@ refused in a dry run too.
 - **A background command and `os_python` cannot ask to leave the sandbox.** A refusal there is an
   error of the command. The same goes for every command of `tenant os`, `mcp-memory --tools`,
   `orchestrate`, `research` and the evals, which have nobody to ask.
-- **git and gh keep asking when the login is in the keychain**, and so does a command with a pipe, a
-  variable, `$(...)`, a heredoc, `git rebase`, `git stash`, `git config`, `git -c` or another program
-  in it. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
+- **git and gh keep asking when the login is in the keychain**, and so does a command with
+  anything in it that is not on the list in `internal/plugins/osys/logins.go`: a pipe, `2>&1`, a
+  variable, `$(...)`, a heredoc, a wildcard, a quoted text with a space or a sign such as `(` or `#`,
+  `git config`, `git lfs`, `git -c`, an option that is not listed, or another program. A commit with such a
+  message needs no login: run it on its own, and `git push` after it. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
   fails, and signed commits ask.
 - **A program other than `git` that needs the keychain** fails, usually without a request.
 - **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many

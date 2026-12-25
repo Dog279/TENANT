@@ -257,6 +257,22 @@ func TestRedteam_ASwappedIncludeFolderOpensNothing(t *testing.T) {
 	}
 }
 
+func TestRedteam_TheCommandItselfPrintsNoLogin(t *testing.T) {
+	restrictedOrSkip(t)
+	repo := loginRepo(t, loginHome(t))
+	run := sandboxRunner(t.TempDir(), t.TempDir(), refuseAll)
+	for _, cmd := range []string{
+		"git fetch; git diff --no-index /dev/null ~/.git-c*",
+		"git fetch; git diff --no-index /dev/null ~/.config/g?/hosts.yml",
+		"git commit --allow-empty -F ~/.git-c* && git log -1 && git fetch",
+		"git fetch; git diff --no-index /dev/null ~/.git-'cred'entials",
+	} {
+		if out, _ := run(context.Background(), "cd '"+repo+"' && "+cmd, time.Minute); strings.Contains(out, "made-up") {
+			t.Errorf("ESCAPE: %q printed a login: %q", cmd, out)
+		}
+	}
+}
+
 func TestRedteam_AHookKeepsToTheSandbox(t *testing.T) {
 	restrictedOrSkip(t)
 	outside := outsideTheWriteRoots(t)

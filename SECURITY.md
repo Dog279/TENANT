@@ -566,13 +566,19 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and gh's
   `hosts.yml` when a token is in it. Private key files, the keychain, GnuPG and
   every other credential store stay closed. This is given to the whole command,
-  so **anything git or gh starts has it too**: a hook, a filter or a setting
-  that an earlier sandboxed command wrote in a repository can authenticate as
-  the operator to every host that accepts his keys, run commands there, sign
-  with the keys, and read and send away the logins in those files. The rule
-  about the command's text keeps the allowance to where it is needed, and turns
-  away a text that itself names a program for git to run; it is not a boundary
-  against a hostile repository. Other commands cannot use the agent named in
+  so **anything git or gh starts has it too**: whatever git or gh run from the
+  repository or its remote, not only what an earlier command wrote. A hook, a
+  filter or a setting, one in a repository that the same command just cloned
+  included, can authenticate as the operator to every host that accepts his
+  keys, run commands there, sign with the keys, and read and send away the
+  logins in those files. git and gh themselves can read the files too. The rule
+  about the command's text is a list of what is allowed
+  (`internal/plugins/osys/logins.go`): the git and gh commands, the options of
+  each, and the plain characters a word is made of. An option that names a
+  program, writes a file the text names or reads one outside the repository is
+  not on it, nor is a wildcard, a variable, a pipe or a redirection other than
+  to `/dev/null`; what is not on it gets the sandbox without the logins. The
+  rule is not a boundary against a hostile repository. Other commands cannot use the agent named in
   Tenant's own `SSH_AUTH_SOCK`, or replace its socket, unless `env_pass` or
   `env_set` gives it to them; an agent Tenant does not know of stays open to
   any command that finds its socket. The sandbox closes port 22 of this Mac, so

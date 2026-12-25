@@ -1308,7 +1308,10 @@ background processes.
   (`envAllowlist`).
 - `withLogins` (`cmd/tenant/execlogins.go`) widens the built-in macOS profile
   for one command when `osys.UsesLogins` reads it as `git` and `gh` calls and
-  nothing else, and `git_logins` is not off. It passes `SSH_AUTH_SOCK` and
+  nothing else, and `git_logins` is not off. The reader accepts only what is
+  in its table (the command, its options, how many words) and refuses the
+  rest, so a new option is added there only once git's or gh's manual shows
+  that it names no program and no file outside the repository. It passes `SSH_AUTH_SOCK` and
   fills `Policy.Opens`: single files, and the agent's socket, that open
   although a deny root covers them. `seatbeltOpens` writes them last, for
   reading and connecting only; no other backend reads the field. Only the

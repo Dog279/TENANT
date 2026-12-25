@@ -8,17 +8,23 @@ Releases page.
 - **On macOS, `git` and `gh` use your logins in the sandbox without asking.** A command made
   only of `git` and `gh` calls (`cd <folder>` may stand between them) can use the ssh agent
   and read `~/.ssh/config`, `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and
-  gh's login when gh keeps it in a file. Scheduled jobs too. It applies to the git commands
-  that reach a remote (`push`, `fetch`, `pull`, `clone`, `ls-remote`, `submodule`, `lfs`), with
-  everyday local ones beside them (`add`, `commit`, `merge` and the like), and to gh's everyday
-  ones; not to `gh auth token`, gh extensions, `git -c`, `git submodule foreach` or an option
-  that names a program (`--upload-pack`). Private key files stay closed, and so does the keychain. **Still asks:** a login in the keychain, which is where
+  gh's login when gh keeps it in a file. Scheduled jobs too. It applies only to what
+  is on a list: the git commands that reach a remote (`push`, `fetch`, `pull`, `clone`,
+  `ls-remote`, `submodule update`), with everyday local ones beside them (`add`, `commit`,
+  `merge` and the like), gh's everyday ones, and for each of them the options known not to name
+  a program, write a file the text names or read one outside the repository. Any other command
+  or option, `git lfs` and `gh release download` among them, runs in the sandbox without the
+  logins, as before. Private key files stay closed, and so does the keychain. **Still asks:** a
+  login in the keychain, which is where
   both Apple's git and `gh auth login` keep it. For GitHub, `gh auth login
   --insecure-storage` and then `gh auth setup-git` make both work; the token is then in a
   file your other programs can read. Also a key that is not in the agent (`ssh-add` it), and
-  a command with anything else in it, such as `gh pr list | head`. **The price:** whatever
-  git or gh runs has the same reach. A hook that an earlier command left in a repository can
-  log in as you to any host that accepts your keys, sign with them, and can read gh's login and
+  a command with anything else in it: a pipe (`gh pr list | head`), `2>&1`, a wildcard, a
+  variable, or a quoted text with a space or a sign such as `(` or `#` (so run
+  `git commit -m "two words"` on its own, and `git push` after it). **The price:** whatever git
+  or gh run from the repository or its remote has the same reach, not only what an earlier
+  command wrote. A hook, a filter or a setting in a repository, one that the same command just
+  cloned included, can log in as you to any host that accepts your keys, sign with them, and can read gh's login and
   `~/.git-credentials` and send them away. It stays in the sandbox otherwise. To turn it off:
   `"exec_profiles": {"default": {"git_logins": false}}`; a running Tenant reads it within
   seconds. A profile with `"enforce": true` or a named backend does not have it. No sandboxed
