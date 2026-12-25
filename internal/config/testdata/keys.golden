@@ -36,6 +36,7 @@ config.json: cron.jobs[].id
 config.json: cron.jobs[].kind
 config.json: cron.jobs[].machine
 config.json: cron.jobs[].name
+config.json: cron.jobs[].outside
 config.json: cron.jobs[].permissions
 config.json: cron.jobs[].prompt
 config.json: cron.jobs[].spec
@@ -49,6 +50,7 @@ config.json: cron.machine_jobs[].id
 config.json: cron.machine_jobs[].kind
 config.json: cron.machine_jobs[].machine
 config.json: cron.machine_jobs[].name
+config.json: cron.machine_jobs[].outside
 config.json: cron.machine_jobs[].permissions
 config.json: cron.machine_jobs[].prompt
 config.json: cron.machine_jobs[].spec

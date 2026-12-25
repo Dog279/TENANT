@@ -274,10 +274,10 @@ Writes the `cron` log.
 `Run of job {job}`
 
 - **Level:** info · **Channel:** operational · **Task:** Job run · **Log:** cron
-- **Fields:** `job`, `id`, `kind`, `exec`
+- **Fields:** `job`, `id`, `kind`, `exec`, `starts`
 - **Find it:** `provider:cron id:1001`
 
-**What it means.** A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.
+**What it means.** A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes. starts is there for such a job: inside when its commands start in the sandbox, outside when they start on the host, because the job is set to or because this computer or its exec_profiles has no sandbox for it.
 
 **Why it happens.** Its schedule came due, catch-up fired it, or someone ran it now (cron_run, /cron run, the dashboard).
 
@@ -6960,7 +6960,7 @@ Writes the `security` log.
 - **Keywords:** `audit.success`, `config`
 - **Find it:** `provider:security id:4702`
 
-**What it means.** A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.
+**What it means.** A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, whether it starts inside or outside the sandbox, or all of them back to the defaults.
 
 **Why it happens.** The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.
 

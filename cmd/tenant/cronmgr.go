@@ -156,7 +156,10 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 			trace = runtrace.NewID()
 			ctx = runtrace.WithSpan(ctx, runtrace.NewSpan(trace))
 		}
-		ctx, act := event.Start(ctx, croneng.JobRun, "job", job.Label(), "id", job.ID, "kind", job.KindOf(), "exec", cronp.CommandJob(job.KindOf(), job.Exec))
+		if job.Outside {
+			ctx = withStartsOutside(ctx)
+		}
+		ctx, act := event.Start(ctx, croneng.JobRun, d.runFields(ctx, job)...)
 		defer act.End(&err)
 		if job.KindOf() == croneng.KindShell {
 			if !switchAllows(true, execOn()) {
@@ -187,6 +190,22 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		}
 		return warn + d.withBanners(job, res.Response), trace, res.Error
 	}, nil
+}
+
+func (d cronAgentDeps) runFields(ctx context.Context, job croneng.Job) []any {
+	exec := cronp.CommandJob(job.KindOf(), job.Exec)
+	kv := []any{"job", job.Label(), "id", job.ID, "kind", job.KindOf(), "exec", exec}
+	if !exec {
+		return kv
+	}
+	surface, starts := surfaceCronExec, "inside"
+	if job.KindOf() == croneng.KindShell {
+		surface = surfaceCronShell
+	}
+	if runExecProfile(ctx, surface, d.cfgDir, d.dataDir).Backend == "host" {
+		starts = "outside"
+	}
+	return append(kv, "starts", starts)
 }
 
 var (
@@ -429,7 +448,7 @@ func runCronShell(ctx context.Context, command, cfgDir, dataDir string) (string,
 	if dangerous, reason := osys.Classify(command); dangerous {
 		return "", fmt.Errorf("refused: command looks destructive (%s) — cron won't run catastrophic shell commands unattended", reason)
 	}
-	p := resolveExecProfile(surfaceCronShell, cfgDir, dataDir, "")
+	p := runExecProfile(ctx, surfaceCronShell, cfgDir, dataDir)
 	dir, err := cronJobDir(ctx, p, dataDir)
 	if err != nil {
 		return "", fmt.Errorf("the job was not run: %w", err)

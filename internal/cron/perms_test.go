@@ -561,14 +561,20 @@ func TestPowersOnlyOneJobIsGiven(t *testing.T) {
 	}{
 		{KindPrompt, "", PermSandbox, nil}, {KindPrompt, "", PermComputer, nil}, {KindShell, "", PermSandbox, nil},
 		{KindShell, "", PermComputer, errComputerForShell},
+		{KindPrompt, "", StartOutside, nil}, {KindShell, "", StartOutside, nil}, {KindShell, "m1", StartOutside, errOutsideOnMachine},
 		{KindShell, "m1", PermSandbox, errSandboxOnMachine}, {KindShell, "m1", PermComputer, errComputerOnMachine},
 	} {
 		own := map[string]string{c.power: ModeAllow}
-		if _, err := e.Add(AddSpec{Spec: "@daily", Prompt: "p", Kind: c.kind, Machine: c.machine, Permissions: own}); !errors.Is(err, c.want) {
+		if _, err := e.Add(AddSpec{Spec: "@daily", Prompt: "p", Kind: c.kind, Machine: c.machine, Permissions: own}); c.power != StartOutside && !errors.Is(err, c.want) {
 			t.Errorf("adding a %s job on %q with %s: %v, want %v", c.kind, c.machine, c.power, err, c.want)
 		}
 		j := mustAdd(t, e, AddSpec{Spec: "@daily", Prompt: "p", Kind: c.kind, Machine: c.machine})
-		got, err := e.Update(j.ID, func(d *JobDef) error { d.Permissions = own; return nil })
+		got, err := e.Update(j.ID, func(d *JobDef) error {
+			if d.Outside = c.power == StartOutside; !d.Outside {
+				d.Permissions = own
+			}
+			return nil
+		})
 		if !errors.Is(err, c.want) || (c.want == nil) != slices.Equal(got.Held(), []string{c.power}) {
 			t.Errorf("giving a %s job on %q %s: %v, holds %v; want %v", c.kind, c.machine, c.power, err, got.Held(), c.want)
 		}

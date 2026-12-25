@@ -93,9 +93,9 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the
   next run. A group that is gone gives no machines, and the run says so (`cron/2006`).
 
-## What only the operator gives one job (TEN-759)
+## What only the operator gives one job (TEN-759, TEN-760)
 
-`sandbox` (Leave the sandbox) and `computer` (Use the computer) are job-only: `croneng.JobOnly`.
+`sandbox` (Leave the sandbox) and `computer` (Use the computer) are job-only: `croneng.JobOnly`. Where a job starts is a third, a field of its own.
 
 - **The engine resolves them from the job alone.** `resolved` skips both in the defaults, so one
   written into `cron.defaults.permissions` by hand opens nothing, and a job's modes hold one only
@@ -108,6 +108,14 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   ask whether the operator is there; a job with the computer must not count as that. Only the
   screen plugin asks `screenTurn`.
 - **`fleetOrigin` takes both out of the modes** (`cronModesHereOnly`) before a fleet call is decided.
+- **Where a job starts (TEN-760)** is `outside` on the job in `config.json`, absent when it starts in
+  the sandbox. The cron runner puts it on the run's context, and `runExecProfile` reads it there: the
+  surface's profile with `host` as its backend. Every reader of a turn's profile goes through
+  `turnExecProfile`, and the shell job through `runExecProfile`, so no caller passes it along. A
+  helper takes it from its job (`inheritExecSurface`). The Python runner is kept per profile, so one
+  started outside never serves a job that is inside.
+- **`starts` on `cron/1001` is what the profile resolved to**, not the setting: on a computer with no
+  sandbox it says `outside` for a job set to start inside.
 - **A shell job gets an escalator only when it may leave the sandbox**, so a job that may not
   leaves the records it always left.
 

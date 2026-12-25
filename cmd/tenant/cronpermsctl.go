@@ -11,7 +11,7 @@ import (
 
 const (
 	cronPermsUsage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]" +
-		"   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | reset]"
+		"   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
 
 	maxCronPermWords = 70
 	maxCronPermLabel = 80
@@ -78,6 +78,8 @@ func parseCronPermWords(args []string) (cronPermWords, bool) {
 		w.reset = true
 	case sub == cronPermExecute && len(values) == 1, sub == cronPermFleet && len(values) > 0:
 		w.setting, w.values = sub, values
+	case sub == cronPermStarts && forJob && len(values) == 1:
+		w.setting, w.values = sub, values
 	case sub == "set" && len(values) == 2:
 		w.setting, w.values = cronPermCategory+strings.ToLower(values[0]), values[1:]
 	case sub == "agent" && !forJob && len(values) == 2:
@@ -107,6 +109,8 @@ func (m *cronManager) cronPermSaid(v cronPermsView, setting string) string {
 		return fmt.Sprintf("cron defaults: %s %s — %d job(s) follow it", name, r.Value, m.cronFollowers(setting))
 	}
 	switch {
+	case setting == cronPermStarts:
+		return fmt.Sprintf("cron: %s starts %s the sandbox", v.ID, r.Value)
 	case !r.Own:
 		return fmt.Sprintf("cron: %s %s follows the default (now %s)", v.ID, name, r.Value)
 	case setting != cronPermFleet:
@@ -167,9 +171,9 @@ func renderCronDefaults(v cronPermsView, execOn bool) string {
 
 func renderCronJob(v cronPermsView) string {
 	var b strings.Builder
-	kind, change := "a prompt job", "execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · reset"
+	kind, change := "a prompt job", "execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset"
 	if v.Shell {
-		kind, change = "a shell job: it runs one command and has no execute or fleet setting", "set exec allow|deny|default · set sandbox allow|deny · reset"
+		kind, change = "a shell job: it runs one command and has no execute or fleet setting", "set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset"
 	}
 	fmt.Fprintf(&b, "Job %s (id %s), %s\n", clipLine(v.Label, maxCronPermLabel), v.ID, kind)
 	for _, r := range v.Rows {

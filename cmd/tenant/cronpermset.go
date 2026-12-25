@@ -54,7 +54,7 @@ func (m *cronManager) setPerm(id, setting string, values []string, surface strin
 
 func (m *cronManager) resetPerms(id, surface string) error {
 	return m.editJob(id, "back on the defaults", surface, func(d *croneng.JobDef) {
-		d.Exec, d.Fleet, d.UseDefault, d.Permissions = false, nil, nil, nil
+		d.Exec, d.Outside, d.Fleet, d.UseDefault, d.Permissions = false, false, nil, nil, nil
 		if d.KindOf() != croneng.KindShell {
 			d.UseDefault = []string{croneng.SettingExec, croneng.SettingFleet}
 		}
@@ -69,7 +69,7 @@ func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobD
 		was := *d
 		was.UseDefault, was.Permissions = slices.Clone(d.UseDefault), maps.Clone(d.Permissions)
 		edit(d)
-		if d.Exec == was.Exec && slices.Equal(d.Fleet, was.Fleet) && slices.Equal(d.UseDefault, was.UseDefault) && maps.Equal(d.Permissions, was.Permissions) {
+		if d.Exec == was.Exec && d.Outside == was.Outside && slices.Equal(d.Fleet, was.Fleet) && slices.Equal(d.UseDefault, was.UseDefault) && maps.Equal(d.Permissions, was.Permissions) {
 			return errCronPermSame
 		}
 		return nil
@@ -153,6 +153,8 @@ func (c cronPermChange) onJob(d *croneng.JobDef) {
 		if !follow {
 			d.Exec = c.value == "on"
 		}
+	case cronPermStarts:
+		d.Outside = c.value == cronOutside
 	case cronPermFleet:
 		cronFollow(d, croneng.SettingFleet, follow)
 		if !follow {
@@ -211,6 +213,8 @@ func parseCronPerm(setting string, values []string, forJob, shell bool) (cronPer
 		return c, err
 	case isCell:
 		return parseCronMay(cell, word, forJob)
+	case setting == cronPermStarts && forJob:
+		return parseCronStarts(word)
 	case setting != cronPermExecute && setting != cronPermFleet:
 		return c, fmt.Errorf("unknown setting %s", fleetQuote(setting))
 	case shell:
@@ -227,6 +231,17 @@ func parseCronPerm(setting string, values []string, forJob, shell bool) (cronPer
 		return c, errors.New("execute is on, off or default")
 	}
 	return c, errors.New("execute is on or off")
+}
+
+func parseCronStarts(word string) (cronPermChange, error) {
+	switch word {
+	case cronPermDefault:
+		word = cronInside
+	case cronInside, cronOutside:
+	default:
+		return cronPermChange{}, errors.New("a job starts inside or outside the sandbox")
+	}
+	return cronPermChange{name: cronPermStarts, value: word}, nil
 }
 
 func parseCronJobOnly(cat, word string, forJob bool) (string, error) {

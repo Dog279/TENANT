@@ -356,6 +356,7 @@ type CronJob struct {
 	UseDefault  []string          `json:"use_default,omitempty"`
 	Permissions map[string]string `json:"permissions,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
+	Outside     bool              `json:"outside,omitempty"`
 }
 
 type Skill struct {

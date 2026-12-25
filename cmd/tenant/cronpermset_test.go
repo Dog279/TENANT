@@ -136,6 +136,9 @@ func TestCronSettingsAreAudited(t *testing.T) {
 		{"j1", "category.computer", "Allow", "security/4702 job=nightly id=j1 state=computer allow" + by},
 		{"j1", "category.computer", "deny", "security/4702 job=nightly id=j1 state=computer deny" + by},
 		{"j1", "category.sandbox", "allow", "security/4702 job=nightly id=j1 state=sandbox allow" + by},
+		{"s1", "starts", "outside", "security/4702 job=s1 id=s1 state=starts outside" + by},
+		{"j1", "starts", "outside", "security/4702 job=nightly id=j1 state=starts outside" + by},
+		{"j1", "starts", "default", "security/4702 job=nightly id=j1 state=starts inside" + by},
 		{"j1", "category.sandbox", "default", "security/4702 job=nightly id=j1 state=sandbox deny" + by},
 	} {
 		l.set(c.id, c.setting, c.value)
@@ -164,8 +167,8 @@ func TestCronSettingsAreAudited(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v, err := l.m.perms("s1"); err != nil || !v.Shell || !stdreflect.DeepEqual(v.Rows, []cronPermRow{{Setting: "category.exec", Value: "allow"},
-		{Setting: "category.sandbox", Value: "deny"}, {Setting: "category.computer", Value: "deny", Fixed: true}}) {
-		t.Errorf("a shell job on the defaults shows as %+v (%v), want exec, sandbox and a fixed computer", v, err)
+		{Setting: "category.sandbox", Value: "deny"}, {Setting: "category.computer", Value: "deny", Fixed: true}, {Setting: "starts", Value: "inside"}}) {
+		t.Errorf("a shell job on the defaults shows as %+v (%v), want exec, sandbox, a fixed computer and a start inside", v, err)
 	}
 	l.records("security/4702 job=s1 id=s1 state=back on the defaults" + by)
 }
@@ -195,6 +198,7 @@ func TestCronSettingsRefuseWhatTheyCannotRead(t *testing.T) {
 		{"j1", "category.write", []string{"perhaps"}, "write is allow, deny or default"},
 		{"", "category.write", []string{"ask"}, ask},
 		{"j1", "category.write", []string{"Ask"}, ask},
+		{"", "starts", []string{"outside"}, `unknown setting "starts"`},
 		{"", "agent.moon", []string{"allow"}, cells},
 		{"", "agent.host-exec", []string{"default"}, "host-exec is allow, ask or deny"},
 		{"j1", "agent.host", []string{"allow"}, "what your agent may schedule is one setting for every job: /cron defaults agent"},

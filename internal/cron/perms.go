@@ -15,6 +15,7 @@ const (
 
 	PermSandbox  = "sandbox"
 	PermComputer = "computer"
+	StartOutside = "outside"
 
 	maxJobFleet   = 64
 	maxFleetEntry = 80
@@ -45,6 +46,7 @@ func (d JobDef) UsesDefault(setting string) bool { return slices.Contains(d.UseD
 
 var (
 	errSandboxOnMachine  = errors.New("this job runs on a fleet machine, so leaving this computer's sandbox is not a setting for it")
+	errOutsideOnMachine  = errors.New("this job runs on a fleet machine, so where it starts on this computer is not a setting for it")
 	errComputerOnMachine = errors.New("this job runs on a fleet machine, so using this computer's screen is not a setting for it")
 	errComputerForShell  = errors.New("a job that runs a command never uses the screen: only a job for your agent can use the computer")
 )
@@ -55,6 +57,8 @@ func (d JobDef) Refuses(kind string) error {
 	switch {
 	case kind == PermSandbox && d.Machine != "":
 		return errSandboxOnMachine
+	case kind == StartOutside && d.Machine != "":
+		return errOutsideOnMachine
 	case kind == PermComputer && d.Machine != "":
 		return errComputerOnMachine
 	case kind == PermComputer && d.KindOf() == KindShell:
@@ -63,14 +67,21 @@ func (d JobDef) Refuses(kind string) error {
 	return nil
 }
 
-func (d JobDef) Held() []string {
-	var held []string
+func (d JobDef) given() []string {
+	var given []string
 	for _, kind := range []string{PermSandbox, PermComputer} {
-		if d.Permissions[kind] == ModeAllow && d.Refuses(kind) == nil {
-			held = append(held, kind)
+		if d.Permissions[kind] == ModeAllow {
+			given = append(given, kind)
 		}
 	}
-	return held
+	if d.Outside {
+		given = append(given, StartOutside)
+	}
+	return given
+}
+
+func (d JobDef) Held() []string {
+	return slices.DeleteFunc(d.given(), func(power string) bool { return d.Refuses(power) != nil })
 }
 
 func (d JobDef) execWith(def Defaults) bool {
@@ -98,9 +109,9 @@ func (d JobDef) resolved(def Defaults) (JobDef, map[string]string) {
 		}
 		modes[kind] = mode
 	}
-	if len(def.Modes) > 0 {
-		for _, kind := range d.Held() {
-			modes[kind] = ModeAllow
+	for _, power := range d.Held() {
+		if len(def.Modes) > 0 && JobOnly(power) {
+			modes[power] = ModeAllow
 		}
 	}
 	return d, modes
@@ -124,8 +135,8 @@ func normalize(d *JobDef) error {
 	if err != nil {
 		return err
 	}
-	for _, kind := range []string{PermSandbox, PermComputer} {
-		if err := d.Refuses(kind); err != nil && perms[kind] == ModeAllow {
+	for _, power := range d.given() {
+		if err := d.Refuses(power); err != nil {
 			return err
 		}
 	}

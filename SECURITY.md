@@ -376,11 +376,12 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     a quoted path with a space when the line also has an escaped quote.
     An SSH login that the agent should not use has to be taken off the
     computer.
-- **What only the operator gives a job.** Two kinds of action are denied to
-  every scheduled job by default, and the defaults cannot open them, not even
-  by hand in `config.json`. The operator can allow each for one job at a time,
-  on the Scheduled jobs page (a confirmation, from a signed-in browser) or with
-  `/cron job <id> set sandbox|computer allow`.
+- **What only the operator gives a job.** Three powers. Two are kinds of
+  action, denied to every scheduled job by default, and the defaults cannot
+  open them, not even by hand in `config.json`; the third is where a job
+  starts. The operator can give each to one job at a time, on the Scheduled
+  jobs page (a confirmation, from a signed-in browser) or with
+  `/cron job <id>`.
   - **Leave the sandbox** (`sandbox`), for an agent job and a shell job. A
     command of that job that the sandbox refuses runs again outside it, with
     nobody asked. Out there it can reach whatever Tenant's account can,
@@ -393,8 +394,16 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     Helpers the job starts have what the job has. Nothing else that needs the
     operator present (1Password through its desktop app, a fleet machine's
     screen) takes such a job for the operator.
-  - Neither reaches a fleet machine, and a job placed on one takes neither.
-  - The agent cannot give either. A job that has one is not edited or turned on
+  - **Start outside the sandbox**, for an agent job and a shell job (*Starts* on
+    the page, `/cron job <id> starts outside`). Not a kind of action: every
+    command of that job runs on the host from the first one, as if
+    `exec_profiles` named `"backend": "host"` for its surface, with the network
+    and what the account can reach. No other job and no conversation is
+    changed. Run commands, the check for destructive commands and the switch
+    for jobs that make changes still hold. Each run says where it started
+    (`starts` in `cron/1001`).
+  - None of the three reaches a fleet machine, and a job placed on one takes none.
+  - The agent cannot give any of them. A job that has one is not edited or turned on
     by the agent, only turned off or removed; and the agent runs one now only
     when the operator, asked every time, approves.
   - The job's card, `/cron` and `tenant security audit` name each such job.

@@ -27,6 +27,9 @@ const (
 	cronPermMay      = "agent."
 	cronPermDefault  = "default"
 	cronPermNone     = "none"
+	cronPermStarts   = "starts"
+	cronInside       = "inside"
+	cronOutside      = "outside"
 
 	maxCronPermValues = 64
 	maxCronPermValue  = 128
@@ -219,7 +222,7 @@ func cronModesHereOnly(modes map[string]string) map[string]string {
 func cronHeldTitles(held []string) string {
 	titles := make([]string, len(held))
 	for i, power := range held {
-		titles[i] = approval.CategoryPlain[power].Title
+		titles[i] = cmp.Or(approval.CategoryPlain[power].Title, "Start outside the sandbox")
 	}
 	return strings.Join(titles, ", ")
 }
@@ -566,6 +569,11 @@ func cronJobPerms(j croneng.Job) cronPermsView {
 			return !isCategory || cat != catExec && !croneng.JobOnly(cat)
 		})
 	}
+	starts := cronPermRow{Setting: cronPermStarts, Value: cronInside, Own: j.Outside, Fixed: j.Refuses(croneng.StartOutside) != nil}
+	if j.Outside {
+		starts.Value = cronOutside
+	}
+	v.Rows = append(v.Rows, starts)
 	return v
 }
 

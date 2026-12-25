@@ -14,6 +14,7 @@ func jobPowers(fixed bool) []CronSetting {
 	return []CronSetting{
 		{Key: CronKeySandbox, Title: "Leave the sandbox", Mode: "deny", JobOnly: true, Fixed: fixed},
 		{Key: CronKeyComputer, Title: "Use the computer", Mode: "deny", JobOnly: true, Fixed: fixed},
+		{Key: CronKeyStarts, Title: "Starts", Mode: "deny", JobOnly: true, Fixed: fixed},
 	}
 }
 
@@ -52,6 +53,17 @@ func TestCronPowers_OneJobAtATime(t *testing.T) {
 			t.Errorf("%s on a job of a fleet machine: want it greyed:\n%s", title, row)
 		}
 	}
+	const inside = `<button type="button" class="btn sm on" disabled aria-pressed="true">In the sandbox</button>`
+	const starts = "Every command of this job then runs outside the sandbox, from the first one, without asking you, even while nobody is watching. Out there it can read and change whatever your account can."
+	if row := popupRow(popup("job=j1"), "Starts"); !strings.Contains(row, inside) || !strings.Contains(row, `<span class="c-open">Outside the sandbox</span>`) || !strings.Contains(row, "<p>"+starts+"</p>") {
+		t.Errorf("Starts on a job: want two choices, the second behind its step:\n%s", row)
+	}
+	if row := popupRow(popup("job=bare2"), "Starts"); !strings.Contains(row, inside) || strings.Contains(row, "Outside") {
+		t.Errorf("Starts on a job of a fleet machine: want it greyed:\n%s", row)
+	}
+	if strings.Contains(popup("defaults=1"), "<b>Starts</b>") {
+		t.Error("the defaults offer where a job starts")
+	}
 	if row := popupRow(popup("defaults=1"), "Leave the sandbox"); !strings.Contains(row, greyed) || strings.Contains(strings.SplitN(row, "Fleet machines", 2)[0], "<form") {
 		t.Errorf("Leave the sandbox in the defaults: want it fixed:\n%s", row)
 	}
@@ -60,25 +72,30 @@ func TestCronPowers_OneJobAtATime(t *testing.T) {
 		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", v, inPlace)
 		return rec.Code, rec.Body.String()
 	}
-	if code, _ := post("job=j1&category=category.computer&mode=allow"); code != http.StatusPreconditionRequired || f.said() != "" {
-		t.Errorf("Allow without its step: %d, calls %q", code, f.said())
+	for _, key := range []string{CronKeyComputer, CronKeyStarts} {
+		if code, _ := post("job=j1&mode=allow&category=" + key); code != http.StatusPreconditionRequired || f.said() != "" {
+			t.Errorf("%s without its step: %d, calls %q", key, code, f.said())
+		}
 	}
 	for _, c := range []struct{ form, says string }{
 		{"job=j1&category=category.sandbox&mode=allow&confirm=yes", "Leave the sandbox: Allow for nightly."},
 		{"job=j1&category=category.computer&mode=allow&confirm=yes", "Use the computer: Allow for nightly."},
 		{"job=bare2&category=category.sandbox&mode=allow&confirm=yes", cronNotForJob},
 		{"job=bare2&category=category.computer&mode=allow&confirm=yes", cronNotForJob},
+		{"job=j1&category=starts&mode=allow&confirm=yes", "Starts: Outside the sandbox for nightly."},
+		{"job=bare2&category=starts&mode=allow&confirm=yes", cronNotForJob},
+		{"category=starts&mode=allow&confirm=yes", cronNoSetting},
 		{"category=category.sandbox&mode=allow&confirm=yes", cronFixed},
 	} {
 		if _, body := post(c.form); !strings.Contains(body, html.EscapeString(c.says)) {
 			t.Errorf("%s: want %q:\n%s", c.form, c.says, body)
 		}
 	}
-	if want := `set "j1" category.sandbox=allow; set "j1" category.computer=allow`; f.said() != want {
+	if want := `set "j1" category.sandbox=allow; set "j1" category.computer=allow; set "j1" starts=allow`; f.said() != want {
 		t.Errorf("the control was called with %q, want %q", f.said(), want)
 	}
 	page := get(t, s, "/cron").Body.String()
-	for _, pill := range []string{`<span class="risk">may leave the sandbox</span>`, `<span class="risk">may use the computer</span>`} {
+	for _, pill := range []string{`<span class="risk">may leave the sandbox</span>`, `<span class="risk">may use the computer</span>`, `<span class="risk">starts outside the sandbox</span>`} {
 		if !strings.Contains(cronCard(page, "j1"), pill) || strings.Contains(cronCard(page, "bare2"), pill) {
 			t.Errorf("%s: want it on the job that has it and on no other", pill)
 		}
@@ -102,7 +119,11 @@ func TestCronPowersInChrome(t *testing.T) {
 	if len(bad) != 0 {
 		t.Errorf("the popup at 390px: %v", bad)
 	}
-	for _, title := range []string{"Leave the sandbox", "Use the computer"} {
+	for _, title := range []string{"Leave the sandbox", "Use the computer", "Starts"} {
+		said := "Allow"
+		if title == "Starts" {
+			said = cronStartsOut
+		}
 		seg := `#jobs-edit .seg[aria-label="` + title + `"]`
 		c.run(title+" asks first",
 			chromedp.Evaluate(`document.querySelector('`+seg+`').scrollIntoView({block: 'center'})`, nil),
@@ -112,7 +133,7 @@ func TestCronPowersInChrome(t *testing.T) {
 			chromedp.Evaluate(fitsJS, &bad),
 			c.shot(strings.Fields(strings.ToLower(title))[0]),
 			chromedp.Click(seg+` details[open] .confirm-box button`, chromedp.ByQuery),
-			toastSays("ok", title+": Allow for nightly."),
+			toastSays("ok", title+": "+said+" for nightly."),
 			tapsOpen,
 		)
 		if len(bad) != 0 {
@@ -125,7 +146,7 @@ func TestCronPowersInChrome(t *testing.T) {
 		chromedp.Evaluate(fitsJS, &bad),
 		c.shot("card"),
 	)
-	if !strings.Contains(card, "may leave the sandbox") || !strings.Contains(card, "may use the computer") || len(bad) != 0 {
+	if !strings.Contains(card, "may leave the sandbox") || !strings.Contains(card, "may use the computer") || !strings.Contains(card, "starts outside the sandbox") || len(bad) != 0 {
 		t.Errorf("the card says %q and at 390px: %v", card, bad)
 	}
 }

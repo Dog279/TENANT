@@ -346,6 +346,7 @@ func cronCommands() []*slashCommand {
 				{Syntax: "/cron defaults execute on|off | fleet <machine|group>...|none", Desc: "the default for execute, and for the fleet machines and groups a job may reach"},
 				{Syntax: "/cron defaults set <category> allow|deny", Desc: "the default for one kind of action, e.g. /cron defaults set send deny"},
 				{Syntax: "/cron defaults agent <host|host-exec|fleet|fleet-exec> allow|ask|deny", Desc: "what your agent may schedule: a job on this computer only, or one that runs on or reaches a fleet machine, with execute off or on"},
+				{Syntax: "/cron job <id> starts inside|outside", Desc: "whether one job's commands start in the sandbox (the default) or outside it"},
 				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | reset]", Desc: "one job's settings, each its own value or default; reset puts it back on the defaults"},
 			}},
 		{Names: []string{"/deliver"}, Section: "automation", Run: slashDeliver,

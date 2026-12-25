@@ -39,7 +39,10 @@ func dashCronSettings(rows []cronPermRow, forJob bool) (settings []dashboard.Cro
 			continue
 		}
 		st := dashboard.CronSetting{Key: r.Setting, Mode: croneng.ModeDeny, Fixed: r.Fixed}
-		if r.Value == croneng.ModeAllow || r.Setting == cronPermExecute && r.Value == "on" {
+		if r.Setting == cronPermStarts {
+			st.Title = "Starts"
+		}
+		if r.Value == croneng.ModeAllow || r.Value == cronOutside || r.Setting == cronPermExecute && r.Value == "on" {
 			st.Mode = croneng.ModeAllow
 		}
 		if cat, ok := strings.CutPrefix(r.Setting, cronPermCategory); ok {
@@ -48,7 +51,7 @@ func dashCronSettings(rows []cronPermRow, forJob bool) (settings []dashboard.Cro
 		if r.Own {
 			st.Own = st.Mode
 		}
-		st.JobOnly = forJob && croneng.JobOnly(strings.TrimPrefix(r.Setting, cronPermCategory))
+		st.JobOnly = forJob && (r.Setting == cronPermStarts || croneng.JobOnly(strings.TrimPrefix(r.Setting, cronPermCategory)))
 		settings = append(settings, st)
 	}
 	return settings, reach
@@ -81,6 +84,14 @@ func (a dashCron) SetPermission(job, key, mode string) error {
 			mode = "on"
 		case croneng.ModeDeny:
 			mode = "off"
+		}
+	}
+	if key == dashboard.CronKeyStarts {
+		switch mode {
+		case croneng.ModeAllow:
+			mode = cronOutside
+		case croneng.ModeDeny:
+			mode = cronInside
 		}
 	}
 	return a.m.setPerm(job, key, []string{mode}, surfaceDashboard)

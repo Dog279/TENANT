@@ -313,7 +313,7 @@ func TestCronJobsRoundTripThroughConfig(t *testing.T) {
 		{
 			ID: "a1", Name: "disks", Spec: "0 9 * * *", Prompt: "check the disks", Enabled: true,
 			Kind: croneng.KindPrompt, Exec: true, TZ: "UTC", Fleet: []string{"group:lab", "m0123456789abcdef"},
-			Permissions: map[string]string{"send": "allow", "write": "deny"},
+			Permissions: map[string]string{"send": "allow", "write": "deny"}, Outside: true,
 		},
 		{
 			ID: "b2", Name: "brief", Spec: "@daily", Prompt: "write the brief", Enabled: true,
@@ -450,6 +450,7 @@ type cronRunLab struct {
 	answers []bool
 	reach   []string
 	prompt  string
+	called  func(context.Context)
 }
 
 func (l *cronRunLab) Tools() []model.ToolSpec {
@@ -459,6 +460,9 @@ func (l *cronRunLab) Tools() []model.ToolSpec {
 func (l *cronRunLab) Dispatch(ctx context.Context, _ model.ToolCall) (string, bool, error) {
 	ok := originConfirm(nil)(ctx, "os_write", "write "+l.target)
 	l.answers = append(l.answers, ok)
+	if l.called != nil {
+		l.called(ctx)
+	}
 	l.reach, _ = ctx.Value(fleetMachinesKey{}).([]string)
 	return fmt.Sprintf("allowed: %v", ok), !ok, nil
 }

@@ -23,14 +23,15 @@
      PermSeg): the current mode is a pressed, disabled button; Ask and Deny
      are one tap (tightening); Allow, and the fourth state (From this
      Tenant, or its UnsetLabel), are a confirm step (DESIGN.md §5 (c)).
-     NoAsk leaves Ask out. */}}
+     NoAsk leaves Ask out, and AllowLabel and DenyLabel rename the other two
+     (Starts, on a scheduled job). */}}
 {{define "perm-seg"}}<div class="seg" role="group" aria-label="{{.Title}}">
       {{- if .NoAsk}}{{else if eq .Mode "ask"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Ask</button>
       {{- else}}<form method="POST" action="{{.Action}}" data-on:submit__prevent__throttle.1s="@post('{{.Action}}', {contentType:'form', retryMaxCount:0})">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="hidden" name="category" value="{{.Category}}"><button type="submit" name="mode" value="ask" class="btn sm">Ask</button></form>{{end}}
-      {{- if eq .Mode "allow"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Allow</button>
+      {{- if eq .Mode "allow"}}<button type="button" class="btn sm on" disabled aria-pressed="true">{{.AllowName}}</button>
       {{- else}}{{template "ui-confirm" .AllowStep}}{{end}}
-      {{- if eq .Mode "deny"}}<button type="button" class="btn sm on" disabled aria-pressed="true">Deny</button>
-      {{- else}}<form method="POST" action="{{.Action}}" data-on:submit__prevent__throttle.1s="@post('{{.Action}}', {contentType:'form', retryMaxCount:0})">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="hidden" name="category" value="{{.Category}}"><button type="submit" name="mode" value="deny" class="btn sm">Deny</button></form>{{end}}
+      {{- if eq .Mode "deny"}}<button type="button" class="btn sm on" disabled aria-pressed="true">{{.DenyName}}</button>
+      {{- else}}<form method="POST" action="{{.Action}}" data-on:submit__prevent__throttle.1s="@post('{{.Action}}', {contentType:'form', retryMaxCount:0})">{{range .Hidden}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<input type="hidden" name="category" value="{{.Category}}"><button type="submit" name="mode" value="deny" class="btn sm">{{.DenyName}}</button></form>{{end}}
       {{- if .Unset}}{{if eq .Mode ""}}<button type="button" class="btn sm on" disabled aria-pressed="true">{{.UnsetName}}</button>{{else}}{{template "ui-confirm" .UnsetStep}}{{end}}{{end -}}
     </div>{{end}}
 

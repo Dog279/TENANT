@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"os"
 	"path/filepath"
+	stdreflect "reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
@@ -221,7 +224,7 @@ func TestTheAgentCannotGiveAJobAPower(t *testing.T) {
 	l := newCronSetLab(t, croneng.JobDef{ID: "plain", Exec: true})
 	cronAgentOpen(l)
 	call, _ := cronToolsOn(l, control.ApproveOnce)
-	const powers = `"permissions":{"sandbox":"allow","computer":"allow"},"sandbox":"allow","computer":"allow"`
+	const powers = `"permissions":{"sandbox":"allow","computer":"allow"},"sandbox":"allow","computer":"allow","outside":true,"starts":"outside"`
 	if out := call(operatorCtx(), "cron_add", `{"spec":"@daily","prompt":"tidy up","exec":true,`+powers+`}`); !strings.HasPrefix(out, "scheduled") {
 		t.Fatal(out)
 	}
@@ -240,9 +243,12 @@ func TestTheAgentCannotGiveAJobAPower(t *testing.T) {
 }
 
 func TestTheAgentOnlyLessensAJobWithAPower(t *testing.T) {
-	for _, power := range []string{catSandbox, catComputer} {
-		own := map[string]string{power: croneng.ModeAllow}
-		l := newCronSetLab(t, croneng.JobDef{ID: "acts", Exec: true, Permissions: own}, croneng.JobDef{ID: "reads", Permissions: own})
+	for _, power := range []string{catSandbox, catComputer, croneng.StartOutside} {
+		own, outside := map[string]string{power: croneng.ModeAllow}, power == croneng.StartOutside
+		if outside {
+			own = nil
+		}
+		l := newCronSetLab(t, croneng.JobDef{ID: "acts", Exec: true, Permissions: own, Outside: outside}, croneng.JobDef{ID: "reads", Permissions: own, Outside: outside})
 		cronAgentOpen(l)
 		call, asked := cronToolsOn(l, control.DenyOnce)
 		before := l.file().Jobs
@@ -250,7 +256,7 @@ func TestTheAgentOnlyLessensAJobWithAPower(t *testing.T) {
 		for _, id := range []string{"acts", "reads"} {
 			for _, ctx := range []context.Context{operatorCtx(), relay} {
 				for tool, args := range map[string]string{"cron_edit": `{"id":"` + id + `","prompt":"other"}`, "cron_set_enabled": `{"id":"` + id + `","enabled":true}`} {
-					if out := call(ctx, tool, args); !strings.Contains(out, "a power only they give ("+approval.CategoryPlain[power].Title+")") || !strings.Contains(out, "Scheduled jobs page") {
+					if out := call(ctx, tool, args); !strings.Contains(out, "a power only they give ("+cronHeldTitles([]string{power})+")") || !strings.Contains(out, "Scheduled jobs page") {
 						t.Errorf("%s of %s with %s: %q", tool, id, power, out)
 					}
 				}
@@ -267,7 +273,7 @@ func TestTheAgentOnlyLessensAJobWithAPower(t *testing.T) {
 			*asked = nil
 		}
 		if after := l.file().Jobs; !slices.EqualFunc(after, before, func(a, b config.CronJob) bool {
-			return a.Prompt == b.Prompt && maps.Equal(a.Permissions, b.Permissions)
+			return a.Prompt == b.Prompt && a.Outside == b.Outside && maps.Equal(a.Permissions, b.Permissions)
 		}) {
 			t.Errorf("a refused change was made: %+v", after)
 		}
@@ -311,9 +317,12 @@ func TestAJobOnAMachineTakesNoPower(t *testing.T) {
 			t.Errorf("%s: %v, want %q", power, err, want)
 		}
 	}
+	if err := m.setPerm("far", cronPermStarts, []string{"outside"}, surfaceTUI); errText(err) != "this job runs on a fleet machine, so where it starts on this computer is not a setting for it" {
+		t.Errorf("starting outside: %v", err)
+	}
 	v, err := m.perms("far")
-	if err != nil || len(v.Rows) != 3 || v.Rows[0].Fixed || !v.Rows[1].Fixed || !v.Rows[2].Fixed {
-		t.Errorf("its rows are %+v (%v), want exec and two that are fixed", v.Rows, err)
+	if err != nil || len(v.Rows) != 4 || v.Rows[0].Fixed || !v.Rows[1].Fixed || !v.Rows[2].Fixed || !v.Rows[3].Fixed {
+		t.Errorf("its rows are %+v (%v), want exec and three that are fixed", v.Rows, err)
 	}
 }
 
@@ -321,7 +330,7 @@ func TestJobsWithAPowerAreShown(t *testing.T) {
 	lc := &launchConfig{Cron: config.Cron{Jobs: []config.CronJob{
 		{ID: "plain", Spec: "@daily", Prompt: "p"},
 		{ID: "a1", Name: "nightly", Spec: "@daily", Prompt: "p", Permissions: maps.Clone(cronBothPowers)},
-		{ID: "s1", Spec: "@daily", Prompt: "p", Kind: croneng.KindShell, Permissions: maps.Clone(cronBothPowers)},
+		{ID: "s1", Spec: "@daily", Prompt: "p", Kind: croneng.KindShell, Outside: true, Permissions: maps.Clone(cronBothPowers)},
 	}}}
 	report := &securityAuditReport{ScheduledJobs: auditScheduledJobs(lc)}
 	evaluateSecurityAudit(report)
@@ -329,7 +338,7 @@ func TestJobsWithAPowerAreShown(t *testing.T) {
 	for _, f := range report.Findings {
 		got = append(got, f.ID+" "+string(f.Severity))
 	}
-	if want := []string{"cron.a1.sandbox warning", "cron.a1.computer warning", "cron.s1.sandbox warning"}; !slices.Equal(got, want) {
+	if want := []string{"cron.a1.sandbox warning", "cron.a1.computer warning", "cron.s1.sandbox warning", "cron.s1.outside warning"}; !slices.Equal(got, want) {
 		t.Errorf("the audit finds %q, want %q", got, want)
 	}
 	if len(report.Findings) > 0 && (!strings.Contains(report.Findings[0].Summary, "nightly (id a1)") || !strings.Contains(report.Findings[0].Remedy, "/cron job a1 set sandbox deny")) {
@@ -337,8 +346,187 @@ func TestJobsWithAPowerAreShown(t *testing.T) {
 	}
 	m := cronManagerOn(t, filepath.Join(t.TempDir(), "cfg"), lc)
 	for _, j := range (tuiCron{m}).Jobs() {
-		if want := map[string]string{"a1": "Leave the sandbox, Use the computer", "s1": "Leave the sandbox"}[j.ID]; j.Held != want {
+		if want := map[string]string{"a1": "Leave the sandbox, Use the computer", "s1": "Leave the sandbox, Start outside the sandbox"}[j.ID]; j.Held != want {
 			t.Errorf("/cron shows job %s with %q, want %q", j.ID, j.Held, want)
+		}
+	}
+}
+
+func TestAJobStartsOutsideTheSandboxAlone(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	dir, file := secretFixture(t)
+	on := true
+	confined := execProfileSetting{Backend: "restricted", Enforce: &on, DenyRoots: []string{dir}}
+	defaultExecProfiles.Load(map[string]execProfileSetting{surfaceCronShell: confined, surfaceCronExec: confined})
+	command := "cat '" + file + "'"
+	l := newCronRunLab(t,
+		croneng.JobDef{ID: "shell-in", Kind: croneng.KindShell, Prompt: command}, croneng.JobDef{ID: "shell-out", Kind: croneng.KindShell, Prompt: command, Outside: true},
+		croneng.JobDef{ID: "agent-in", Exec: true}, croneng.JobDef{ID: "agent-out", Exec: true, Outside: true},
+		croneng.JobDef{ID: "reads", Outside: true})
+	cfg, data := t.TempDir(), t.TempDir()
+	var direct, helper, python, runDir string
+	l.called = func(ctx context.Context) {
+		run := sandboxRunner(cfg, data, nil)
+		direct, _ = run(ctx, command, 10*time.Second)
+		helper, _ = run(inheritExecSurface(context.Background(), ctx), command, 10*time.Second)
+		python = pythonProfile(cfg, data)(ctx)
+		runDir, _ = surfaceRunDir(cfg, data)(ctx)
+	}
+	ev := captureChannelEvents(t)
+	lastRun := func() string {
+		runs := ev.matching(croneng.JobRun, "start")
+		return fields(runs[len(runs)-1])
+	}
+	profiles := map[string]bool{}
+	for _, id := range []string{"shell-in", "shell-out", "agent-in", "agent-out", "agent-in", "shell-in"} {
+		out, starts := strings.HasSuffix(id, "-out"), "inside"
+		if out {
+			starts = "outside"
+		}
+		rec, err := l.engine.RunNow(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(id, "shell") {
+			if rec.OK != out || strings.Contains(rec.Summary, "S3CRET-VALUE") != out {
+				t.Errorf("%s: %+v", id, rec)
+			}
+		} else {
+			if !rec.OK || strings.Contains(direct, "S3CRET-VALUE") != out || strings.Contains(helper, "S3CRET-VALUE") != out || (runDir == "") != out {
+				t.Errorf("%s: %+v, its command %q, its helper's %q, run folder %q", id, rec, direct, helper, runDir)
+			}
+			profiles[python] = true
+		}
+		if line := lastRun(); !strings.Contains(line, " starts="+starts) {
+			t.Errorf("the run of %s is recorded as %q, want starts=%s", id, line, starts)
+		}
+	}
+	if len(profiles) != 2 {
+		t.Errorf("%d Python profiles for a job inside and one outside, want 2: a runner started outside must not serve the other", len(profiles))
+	}
+	if rec, err := l.engine.RunNow(context.Background(), "reads"); err != nil {
+		t.Fatalf("a job without commands: %+v %v", rec, err)
+	}
+	if line := lastRun(); strings.Contains(line, "starts=") {
+		t.Errorf("a job that runs no command says where they start: %q", line)
+	}
+}
+
+func TestAJobOutsideKeepsItsOtherLimits(t *testing.T) {
+	resetExecProfiles(t)
+	l := newCronRunLab(t,
+		croneng.JobDef{ID: "denied", Kind: croneng.KindShell, Prompt: "echo hi", Outside: true, Permissions: map[string]string{catExec: croneng.ModeDeny}},
+		croneng.JobDef{ID: "flagged", Kind: croneng.KindShell, Prompt: "echo mkfs", Outside: true},
+		croneng.JobDef{ID: "agent", Exec: true, Outside: true, Permissions: map[string]string{catWrite: croneng.ModeDeny}})
+	for id, want := range map[string]string{"denied": errCronShellDenied.Error(), "flagged": "looks destructive", "agent": "refused"} {
+		if got := l.run(id); !strings.Contains(got, want) {
+			t.Errorf("%s: %q, want %q", id, got, want)
+		}
+	}
+	l.gate.set(false)
+	if got := l.run("flagged"); got != errCronSwitchOff.Error() {
+		t.Errorf("with the switch off: %q", got)
+	}
+}
+
+func TestStartingOutsideIsTheHostProfileOfThatSurface(t *testing.T) {
+	resetExecProfiles(t)
+	set := execProfileSetting{EnvPass: []string{"PATH"}, Network: "full", CPUSeconds: 5}
+	defaultExecProfiles.Load(map[string]execProfileSetting{surfaceCronShell: set})
+	outside := runExecProfile(withStartsOutside(context.Background()), surfaceCronShell, "", "")
+	set.Backend = "host"
+	defaultExecProfiles.Load(map[string]execProfileSetting{surfaceCronShell: set})
+	if want := resolveExecProfile(surfaceCronShell, "", "", ""); !stdreflect.DeepEqual(outside, want) {
+		t.Errorf("starting outside is\n%+v\nwant what \"backend\": \"host\" gives\n%+v", outside, want)
+	}
+}
+
+func TestWhereAJobStartsIsSaved(t *testing.T) {
+	l := newCronSetLab(t, croneng.JobDef{ID: "j1"}, croneng.JobDef{ID: "j2"})
+	l.set("j1", cronPermStarts, "outside")
+	raw, err := os.ReadFile(launchConfigPath(l.dir))
+	if n := strings.Count(string(raw), `"outside"`); err != nil || n != 1 {
+		t.Errorf("config.json (%v) names outside %d times, want once, for the job that has it", err, n)
+	}
+	again, err := loadLaunchConfig(l.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range cronManagerOn(t, l.dir, again).engine.List() {
+		if j.Outside != (j.ID == "j1") {
+			t.Errorf("after a restart job %s starts outside: %v", j.ID, j.Outside)
+		}
+	}
+	if err := l.m.resetPerms("j1", surfaceTUI); err != nil || l.file().Jobs[0].Outside {
+		t.Errorf("a reset (%v) left the job starting outside", err)
+	}
+}
+
+func TestCronShellEscalatorNeedsTheJobsOwnSetting(t *testing.T) {
+	var asked []string
+	approver := func(_ context.Context, action, _ string) bool {
+		asked = append(asked, action)
+		return action == actionExecUnsandboxed
+	}
+	approved := withOffsiteConfirm(context.Background(), approver)
+	for _, c := range []struct {
+		name string
+		ctx  context.Context
+		want bool
+	}{
+		{"nothing on the context", context.Background(), false},
+		{"an approver and no modes", approved, false},
+		{"modes without the setting", withCronModes(approved, cronFirstModes), false},
+		{"the setting at deny", withCronModes(approved, map[string]string{catSandbox: croneng.ModeDeny}), false},
+		{"another power", withCronModes(approved, map[string]string{catComputer: croneng.ModeAllow}), false},
+		{"the setting and no approver", withCronModes(context.Background(), cronBothPowers), false},
+		{"the setting at allow", withCronModes(approved, map[string]string{catSandbox: croneng.ModeAllow}), true},
+	} {
+		asked = nil
+		esc := cronShellEscalator(c.ctx, sandbox.Policy{}, fakeBackend{})
+		if (esc != nil) != c.want {
+			t.Errorf("%s: an escalator %v, want %v", c.name, esc != nil, c.want)
+		}
+		if esc == nil {
+			continue
+		}
+		if ok := esc(c.ctx, sandbox.Command{Shell: "true", Surface: surfaceCronShell}, sandbox.Result{}); !ok || !slices.Equal(asked, []string{actionExecUnsandboxed}) {
+			t.Errorf("%s: answered %v after asking the job's approver %q, want yes to %s", c.name, ok, asked, actionExecUnsandboxed)
+		}
+	}
+}
+
+func TestARunSaysWhereItsCommandsStart(t *testing.T) {
+	resetExecProfiles(t)
+	inside, outside := context.Background(), withStartsOutside(context.Background())
+	shell := croneng.Job{JobDef: croneng.JobDef{ID: "s", Kind: croneng.KindShell}}
+	agentJob := croneng.Job{JobDef: croneng.JobDef{ID: "a", Exec: true}}
+	reads := croneng.Job{JobDef: croneng.JobDef{ID: "r"}}
+	for _, c := range []struct {
+		name                 string
+		shellOn, execOn      string
+		ctx                  context.Context
+		shell, agent, reader any
+	}{
+		{"a sandbox on both", "restricted", "restricted", inside, "inside", "inside", nil},
+		{"set to start outside", "restricted", "restricted", outside, "outside", "outside", nil},
+		{"the shell surface on the host", "host", "restricted", inside, "outside", "inside", nil},
+		{"the agent surface on the host", "restricted", "host", inside, "inside", "outside", nil},
+	} {
+		defaultExecProfiles.Load(map[string]execProfileSetting{surfaceCronShell: {Backend: c.shellOn}, surfaceCronExec: {Backend: c.execOn}})
+		for _, j := range []struct {
+			job  croneng.Job
+			want any
+		}{{shell, c.shell}, {agentJob, c.agent}, {reads, c.reader}} {
+			kv := cronAgentDeps{}.runFields(c.ctx, j.job)
+			var got any
+			if i := slices.Index(kv, any("starts")); i >= 0 {
+				got = kv[i+1]
+			}
+			if got != j.want {
+				t.Errorf("%s, job %s: starts %v, want %v", c.name, j.job.ID, got, j.want)
+			}
 		}
 	}
 }

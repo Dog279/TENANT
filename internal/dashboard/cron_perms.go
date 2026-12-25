@@ -25,6 +25,7 @@ const (
 	CronKeyIrreversible = "category.destructive"
 	CronKeySandbox      = "category.sandbox"
 	CronKeyComputer     = "category.computer"
+	CronKeyStarts       = "starts"
 	CronKeyFleet        = "fleet"
 	CronKeyAll          = "all"
 
@@ -52,6 +53,8 @@ const (
 	cronHere         = "the computer running Tenant"
 	cronNoMachine    = "no fleet machine"
 	cronChangesTitle = "Make changes"
+	cronStartsIn     = "In the sandbox"
+	cronStartsOut    = "Outside the sandbox"
 )
 
 type CronSetting struct {
@@ -144,7 +147,7 @@ func (j CronJobView) HasOwn() bool {
 	return slices.ContainsFunc(j.Settings, func(st CronSetting) bool { return st.Own != "" })
 }
 
-var cronPowerPills = map[string]string{CronKeySandbox: "may leave the sandbox", CronKeyComputer: "may use the computer"}
+var cronPowerPills = map[string]string{CronKeySandbox: "may leave the sandbox", CronKeyComputer: "may use the computer", CronKeyStarts: "starts outside the sandbox"}
 
 func (j CronJobView) Powers() []string {
 	var out []string
@@ -288,8 +291,11 @@ func (e cronEdit) Segs() []cronSegRow {
 	for _, st := range rows {
 		seg := PermSeg{Action: "/cron/permission", Category: st.Key, Title: cronTitle(st), Mode: st.Mode, NoAsk: true,
 			Allow: cronAllowSaid(e.Job != nil, st), Hidden: []HiddenField{{"job", e.JobID()}}}
+		if st.Key == CronKeyStarts {
+			seg.AllowLabel, seg.DenyLabel = cronStartsOut, cronStartsIn
+		}
 		if st.Fixed {
-			out = append(out, cronSegRow{seg, cronWord[st.Mode]})
+			out = append(out, cronSegRow{seg, cronModeWord(st.Key, st.Mode)})
 			continue
 		}
 		if e.Job != nil && !st.JobOnly {
@@ -302,11 +308,23 @@ func (e cronEdit) Segs() []cronSegRow {
 	return out
 }
 
+func cronModeWord(key, mode string) string {
+	switch {
+	case key == CronKeyStarts && mode == "allow":
+		return cronStartsOut
+	case key == CronKeyStarts:
+		return cronStartsIn
+	}
+	return cronWord[mode]
+}
+
 func cronAllowSaid(job bool, st CronSetting) string {
 	const tail = " without asking you, even while nobody is watching."
 	switch {
 	case st.Key == CronKeySandbox:
 		return "When the sandbox stops a command of this job, the command runs again outside it" + tail + " Out there it can read and change whatever your account can."
+	case st.Key == CronKeyStarts:
+		return "Every command of this job then runs outside the sandbox, from the first one," + tail + " Out there it can read and change whatever your account can."
 	case st.Key == CronKeyComputer:
 		return "When it makes changes and computer use is on, this job can then see this computer's screen, and click and type in any program," + tail
 	case st.Key == CronKeyChanges && job:
@@ -468,7 +486,7 @@ func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode 
 	case (mode == "allow" || mode == "deny") && job == nil:
 		return title + ": " + cronWord[mode] + " is the default now.", "", pc.SetPermission("", key, mode)
 	case mode == "allow" || mode == "deny":
-		return title + ": " + cronWord[mode] + " for " + job.Label() + ".", "", pc.SetPermission(id, key, mode)
+		return title + ": " + cronModeWord(key, mode) + " for " + job.Label() + ".", "", pc.SetPermission(id, key, mode)
 	case mode == "unset" && job != nil:
 		return title + ": " + job.Label() + " follows the default, which is " + cmp.Or(cronWord[d.defaultMode(key)], "not set") + ".", "", pc.UseDefault(id, key)
 	case job != nil:

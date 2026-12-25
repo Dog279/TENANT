@@ -62,6 +62,9 @@ func inheritExecSurface(to, from context.Context) context.Context {
 	if modes := cronModesFrom(from); modes != nil {
 		to = withCronModes(to, modes)
 	}
+	if startsOutside(from) {
+		to = withStartsOutside(to)
+	}
 	if l, _ := from.Value(offsiteLockKey{}).(func(string) bool); l != nil {
 		to = withOffsiteLock(to, l)
 	}
@@ -279,6 +282,35 @@ func containerGrantError(surface string, p execProfileSetting) error {
 }
 
 func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
+	o, _ := defaultExecProfiles.lookup(surface)
+	return execProfileOf(o, surface, cfgDir, dataDir, workDir)
+}
+
+type startsOutsideKey struct{}
+
+func withStartsOutside(ctx context.Context) context.Context {
+	return context.WithValue(ctx, startsOutsideKey{}, true)
+}
+
+func startsOutside(ctx context.Context) bool {
+	on, _ := ctx.Value(startsOutsideKey{}).(bool)
+	return on
+}
+
+func runExecProfile(ctx context.Context, surface, cfgDir, dataDir string) execProfile {
+	o, _ := defaultExecProfiles.lookup(surface)
+	if startsOutside(ctx) {
+		o.Backend = "host"
+	}
+	return execProfileOf(o, surface, cfgDir, dataDir, "")
+}
+
+func turnExecProfile(ctx context.Context, cfgDir, dataDir string) (p execProfile, surface string) {
+	surface = execSurfaceFrom(ctx)
+	return runExecProfile(ctx, surface, cfgDir, dataDir), surface
+}
+
+func execProfileOf(o execProfileSetting, surface, cfgDir, dataDir, workDir string) execProfile {
 	backend, why := builtinExec()
 	if backend != "host" {
 		why = ""
@@ -294,7 +326,6 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	if surface == surfaceCronShell {
 		p.Policy.Network = sandbox.NetNone
 	}
-	o, _ := defaultExecProfiles.lookup(surface)
 	if o.Backend != "" {
 		p.Backend, p.Fallback = o.Backend, ""
 		p.Policy.Enforce, p.Policy.Network = true, sandbox.NetInherit
@@ -438,7 +469,8 @@ func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 
 func surfaceRunDir(cfgDir, dataDir string) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		be, err := readyBackend(ctx, resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend)
+		p, _ := turnExecProfile(ctx, cfgDir, dataDir)
+		be, err := readyBackend(ctx, p.Backend)
 		if err != nil || be.Isolation() == sandbox.IsolationNone {
 			return "", nil
 		}
@@ -501,8 +533,7 @@ func placeCommand(ctx context.Context, be sandbox.Backend, surface string, pol *
 }
 
 func commandStart(ctx context.Context, cfgDir, dataDir string) (string, error) {
-	surface := execSurfaceFrom(ctx)
-	p := resolveExecProfile(surface, cfgDir, dataDir, "")
+	p, surface := turnExecProfile(ctx, cfgDir, dataDir)
 	be, err := readyBackend(ctx, p.Backend)
 	if err != nil {
 		if p.Policy.Enforce {
@@ -519,7 +550,7 @@ func commandStart(ctx context.Context, cfgDir, dataDir string) (string, error) {
 
 func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 	return func(ctx context.Context) string {
-		if resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend == "container" || runtime.GOOS != "windows" {
+		if p, _ := turnExecProfile(ctx, cfgDir, dataDir); p.Backend == "container" || runtime.GOOS != "windows" {
 			return "sh"
 		}
 		return "powershell"
@@ -528,8 +559,8 @@ func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 
 func surfaceProfile(cfgDir, dataDir string) func(ctx context.Context) (execProfile, string, error) {
 	return func(ctx context.Context) (execProfile, string, error) {
-		surface := execSurfaceFrom(ctx)
-		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+		return p, surface, nil
 	}
 }
 
@@ -539,8 +570,7 @@ func pythonRunnerKey(ctx context.Context) string {
 
 func pythonProfile(cfgDir, dataDir string) func(context.Context) string {
 	return func(ctx context.Context) string {
-		surface := execSurfaceFrom(ctx)
-		p := resolveExecProfile(surface, cfgDir, dataDir, "")
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
 		o, _ := defaultExecProfiles.lookup(surface)
 		p.Policy.DenyRoots = slices.Concat(o.DenyRoots, defaultExecProfiles.secretRoots())
 		return fmt.Sprintf("%+v", p)
@@ -597,8 +627,8 @@ func pickPython(candidates [][]string, look func(string) (string, error), standI
 func sandboxStarter(cfgDir, dataDir string) func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
 	return func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
 		return profileStarter(func(ctx context.Context) (execProfile, string, error) {
-			surface := execSurfaceFrom(ctx)
-			return withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, nil
+			p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+			return withLogins(p, surface, command), surface, nil
 		})(ctx, command, log)
 	}
 }
@@ -870,8 +900,8 @@ type (
 
 func sandboxRunner(cfgDir, dataDir string, confirm confirmFunc) runnerFunc {
 	return func(ctx context.Context, command string, timeout time.Duration) (string, error) {
-		surface := execSurfaceFrom(ctx)
-		return profileRunner(withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, confirm)(ctx, command, timeout)
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+		return profileRunner(withLogins(p, surface, command), surface, confirm)(ctx, command, timeout)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	croneng "tenant/internal/cron"
 	"tenant/internal/sandbox"
 	"tenant/internal/secrets"
 )
@@ -151,6 +152,8 @@ var scheduledJobRisks = map[string]struct{ consequence, remedy string }{
 		"/cron job %s set sandbox deny, or give the surface the folder it needs (exec_exceptions)"},
 	catComputer: {"may see this computer's screen and click and type in any program, with nobody asked, while computer use is switched on",
 		"/cron job %s set computer deny"},
+	croneng.StartOutside: {"starts outside the execution sandbox, so nothing confines the commands it runs",
+		"/cron job %s starts inside"},
 }
 
 func scheduledJobFindings(jobs []scheduledJobAudit, add func(id, area string, severity auditSeverity, summary, remedy string)) {
