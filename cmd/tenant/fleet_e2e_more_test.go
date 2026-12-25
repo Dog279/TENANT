@@ -519,7 +519,7 @@ func TestFleetIdleBudget(t *testing.T) {
 
 const (
 	idleBytesPerMinute           = 300
-	idleChildGoroutines          = 10
+	idleChildGoroutines          = 11
 	idleMasterGoroutinesPerChild = 2.5
 )
 

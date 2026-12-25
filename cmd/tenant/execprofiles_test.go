@@ -265,6 +265,7 @@ func TestResolveExecProfile_EnforceSwitch(t *testing.T) {
 	withBuiltinExec(t, "restricted", "")
 	on, off := true, false
 	builtin := builtinWriteRoots()
+	out := filepath.Join(t.TempDir(), "out")
 	for _, tc := range []struct {
 		name     string
 		profiles map[string]execProfileSetting
@@ -277,13 +278,13 @@ func TestResolveExecProfile_EnforceSwitch(t *testing.T) {
 		{"built-in, cron-shell has a network", nil, surfaceCronShell, true, sandbox.NetInherit, builtin},
 		{"switch off: a dry run of the default", map[string]execProfileSetting{"default": {Enforce: &off}}, surfaceLocal, false, sandbox.NetInherit, builtin},
 		{"switch off, cron-shell", map[string]execProfileSetting{"default": {Enforce: &off}}, surfaceCronShell, false, sandbox.NetInherit, builtin},
-		{"an entry with neither key gets the default", map[string]execProfileSetting{surfaceCronShell: {WriteRoots: []string{"/tmp/out"}}},
-			surfaceCronShell, true, sandbox.NetInherit, append(slices.Clone(builtin), "/tmp/out")},
+		{"an entry with neither key gets the default", map[string]execProfileSetting{surfaceCronShell: {WriteRoots: []string{out}}},
+			surfaceCronShell, true, sandbox.NetInherit, append(slices.Clone(builtin), out)},
 		{"an entry's own network wins", map[string]execProfileSetting{surfaceCronShell: {Network: "none"}}, surfaceCronShell, true, sandbox.NetNone, builtin},
 		{"switch on", map[string]execProfileSetting{"default": {Enforce: &on}}, surfaceDiscord, true, sandbox.NetInherit, nil},
 		{"switch on, cron-shell keeps no network", map[string]execProfileSetting{"default": {Enforce: &on}}, surfaceCronShell, true, sandbox.NetNone, nil},
 		{"switch reaches an entry without enforce or backend", map[string]execProfileSetting{
-			"default": {Enforce: &on}, surfaceCronShell: {WriteRoots: []string{"/tmp/out"}}}, surfaceCronShell, true, sandbox.NetNone, []string{"/tmp/out"}},
+			"default": {Enforce: &on}, surfaceCronShell: {WriteRoots: []string{out}}}, surfaceCronShell, true, sandbox.NetNone, []string{out}},
 		{"an entry's own enforce wins", map[string]execProfileSetting{
 			"default": {Enforce: &on}, surfaceDiscord: {Enforce: &off}}, surfaceDiscord, false, sandbox.NetInherit, builtin},
 		{"a named backend enforces, network inherit", map[string]execProfileSetting{
