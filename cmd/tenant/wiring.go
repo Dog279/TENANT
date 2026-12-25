@@ -539,7 +539,7 @@ func buildRouter(c *commonFlags, log *slog.Logger) (*model.Router, error) {
 				return nil, fmt.Errorf("register claudecode profile %s: %w", p.ID, err)
 			}
 		}
-		return finishModelRouter(reg, c, log, map[string]model.BackendFactory{"claudecode": claudecode.NewIn(claudeRunDir(c.dataDir))})
+		return finishModelRouter(reg, c, log, map[string]model.BackendFactory{"claudecode": claudecode.NewIn(closedRunDir(c.dataDir, "claude"))})
 
 	default:
 		return nil, fmt.Errorf("unknown backend %q (use echo, vllm, anthropic or claudecode)", c.backend)
@@ -921,22 +921,29 @@ func buildGenProfiles(c *commonFlags) ([]model.Profile, map[string]model.Backend
 			map[string]model.BackendFactory{"anthropic": anthropic.New}, nil
 	case "claudecode":
 		return claudecodeGenProfiles(c.vllmEndpoint, c.vllmModel, c.genKind, c.reasoning, c.planCeiling),
-			map[string]model.BackendFactory{"claudecode": claudecode.NewIn(claudeRunDir(c.dataDir))}, nil
+			map[string]model.BackendFactory{"claudecode": claudecode.NewIn(closedRunDir(c.dataDir, "claude"))}, nil
 	default:
 		return nil, nil, fmt.Errorf("unknown backend %q", c.backend)
 	}
 }
 
-func claudeRunDir(dataDir string) func() (string, error) {
+func closedParent(dataDir, name string) string {
+	if dataDir == "" {
+		_, dataDir = defaultExecProfiles.dirs()
+	}
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(resolvedPath(dataDir), name)
+}
+
+func closedRunDir(dataDir, name string) func() (string, error) {
 	return func() (string, error) {
-		dir := dataDir
-		if dir == "" {
-			_, dir = defaultExecProfiles.dirs()
+		parent := closedParent(dataDir, name)
+		if parent == "" {
+			return os.MkdirTemp("", "tenant-"+name+"-")
 		}
-		if dir == "" {
-			return os.MkdirTemp("", "tenant-claude-")
-		}
-		return newRunDir(filepath.Join(resolvedPath(dir), "claude"), false)
+		return newRunDir(parent, false)
 	}
 }
 

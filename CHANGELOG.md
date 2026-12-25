@@ -37,10 +37,22 @@ Releases page.
   `tenant security audit`, `tenant sandbox probe` and the dashboard's safety page say that
   it is down. A command cannot change the mode, owner or access list of a folder it may
   write to, or delete that folder, and it cannot open a terminal, neither to read what is
-  typed nor to write to the screen. The card that asks to leave the sandbox always says that
-  the command then has no file and no network boundary. With the claude CLI as the model,
-  the files of a call (system prompt, pictures) are in `claude/` in the data folder, which
-  commands cannot read, and no longer in the temp folder. To turn the sandbox off, set
+  typed nor to write to the screen, and it cannot reach a `screen` or tmux session in the
+  usual folders. **While the network is open, a sandboxed command can reach whatever listens
+  on this computer without a login** (a development server, a database, another program's
+  control port or socket, a terminal multiplexer other than those two), and through such a
+  program it can do what that program can. The sandbox closes Tenant's own files and
+  browser, the credential stores, the ssh agent's variable, `screen` and tmux sockets and the
+  container engine sockets it knows; `"network": "none"` for a surface closes the rest, at
+  the cost of every command that needs the network. On macOS Tenant's browser now keeps its
+  profile in `browser/` in the data folder and is controlled on a port from 47700 to 47763,
+  which commands cannot connect to; put a server of your own on another port. Pictures of the
+  screen and pasted pictures no longer go through the temp folder. `rsync -a` into Documents
+  itself copies the files and then fails: copy into a subfolder, or use `rsync -rlt`. The
+  card that asks to leave the sandbox always says that the command then has no file and no
+  network boundary. With the claude CLI as the model, the files of a call (system prompt,
+  pictures) are in `claude/` in the data folder, which commands cannot read, and no longer
+  in the temp folder. To turn the sandbox off, set
   `"exec_profiles": {"default": {"backend": "host"}}` in `settings.<agent>.json`. The
   terminal app and `tenant serve` read it within seconds, and a Python runner that is
   already open is ended at its next call; other commands, such as `tenant mcp-memory`, read

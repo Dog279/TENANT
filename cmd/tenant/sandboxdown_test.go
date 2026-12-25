@@ -145,7 +145,7 @@ func TestTheClaudeCallFolderIsClosedToCommands(t *testing.T) {
 	resetExecProfiles(t)
 	withBuiltinExec(t, "restricted", "")
 	data := t.TempDir()
-	dir, err := claudeRunDir(data)()
+	dir, err := closedRunDir(data, "claude")()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestTheClaudeCallFolderIsClosedToCommands(t *testing.T) {
 		t.Errorf("a sandboxed command can open %s", dir)
 	}
 	defaultExecProfiles.SetDirs("", data)
-	if dir, err = claudeRunDir("")(); err != nil || !inside(dir, data) {
+	if dir, err = closedRunDir("", "claude")(); err != nil || !inside(dir, data) {
 		t.Errorf("a model built without the data folder writes to %s: %v", dir, err)
 	}
 	fi, err := os.Stat(dir)

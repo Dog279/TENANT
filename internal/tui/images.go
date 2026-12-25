@@ -18,6 +18,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"tenant/internal/attach"
+	"tenant/internal/fsperm"
 	modelpkg "tenant/internal/model"
 	"tenant/internal/procprotect"
 )
@@ -63,7 +64,7 @@ func (m *model) pasteImageCmd() tea.Cmd {
 		}
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		data, err := clipboardImage(cctx)
+		data, err := clipboardImage(cctx, store.Dir())
 		if err != nil {
 			return imagesAttachedMsg{notes: []string{"image paste: " + err.Error()}, then: textarea.Paste}
 		}
@@ -278,8 +279,11 @@ func isImageFile(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-func clipboardImage(ctx context.Context) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "tenant-clip-")
+func clipboardImage(ctx context.Context, parent string) ([]byte, error) {
+	if err := fsperm.MkdirAll(parent); err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp(parent, "tenant-clip-")
 	if err != nil {
 		return nil, err
 	}

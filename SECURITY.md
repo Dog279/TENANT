@@ -509,10 +509,20 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   and what is no secret to Tenant, such as the operator's documents, which a
   command can read and, with the network on, send. What a command writes in
   Desktop, Documents, Downloads or a temp folder, such as a git hook or a build
-  script, runs outside the sandbox when you or another program uses it. With
-  the network on a command also reaches what listens on this computer: an ssh
-  agent whose socket it finds, and a container engine whose socket is outside
-  the denied folders.
+  script, runs outside the sandbox when you or another program uses it.
+  **While the network is open, a sandboxed command can reach whatever listens
+  on this computer without a login**: a development server, a database, another
+  program's control port or socket, an ssh agent whose socket it finds, a
+  terminal multiplexer other than the ones named here. Through such a program
+  it can do what that program can, outside the sandbox. On macOS the sandbox
+  closes Tenant's own files and browser (its profile folder, and ports 47700 to
+  47763, one of which is its control port), the credential stores, the ssh
+  agent's variable, the sockets of `screen` and tmux in their usual folders
+  (`.screen`, `/tmp/uscreens`, `/tmp/screens`, `tmux-<uid>`; not one started
+  with a socket path of its own), and the container engine sockets that are in
+  a denied folder. `"network": "none"` for a surface closes the rest, at the
+  cost of every command that needs the network. It does not close a program that
+  takes orders through a file or a pipe in a folder the command may write.
   - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
     `$env:APPDATA` and the like; a relative path, read from the folder the
     command starts in, from the last four folders named earlier in the command,
@@ -848,7 +858,7 @@ What a proof does not cover:
 | **Local secrets** | Credentials are on disk, protected by verified owner-only POSIX modes or a protected current-user-only Windows DACL. On a compromised account, this is insufficient. Use a dedicated user account and full-disk encryption. |
 | **LLM output** | The agent processes and acts on LLM-generated text. Prompt injection is a recognized risk. The read-by-default permission model limits blast radius, but a sufficiently crafted input could trick the agent into requesting an action. Gated actions ask unless the operator already granted an allow mode/flag; network reads do not prompt per request. |
 | **Execution sandbox** | **macOS** (Seatbelt): on by default and enforcing on every surface; a fleet machine's own commands follow its `sandbox` setting, `host` by default. Live-tested and red-teamed: filesystem roots, `network: none`, Mach/XPC services and signals to other processes are contained; there are no CPU, memory or process-count caps on commands. **Linux and Windows**: no confining backend yet. Commands run on the unconfined `host` backend, with the environment allowlist; on Windows a Job Object primitive (`jobobject`) adds resource limits only. A hardened `container` backend for every OS is available and opt-in per surface (`docs/plans/docker-sandbox-hardening.md`); it is not the default anywhere yet. A surface an operator sets to `restricted` where there is none fails closed instead of running unconfined (an entry that names a backend enforces unless it sets `"enforce": false`). |
-| **Sandbox gaps** | The macOS sandbox lets a command reach three system services by exact name: user lookup and, only with a network, the two certificate trust services. It may signal only processes in its own sandbox, and can open no terminal device. There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read. A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
+| **Sandbox gaps** | The macOS sandbox lets a command reach three system services by exact name: user lookup and, only with a network, the two certificate trust services. It may signal only processes in its own sandbox, and can open no terminal device. There is no host-filtered network allowlist: `exec_profiles` rejects it and the backends fail closed, so the choice is `none` or `full`. A profile that allows network can reach Tenant's loopback listeners: the dashboard and the MCP gateway, when enabled, each still need their token, which confined commands cannot read; the control port of Tenant's browser is closed to them. For other programs' listeners see "What a command can still reach". A command that needs a credential must be given it raw or run outside the sandbox after approval; there is no credential-injection proxy yet. The file tools (`os_read_file` and the rest) run in Tenant's own process and are not sandboxed. Apart from Tenant's secrets and the credential stores, they can read the rest of the operator's files. A command outside an enforcing profile is only checked by its text for the names of secret files: "What a command can still reach", under Permission model, lists what that misses. See `docs/changes/sandbox-seam.md`. |
 | **Supply chain** | Go dependencies are pinned in `go.sum`. Run `go vet ./...` and review `go.mod` before building from source. |
 | **Eval harness** | Tenant ships an evaluation harness with adversarial test fixtures. These are designed to probe the agent's safety boundaries. They do not contain real exploits. |
 | **Memory and transcripts** | Agent memory is stored in plaintext SQLite; raw archives, saved transcripts, wiki content/indexes, logs, screenshots, and research artifacts are plaintext files. Sensitive conversation content may persist indefinitely. The `tenant memory` commands manage memory databases but do not remove every auxiliary artifact. |

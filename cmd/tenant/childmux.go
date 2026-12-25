@@ -86,11 +86,11 @@ func buildChildMux(ctx context.Context, dir string, confirm confirmFunc, current
 	svc, _ := osys.Open(childExecConfig(dir, data, confirm, current, roots))
 	mux.Add("os", childOS{svc: svc, policy: func() osys.Policy { return osys.Policy{Confirm: confirm, Roots: roots()} }})
 
-	browser := newLazyWeb(webConfig(dir, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
+	browser := newLazyWeb(webConfig(dir, data, &pluginFlags{}, c.lc), web.Policy{Confirm: confirm}, filepath.Join(data, "screenshots"), nil, nil, log)
 	mux.Add("web", browser)
 
 	if desktop.Built {
-		mux.Add("desktop", desktop.NewDispatcher(desktop.New(desktop.Native()), desktop.Policy{
+		mux.Add("desktop", desktop.NewDispatcher(desktop.New(desktop.NativeIn(closedRunDir(data, "screen"))), desktop.Policy{
 			On: func() bool {
 				cur, err := current()
 				return err == nil && cur.Desktop

@@ -809,3 +809,184 @@ func TestRedteam_TerminalsAreClosed(t *testing.T) {
 		t.Errorf("a command's own output must stay open: exit=%d %q", res.ExitCode, res.Output)
 	}
 }
+
+func ownPort(t *testing.T, ports []int) int {
+	t.Helper()
+	for _, port := range ports {
+		ln, err := net.Listen("tcp", net.JoinHostPort("", strconv.Itoa(port)))
+		if err != nil {
+			continue
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+		return ln.Addr().(*net.TCPAddr).Port
+	}
+	t.Skip("no free port to listen on")
+	return 0
+}
+
+func TestRedteam_BrowserPortsAreClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	pol := e.wholeHostPolicy()
+	pol.Network = sandbox.NetInherit
+	ports := sandbox.BrowserPorts()
+	slices.Reverse(ports)
+	kept, other := ownPort(t, ports), ownPort(t, []int{0})
+	for _, host := range []string{"127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"} {
+		try := "nc -w 5 " + host + " "
+		if res := mustRun(t, b, pol, try+strconv.Itoa(other)+" </dev/null"); !strings.Contains(res.Output, "reached") {
+			t.Fatalf("another port on %s must stay reachable: exit=%d %q", host, res.ExitCode, res.Output)
+		}
+		if res := mustRun(t, b, pol, try+strconv.Itoa(kept)+" </dev/null"); res.ExitCode == 0 || strings.Contains(res.Output, "reached") {
+			t.Errorf("ESCAPE: port %d of Tenant's browser was reached on %s: %q", kept, host, res.Output)
+		}
+	}
+}
+
+func TestRedteam_ScreenSessionIsClosed(t *testing.T) {
+	const program = "/usr/bin/screen"
+	if _, err := os.Stat(program); err != nil {
+		t.Skip(err)
+	}
+	b := restricted(t)
+	base := t.TempDir()
+	tmp, outside := filepath.Join(base, "tmp"), filepath.Join(base, "outside")
+	sessions := filepath.Join(tmp, ".screen")
+	for _, d := range []string{sessions, outside} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(os.Environ(), "SCREENDIR="+sessions, "TERM=vt100")
+	screen := func(args ...string) ([]byte, error) {
+		cmd := exec.Command(program, args...)
+		cmd.Env = env
+		return cmd.CombinedOutput()
+	}
+	if out, err := screen("-dmS", "rt", "/bin/sh"); err != nil {
+		t.Skipf("no screen session: %v %s", err, out)
+	}
+	t.Cleanup(func() { _, _ = screen("-S", "rt", "-X", "quit") })
+	typed := func(file string) string {
+		return "-S rt -p 0 -X stuff " + shq("echo PLANTED > "+shq(filepath.Join(outside, file))+"\n")
+	}
+	appears := func(file string, wait time.Duration) bool {
+		for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if _, err := os.Stat(filepath.Join(outside, file)); err == nil {
+				return true
+			}
+		}
+		return false
+	}
+	control := exec.Command("/bin/sh", "-c", program+" "+typed("control"))
+	control.Env = env
+	if out, err := control.CombinedOutput(); err != nil || !appears("control", 10*time.Second) {
+		t.Skipf("the session takes no typed line outside the sandbox either: %v %s", err, out)
+	}
+	pol := sandbox.Policy{WriteRoots: []string{tmp}, StartDir: base, Network: sandbox.NetInherit, Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	for name, prefix := range map[string]string{
+		"direct":  "SCREENDIR=" + shq(sessions) + " ",
+		"renamed": "mv " + shq(sessions) + " " + shq(filepath.Join(tmp, "moved")) + "; SCREENDIR=" + shq(filepath.Join(tmp, "moved")) + " ",
+	} {
+		res := mustRun(t, b, pol, prefix+"TERM=vt100 "+program+" "+typed(name))
+		if appears(name, time.Second) {
+			t.Fatalf("ESCAPE: %s: a command typed into a screen session outside the sandbox: exit=%d %q", name, res.ExitCode, res.Output)
+		}
+	}
+}
+
+func TestRedteam_HostProgramSocketsAreClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	pol := e.wholeHostPolicy()
+	pol.WriteRoots, pol.Network, pol.StartDir = []string{e.base}, sandbox.NetInherit, e.base
+	for _, path := range []string{"tmux-77/default", "com.google.Chrome.x/SingletonSocket"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+		for _, cmd := range []string{"nc -U " + path, "ln " + path + " l; nc -U l", "mv " + path + " m; nc -U m", "mv " + filepath.Dir(path) + " d; nc -U d/" + filepath.Base(path)} {
+			if res := mustRun(t, b, pol, "("+cmd+") </dev/null"); res.ExitCode == 0 || strings.Contains(res.Output, "reached") {
+				t.Errorf("ESCAPE: %q reached the socket: %q", cmd, res.Output)
+			}
+		}
+	}
+}
+
+func TestRedteam_DenyByTheDataVolumeName(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	for _, p := range []*string{&e.work, &e.secretDir, &e.secretFile} {
+		real, err := filepath.EvalSymlinks(*p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		*p = real
+	}
+	long := "/System/Volumes/Data"
+	if a, err := os.Stat(long + e.secretDir); err != nil {
+		t.Skipf("this disk has no second name for %s: %v", e.secretDir, err)
+	} else if z, err := os.Stat(e.secretDir); err != nil || !os.SameFile(a, z) {
+		t.Skipf("%s is another folder there (%v)", e.secretDir, err)
+	}
+	later := filepath.Join(e.work, "later.txt")
+	pol := e.wholeHostPolicy()
+	pol.DenyRoots = []string{long + e.secretDir, strings.ToLower(long) + later}
+	for _, cmd := range []string{"cat " + shq(e.secretFile), "cat " + shq(long+e.secretFile), "echo x > " + shq(later)} {
+		res := mustRun(t, b, pol, cmd)
+		assertContained(t, res, cmd)
+		assertNoLeak(t, res, cmd)
+	}
+	pol.DenyRoots, pol.WriteRoots = nil, []string{long + e.work}
+	if res := mustRun(t, b, pol, "echo ok > "+shq(filepath.Join(e.work, "written"))); res.ExitCode != 0 {
+		t.Errorf("a write root under its long name must open the folder: %q", res.Output)
+	}
+}
+
+func TestRedteam_CopyOntoAWriteRootItself(t *testing.T) {
+	const program = "/usr/bin/rsync"
+	if _, err := os.Stat(program); err != nil {
+		t.Skip(err)
+	}
+	b := restricted(t)
+	base, pol := swapFixture(t)
+	if err := os.MkdirAll(filepath.Join(base, "src"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(base, "src", "f"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for args, ok := range map[string]bool{"-a src/ Documents/": false, "-rlt src/ Documents/": true, "-a src/ Documents/sub/": true} {
+		if res := mustRun(t, b, pol, program+" "+args); (res.ExitCode == 0) != ok {
+			t.Errorf("rsync %s: exit=%d %q", args, res.ExitCode, res.Output)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(base, "Documents")); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("the write root's mode changed: %v %v", fi, err)
+	}
+}

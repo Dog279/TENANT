@@ -207,7 +207,10 @@ refused in a dry run too.
   Tenant's data folder. Write the real path in `write_roots`. For a Desktop, Documents or Downloads
   that is a link, put a real folder back, or set `"enforce": true` and list the real folders.
 - **A command cannot change the mode, owner or access list of a write root itself, or delete it.**
-  Inside it, it can. When a folder of yours above a denied path cannot be searched (`chmod 000`),
+  Inside it, it can. So `rsync -a src/ ~/Documents/`, or the same into a scheduled job's work folder
+  itself, copies the files and then ends with exit code 23, and `cp -Rp` does the like when the modes
+  differ: in a chat that asks to leave the sandbox, and a scheduled job is recorded as failed. Copy
+  into a subfolder, or use `rsync -rlt`. When a folder of yours above a denied path cannot be searched (`chmod 000`),
   Tenant cannot tell whether the path is a link, so commands do not run and the error names the
   folder.
 - **A scheduled shell job's folder must be a real folder too.** `cron-work` in the data folder may
@@ -217,6 +220,17 @@ refused in a dry run too.
   background instead. The timeout is 120 seconds unless the call says more, 600 at most. Start a long
   build or install with `background: true`.
 - **A command has no terminal.** `/dev/tty` and every other terminal device are refused.
+- **While the network is open, a sandboxed command can reach whatever listens on this computer
+  without a login**: a development server, a database, another program's control port or socket, a
+  terminal multiplexer other than the ones named here. Through such a program it can do what that
+  program can, outside the sandbox. The sandbox closes Tenant's own files and browser, the
+  credential stores, the ssh agent's variable, the sockets of `screen` and tmux in their usual
+  folders, and the container engine sockets it knows (those in a denied folder). `"network": "none"`
+  for a surface closes the rest, at the cost of every command that needs the network.
+- **Ports 47700 to 47763 are kept for Tenant's browser on macOS.** No sandboxed command can connect
+  to them on any host, so put a server of your own on another port.
+- **`screen` and tmux do not work inside a sandboxed command**, not even a session of its own in
+  the usual folder.
 - **An idle `os_python` runner notices a changed profile only at its next call.** A thread the
   code left running goes on under the old profile until then, or until the runner's 30 idle
   minutes are over.

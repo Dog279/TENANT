@@ -1315,8 +1315,18 @@ background processes.
   `readyBackend` returns `sandboxDownError`, and `commandBackend` gives an
   enforcing surface a `downBackend`, whose every run is a refusal, so the
   request, the event and the alert are those of any refused command.
-- The claude CLI runs outside the sandbox on files Tenant writes for each
-  call, so they are in `<data>/claude` (`claudeRunDir`), a denied folder.
+- What Tenant hands to a program outside the sandbox is in a denied folder
+  (`closedRunDir`): the files of a claude CLI call in `<data>/claude`, a
+  picture of the screen in `<data>/screen`, and a pasted picture in
+  `<data>/attachments`. A child that runs as root takes its picture in
+  `/private/var/run/tenant-screen`, which every profile denies, because the
+  signed-in user cannot open the data folder.
+- On macOS Tenant's Chrome has its profile in `<data>/browser` and its
+  control port among `sandbox.BrowserPorts()` (47700 to 47763,
+  `closedBrowser`). `seatbeltHostPrograms` denies all of them in every
+  profile, so no Tenant has to know another one's port, and also the
+  sockets of `screen` and tmux in their usual folders and the socket Chrome
+  opens in the temp folder.
 - `sandboxRunner` / `profileRunner` run `os_exec`, injected as
   `osys.Config.Runner`. `runSandboxShell` runs cron shell jobs (`cmd /C`
   on Windows).

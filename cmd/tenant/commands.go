@@ -840,6 +840,7 @@ func cmdWeb(ctx context.Context, args []string) error {
 	sess, err := web.NewSession(web.Config{
 		Headless:       !*show,
 		BraveKey:       braveKey(c.cfgDir),
+		Closed:         closedBrowser(c.dataDir),
 		PrivateNetwork: privateNetwork,
 		NoSandbox:      c.lc != nil && c.lc.BrowserNoSandbox,
 	})
@@ -1420,7 +1421,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	defer closeStores()
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 
@@ -1692,7 +1693,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	go watchSettings(ctx, c.cfgDir, c.agent, broker, defaultToolRules, &stgMu, stg, pushSys)
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 

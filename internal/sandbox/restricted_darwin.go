@@ -251,6 +251,7 @@ func seatbeltProfile(pol Policy, f seatbeltFolders) string {
 
 	seatbeltOwnProcess(w)
 	seatbeltNetwork(w, pol.Network, f.denies)
+	seatbeltHostPrograms(w)
 	seatbeltHoldFolders(w, slices.Concat(f.denies, f.links), f.writes)
 	seatbeltHoldRoots(w, f)
 
@@ -272,6 +273,15 @@ func seatbeltNetwork(w func(string), n NetworkMode, denies []string) {
 		w("(deny network-outbound (subpath " + sbplStr(d) + "))")
 	}
 	w(`(allow mach-lookup (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent"))`)
+}
+
+func seatbeltHostPrograms(w func(string)) {
+	w("(deny network-outbound")
+	for _, port := range BrowserPorts() {
+		w(`  (remote tcp "*:` + strconv.Itoa(port) + `")`)
+	}
+	w(")")
+	w(`(deny file-read-data file-write* network-outbound (regex #"/(\.screen|tmux-[0-9]+)(/|$)" #"^/private/tmp/u?screens(/|$)" #"/SingletonSocket$"))`)
 }
 
 func seatbeltHoldFolders(w func(string), denies, writes []string) {
@@ -408,7 +418,30 @@ func followLinks(p string) (real string, links []string, err error) {
 		}
 		rest = append(strings.Split(target, "/"), rest...)
 	}
-	return at, links, nil
+	for i, l := range links {
+		links[i] = shortName(l)
+	}
+	return shortName(at), links, nil
+}
+
+const dataVolume = "/System/Volumes/Data"
+
+func shortName(p string) string {
+	if len(p) <= len(dataVolume) || !strings.EqualFold(p[:len(dataVolume)], dataVolume) || p[len(dataVolume)] != '/' {
+		return p
+	}
+	short := p[len(dataVolume):]
+	for at := short; at != "/"; at = filepath.Dir(at) {
+		long, err := os.Lstat(dataVolume + at)
+		if err != nil {
+			continue
+		}
+		if fi, err := os.Lstat(at); err == nil && os.SameFile(long, fi) {
+			return short
+		}
+		return p
+	}
+	return p
 }
 
 func plainPath(folder string, err error) bool {

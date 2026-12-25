@@ -222,7 +222,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	go watchSettings(ctx, c.cfgDir, c.agent, broker, defaultToolRules, &stgMu, stg, pushSys)
 
 	teamWeb := webFlagsOf(pf).on
-	webCfg := webConfig(c.cfgDir, pf, c.lc)
+	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
 	webPolicy := web.Policy{AllowInteract: webFlagsOf(pf).allowInteract}
 	webFlagsOf(pf).on = false
 

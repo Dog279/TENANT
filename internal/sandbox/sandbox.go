@@ -160,7 +160,20 @@ func MachineSecretRoots() []string {
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
-	return []string{"/Library/Keychains", "/Library/Application Support/com.apple.TCC", "/Library/Catacomb", "/Library/Tailscale"}
+	return []string{"/Library/Keychains", "/Library/Application Support/com.apple.TCC", "/Library/Catacomb", "/Library/Tailscale", "/private/var/run/tenant-screen"}
+}
+
+const (
+	firstBrowserPort = 47700
+	browserPorts     = 64
+)
+
+func BrowserPorts() []int {
+	ports := make([]int, browserPorts)
+	for i := range ports {
+		ports[i] = firstBrowserPort + i
+	}
+	return ports
 }
 
 type Policy struct {
