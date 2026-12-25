@@ -449,6 +449,17 @@ func Conversation(ctx context.Context) string {
 	return id
 }
 
+type contextIDKey struct{}
+
+func WithContextID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, contextIDKey{}, id)
+}
+
+func ContextID(ctx context.Context) string {
+	id, _ := ctx.Value(contextIDKey{}).(string)
+	return id
+}
+
 type callerKey struct{}
 
 func WithCaller(ctx context.Context, agentID string) context.Context {
@@ -490,6 +501,7 @@ func SkillSource(ctx context.Context) SkillRetriever {
 }
 
 func (a *Agent) turnContext(ctx context.Context, span *runtrace.Span) context.Context {
+	ctx = WithContextID(ctx, a.ConversationID())
 	ctx = WithSkillSource(WithCaller(runtrace.WithSpan(ctx, span), a.cfg.AgentID), a.cfg.Skills)
 	return WithConversation(ctx, a.cfg.SessionID)
 }

@@ -481,7 +481,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     credential stores) is refused before any approval, whatever the exec mode.
     Each refusal of a secret, a file tool's too, is a Security record
     (`security/4401`). The second under one entry of the list in one
-    conversation fires the built-in alert `secret-file-retry`.
+    session fires the built-in alert `secret-file-retry`; a new conversation
+    does not start that count over.
   - A shell job for this computer that the agent adds or edits is refused the
     same way when its command names such a file. That refusal is recorded with
     the scheduled-job decisions, not as `security/4401`, and does not count

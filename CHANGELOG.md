@@ -34,7 +34,7 @@ Releases page.
   case. Before, a file `os_read_file` refused could be read with `cat` or `Get-Content`,
   with `exec` on Allow and also on Ask, where a read-only command runs without a request.
   Each refusal of a secret is `security/4401`, and the second for one entry of the list in
-  one conversation fires the new built-in alert `secret-file-retry`. **New conversation** and
+  one session fires the new built-in alert `secret-file-retry`. **New conversation** and
   `/clear` do not start that count over. A shell job the agent adds or edits for this
   computer is refused the same way, and a fleet machine refuses such a command at every run
   of a job placed on it. This is a check of text and not a boundary: `SECURITY.md` lists
@@ -134,9 +134,14 @@ Releases page.
   data folder (TEN-743).
 - **Chat: `/clear` typed in the message box starts a new conversation.** It was sent to the
   model as a message, and the old conversation stayed. `/new` and the **New conversation**
-  button are the same thing, and `/new` works in the terminal app too. The model no longer gets
-  the old messages, but nothing is deleted: your agent may still recall that conversation from
-  memory, and the page and the terminal app say so. Any other line that starts with `/` is no
+  button are the same thing, and `/new` works in the terminal app too. The next task
+  starts without the old messages, but nothing is deleted: your agent may still recall that
+  conversation from memory, and the page and the terminal app say so. One limit: both
+  conversations share one session, so when the new one is compacted later, by itself or with
+  **Compact**, a summary of the earlier one can come back into the messages the model gets.
+  Giving each conversation a session of its own removes that limit (TEN-739). What
+  `memory_recall` found in the earlier conversation can be found again in the new one; it was
+  skipped as already seen until Tenant restarted. Any other line that starts with `/` is no
   longer sent to the agent, also behind `!big` or `!local`: the page says so and keeps it in
   the box. To send one as a message, put a word first. A clear now also drops the prompt
   router's memory of the old conversation, a pinned role included. Fixed: after a tap on a
