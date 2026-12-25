@@ -85,7 +85,7 @@ func TestCompareSkillRuns(t *testing.T) {
 		t.Fatalf("without, with, delta = %s", got)
 	}
 	e.Skill = "candidate"
-	if line := e.Line(); line != "candidate: -13.3 points over 3 checks, each side run once (with it 63.3, without it 76.7); better: a; worse: b" {
+	if line := e.Line(); line != "candidate: -13.3 points and +0.0 checks passed a run over 3 checks, each side run once (with it 63.3, without it 76.7); better: a; worse: b" {
 		t.Fatalf("line = %q", line)
 	}
 }

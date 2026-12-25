@@ -70,6 +70,7 @@ type skillEffect struct {
 	Without  float64  `json:"without"`
 	With     float64  `json:"with"`
 	Delta    float64  `json:"delta"`
+	Gain     float64  `json:"gain,omitempty"`
 	Compared int      `json:"compared"`
 	Runs     int      `json:"runs,omitempty"`
 	Better   []string `json:"better,omitempty"`
@@ -144,8 +145,8 @@ func (e skillEffect) Line() string {
 	if e.Runs > 1 {
 		times = fmt.Sprintf("%d times", e.Runs)
 	}
-	return fmt.Sprintf("%s: %+.1f points over %d checks, each side run %s (with it %.1f, without it %.1f); better: %s; worse: %s",
-		e.Skill, e.Delta, e.Compared, times, e.With, e.Without, list(e.Better), list(e.Worse))
+	return fmt.Sprintf("%s: %+.1f points and %+.1f checks passed a run over %d checks, each side run %s (with it %.1f, without it %.1f); better: %s; worse: %s",
+		e.Skill, e.Delta, e.Gain, e.Compared, times, e.With, e.Without, list(e.Better), list(e.Worse))
 }
 
 type checkTally struct {
@@ -204,7 +205,9 @@ func compareSkillRuns(without, with []*eval.Report) skillEffect {
 		ta, tb := a[id], b[id]
 		e.Without += ta.score / float64(ta.runs)
 		e.With += tb.score / float64(tb.runs)
-		switch moved := float64(tb.passed)/float64(tb.runs) - float64(ta.passed)/float64(ta.runs); {
+		moved := float64(tb.passed)/float64(tb.runs) - float64(ta.passed)/float64(ta.runs)
+		e.Gain += moved
+		switch {
 		case moved > 0.5:
 			e.Better = append(e.Better, id)
 		case moved < -0.5:

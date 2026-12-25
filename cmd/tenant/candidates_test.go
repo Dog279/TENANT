@@ -58,9 +58,22 @@ func candidateJobFor(t *testing.T, st *skills.Store, dir string, calls *int, wit
 	t.Helper()
 	return &candidateJob{
 		st: st, agentID: "main", dir: dir, runs: 1,
-		pick:   func(*skills.Skill) []string { return []string{"t1"} },
-		run:    candidateRun(calls, nil, withScore),
+		pick:   func(*skills.Skill) []string { return []string{"t1", "t2"} },
+		run:    candidateRunTwo(calls, withScore),
 		accept: func(context.Context) bool { return accept },
+	}
+}
+
+func candidateRunTwo(calls *int, withScore float64) skillEffectRun {
+	one := candidateRun(calls, nil, withScore)
+	return func(ctx context.Context, set *skills.Store, only map[string]bool) (*eval.Report, error) {
+		rep, err := one(ctx, set, only)
+		if err == nil {
+			second := rep.Results[0]
+			second.TaskID = "t2"
+			rep.Results = append(rep.Results, second)
+		}
+		return rep, err
 	}
 }
 
@@ -73,9 +86,9 @@ func TestCandidateJob_ChecksAProposedSkillBeforeItCanGoLive(t *testing.T) {
 		status    string
 		says      string
 	}{
-		{"better and auto-accept on", 100, true, skills.StatusLive, "accepted, live now"},
-		{"better, auto-accept off", 100, false, skills.StatusProposed, "left for review"},
-		{"no worse, auto-accept on", 50, true, skills.StatusLive, "accepted, live now"},
+		{"two more checks pass and auto-accept on", 100, true, skills.StatusLive, "accepted, live now"},
+		{"two more checks pass, auto-accept off", 100, false, skills.StatusProposed, "left for review"},
+		{"no clear gain, auto-accept on", 50, true, skills.StatusProposed, "no clear gain"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			st, dir, calls := effectStore(t), t.TempDir(), 0

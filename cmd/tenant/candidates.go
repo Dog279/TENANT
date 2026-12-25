@@ -44,7 +44,11 @@ func (j *candidateJob) next(ctx context.Context) (*skills.Skill, int, error) {
 	return waiting[0], len(waiting) - 1, nil
 }
 
+const candidateGainMin = 2
+
 func candidateWorse(e skillEffect) bool { return e.Delta < 0 && len(e.Worse) > len(e.Better) }
+
+func candidateBetter(e skillEffect) bool { return e.Gain >= candidateGainMin }
 
 func namesACheck(dataDir string, sk *skills.Skill) string {
 	pool, err := skillCheckPool(dataDir)
@@ -81,10 +85,12 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 	if err := appendSkillEffect(j.dir, e); err != nil {
 		return improve.JobResult{}, err
 	}
-	outcome := "left for review"
+	outcome := "it passed more checks; left for review"
 	switch {
 	case candidateWorse(e):
 		outcome = "it made the checks worse, so it stays off"
+	case !candidateBetter(e):
+		outcome = fmt.Sprintf("no clear gain (fewer than %d more checks passed a run), so it waits for you", candidateGainMin)
 	case j.accept != nil && j.accept(ctx):
 		if err := j.st.Accept(ctx, sk.ID); err != nil {
 			return improve.JobResult{}, err
@@ -94,7 +100,7 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 	return improve.JobResult{
 		Summary: fmt.Sprintf("checked 1 proposed skill (%d more waiting): %s; %s", waiting, e.Line(), outcome),
 		Changed: true,
-		Details: map[string]any{"skill": sk.Name, "delta": e.Delta, "better": len(e.Better), "worse": len(e.Worse), "outcome": outcome},
+		Details: map[string]any{"skill": sk.Name, "delta": e.Delta, "gain": e.Gain, "better": len(e.Better), "worse": len(e.Worse), "outcome": outcome},
 	}, nil
 }
 

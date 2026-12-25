@@ -23,9 +23,10 @@ Releases page.
 - **A proposed skill is run for real before it can go live.** New setting
   `improve.candidate_every` (off by default): a `candidate-check` job measures one proposed
   skill a pass, three runs with it and three without. While it is on, auto-accept no longer
-  switches a new skill on at once: the skill waits for its check, is accepted afterwards only
-  if it did not make the checks worse, and otherwise stays off with its measurement on the
-  Quality page. A skill whose text names a quality check is refused unmeasured.
+  switches a new skill on at once: the skill waits for its check and is accepted afterwards
+  only on a clear gain (at least two more checks passed in an average run with it than
+  without it). One that made the checks worse stays off, anything in between waits for you,
+  and the measurement is on the Quality page either way. A skill whose text names a quality check is refused unmeasured.
 - **Measuring a skill survives a crash.** Each finished run is saved as it ends, a repeat
   of the measurement does only the missing runs, and one failed run is tried again before
   the measurement stops.
