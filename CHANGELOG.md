@@ -27,6 +27,9 @@ Releases page.
   only on a clear gain (at least two more checks passed in an average run with it than
   without it). One that made the checks worse stays off, anything in between waits for you,
   and the measurement is on the Quality page either way. A skill whose text names a quality check is refused unmeasured.
+- **A skill measurement stopped part-way is not saved as finished.** A run that was cancelled
+  or timed out came back as a short report with no error and was stored as a complete run, so
+  a repeat of the measurement kept it. It is an error now, and the run is done again.
 - **Measuring a skill survives a crash.** Each finished run is saved as it ends, a repeat
   of the measurement does only the missing runs, and one failed run is tried again before
   the measurement stops.

@@ -54,6 +54,23 @@ func TestMeasureSkillEffect_OneFailedRunIsTriedAgain(t *testing.T) {
 	}
 }
 
+func TestMeasureSkillEffect_ARunCutShortIsNotSaved(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	dir, st := t.TempDir(), effectStore(t)
+	cut := func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) {
+		cancel()
+		return effectReport(), nil
+	}
+	_, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 1, func(*skills.Skill) []string { return []string{"t1"} }, cut)
+	if err == nil {
+		t.Fatal("a measurement stopped part-way through a run reported no error")
+	}
+	sk, _ := st.GetByName(context.Background(), "main", "candidate")
+	if saved := readEffectRuns(dir, "candidate", skillDigest(sk)); len(saved) != 0 {
+		t.Errorf("the run that was cut short was saved as finished: %d run(s) in the ledger", len(saved))
+	}
+}
+
 func candidateJobFor(t *testing.T, st *skills.Store, dir string, calls *int, withScore float64, accept bool) *candidateJob {
 	t.Helper()
 	return &candidateJob{

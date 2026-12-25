@@ -128,6 +128,9 @@ func runEffectOnce(ctx context.Context, run skillEffectRun, set *skills.Store, o
 	if err != nil && ctx.Err() == nil {
 		rep, err = run(ctx, set, only)
 	}
+	if err == nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return rep, err
 }
 
