@@ -1551,7 +1551,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	}()
 
 	say("orchestrator %s · task: %s\n", orchID, task)
-	res, terr := orch.Turn(ctx, agent.TurnRequest{UserQuery: task})
+	res, terr := turnUntilTeamIsDone(ctx, orch.Turn, rt.Running, task, say)
 	bus.Close()
 	<-busDone
 	if terr != nil {

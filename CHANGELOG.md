@@ -5,6 +5,12 @@ Releases page.
 
 ## Unreleased
 
+- **`tenant orchestrate` no longer ends a run while helpers are still working.** If the
+  orchestrator stopped calling tools while a sub-agent was still running (a model sometimes
+  ends on a note to itself), the run ended and the helper was cut off mid-work, so files it
+  was building were never delivered. The orchestrator is now told which helpers are still
+  working and asked to wait for them or cancel them, up to three times, before its answer
+  is taken as final.
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`
