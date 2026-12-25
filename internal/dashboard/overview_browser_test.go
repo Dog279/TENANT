@@ -34,6 +34,26 @@ func ovShows(key, tokens string) string {
 })()`
 }
 
+func untilLoadedJS(js string) chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		var err error
+		for range 200 {
+			there := false
+			ectx, cancel := context.WithTimeout(ctx, time.Second)
+			err = run(ectx, chromedp.Evaluate(js+` && document.readyState === 'complete'`, &there))
+			cancel()
+			if err == nil && there {
+				return nil
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		return fmt.Errorf("no loaded page where %s (last answer: %v)", js, err)
+	})
+}
+
 func TestOverviewRangeSwitchInChrome(t *testing.T) {
 	month := ovSince(30, ovNow)
 	held, release := make(chan struct{}, 1), make(chan struct{})
@@ -125,22 +145,10 @@ func TestOverviewRangeSwitchInChrome(t *testing.T) {
 	}
 
 	travel := func(how, path string) chromedp.Action {
-		return chromedp.ActionFunc(func(ctx context.Context) error {
-			if err := run(ctx, chromedp.Evaluate(`window.leaving = true; navigator.locks.request('no-page-cache', () => new Promise(() => {})); void setTimeout(() => `+how+`, 50)`, nil)); err != nil {
-				return err
-			}
-			there := false
-			for range 200 {
-				ectx, cancel := context.WithTimeout(ctx, time.Second)
-				err := run(ectx, chromedp.Evaluate(`!window.leaving && location.pathname === '`+path+`' && document.readyState === 'complete'`, &there))
-				cancel()
-				if err == nil && there {
-					return nil
-				}
-				time.Sleep(50 * time.Millisecond)
-			}
-			return fmt.Errorf("%s did not end on %s", how, path)
-		})
+		return chromedp.Tasks{
+			chromedp.Evaluate(`window.leaving = true; navigator.locks.request('no-page-cache', () => new Promise(() => {})); void setTimeout(() => `+how+`, 50)`, nil),
+			untilLoadedJS(`!window.leaving && location.pathname === '` + path + `'`),
+		}
 	}
 	step("a reload", travel(`location.reload()`, "/"), untilJS(datastarUpJS), untilJS(ovShows("30d", "397K")))
 	step("another page", chromedp.Click(ovOption("7d"), chromedp.ByQuery), untilJS(ovShows("7d", "387K")), travel(`location.assign('/cron')`, "/cron"))
@@ -171,7 +179,7 @@ func TestOverviewRangeWithoutScriptsInChrome(t *testing.T) {
 	var loc, value string
 	if err := run(ctx, emulation.SetScriptExecutionDisabled(true), chromedp.Navigate(srv.URL+"/"),
 		chromedp.Click(ovOption("7d"), chromedp.ByQuery), chromedp.Click(`.ov-pick button`, chromedp.ByQuery),
-		untilJS(`location.search === '?range=7d' && document.readyState === 'complete'`),
+		untilLoadedJS(`location.search === '?range=7d'`),
 		chromedp.Location(&loc), chromedp.Text(`#range-tiles .stat-value`, &value, chromedp.ByQuery)); err != nil {
 		t.Fatalf("with scripts off: %v (at %s)", err, loc)
 	}
