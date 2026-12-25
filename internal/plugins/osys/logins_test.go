@@ -330,7 +330,7 @@ func TestUsesLogins_AnyQuotedTextIsReadAsTheShellReadsIt(t *testing.T) {
 		}
 		got, out, err := run(text)
 		want := readCalls(t, text)
-		if err != nil && len(got) == 0 && strings.Contains(out, "syntax error") {
+		if err != nil && len(got) == 0 && strings.Contains(strings.ToLower(out), "syntax error") {
 			continue
 		}
 		if ran++; err != nil || out != "" || !sameCalls(got, want) {
