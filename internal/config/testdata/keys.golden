@@ -20,6 +20,7 @@ config.json: budgets.output_cost_per_million_usd
 config.json: container
 config.json: container.endpoint
 config.json: container.tls_cert_dir
+config.json: conversation_titles
 config.json: cron
 config.json: cron.agent_may
 config.json: cron.allow_exec

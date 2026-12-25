@@ -24,7 +24,7 @@ const (
 	SessionTitleMax  = 80
 	sessionTitleIn   = 4 << 10
 	titleByAgent     = "agent"
-	titleEvery       = 10
+	TitleEvery       = 10
 )
 
 var (
@@ -59,6 +59,7 @@ type SessionIndex struct {
 	files  map[string]*sessionFile
 
 	resultCap int
+	hideAuto  bool
 }
 
 func NewSessionIndex(w *Writer, agentID string) *SessionIndex {
@@ -125,6 +126,12 @@ type titleMeta struct {
 func IsAgentTitle(role string, meta json.RawMessage) bool {
 	var m titleMeta
 	return json.Unmarshal(meta, &m) == nil && role == "system" && m.Kind == SessionTitleKind && m.By == titleByAgent
+}
+
+func (ix *SessionIndex) HideAgentTitles(hide bool) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.hideAuto = hide
 }
 
 func (ix *SessionIndex) List(limit int) ([]SessionInfo, error) {
@@ -287,7 +294,10 @@ func (ix *SessionIndex) session(c sessionCand, older []string, live map[string]b
 		}
 	}
 	added := out.Messages - autoAt
-	out.TitleDue = title == "" && (auto == "" || added < 0 || added >= titleEvery)
+	out.TitleDue = title == "" && (auto == "" || added < 0 || added >= TitleEvery)
+	if ix.hideAuto {
+		auto = ""
+	}
 	out.Title = cmp.Or(title, auto, out.Title)
 	return out, asked
 }

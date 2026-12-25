@@ -123,6 +123,7 @@ type Config struct {
 	OnSessionLoad func()
 
 	TitlesUntil context.Context
+	TitlesOn    func() bool
 
 	EpisodeVisibility string
 
@@ -533,7 +534,7 @@ func (a *Agent) Turn(ctx context.Context, req TurnRequest) (res *TurnResult, err
 	}
 	defer a.turnMu.RUnlock()
 	session := a.SessionID()
-	a.taskStarted(session)
+	a.taskStarted()
 	defer func() { a.taskEnded(ctx, session, res, err) }()
 	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
 }
@@ -1268,6 +1269,7 @@ func (a *Agent) ClearContext() (messages int, cleared bool) {
 }
 
 func (a *Agent) switchSession(id string, msgs []working.Message) {
+	a.stopTitle()
 	a.takeInjections()
 	a.cfg.Working.Replace(msgs)
 	a.stickyTools = nil

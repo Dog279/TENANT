@@ -51,6 +51,7 @@ type Launch struct {
 	Runs               RunTrace                 `json:"runs,omitempty"`
 	Privacy            Privacy                  `json:"privacy,omitempty"`
 	UpdateCheck        *bool                    `json:"update_check,omitempty"`
+	ConversationTitles *bool                    `json:"conversation_titles,omitempty"`
 
 	Backend       string `json:"backend,omitempty"`
 	VLLMEndpoint  string `json:"vllm_endpoint,omitempty"`

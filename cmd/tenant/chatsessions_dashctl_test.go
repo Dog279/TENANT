@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -87,5 +88,41 @@ func TestDashChatSessions_MapsTheList(t *testing.T) {
 	}
 	if err := d.Rename("sess_none", "x"); err == nil {
 		t.Error("renaming a session that is not there gave no error")
+	}
+}
+
+func TestConversationTitles_FollowConfigJSON(t *testing.T) {
+	d, _ := newDashChatSessions(t, "sess_b")
+	if err := d.ix.SetAgentTitle("sess_a", "Garden plans", 2); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(launchConfigPath(dir), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.titles = followTitles(dir, &launchConfig{})
+	for _, c := range []struct {
+		body string
+		on   bool
+	}{
+		{`{}`, true}, {`{"conversation_titles":false}`, false}, {`{cut`, false}, {`{"conversation_titles":true}`, true}, {`{cut`, true},
+	} {
+		write(c.body)
+		want := "question in sess_a"
+		if c.on {
+			want = "Garden plans"
+		}
+		got, err := d.Sessions()
+		if err != nil || len(got) != 3 || got[2].Title != want || d.titles() != c.on {
+			t.Errorf("config.json %s: titles on %v, list %+v, %v; want on %v and %q", c.body, d.titles(), got, err, c.on, want)
+		}
+	}
+	off := false
+	write(`{cut`)
+	if followTitles(dir, &launchConfig{ConversationTitles: &off})() {
+		t.Error("titles that were off at the start are on while config.json cannot be read")
 	}
 }

@@ -156,10 +156,23 @@ whatever the order of the lines; without a name the newest title is shown.
   has not had it. The built-in `echo` stand-in is not asked.
 - **What it reads:** the first message (or the summary, once the conversation was compacted) and the newest
   five messages, each clipped, about 4 KB. No tool results.
-- **Beside a task:** never. The next task of the conversation cancels the call, and the title is asked for again
-  after it. A call has 30 seconds.
+- **Beside a task:** never. A task that starts, in any conversation of the agent, cancels the call; so do a clear
+  and opening another conversation. The title is asked for again after the next task of its own conversation. A
+  call has 30 seconds.
 - **The reply** is one line of at most 80 characters: quotes, markdown marks, control and direction characters
-  are taken out, and a tool call or nothing at all is no title. A failure is a debug line in the log.
+  are taken out, and a tool call or nothing at all is no title.
+- **Thinking is no title.** A block of thinking at the start of the reply is removed (`toolfmt.Answer`). A reply
+  that ended because it was too long (`finish_reason` `length`) gives no title, and neither does one whose text
+  is the model's thinking (`GenerateResponse.ThinkingInText`): a vLLM server's `reasoning` field stands in for
+  an empty answer, and some tool formats take the marks off a block and leave its text.
+- **After a failure** (an error, a timeout, a reply with no title) that conversation is not asked about again
+  until it has 10 more messages. This is kept in memory, so a restart forgets it. A cancelled call is not a
+  failure. A failure is a debug line in the log.
+- **Off:** `"conversation_titles": false` in `config.json`, because a title sends the model server another
+  prompt, and a self-hosted server that keeps one prompt cached may then have to read the whole conversation again
+  for the next message. The key is on when it is absent. A running Tenant reads it before each title and each
+  list, and keeps the last value while the file can't be read. While it is off no model is asked, and the list
+  shows names and first messages; titles already written stay in the archive and show again when it is on.
 - **Forgetting:** `tenant privacy` drops the titles that come after a line it removes in the same file, because
   they may retell it. A name stays, as before.
 
@@ -287,6 +300,14 @@ The page:
 - A popup open on another page keeps its `open` mark and an old name until it is opened again.
 - A name cannot be taken off from the page.
 - A forget in an older month's file leaves a title that a later month's file holds, until the next title.
+- A Tenant from before titles (TEN-763) that reads the archive shows an agent's title as if the person had given
+  it.
+- A title is written by the model that answered last. After a model switch, that model may not have seen the
+  first message of a very long conversation.
+- "Beside a task" means the main agent's tasks. A scheduled job, a relay's message and a helper belong to other
+  agents, and a title does not wait for them or stop for them. Nor does it stop for `/compact`.
+- Thinking that a server returns as plain text, with no marks and not cut short, can't be told from an answer and
+  can still become a title.
 - The tokens a title costs are in the log (`model/9002`), not in the usage figures, like a summary's.
 - The open conversation is not in the list until it has a message.
 - The API key is also the sign-in key, so whoever holds it can sign in and is then the operator.

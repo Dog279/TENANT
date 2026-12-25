@@ -115,8 +115,16 @@ func TestSessionTitles_OnlyWhereTheOperatorTalks(t *testing.T) {
 			continue
 		}
 		wired[lit.file]++
+		if on := lit.keys["TitlesOn"]; on != "followTitles(c.cfgDir, c.lc)" {
+			t.Errorf("%s: TitlesOn is %q, so conversation_titles in config.json does not turn this agent's titles off", lit.pos, on)
+		}
 		if _, ok := lit.keys["RenderAgents"]; !ok || lit.keys["Origin"] != "archive.OriginOperator" {
 			t.Errorf("%s: this agent asks its model for titles; only the main agent of tenant serve and of the terminal app may", lit.pos)
+		}
+	}
+	for _, lit := range packageLiterals(t, "dashChatSessions") {
+		if on := lit.keys["titles"]; on != "followTitles(c.cfgDir, c.lc)" {
+			t.Errorf("%s: titles is %q, so the list shows the agent's titles with conversation_titles off", lit.pos, on)
 		}
 	}
 	if len(wired) != 2 || wired["serve.go"] != 1 || wired["commands.go"] != 1 {

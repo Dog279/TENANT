@@ -5,9 +5,9 @@ import "time"
 func (a *Agent) WaitTitles() {
 	for range 5000 {
 		a.titles.mu.Lock()
-		n := len(a.titles.running)
+		running := a.titles.stop != nil
 		a.titles.mu.Unlock()
-		if n == 0 {
+		if !running {
 			return
 		}
 		time.Sleep(time.Millisecond)

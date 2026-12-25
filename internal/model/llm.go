@@ -40,6 +40,8 @@ type GenerateResponse struct {
 	ToolCalls    []ToolCall `json:"tool_calls,omitempty"`
 	FinishReason string     `json:"finish_reason,omitempty"`
 	Usage        Usage      `json:"usage,omitempty"`
+
+	ThinkingInText bool `json:"-"`
 }
 
 type StreamChunk struct {

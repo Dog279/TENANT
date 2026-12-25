@@ -14,10 +14,13 @@ const chatSizeWait = 2 * time.Second
 type dashChatSessions struct {
 	ix *archive.SessionIndex
 	ag *agent.Agent
+
+	titles func() bool
 }
 
 func (d dashChatSessions) Sessions() ([]dashboard.ChatSession, error) {
 	d.ix.SetResultCap(d.ag.ResultBytes())
+	d.ix.HideAgentTitles(d.titles != nil && !d.titles())
 	in, err := d.ix.List(30)
 	if err != nil {
 		return nil, err
