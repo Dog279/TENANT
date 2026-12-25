@@ -1297,13 +1297,24 @@ background processes.
   Downloads, the temp folder, `/tmp`), the network on and the real `HOME`;
   `"enforce": false` is a dry run of the same profile. An entry that
   enforces or names a backend gets no added write folders. `SSH_AUTH_SOCK`
-  passes on `host`, and through `HostPass` to an approved re-run of an
-  interactive surface. The built-in deny set is the config dir, the data
+  passes on `host`, through `HostPass` to an approved re-run of an
+  interactive surface, and from `withLogins`. In the built-in profile
+  `applyConfinedDefaults` denies the agent's socket, unless `env_pass` or
+  `env_set` names the variable. The built-in deny set is the config dir, the data
   dir and the Tenant binary; confining profiles add `confinedDenyRoots`:
   the credential stores and the file tools' secret list
   (`fileToolGuards`), its `*` entries expanded at each command
   (`osys.NamedPaths`). Every profile gets the env allowlist
   (`envAllowlist`).
+- `withLogins` (`cmd/tenant/execlogins.go`) widens the built-in macOS profile
+  for one command when `osys.UsesLogins` reads it as `git` and `gh` calls and
+  nothing else, and `git_logins` is not off. It passes `SSH_AUTH_SOCK` and
+  fills `Policy.Opens`: single files, and the agent's socket, that open
+  although a deny root covers them. `seatbeltOpens` writes them last, for
+  reading and connecting only; no other backend reads the field. Only the
+  built-in credential stores open this way: a path the operator, a plugin or
+  Tenant itself closed stays closed. A hook that git runs has the same reach
+  (`SECURITY.md`), so the reader of the text is not the boundary.
 - The profiles and the secret list are loaded by the surfaces at start and,
   for any other command that builds the tools, by `ensureExecProfiles` in
   `launchPlugins`. The list is set before the settings are read, so a
@@ -1325,7 +1336,8 @@ background processes.
 - On macOS Tenant's Chrome has its profile in `<data>/browser` and its
   control port among `sandbox.BrowserPorts()` (47700 to 47763,
   `closedBrowser`). `seatbeltHostPrograms` denies all of them in every
-  profile, so no Tenant has to know another one's port, and also the
+  profile, so no Tenant has to know another one's port, and also this Mac's
+  ssh port (22), which an ssh agent would make a way out, the
   sockets of `screen` and tmux in their usual folders and the socket Chrome
   opens in the temp folder. The web plugin's egress guard refuses the same
   ports (`web.Config.ClosedPorts`), because its proxy listens on loopback

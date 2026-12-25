@@ -187,3 +187,58 @@ func TestSeatbelt_GitLoginRefusalIsSeen(t *testing.T) {
 		}
 	}
 }
+
+func TestSeatbelt_LoginRefusals(t *testing.T) {
+	b, err := sandbox.Restricted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := sandbox.Policy{WorkDir: t.TempDir(), Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	run := func(line string) []sandbox.Violation {
+		t.Helper()
+		res, err := b.Run(context.Background(), sandbox.Command{Shell: "echo " + q(line) + " >&2; exit 128"}, pol)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res.Violations
+	}
+	const ssh, https, sign = "once the key is in it (ssh-add)", "or gh's with gh auth setup-git", "git could not sign"
+	for line, want := range map[string]string{
+		"fatal: Could not read from remote repository.":                                            ssh,
+		"fatal: could not read Username for 'https://git.example.com': terminal prompts disabled":  https,
+		"fatal: could not read Password for 'https://git.example.com': terminal prompts disabled":  https,
+		"fatal: failed to write commit object":                                                     sign,
+		"error: unable to sign the tag":                                                            sign,
+		"open /home/op/.config/gh/hosts.yml: operation not permitted":                              "gh auth login --insecure-storage",
+		"cat: /home/op/other: Operation not permitted":                                             "outside the policy's read/write roots",
+		"open /x: operation not permitted\nfatal: Could not read from remote repository.\nmore of": ssh,
+	} {
+		if v := run(line); len(v) != 1 || v[0].Kind != "filesystem" || !strings.Contains(v[0].Detail, want) {
+			t.Errorf("%q: %+v, want %q", line, v, want)
+		}
+	}
+	if v := run("fatal: repository not found"); len(v) != 0 {
+		t.Errorf("an ordinary failure is no refusal: %+v", v)
+	}
+	pol.Network = sandbox.NetNone
+	if v := run("ssh: Could not resolve hostname git.example.com\nfatal: Could not read from remote repository."); len(v) != 1 || v[0].Kind != "network" {
+		t.Errorf("with the network off only the network is named: %+v", v)
+	}
+}
+
+func TestSeatbelt_ASavedHostKeyIsNoRefusal(t *testing.T) {
+	b, err := sandbox.Restricted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := sandbox.Policy{WorkDir: t.TempDir(), Limits: sandbox.Limits{Wall: 10 * time.Second}, Enforce: true}
+	lines := "update_known_hosts: known hosts file /home/op/.ssh/known_hosts2 inaccessible: Operation not permitted\n" +
+		"fatal: unable to get credential storage lock in 1000 ms: Operation not permitted\n" +
+		"fatal: unable to write credential store: Operation not permitted"
+	for extra, refused := range map[string]bool{"": false, "\ncat: /home/op/x: Operation not permitted": true} {
+		res, err := b.Run(context.Background(), sandbox.Command{Shell: "echo " + q(lines+extra) + " >&2"}, pol)
+		if err != nil || res.ExitCode != 0 || res.Refused() != refused {
+			t.Errorf("with %q: refused=%v %+v err=%v", extra, res.Refused(), res.Violations, err)
+		}
+	}
+}

@@ -182,6 +182,7 @@ type Policy struct {
 	ReadRoots  []string
 	WriteRoots []string
 	DenyRoots  []string
+	Opens      []string
 	Network    NetworkMode
 	Allow      []string
 	Env        EnvPolicy

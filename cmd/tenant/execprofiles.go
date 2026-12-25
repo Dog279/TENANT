@@ -78,6 +78,7 @@ type execProfile struct {
 	Backend  string
 	Policy   sandbox.Policy
 	Fallback string
+	Builtin  bool
 }
 
 type execProfileStore struct {
@@ -330,7 +331,7 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 }
 
 func applyBuiltinProfile(p *execProfile, surface string, enforce bool, set map[string]string) map[string]string {
-	p.Policy.Enforce, p.Policy.Network = enforce, sandbox.NetInherit
+	p.Builtin, p.Policy.Enforce, p.Policy.Network = true, enforce, sandbox.NetInherit
 	p.Policy.WriteRoots = builtinWriteRoots()
 	if surface != surfaceCronExec && surface != surfaceCronShell {
 		p.Policy.HostPass = []string{"SSH_AUTH_SOCK"}
@@ -593,10 +594,12 @@ func pickPython(candidates [][]string, look func(string) (string, error), standI
 }
 
 func sandboxStarter(cfgDir, dataDir string) func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
-	return profileStarter(func(ctx context.Context) (execProfile, string, error) {
-		surface := execSurfaceFrom(ctx)
-		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
-	})
+	return func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
+		return profileStarter(func(ctx context.Context) (execProfile, string, error) {
+			surface := execSurfaceFrom(ctx)
+			return withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, nil
+		})(ctx, command, log)
+	}
 }
 
 func profileStarter(resolve func(ctx context.Context) (execProfile, string, error)) func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
@@ -690,6 +693,9 @@ func applyConfinedDefaults(p *execProfile) {
 	p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, confinedDenyRoots()...)...)
 	if !envScoped(p.Policy.Env) {
 		p.Policy.Env = envAllowlist(nil, nil)
+	}
+	if p.Builtin && p.Backend == "restricted" && !slices.Contains(p.Policy.Env.Pass, agentVar) && p.Policy.Env.Set[agentVar] == "" {
+		p.Policy.DenyRoots = dedupeNonEmpty(append(p.Policy.DenyRoots, agentPath())...)
 	}
 }
 
@@ -861,7 +867,7 @@ type (
 func sandboxRunner(cfgDir, dataDir string, confirm confirmFunc) runnerFunc {
 	return func(ctx context.Context, command string, timeout time.Duration) (string, error) {
 		surface := execSurfaceFrom(ctx)
-		return profileRunner(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, confirm)(ctx, command, timeout)
+		return profileRunner(withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, confirm)(ctx, command, timeout)
 	}
 }
 

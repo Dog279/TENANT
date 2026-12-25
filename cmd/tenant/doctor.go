@@ -258,6 +258,7 @@ func checkExecSandbox(ctx context.Context, e *doctorEnv) checkResult {
 	}
 	lines := append(notes, execProfileLines(probes)...)
 	lines = append(lines, envSecretLines(probes)...)
+	lines = append(lines, ghLoginLines(probes)...)
 	if on, off := networkSuggestion(probes); on != "" {
 		lines = append(lines, on, off)
 	}

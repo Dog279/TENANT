@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -137,6 +138,7 @@ type surfaceProbe struct {
 	Fallback         string   `json:"fallback,omitempty"`
 	Exceptions       []string `json:"exceptions"`
 	EnvSecretLooking []string `json:"env_pass_secret_looking,omitempty"`
+	GitLogins        bool     `json:"git_logins"`
 }
 
 type restrictedProbe struct {
@@ -235,6 +237,7 @@ func probeSurface(ctx context.Context, name, cfgDir, dataDir string) surfaceProb
 		DenyRoots:  nonNilStrings(p.Policy.DenyRoots),
 		Fallback:   p.Fallback,
 		Exceptions: nonNilStrings(defaultExecProfiles.exceptions(name)),
+		GitLogins:  p.gitLogins(name),
 	}
 	if o, ok := defaultExecProfiles.lookup(name); ok {
 		s.EnvSecretLooking = secretLookingEnv(o.EnvPass)
@@ -311,8 +314,12 @@ func execProfileState(s surfaceProbe) string {
 	if s.Mode != refusalMode(true) {
 		mode = "dry run (what it refuses re-runs on the host, logged)"
 	}
-	return fmt.Sprintf("%s, %s, network %s; enforces filesystem=%s network=%s limits=%s env=%s",
-		ln, mode, s.Network, s.Caps.Filesystem, s.Caps.Network, s.Caps.Limits, s.Caps.Env)
+	logins := ""
+	if s.GitLogins {
+		logins = "; git and gh may use your logins (git_logins)"
+	}
+	return fmt.Sprintf("%s, %s, network %s; enforces filesystem=%s network=%s limits=%s env=%s%s",
+		ln, mode, s.Network, s.Caps.Filesystem, s.Caps.Network, s.Caps.Limits, s.Caps.Env, logins)
 }
 
 const (
@@ -389,29 +396,7 @@ func renderProbe(w io.Writer, r probeReport) {
 
 	fmt.Fprintln(w, "\nROOTS")
 	for _, g := range groupByRoots(r.Surfaces) {
-		fmt.Fprintf(w, "  %s  [%s]\n", strings.Join(g.names, ", "), g.s.Backend)
-		row := func(label string, vals []string, empty string) { sbxRows(w, "    ", 6, label, vals, empty) }
-		work := g.s.WorkDir
-		if work == "" {
-			work = "(set per run by the spawn site)"
-		}
-		row("work", []string{work}, "")
-		if note, fatal := workDirDenyNote(g.s.WorkDir, g.s.DenyRoots); note != "" {
-			label := "note"
-			if fatal {
-				label = "warn"
-			}
-			row(label, []string{note}, "")
-		}
-		row("read", g.s.ReadRoots, "(whole host, minus deny roots)")
-		row("write", g.s.WriteRoots, "(work dir only)")
-		row("deny", g.s.DenyRoots, "(none)")
-		if g.s.Network == sandbox.NetAllowlist.String() {
-			row("allow", g.s.Allow, "(nothing)")
-		}
-		if g.s.Caps != nil && g.s.Caps.Filesystem == sandbox.EnforceNone.String() {
-			fmt.Fprintf(w, "    note   the %s backend does not enforce filesystem roots; they bind only under a confining backend\n", g.s.Backend)
-		}
+		renderRoots(w, g)
 	}
 
 	fmt.Fprintln(w, "\nBACKENDS ON THIS HOST")
@@ -440,6 +425,38 @@ func renderProbe(w io.Writer, r probeReport) {
 	}
 }
 
+const loginsText = "a command of only git and gh may use the ssh agent, and read ~/.ssh/config, known_hosts and *.pub, " +
+	"~/.git-credentials, and gh's login when it is in a file (git_logins)"
+
+func renderRoots(w io.Writer, g rootGroup) {
+	fmt.Fprintf(w, "  %s  [%s]\n", strings.Join(g.names, ", "), g.s.Backend)
+	row := func(label string, vals []string, empty string) { sbxRows(w, "    ", 6, label, vals, empty) }
+	work := g.s.WorkDir
+	if work == "" {
+		work = "(set per run by the spawn site)"
+	}
+	row("work", []string{work}, "")
+	if note, fatal := workDirDenyNote(g.s.WorkDir, g.s.DenyRoots); note != "" {
+		label := "note"
+		if fatal {
+			label = "warn"
+		}
+		row(label, []string{note}, "")
+	}
+	row("read", g.s.ReadRoots, "(whole host, minus deny roots)")
+	row("write", g.s.WriteRoots, "(work dir only)")
+	row("deny", g.s.DenyRoots, "(none)")
+	if g.s.GitLogins {
+		row("logins", []string{loginsText}, "")
+	}
+	if g.s.Network == sandbox.NetAllowlist.String() {
+		row("allow", g.s.Allow, "(nothing)")
+	}
+	if g.s.Caps != nil && g.s.Caps.Filesystem == sandbox.EnforceNone.String() {
+		fmt.Fprintf(w, "    note   the %s backend does not enforce filesystem roots; they bind only under a confining backend\n", g.s.Backend)
+	}
+}
+
 func implName(name, impl string) string {
 	if impl == "" || impl == name {
 		return name
@@ -459,7 +476,7 @@ func groupByRoots(surfaces []surfaceProbe) []rootGroup {
 		key := strings.Join([]string{
 			s.Backend, s.Network, s.WorkDir,
 			strings.Join(s.ReadRoots, "\x00"), strings.Join(s.WriteRoots, "\x00"),
-			strings.Join(s.DenyRoots, "\x00"), strings.Join(s.Allow, "\x00"),
+			strings.Join(s.DenyRoots, "\x00"), strings.Join(s.Allow, "\x00"), strconv.FormatBool(s.GitLogins),
 		}, "\x01")
 		if i, ok := index[key]; ok {
 			groups[i].names = append(groups[i].names, s.Surface)
@@ -999,7 +1016,7 @@ func sandboxRun(ctx context.Context, args []string, out io.Writer) error {
 	case o.workDir != "":
 		workNote = "--workdir"
 	}
-	pol, applied := sandboxRunPolicy(o.surface, p.Policy, o.timeout)
+	pol, applied := sandboxRunPolicy(o.surface, withLogins(p, o.surface, o.command).Policy, o.timeout)
 
 	caps := viewCaps(be.Probe(ctx))
 	name := implName(be.Name(), caps.Backend)

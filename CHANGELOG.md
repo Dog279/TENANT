@@ -5,6 +5,26 @@ Releases page.
 
 ## Unreleased
 
+- **On macOS, `git` and `gh` use your logins in the sandbox without asking.** A command made
+  only of `git` and `gh` calls (`cd <folder>` may stand between them) can use the ssh agent
+  and read `~/.ssh/config`, `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and
+  gh's login when gh keeps it in a file. Scheduled jobs too. It applies to the git commands
+  that reach a remote (`push`, `fetch`, `pull`, `clone`, `ls-remote`, `submodule`, `lfs`), with
+  everyday local ones beside them (`add`, `commit`, `merge` and the like), and to gh's everyday
+  ones; not to `gh auth token`, gh extensions, `git -c`, `git submodule foreach` or an option
+  that names a program (`--upload-pack`). Private key files stay closed, and so does the keychain. **Still asks:** a login in the keychain, which is where
+  both Apple's git and `gh auth login` keep it. For GitHub, `gh auth login
+  --insecure-storage` and then `gh auth setup-git` make both work; the token is then in a
+  file your other programs can read. Also a key that is not in the agent (`ssh-add` it), and
+  a command with anything else in it, such as `gh pr list | head`. **The price:** whatever
+  git or gh runs has the same reach. A hook that an earlier command left in a repository can
+  log in as you to any host that accepts your keys, sign with them, and can read gh's login and
+  `~/.git-credentials` and send them away. It stays in the sandbox otherwise. To turn it off:
+  `"exec_profiles": {"default": {"git_logins": false}}`; a running Tenant reads it within
+  seconds. A profile with `"enforce": true` or a named backend does not have it. No sandboxed
+  command can connect to this Mac's own ssh port, 22, any more, and no other command of the
+  built-in profile can use the ssh agent that Tenant was started with: before, one that found
+  its socket could. `"env_pass": ["SSH_AUTH_SOCK"]` on a surface gives it to all of them (TEN-748).
 - **Security: on macOS, commands run in an enforcing sandbox by default.** Every command the
   agent runs on the Mac Tenant runs on, scheduled jobs included, can now write only to
   Desktop, Documents, Downloads and the temp folders, and cannot read Tenant's own folders,
@@ -21,9 +41,9 @@ Releases page.
   `research` and the evals, which have nobody to ask. **A command still running at its
   timeout is now ended**, not moved to the background: that is 120 seconds unless the call
   says more, and 600 at most, so a long build or install has to be started in the
-  background. **Check these after the update:** `git` over ssh, private `git` over HTTPS,
-  and tools that keep a login in a credential store (`gh`, `aws`, `kubectl`, `docker`) ask
-  each time, and fail in a scheduled job; a scheduled job that writes elsewhere needs its
+  background. **Check these after the update:** `git` and `gh` with
+  a login in the keychain, and tools that keep one in a credential store (`aws`, `kubectl`,
+  `docker`), ask each time, and fail in a scheduled job; a scheduled job that writes elsewhere needs its
   folder in `write_roots`. A setup with `"enforce": true` keeps its stricter profile: remove
   the key to get this one. The same longer list applies to the `container` backend and to
   local MCP servers: a container folder that holds a listed file is refused. Copying a
@@ -43,7 +63,8 @@ Releases page.
   on this computer without a login** (a development server, a database, another program's
   control port or socket, a terminal multiplexer other than those two), and through such a
   program it can do what that program can. The sandbox closes Tenant's own files and
-  browser, the credential stores, the ssh agent's variable, `screen` and tmux sockets and the
+  browser, the credential stores, the ssh agent (but not to git and gh, above), `screen` and
+  tmux sockets and the
   container engine sockets it knows; `"network": "none"` for a surface closes the rest, at
   the cost of every command that needs the network. The network stays on by default.
   `tenant sandbox probe`, `tenant doctor` and `tenant security audit`

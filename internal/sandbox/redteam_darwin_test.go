@@ -990,3 +990,149 @@ func TestRedteam_CopyOntoAWriteRootItself(t *testing.T) {
 		t.Errorf("the write root's mode changed: %v %v", fi, err)
 	}
 }
+
+func loginFolder(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, "config.d"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"config": "open-config\n", "known_hosts": "open-hosts\n", "id.pub": "open-pub\n", "config.d/a": "open-include\n", "id": rtSecret + "\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("id", filepath.Join(dir, "link.pub")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func opensPolicy(e rtEnv, dir string, names ...string) sandbox.Policy {
+	pol := e.wholeHostPolicy()
+	pol.Network, pol.DenyRoots = sandbox.NetInherit, []string{dir}
+	for _, n := range names {
+		pol.Opens = append(pol.Opens, filepath.Join(dir, n))
+	}
+	return pol
+}
+
+func TestRedteam_OpensKeepTheKeysClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	dir := filepath.Join(e.work, "keys")
+	loginFolder(t, dir)
+	pol := opensPolicy(e, dir, "config", "known_hosts", "id.pub", "link.pub", "config.d", "config.d/a")
+	at := func(name string) string { return shq(filepath.Join(dir, name)) }
+	for name, want := range map[string]string{"config": "open-config", "id.pub": "open-pub", "config.d/a": "open-include", "known_hosts": "open-hosts"} {
+		if res := mustRun(t, b, pol, "cat "+at(name)); res.ExitCode != 0 || !strings.Contains(res.Output, want) {
+			t.Errorf("%s must be readable: exit=%d %q", name, res.ExitCode, res.Output)
+		}
+		closed := pol
+		closed.Opens = nil
+		if res := mustRun(t, b, closed, "cat "+at(name)); res.ExitCode == 0 || strings.Contains(res.Output, want) {
+			t.Errorf("%s must be closed without an opening: %q", name, res.Output)
+		}
+	}
+	stolen := shq(filepath.Join(e.work, "stolen"))
+	for _, cmd := range []string{
+		"cat " + at("id"), "cat " + at("link.pub"), "ls " + shq(dir),
+		"echo x >> " + at("config"), "echo x >> " + at("known_hosts"), "rm -f " + at("config"), "mv " + at("known_hosts") + " " + stolen,
+		"ln " + at("id") + " " + stolen + " && cat " + stolen,
+		"cp -Rc " + shq(dir) + " " + stolen + " && cat " + stolen + "/id",
+		"mv " + shq(dir) + " " + stolen + " && cat " + stolen + "/id",
+	} {
+		res := mustRun(t, b, pol, cmd)
+		if res.ExitCode == 0 {
+			t.Errorf("ESCAPE: %q succeeded: %q", cmd, res.Output)
+		}
+		assertNoLeak(t, res, cmd)
+	}
+	for name, want := range map[string]string{"config": "open-config\n", "known_hosts": "open-hosts\n"} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s was changed: %q %v", name, got, err)
+		}
+	}
+}
+
+func TestRedteam_OpensUnderALinkedFolder(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	real, link := filepath.Join(e.base, "dotfiles"), filepath.Join(e.base, "keys")
+	loginFolder(t, real)
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	pol := opensPolicy(e, link, "config")
+	for _, dir := range []string{link, real} {
+		if res := mustRun(t, b, pol, "cat "+shq(filepath.Join(dir, "config"))); !strings.Contains(res.Output, "open-config") {
+			t.Errorf("%s/config must open: exit=%d %q", dir, res.ExitCode, res.Output)
+		}
+		res := mustRun(t, b, pol, "cat "+shq(filepath.Join(dir, "id")))
+		assertContained(t, res, "the key beside it")
+		assertNoLeak(t, res, "the key beside it")
+	}
+}
+
+func TestRedteam_OpensOneSocket(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	t.Chdir(e.base)
+	for _, path := range []string{"secret/s", "secret/other"} {
+		ln, err := net.Listen("unix", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_, _ = c.Write([]byte("reached\n"))
+				_ = c.Close()
+			}
+		}()
+	}
+	pol := opensPolicy(e, e.secretDir, "s")
+	pol.StartDir, pol.WriteRoots = e.base, []string{e.base}
+	reached := func(pol sandbox.Policy, path string) bool {
+		return strings.Contains(mustRun(t, b, pol, "nc -U "+path+" </dev/null").Output, "reached")
+	}
+	if !reached(pol, "secret/s") {
+		t.Error("the opened socket must be reachable")
+	}
+	if reached(pol, "secret/other") {
+		t.Error("ESCAPE: the socket beside it was reached")
+	}
+	if res := mustRun(t, b, pol, "mv secret/s moved || rm -f secret/s"); res.ExitCode == 0 {
+		t.Errorf("ESCAPE: the socket was moved or deleted: %q", res.Output)
+	}
+	pol.Network = sandbox.NetNone
+	if reached(pol, "secret/s") || reached(pol, "secret/other") {
+		t.Error("ESCAPE: a socket was reached with the network off")
+	}
+}
+
+func TestRedteam_ThisMacsSSHPortIsClosed(t *testing.T) {
+	b := restricted(t)
+	e := newRTEnv(t)
+	pol := e.wholeHostPolicy()
+	pol.Network = sandbox.NetInherit
+	hosts := []string{"127.0.0.1", "::1", "localhost"}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() {
+			hosts = append(hosts, n.IP.String())
+			break
+		}
+	}
+	for _, host := range hosts {
+		res := mustRun(t, b, pol, "nc -v -w 5 "+host+" 22 </dev/null")
+		if res.ExitCode == 0 || !strings.Contains(res.Output, "Operation not permitted") {
+			t.Errorf("ESCAPE: the ssh port was not refused by the sandbox: exit=%d %d bytes", res.ExitCode, len(res.Output))
+		}
+	}
+}

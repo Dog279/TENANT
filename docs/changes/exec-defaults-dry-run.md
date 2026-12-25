@@ -10,8 +10,9 @@ macOS-only, and Linux and Windows run commands on the host until the container b
 > Desktop, Documents, Downloads, the temp folder and `/tmp`, keeps the network on (for
 > `cron-shell` too), keeps the real `HOME`, and denies everything on the file tools' secret list.
 > A command starts in its `workdir`, or in the home folder, without being allowed to write there.
-> A refusal asks (`os_exec_unsandboxed`); an unattended job fails. `SSH_AUTH_SOCK` is not passed
-> to a sandboxed command; the approved re-run of an interactive one gets it.
+> A refusal asks (`os_exec_unsandboxed`); an unattended job fails. `SSH_AUTH_SOCK` is passed
+> only to a command made of git and gh calls (`git_logins`); the approved re-run of an interactive
+> command gets it too.
 > `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
 > names a backend keeps the stricter profile it had: no added write folders, and no network for
 > `cron-shell` unless it names a backend. Linux and Windows still run on the host.
@@ -205,6 +206,14 @@ An entry with a wrong value (`"off"`) is skipped whole and leaves the network on
 Tenant may not say so. On macOS `"network": "full"` leaves the network on, as `inherit` does, and
 ends the suggestion for that surface; on `container` it opens the network.
 
+**Keep git and gh away from your logins**, for every surface or one:
+```json
+"exec_profiles": { "default": { "git_logins": false } }
+```
+They then ask each time, as `aws` does. For one surface, put `git_logins` in that surface's entry; an
+entry of its own replaces the `default` one, so repeat the `deny_roots`, `write_roots`, `env_pass`
+and `network` you have there.
+
 **Turn the sandbox off** everywhere, or for one surface only. A surface with an entry of its own
 needs the key there too:
 ```json
@@ -245,7 +254,8 @@ refused in a dry run too.
   without a login**: a development server, a database, another program's control port or socket, a
   terminal multiplexer other than the ones named here. Through such a program it can do what that
   program can, outside the sandbox. The sandbox closes Tenant's own files and browser, the
-  credential stores, the ssh agent's variable, the sockets of `screen` and tmux in their usual
+  credential stores, the ssh agent Tenant was started with (git and gh get it), port 22 of this Mac,
+  the sockets of `screen` and tmux in their usual
   folders, and the container engine sockets it knows (those in a denied folder). `"network": "none"`
   for a surface closes the rest, at the cost of every command that needs the network.
 - **On macOS a sandboxed command can read the starting environment and the arguments of the user's
@@ -285,6 +295,10 @@ refused in a dry run too.
 - **A background command and `os_python` cannot ask to leave the sandbox.** A refusal there is an
   error of the command. The same goes for every command of `tenant os`, `mcp-memory --tools`,
   `orchestrate`, `research` and the evals, which have nobody to ask.
+- **git and gh keep asking when the login is in the keychain**, and so does a command with a pipe, a
+  variable, `$(...)`, a heredoc, `git rebase`, `git stash`, `git config`, `git -c` or another program
+  in it. An ssh `Include` in `~/.ssh` outside `config.d` is skipped by ssh, a `ControlPath` in `~/.ssh`
+  fails, and signed commits ask.
 - **A program other than `git` that needs the keychain** fails, usually without a request.
 - **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many
   accounts: the profile lists the credential stores of every account, system accounts included,

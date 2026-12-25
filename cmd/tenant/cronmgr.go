@@ -431,7 +431,7 @@ func runCronShell(ctx context.Context, command, cfgDir, dataDir string) (string,
 		return "", fmt.Errorf("the job was not run: %w", err)
 	}
 	p.Policy.WorkDir = dir
-	return runSandboxShell(ctx, command, p)
+	return runSandboxShell(ctx, command, withLogins(p, surfaceCronShell, command))
 }
 
 func scrubbedEnv() []string {

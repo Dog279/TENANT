@@ -542,14 +542,14 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   surface's commands in `container`, which sees none of the Mac's processes.
   **While the network is open, a sandboxed command can reach whatever listens
   on this computer without a login**: a development server, a database, another
-  program's control port or socket, an ssh agent whose socket it finds, a
-  terminal multiplexer other than the ones named here. Through such a program
+  program's control port or socket, an ssh agent other than the one Tenant was
+  started with, a terminal multiplexer other than the ones named here. Through such a program
   it can do what that program can, outside the sandbox. On macOS the sandbox
   closes Tenant's own files and browser (its profile folder, and ports 47700 to
   47763, one of which is its control port; Tenant's web proxy refuses these on
   this computer and on a private network too, whatever `--web-private-network`
-  allows), the credential stores, the ssh
-  agent's variable, the sockets of `screen` and tmux in their usual folders
+  allows), the credential stores, the ssh agent Tenant was started
+  with (except as below), port 22 of this Mac, the sockets of `screen` and tmux in their usual folders
   (`.screen`, `/tmp/uscreens`, `/tmp/screens`, `tmux-<uid>`; not one started
   with a socket path of its own), and the container engine sockets that are in
   a denied folder. `"network": "none"` for a surface closes the rest, at the
@@ -560,6 +560,25 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   network is on. In a chat, a command that then misses the network may ask to
   run outside the sandbox, where it has no file boundary either, so `none` suits
   a surface whose commands do not need the network, scheduled shell jobs first.
+  **On macOS a command made only of `git` and `gh` calls gets the operator's
+  logins** (the built-in profile, scheduled jobs included; `"git_logins":
+  false` turns it off). It can use the ssh agent and read `~/.ssh/config`,
+  `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and gh's
+  `hosts.yml` when a token is in it. Private key files, the keychain, GnuPG and
+  every other credential store stay closed. This is given to the whole command,
+  so **anything git or gh starts has it too**: a hook, a filter or a setting
+  that an earlier sandboxed command wrote in a repository can authenticate as
+  the operator to every host that accepts his keys, run commands there, sign
+  with the keys, and read and send away the logins in those files. The rule
+  about the command's text keeps the allowance to where it is needed, and turns
+  away a text that itself names a program for git to run; it is not a boundary
+  against a hostile repository. Other commands cannot use the agent named in
+  Tenant's own `SSH_AUTH_SOCK`, or replace its socket, unless `env_pass` or
+  `env_set` gives it to them; an agent Tenant does not know of stays open to
+  any command that finds its socket. The sandbox closes port 22 of this Mac, so
+  the agent is no direct way out of it; another machine that accepts the key,
+  or an ssh server on another port, is not closed. A fleet machine reached this
+  way is not seen by the check that asks before `ssh` to it.
   - Recognised: an absolute path; `~`; `$HOME`, `%USERPROFILE%`,
     `$env:APPDATA` and the like; a relative path, read from the folder the
     command starts in, from the last four folders named earlier in the command,
@@ -928,6 +947,10 @@ What a proof does not cover:
 
 ## Security Document Changelog
 
+- 2026-12-24 (TEN-748): on macOS a command of only git and gh may use the ssh
+  agent and the logins kept in files; what a hook gains by it is written down.
+  The agent is closed to every other command of that profile, and this Mac's
+  ssh port to every sandboxed command.
 - 2026-12-24 (TEN-748): commands on macOS are confined by default, and the sandbox
   denies the file tools' whole secret list. Renaming or cloning a folder above a
   denied file no longer opens it, a socket inside a denied folder cannot be
