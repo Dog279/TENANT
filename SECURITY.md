@@ -567,8 +567,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   **On macOS a command made only of `git` and `gh` calls gets the operator's
   logins** (the built-in profile, scheduled jobs included; `"git_logins":
   false` turns it off). It can use the ssh agent and read `~/.ssh/config`,
-  `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and gh's
-  `hosts.yml` when a token is in it. Private key files, the keychain, GnuPG and
+  `config.d`, `known_hosts`, `known_hosts2` and `*.pub`, `~/.git-credentials`,
+  and gh's `hosts.yml` and `config.yml` when a token is in `hosts.yml`. Private
+  key files, the keychain, GnuPG and
   every other credential store stay closed. This is given to the whole command,
   so **anything git or gh starts has it too**: whatever git or gh run from the
   repository or its remote, not only what an earlier command wrote. A hook, a

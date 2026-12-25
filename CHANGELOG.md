@@ -7,8 +7,8 @@ Releases page.
 
 - **On macOS, `git` and `gh` use your logins in the sandbox without asking.** A command made
   only of `git` and `gh` calls (`cd <folder>` may stand between them) can use the ssh agent
-  and read `~/.ssh/config`, `config.d`, `known_hosts` and `*.pub`, `~/.git-credentials`, and
-  gh's login when gh keeps it in a file. Scheduled jobs too. It applies only to what
+  and read `~/.ssh/config`, `config.d`, `known_hosts`, `known_hosts2` and `*.pub`,
+  `~/.git-credentials`, and gh's `hosts.yml` and `config.yml` when gh keeps its login in a file. Scheduled jobs too. It applies only to what
   is on a list: the git commands that reach a remote (`push`, `fetch`, `pull`, `clone`,
   `ls-remote`, `submodule update`), with everyday local ones beside them (`add`, `commit`,
   `merge` and the like), gh's everyday ones, and for each of them the options known not to name
@@ -132,7 +132,7 @@ Releases page.
   stay where they are. **A command that does run on a fleet machine is still not sandboxed,
   on a Mac either,** unless the `sandbox` key of that machine's `child.json` says so. Name
   the machine in the task when you want something run there, and in the prompt of a scheduled
-  prompt job (TEN-748).
+  prompt job (TEN-747).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter
