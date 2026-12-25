@@ -672,7 +672,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	if sched != nil {
 		life.StartFunc(lifecycle.Drain, "improve scheduler", lifecycle.Subsystem, "improve", sched.Stop)
 	}
-	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, prog: evalProg, effects: &skillEffects{c: c, pf: pf, st: skillStore, prog: evalProg, base: ctx}}
+	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, prog: evalProg, effects: &skillEffects{c: c, pf: pf, st: skillStore, prog: evalProg, base: ctx}, checks: newOwnChecks(ctx, c, st.episodic, router, log)}
 	dashMgr.mcp = dashMCP{m: mcpCtl}
 	dashMgr.integrations = dashIntegrations{c: newSkillCfgControl(c.cfgDir, skillKinds, mainTools.SetPluginEnabled)}
 	dashMgr.agents = newDashAgents(&agentControl{cfgDir: c.cfgDir, rt: rt})

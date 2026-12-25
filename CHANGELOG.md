@@ -5,6 +5,11 @@ Releases page.
 
 ## Unreleased
 
+- **Checks from your own work on the Quality page.** A new card under Skills lists the
+  proposed and live checks with their points and full requests, with Accept and Dismiss in
+  the row. "Draft from good answers" does what `tenant improve check draft --marked` does, in
+  the background, and the card shows how many were drafted or why it failed. A check file
+  that cannot be used is shown with the reason.
 - **Quality checks from your own work.** `tenant improve check draft` turns a turn you were
   happy with (`--run <id>`, or `--marked` for the ones you marked good) into a quality check:
   the request, and 4 to 10 points a good answer must contain. A draft waits in

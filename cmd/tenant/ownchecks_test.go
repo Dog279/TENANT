@@ -115,8 +115,8 @@ func TestCheckDraft_MarkedTakesTheNewestGoodTurnsWithNoCheck(t *testing.T) {
 	r.turn(t, "task bad", "r3", episodic.FeedbackUndo)
 	r.turn(t, "task unmarked", "r4", "")
 	newest := r.turn(t, "task three", "r5", episodic.FeedbackAck)
-	if err := r.fromMarked(ctx, 2); err != nil {
-		t.Fatal(err)
+	if tally, err := r.fromMarked(ctx, 2); err != nil || tally.String() != "2 drafted" {
+		t.Fatalf("%s, %v", tally, err)
 	}
 	if err := moveCheck(r.said, r.dataDir, newest, checksDismissed, checksProposed); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestCheckDraft_MarkedTakesTheNewestGoodTurnsWithNoCheck(t *testing.T) {
 	if got := where(); got != ",proposed,dismissed" {
 		t.Fatalf("after two: %s\n%s", got, r.said)
 	}
-	if err := r.fromMarked(ctx, 5); err != nil {
+	if _, err := r.fromMarked(ctx, 5); err != nil {
 		t.Fatal(err)
 	}
 	if got := where(); got != "proposed,proposed,dismissed" || len(r.fake.Generated) != 3 {

@@ -239,6 +239,10 @@ ungraded; a verdict is never guessed.
 - `tenant improve check list` and `show <id>` print the checks; `accept <id>` makes a proposed
   one live, `dismiss <id>` sets a proposed or live one aside. The files are plain task files, so
   you can edit the points before you accept.
+- The Quality page's "Checks from your work" card does the same without the command line: it
+  lists the proposed and live checks with their points and requests, with Accept and Dismiss in
+  the row, and "Draft from good answers" does what `draft --marked` does, in the background, one
+  run at a time. A file that cannot be used is a row with the reason.
 - `tenant eval --subset own` runs the live ones. They also run when a skill is measured. They are
   not part of `full`, so the nightly run leaves them out.
 - They run on the same restricted tools as every other check: nothing that needs approval, no

@@ -12,6 +12,7 @@ type dashEval struct {
 	prog    *evalProgress
 	quality qualityModelCtl
 	effects *skillEffects
+	checks  *ownChecks
 }
 
 func (d dashEval) SkillEffects() map[string]dashboard.SkillEffectView { return d.effects.views() }

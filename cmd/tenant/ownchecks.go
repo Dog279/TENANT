@@ -140,7 +140,8 @@ func improveCheckDraft(ctx context.Context, c *commonFlags, run string, limit in
 	if run != "" {
 		return d.fromRun(ctx, run)
 	}
-	return d.fromMarked(ctx, limit)
+	_, err = d.fromMarked(ctx, limit)
+	return err
 }
 
 type checkDrafter struct {
@@ -149,6 +150,15 @@ type checkDrafter struct {
 	episodic *episodic.Store
 	model    func() (router *model.Router, role model.Role, note string)
 	out      io.Writer
+}
+
+type draftTally struct{ drafted, refused int }
+
+func (t draftTally) String() string {
+	if t.refused == 0 {
+		return fmt.Sprintf("%d drafted", t.drafted)
+	}
+	return fmt.Sprintf("%d drafted, %d not drafted", t.drafted, t.refused)
 }
 
 func (d checkDrafter) fromRun(ctx context.Context, run string) error {
@@ -167,13 +177,14 @@ func (d checkDrafter) fromRun(ctx context.Context, run string) error {
 		fmt.Fprintf(d.out, "%s was already drafted: it is in %s\n", id, checksDir(d.dataDir, folder))
 		return nil
 	}
-	return d.draft(ctx, []*episodic.Episode{ep})
+	_, err = d.draft(ctx, []*episodic.Episode{ep})
+	return err
 }
 
-func (d checkDrafter) fromMarked(ctx context.Context, limit int) error {
+func (d checkDrafter) fromMarked(ctx context.Context, limit int) (draftTally, error) {
 	ids, err := d.episodic.AckedEpisodeIDs(ctx, d.agentID)
 	if err != nil {
-		return err
+		return draftTally{}, err
 	}
 	slices.Sort(ids)
 	slices.Reverse(ids)
@@ -185,12 +196,12 @@ func (d checkDrafter) fromMarked(ctx context.Context, limit int) error {
 		}
 		ep, err := d.episodic.Get(ctx, epID)
 		if err != nil {
-			return err
+			return draftTally{}, err
 		}
 		id := checkID(ep)
 		folder, err := draftedIn(d.dataDir, id)
 		if err != nil {
-			return err
+			return draftTally{}, err
 		}
 		if folder == "" && !seen[id] {
 			seen[id] = true
@@ -199,42 +210,45 @@ func (d checkDrafter) fromMarked(ctx context.Context, limit int) error {
 	}
 	if len(turns) == 0 {
 		fmt.Fprintln(d.out, "no turn marked good is waiting for a check")
-		return nil
+		return draftTally{}, nil
 	}
 	return d.draft(ctx, turns)
 }
 
-func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) error {
+func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) (tally draftTally, err error) {
 	router, role, note := d.model()
 	if router == nil {
-		return errors.New("there is no model to draft with")
+		return tally, errors.New("there is no model to draft with")
 	}
 	if note != "" {
 		fmt.Fprintln(d.out, strings.Replace(note, "graded", "drafted", 1))
 	}
 	llm, _, err := router.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
 	if err != nil {
-		return fmt.Errorf("resolve the model: %w", err)
+		return tally, fmt.Errorf("resolve the model: %w", err)
 	}
 	for _, ep := range turns {
 		draft, err := improve.DraftCheck(ctx, llm, ep.Prompt, ep.Response)
 		switch {
 		case errors.Is(err, improve.ErrDraftUnreadable):
 			fmt.Fprintf(d.out, "not drafted: %s\n    %v\n", checkLine(ep.Prompt, 70), err)
+			tally.refused++
 			continue
 		case err != nil:
-			return err
+			return tally, err
 		case !draft.SelfContained:
 			fmt.Fprintf(d.out, "not drafted: %s\n    it does not stand on its own: %s\n", checkLine(ep.Prompt, 70), cmp.Or(draft.WhyNot, "no reason given"))
+			tally.refused++
 			continue
 		}
 		id, err := writeProposedCheck(d.dataDir, ep, draft.Points)
 		if err != nil {
-			return err
+			return tally, err
 		}
+		tally.drafted++
 		fmt.Fprintf(d.out, "drafted %s, %d points: %s\n", id, len(draft.Points), checkLine(ep.Prompt, 70))
 	}
-	return nil
+	return tally, nil
 }
 
 func checkID(ep *episodic.Episode) string {

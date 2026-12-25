@@ -104,6 +104,46 @@ func (v SkillEffectView) Direction() string {
 	return "steady"
 }
 
+type OwnCheckControl interface {
+	OwnChecks() *OwnChecksView
+	AcceptCheck(id string) error
+	DismissCheck(id string) error
+	DraftChecks() (string, error)
+}
+
+type OwnChecksView struct {
+	Checks   []OwnCheckView
+	Drafting bool
+	Drafted  string
+	Failed   string
+}
+
+func (v OwnChecksView) Waiting() int {
+	n := 0
+	for _, c := range v.Checks {
+		if !c.Live && c.Broken == "" {
+			n++
+		}
+	}
+	return n
+}
+
+type OwnCheckView struct {
+	ID      string
+	Title   string
+	Request string
+	Points  []string
+	Live    bool
+	Broken  string
+}
+
+func (c OwnCheckView) State() string {
+	if c.Live {
+		return "Live"
+	}
+	return "Waiting for your OK"
+}
+
 type evalSkillRow struct {
 	SkillView
 	Effect SkillEffectView
@@ -132,6 +172,9 @@ func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /eval/schedule", s.handleEvalScheduleForm)
 	mux.HandleFunc("POST /eval/run", s.handleEvalRunForm)
 	mux.HandleFunc("POST /eval/skill/measure", s.handleEvalSkillMeasureForm)
+	mux.HandleFunc("POST /eval/check/accept", s.handleEvalCheckAcceptForm)
+	mux.HandleFunc("POST /eval/check/dismiss", needConfirm(nil, s.handleEvalCheckDismissForm))
+	mux.HandleFunc("POST /eval/check/draft", s.handleEvalCheckDraftForm)
 	mux.HandleFunc("POST /eval/quality-model", s.handleEvalQualityModelForm)
 	mux.HandleFunc("POST /eval/quality-model/clear", s.handleEvalQualityModelClearForm)
 }
@@ -149,6 +192,7 @@ type evalPageData struct {
 	SkillsWaiting int
 	CanMeasure    bool
 	Measuring     bool
+	Checks        *OwnChecksView
 	Err           string
 	Msg           string
 }
@@ -203,6 +247,9 @@ func (s *Server) evalData() evalPageData {
 	}
 	d.SkillsOn = s.skills != nil
 	d.Skills, d.SkillsWaiting, d.CanMeasure, d.Measuring = s.evalSkillRows()
+	if c, ok := s.eval.(OwnCheckControl); ok {
+		d.Checks = c.OwnChecks()
+	}
 	return d
 }
 
@@ -215,6 +262,46 @@ func (s *Server) handleEvalSkillMeasureForm(w http.ResponseWriter, r *http.Reque
 	msg, err := c.MeasureSkill(strings.TrimSpace(r.FormValue("name")))
 	if err != nil {
 		s.evalDone(w, r, "", s.flashFor(r.Context(), "skill measure", err, "Couldn't start measuring that skill."))
+		return
+	}
+	s.evalDone(w, r, msg, "")
+}
+
+func (s *Server) handleEvalCheckAcceptForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(OwnCheckControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	if err := c.AcceptCheck(strings.TrimSpace(r.FormValue("id"))); err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "check accept", err, "Couldn't accept that check."))
+		return
+	}
+	s.evalDone(w, r, "Check accepted.", "")
+}
+
+func (s *Server) handleEvalCheckDismissForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(OwnCheckControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	if err := c.DismissCheck(strings.TrimSpace(r.FormValue("id"))); err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "check dismiss", err, "Couldn't dismiss that check."))
+		return
+	}
+	s.evalDone(w, r, "Check dismissed.", "")
+}
+
+func (s *Server) handleEvalCheckDraftForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(OwnCheckControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	msg, err := c.DraftChecks()
+	if err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "check draft", err, "Couldn't start drafting."))
 		return
 	}
 	s.evalDone(w, r, msg, "")

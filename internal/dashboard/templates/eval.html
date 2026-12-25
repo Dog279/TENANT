@@ -88,6 +88,49 @@
 </div>
 {{end}}
 
+{{with .Checks}}
+<div class="card"{{if and .Drafting (not $.Measuring) (not $.Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+  <div class="card-head">Checks from your work{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
+  <div class="cronactions">
+    <form method="POST" action="/eval/check/draft" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/draft', {contentType:'form', retryMaxCount:0})">
+      <button type="submit" class="btn sm"{{if .Drafting}} disabled{{end}}>Draft from good answers</button>
+    </form>
+    {{if .Drafting}}<span class="loading">Drafting</span>{{end}}
+    {{if .Drafted}}<span class="dim">{{.Drafted}}</span>{{end}}
+    {{if .Failed}}<span class="risk">{{visibleText .Failed}}</span>{{end}}
+  </div>
+  {{range .Checks}}
+  <div class="soul-row">
+    {{if .Broken}}
+    <div>
+      <div class="nm">Can't be used</div>
+      <div class="risk">{{visibleText .Broken}}</div>
+    </div>
+    {{else}}
+    <div>
+      <div class="nm">{{visibleText .Title}} <span class="dim">({{.State}})</span></div>
+      <details><summary class="dim">{{len .Points}} point{{if ne (len .Points) 1}}s{{end}}</summary><ol>{{range .Points}}<li>{{visibleText .}}</li>{{end}}</ol></details>
+      <details><summary class="dim">Request</summary><pre class="recipe">{{visibleText .Request}}</pre></details>
+    </div>
+    <div class="cronactions">
+      {{if .Live}}
+      {{template "ui-confirm" (inline (confirm "/eval/check/dismiss" "Dismiss" "This check stops running." "id" .ID))}}
+      {{else}}
+      <form method="POST" action="/eval/check/accept" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/accept', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <button type="submit" class="btn on sm">Accept</button>
+      </form>
+      {{template "ui-confirm" (inline (confirm "/eval/check/dismiss" "Dismiss" "This request won't be drafted again." "id" .ID))}}
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{else}}
+  {{template "ui-empty" "No checks from your work yet."}}
+  {{end}}
+</div>
+{{end}}
+
 <div class="card">
   <div class="card-head">How is my agent doing over time?</div>
   {{if .Chart}}{{.Chart}}<div class="dim mt">Red dots scored worse than the saved baseline.</div>
