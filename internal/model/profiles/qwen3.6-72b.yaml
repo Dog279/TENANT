@@ -14,7 +14,7 @@ tool_format: qwen
 supports_grammar: true
 max_tools_per_call: 5
 max_parallel_tools: 3
-plan_loop_ceiling: 10
+plan_loop_ceiling: 0
 capabilities:
   reasoning_depth: high
   code_quality: medium

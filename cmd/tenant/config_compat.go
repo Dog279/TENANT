@@ -42,7 +42,6 @@ const (
 	defaultEmbedDim      = config.DefaultEmbedDim
 	defaultVLLMToolFmt   = config.DefaultVLLMToolFmt
 	currentSchemaVersion = config.CurrentSchemaVersion
-	defaultPlanCeiling   = config.DefaultPlanCeiling
 )
 
 var (

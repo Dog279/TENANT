@@ -712,13 +712,10 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	var stuckErr error
 	overflowCompacted, lastReq := false, assemble.Request{}
 	ceiling := profile.PlanLoopCeiling
-	if ceiling <= 0 {
-		ceiling = 5
-	}
 	if req.LoopCeiling != 0 {
 		ceiling = req.LoopCeiling
 	}
-	unlimitedLoop := ceiling < 0
+	unlimitedLoop := ceiling <= 0
 	var notRun []ToolCallResult
 
 	for iter := 1; unlimitedLoop || iter <= ceiling; iter++ {

@@ -153,13 +153,17 @@ func TestModels_AddRejectsEmpty(t *testing.T) {
 	}
 }
 
-func TestModels_CeilingRejectsNonPositive(t *testing.T) {
-	fc := &fakeModelCtl{}
+func TestModels_CeilingRejectsNegativeAndTakesZeroAsNoLimit(t *testing.T) {
+	fc := &fakeModelCtl{ceilingSet: 7}
 	s := modelServer(fc)
-	submitForm(t, s, "/models/ceiling", "ceiling=0")
+	submitForm(t, s, "/models/ceiling", "ceiling=-4")
 	submitForm(t, s, "/models/ceiling", "ceiling=abc")
-	if fc.ceilingSet != 0 {
+	if fc.ceilingSet != 7 {
 		t.Errorf("invalid ceiling should be rejected; got %d", fc.ceilingSet)
+	}
+	submitForm(t, s, "/models/ceiling", "ceiling=0")
+	if fc.ceilingSet != 0 {
+		t.Errorf("ceiling=0 should remove the limit; got %d", fc.ceilingSet)
 	}
 }
 

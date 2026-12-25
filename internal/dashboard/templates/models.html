@@ -81,12 +81,11 @@
 <div class="card">
   <div class="card-head">Advanced</div>
   <form method="POST" action="/models/ceiling" class="inline mb" data-on:submit__prevent__throttle.1s="@post('/models/ceiling', {contentType:'form', retryMaxCount:0})">
-    <label class="dim">Max steps per answer
-      <input type="number" name="ceiling" value="{{.Ceiling}}" min="1" max="200" class="cinput num">
+    <label class="dim">Max steps per answer (0 = no limit)
+      <input type="number" name="ceiling" value="{{.Ceiling}}" min="0" class="cinput num">
     </label>
     <button type="submit" class="btn sm">Save</button>
   </form>
-  <div class="dim mb">How many tool steps the agent may take before it must answer. Higher = more thorough, slower.</div>
   <form method="POST" action="/models/repeat" class="inline mb" data-on:submit__prevent__throttle.1s="@post('/models/repeat', {contentType:'form', retryMaxCount:0})">
     <label class="dim">Stop after identical steps
       <input type="number" name="repeat" value="{{.Repeat}}" min="0" max="200" class="cinput num">

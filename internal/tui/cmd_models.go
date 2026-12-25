@@ -129,15 +129,22 @@ func slashCeiling(m *model, line string) tea.Cmd {
 		return nil
 	}
 	if strings.TrimSpace(arg) == "" {
-		m.sysChat(fmt.Sprintf("loop ceiling = %d (max planner↔tool iterations per turn, per agent) — set with /ceiling <n>\n%s", m.cfg.Models.LoopCeiling(), repeatGuardLine(m.cfg.Models.RepeatGuard())))
+		shown := "no limit"
+		if n := m.cfg.Models.LoopCeiling(); n > 0 {
+			shown = strconv.Itoa(n)
+		}
+		m.sysChat(fmt.Sprintf("loop ceiling = %s (max planner↔tool iterations per turn, per agent) — set with /ceiling <n>, remove with /ceiling off\n%s", shown, repeatGuardLine(m.cfg.Models.RepeatGuard())))
 		return nil
 	}
 	if f := strings.Fields(arg); f[0] == "repeat" {
 		return slashRepeatGuard(m, f[1:])
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(arg))
+	if strings.TrimSpace(arg) == "off" {
+		n, err = 0, nil
+	}
 	if err != nil {
-		m.sysChat("usage: /ceiling <number>   (e.g. /ceiling 30)")
+		m.sysChat("usage: /ceiling <number>   (e.g. /ceiling 30), or /ceiling off for no limit")
 		return nil
 	}
 	status, err := m.cfg.Models.SetLoopCeiling(n)

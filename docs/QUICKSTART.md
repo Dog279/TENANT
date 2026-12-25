@@ -151,15 +151,18 @@ initial tune:
   `/model add ollama http://localhost:11434 openai`
 - `/model use <name> [<model>]` — switch primary (and optionally pin a variant)
 
-### Loop ceiling (initial tune)
-The agent runs a planner↔tool loop each turn. The **ceiling** caps how many tool
-calls it makes before it's forced to synthesize an answer:
+### Loop ceiling
+The agent runs a planner↔tool loop each turn. By default there is **no ceiling**: a
+turn takes as many steps as the task needs. Set one to cap how many tool calls it
+makes before it is forced to synthesize an answer:
 ```
 /ceiling          # show the current ceiling
-/ceiling 30       # raise it (long, multi-step tasks); lower it to keep turns short
+/ceiling 30       # at most 30 steps a turn
+/ceiling off      # no ceiling again (0 works too)
 ```
-Start around `20–30` for agentic work; lower if turns feel runaway, raise if the
-agent stops before finishing long tasks.
+The same setting is `plan_loop_ceiling` in `config.json` and `--plan-loop-ceiling`
+on the command line; 0 means no ceiling. Without one, a turn still ends when the
+repeat guard below fires, when a request times out, or when you stop it.
 
 A separate **repeat guard** ends a turn early when the agent makes the same tool
 calls and gets the same results back several rounds in a row (default 8). A poll

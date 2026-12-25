@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -275,8 +276,8 @@ func (mc *modelControl) LoopCeiling() int {
 func (mc *modelControl) SetLoopCeiling(n int) (string, error) {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
-	if n < 1 || n > 200 {
-		return "", fmt.Errorf("ceiling must be between 1 and 200")
+	if n < 0 {
+		return "", fmt.Errorf("ceiling must be 0 (no limit) or a positive number")
 	}
 	r := mc.ag.Router()
 	if r == nil {
@@ -291,7 +292,11 @@ func (mc *modelControl) SetLoopCeiling(n int) (string, error) {
 	if err != nil {
 		return "", errNotSaved(fmt.Sprintf("loop ceiling %d", n), err)
 	}
-	return fmt.Sprintf("loop ceiling → %d (updated %d role(s); applies next turn, incl. newly spawned sub-agents)", n, updated), nil
+	shown := strconv.Itoa(n)
+	if n == 0 {
+		shown = "no limit"
+	}
+	return fmt.Sprintf("loop ceiling → %s (updated %d role(s); applies next turn, incl. newly spawned sub-agents)", shown, updated), nil
 }
 
 func (mc *modelControl) RepeatGuard() int { return agent.RepeatGuard() }
