@@ -22,6 +22,7 @@ import (
 type CronControl interface {
 	Jobs() []CronJobView
 	Add(spec CronAddSpec) error
+	Edit(id string, e CronJobEdit) error
 	Remove(id string) error
 	SetEnabled(id string, on bool) error
 	RunNow(id string) error
@@ -68,6 +69,7 @@ func (s *Server) SetCron(c CronControl) { s.cron = c }
 func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /cron", s.handleCronPage)
 	mux.HandleFunc("POST /cron/add", s.handleCronAddForm)
+	mux.HandleFunc("POST /cron/edit", needConfirm(s.cronAsksFirst, s.handleCronEdit))
 	mux.HandleFunc("POST /cron/enable", s.handleCronEnableForm)
 	mux.HandleFunc("POST /cron/delete", needConfirm(nil, s.handleCronDeleteForm))
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
@@ -125,7 +127,6 @@ type cronPageData struct {
 	ExecOn     bool
 	Jobs       []CronJobView
 	AddKey     string
-	Days       []string
 	Err        string
 	Msg        string
 	Perms      *CronPermsView
@@ -135,7 +136,7 @@ type cronPageData struct {
 }
 
 func (s *Server) cronData(ctx context.Context) cronPageData {
-	d := cronPageData{layoutData: layoutData{Title: "Scheduled jobs", Page: "cron"}, Days: weekDays}
+	d := cronPageData{layoutData: layoutData{Title: "Scheduled jobs", Page: "cron"}}
 	if s.cron == nil {
 		return d
 	}
@@ -204,22 +205,16 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
-	spec := strings.TrimSpace(r.FormValue("spec"))
-	if spec == "" {
-		spec = strings.TrimSpace(r.FormValue("preset"))
+	spec, problem := cronSpecOf(r.Form)
+	if problem != "" {
+		s.cronDone(w, r, "", problem, false)
+		return
 	}
-	if spec == "custom" {
-		var problem string
-		if spec, problem = customSpec(r.Form); problem != "" {
-			s.cronDone(w, r, "", problem, false)
-			return
-		}
-	}
-	prompt := strings.TrimSpace(r.FormValue("prompt"))
+	prompt := cronPromptOf(r.Form)
 	kind := strings.TrimSpace(r.FormValue("kind"))
 	tz := strings.TrimSpace(r.FormValue("tz"))
 	if spec == "" || prompt == "" {
-		s.cronDone(w, r, "", "A job needs a schedule and something to do.", false)
+		s.cronDone(w, r, "", cronAddNeeds, false)
 		return
 	}
 	add, fresh, problem := cronOwn(r.Form, s.cronData(r.Context()))
@@ -237,8 +232,7 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 	}
 	add.Name, add.Spec, add.Prompt, add.Kind, add.TZ = name, spec, prompt, kind, tz
 	if err := s.cron.Add(add); err != nil {
-		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron add", err,
-			"Couldn't schedule that job. Check the schedule (for example 0 9 * * 1-5, or @every 30m) and the time zone."), false)
+		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron add", err, "Couldn't schedule that job. "+cronWhenFailed), false)
 		return
 	}
 	s.cronDone(w, r, "Job scheduled.", "", true)

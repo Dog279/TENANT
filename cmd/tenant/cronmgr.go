@@ -685,6 +685,9 @@ func (m *cronManager) addJob(ctx context.Context, s croneng.AddSpec, actor, surf
 		}
 		owner = mach.Reported.User
 	}
+	if err := cronTextFits(cronp.TooLong(s.Prompt, s.Name, s.Spec, s.TZ)); err != nil {
+		return croneng.Job{}, err
+	}
 	j, err := m.engine.Add(s)
 	if err == nil {
 		kv := []any{"job", j.Label(), "id", j.ID, "spec", j.Spec, "kind", j.KindOf(), "exec", cronp.CommandJob(j.KindOf(), j.Exec)}

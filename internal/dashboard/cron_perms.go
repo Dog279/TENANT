@@ -138,8 +138,6 @@ func (d cronPageData) Stopped(j CronJobView) string {
 	return ""
 }
 
-func (j CronJobView) Editable() bool { return len(j.Settings) > 0 || j.Fleet != nil }
-
 func (j CronJobView) HasOwn() bool {
 	if j.Fleet != nil && j.Fleet.Own {
 		return true
@@ -250,7 +248,7 @@ func (d *cronPageData) open(job string, defaults bool) (gone bool) {
 	switch j := d.job(job); {
 	case job != "" && j == nil:
 		return true
-	case j != nil && j.Editable():
+	case j != nil:
 		d.Edit = &cronEdit{Job: j, page: *d}
 	case j == nil && defaults:
 		d.Edit = &cronEdit{page: *d}
@@ -274,7 +272,7 @@ func (e cronEdit) Head() string {
 	if e.Job == nil {
 		return "Defaults for jobs"
 	}
-	return "Permissions for " + e.Job.Label()
+	return "Edit " + e.Job.Label()
 }
 
 type cronSegRow struct {

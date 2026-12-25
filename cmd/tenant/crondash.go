@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"slices"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/fleet"
+	cronp "tenant/internal/plugins/cron"
 )
 
 func (a dashCron) Permissions() dashboard.CronPermsView {
@@ -75,6 +77,11 @@ func dashCronChoices() ([]dashboard.CronTarget, error) {
 		out = append(out, dashboard.CronTarget{ID: cronGroupRef + g.Name, Name: g.Name, Group: true})
 	}
 	return out, nil
+}
+
+func (a dashCron) Edit(id string, e dashboard.CronJobEdit) error {
+	_, _, err := a.m.changeJob(context.Background(), id, cronp.Edit{Name: e.Name, Spec: e.Spec, Prompt: e.Prompt, TZ: e.TZ}, surfaceDashboard)
+	return dashPlaceError(err)
 }
 
 func (a dashCron) SetPermission(job, key, mode string) error {

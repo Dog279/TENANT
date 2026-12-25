@@ -218,6 +218,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /agents/remove":                         always,
 	"POST /agents/reset":                          always,
 	"POST /cron/add":                              noStep,
+	"POST /cron/edit":                             withArm(noStep, commandJob),
 	"POST /cron/enable":                           noStep,
 	"POST /cron/delete":                           always,
 	"POST /cron/run":                              noStep,
@@ -348,6 +349,11 @@ var reviewedMutations = map[string]confirmGate{
 func lastIMessageContact(s *Server) url.Values {
 	s.SetAccess(&fakeAccess{view: AccessView{IMessageAvailable: true, Handles: []string{"a@b.c"}, SingleHandle: true}})
 	return url.Values{"handle": {"a@b.c"}}
+}
+
+func commandJob(s *Server) url.Values {
+	s.SetCron(&fakeCronCtl{jobs: []CronJobView{{ID: "j1", Spec: "@daily", Prompt: "df -h", Kind: "shell"}}})
+	return url.Values{"job": {"j1"}, "prompt": {"df -a"}}
 }
 
 func pairingRequest(s *Server) url.Values {

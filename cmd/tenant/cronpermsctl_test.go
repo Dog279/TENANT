@@ -44,14 +44,14 @@ const cronJobText = `Job nightly (id j1), a prompt job
   sandbox      deny    default
   computer     deny    default
   starts       inside   default
-/cron job j1 execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset`
+/cron job j1 prompt <text> · schedule <sched> · tz <zone>|default · name <text>|none · execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset`
 
 const cronShellJobText = `Job backup (id s1), a shell job: it runs one command and has no execute or fleet setting
   exec         allow   default
   sandbox      deny    default
   computer     deny    fixed
   starts       inside   default
-/cron job s1 set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset`
+/cron job s1 prompt <command> · schedule <sched> · tz <zone>|default · name <text>|none · set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset`
 
 func TestCronPermsCommand(t *testing.T) {
 	f := newFleetLab(t)
@@ -125,7 +125,7 @@ func TestCronPermsCommand(t *testing.T) {
 
 func cronPermsRefusals(t *testing.T, l *cronSetLab) {
 	t.Helper()
-	const usage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
+	const usage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]   |   /cron job <id> [prompt <text> | schedule <sched> | tz <zone>|default | name <text>|none | execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
 	before := l.file()
 	l.ev.clear()
 	for _, c := range [][2]string{

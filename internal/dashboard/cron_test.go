@@ -26,6 +26,8 @@ type fakeCronCtl struct {
 	addTZ       string
 	added       []CronAddSpec
 	addErr      error
+	edits       []CronJobEdit
+	editErr     error
 	removeCalls []string
 	enableCalls []string
 	runCalls    []string
@@ -51,6 +53,24 @@ func (f *fakeCronCtl) Add(s CronAddSpec) error {
 		f.jobs = append(f.jobs, CronJobView{ID: fmt.Sprintf("new%d", f.addCalls), Name: s.Name, Spec: s.Spec, Prompt: s.Prompt, Enabled: true})
 	}
 	return f.addErr
+}
+func (f *fakeCronCtl) Edit(id string, e CronJobEdit) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.editErr != nil {
+		return f.editErr
+	}
+	f.edits = append(f.edits, e)
+	i := slices.IndexFunc(f.jobs, func(j CronJobView) bool { return j.ID == id })
+	if i < 0 {
+		return errors.New("no such job")
+	}
+	for dst, v := range map[*string]*string{&f.jobs[i].Name: e.Name, &f.jobs[i].Spec: e.Spec, &f.jobs[i].Prompt: e.Prompt, &f.jobs[i].TZ: e.TZ} {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	return nil
 }
 func (f *fakeCronCtl) Remove(id string) error {
 	f.mu.Lock()

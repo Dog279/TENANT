@@ -270,6 +270,25 @@ The add form hides Permissions for a job that runs a command, but a browser stil
 boxes. What was picked there before is dropped, so such a job starts on the defaults; its own
 **Run commands** is set in its popup.
 
+## The person's own edit (TEN-761)
+
+`cronManager.changeJob` changes a job's text, schedule, time zone and name for the person: **Edit**
+on the Scheduled jobs page, and `/cron job <id> prompt|schedule|tz|name` in the terminal app. It is
+not the agent's path (`EditJob`), and differs from it on purpose:
+
+- **It does not ask `JobDef.Held`.** A job with a power only the person gives is theirs to change.
+  `EditJob` still refuses it, under a gate that refuses first.
+- **It touches nothing else.** The agent's edit takes a job off the defaults and drops its own allows,
+  because the agent chose the new text; the person's keeps both, with the id, the run history and
+  whether the job is on.
+- **It takes a job on a fleet machine**, held to the check a new one gets (`machineForJob`) when the
+  command changes. The machine gets the change with the next exchange over its link.
+
+The schedule and the zone are checked by the engine, as for a new job. A job's text is at most 8,192
+bytes and its name 200, the limits the agent's tools had; they now hold for a job the person adds or
+edits too. A saved job over a limit stays, and only a changed field is measured. Each edit files
+`security/4702` with which fields changed, never the text.
+
 ## An older Tenant on the same config
 
 It ignores a job's `permissions` and runs the job under the old fixed rule. A setting that

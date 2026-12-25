@@ -15,12 +15,15 @@
      shows every change, #jobs-add comes back only after a job is added
      and replaces the old form instead of being merged into it, so every box
      and pick is empty again (cronDone), and #jobs-edit (the
-     permissions popup) is drawn again by every change made in it, with
+     popup) is drawn again by every change made in it, with
      #jobs-own (cronEdited). The ids aren't cron-<id>, which a job's card uses. */}}
 {{define "jobs-flash"}}<div id="jobs-flash">{{template "ui-flash" .}}</div>{{end}}
 
-{{/* jobs-add is the add form (TEN-547). When is a list of common schedules
-     and Custom, which opens the card under it (CSS: :has(option:checked), no
+{{/* jobs-add is the add form (TEN-547). What it does comes first and picks
+     which box is under it (TEN-761): instructions or a command, both always
+     in the form, one shown by CSS. cronPromptOf reads the one that goes with
+     the kind, so what was typed in the other is never run. When is a list
+     of common schedules and Custom, which opens the card under it (CSS: :has(option:checked), no
      script): a repeat, a minute, and a week of hours to tick. Dragging
      across the week paints it: the Datastar expressions on the grid tick or
      clear the block of boxes between where the drag began and where the
@@ -31,19 +34,35 @@
 {{define "jobs-add"}}<div class="card" id="jobs-add">
   <div class="card-head">Add a job</div>
   <form method="POST" action="/cron/add" class="cronadd" id="jobs-add-form{{.AddKey}}" data-on:submit__prevent__throttle.1s="@post('/cron/add', {contentType:'form', retryMaxCount:0})">
-    <label>What to ask your agent, or the command to run
-      <input type="text" name="prompt" class="cinput wide" required>
+    <label>What it does
+      <select name="kind">
+        <option value="prompt">Ask your agent (safe)</option>
+        <option value="shell">Run a command (risky)</option>
+      </select>
     </label>
-    <div class="crow">
+    <label class="job-ask">What to ask your agent
+      <textarea name="prompt" class="cinput wide job-text" rows="4" placeholder="For example: read my unread email and today's calendar, then send me a short list of what needs an answer first."></textarea>
+    </label>
+    <label class="job-cmd">The command to run
+      <input type="text" name="command" class="cinput wide job-line" placeholder="For example: df -h" autocapitalize="off" autocomplete="off" spellcheck="false">
+    </label>
+    {{template "job-when" .When}}
+    {{if not .Perms}}<label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>{{end}}
+    {{template "jobs-own" .}}
+    <div class="actions"><button type="submit" class="btn on">Schedule</button></div>
+  </form>
+</div>{{end}}
+
+{{/* job-when is when a job runs, with its time zone and name: the same boxes
+     in the add form and in a job's popup, which fills in what the job has now
+     (cronWhen). A schedule or time zone that isn't in the list is put at its
+     head. handleCronAddForm and handleCronEdit read it with cronSpecOf. */}}
+{{define "job-when"}}<div class="crow">
       <label>When
         <select name="preset">
-          <option value="">pick one…</option>
-          <option value="@every 30m">every 30 minutes</option>
-          <option value="@every 1h">every hour</option>
-          <option value="0 9 * * *">daily at 9:00</option>
-          <option value="0 9 * * 1-5">weekdays at 9:00</option>
-          <option value="0 18 * * 5">Fridays at 18:00</option>
-          <option value="custom">Custom…</option>
+          {{if not .Spec}}<option value="">pick one…</option>{{end}}
+          {{range .Presets}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Said}}</option>
+          {{end}}<option value="custom">Custom…</option>
         </select>
       </label>
       {{with .Machines}}<label>Where
@@ -55,63 +74,12 @@
       <label>Time zone
         <select name="tz">
           <option value="">the default</option>
-          <option>UTC</option>
-          <option>America/New_York</option>
-          <option>America/Chicago</option>
-          <option>America/Denver</option>
-          <option>America/Phoenix</option>
-          <option>America/Los_Angeles</option>
-          <option>America/Anchorage</option>
-          <option>Pacific/Honolulu</option>
-          <option>America/Toronto</option>
-          <option>America/Vancouver</option>
-          <option>America/Mexico_City</option>
-          <option>America/Bogota</option>
-          <option>America/Lima</option>
-          <option>America/Sao_Paulo</option>
-          <option>America/Argentina/Buenos_Aires</option>
-          <option>America/Santiago</option>
-          <option>Europe/London</option>
-          <option>Europe/Dublin</option>
-          <option>Europe/Lisbon</option>
-          <option>Europe/Madrid</option>
-          <option>Europe/Paris</option>
-          <option>Europe/Berlin</option>
-          <option>Europe/Amsterdam</option>
-          <option>Europe/Rome</option>
-          <option>Europe/Stockholm</option>
-          <option>Europe/Warsaw</option>
-          <option>Europe/Athens</option>
-          <option>Europe/Helsinki</option>
-          <option>Europe/Kyiv</option>
-          <option>Europe/Istanbul</option>
-          <option>Europe/Moscow</option>
-          <option>Africa/Cairo</option>
-          <option>Africa/Lagos</option>
-          <option>Africa/Nairobi</option>
-          <option>Africa/Johannesburg</option>
-          <option>Asia/Dubai</option>
-          <option>Asia/Tehran</option>
-          <option>Asia/Karachi</option>
-          <option>Asia/Kolkata</option>
-          <option>Asia/Dhaka</option>
-          <option>Asia/Bangkok</option>
-          <option>Asia/Jakarta</option>
-          <option>Asia/Singapore</option>
-          <option>Asia/Hong_Kong</option>
-          <option>Asia/Shanghai</option>
-          <option>Asia/Manila</option>
-          <option>Asia/Seoul</option>
-          <option>Asia/Tokyo</option>
-          <option>Australia/Perth</option>
-          <option>Australia/Adelaide</option>
-          <option>Australia/Brisbane</option>
-          <option>Australia/Sydney</option>
-          <option>Pacific/Auckland</option>
+          {{range .Zones}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{.Said}}</option>
+          {{end}}
         </select>
       </label>
       <label>Name
-        <input type="text" name="name" placeholder="optional" class="cinput">
+        <input type="text" name="name" placeholder="optional" class="cinput" value="{{.Name}}">
       </label>
     </div>
     <fieldset class="when-card">
@@ -143,19 +111,7 @@
     <details class="advanced"><summary>Type a schedule instead</summary>
       <input type="text" name="spec" placeholder="0 9 * * 1-5, or @every 30m" class="cinput wide" aria-label="A typed schedule">
     </details>
-    <div class="crow">
-      <label>What it does
-        <select name="kind">
-          <option value="prompt">Ask your agent (safe)</option>
-          <option value="shell">Run a command (risky)</option>
-        </select>
-      </label>
-      {{if not .Perms}}<label class="check"><input type="checkbox" name="exec" value="true"> Let this job make changes (risky)</label>{{end}}
-    </div>
-    {{template "jobs-own" .}}
-    <div class="actions"><button type="submit" class="btn on">Schedule</button></div>
-  </form>
-</div>{{end}}
+{{end}}
 
 {{/* jobs-own is a new job's own settings (TEN-746). A box left at Default
      follows the default, and says what that is, so a change to the defaults
@@ -240,7 +196,7 @@
       <button type="submit" class="btn sm">{{if .Enabled}}Turn off{{else}}Turn on{{end}}</button>
     </form>
     {{if .Runs}}<a class="btn sm" href="{{.Runs}}">Runs</a>{{end}}
-    {{if and $.Perms (not $.PermsErr)}}{{if .Editable}}<a class="btn sm" href="/cron?job={{.ID}}" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>{{else}}<button type="button" class="btn sm" disabled>Permissions</button>{{end}}{{end}}
+    {{if and $.Perms (not $.PermsErr)}}<a class="btn sm" href="/cron?job={{.ID}}" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Edit</a>{{end}}
     {{template "ui-confirm" (inline (confirm "/cron/delete" "Delete" "This job is deleted and won't run again. To bring it back you add it again." "job" .ID))}}
   </div>
 </div>
@@ -276,10 +232,29 @@
   {{end}}
 </div>{{end}}
 
-{{/* jobs-edit is the popup that sets permissions (TEN-746): the defaults,
-     or one job's own. #jobs-edit is always on the page, empty while no popup
-     is open, so the answer to a tap on Edit or Permissions has somewhere to
-     go. Every control saves at once and the answer redraws the popup, so
+{{/* job-form is a job's own text, schedule, time zone and name in its popup
+     (TEN-761). Its id is made from what is saved, so a change to a permission
+     under it keeps what is typed here, and a save draws the boxes afresh. A
+     job that makes changes or runs a command saves behind a step
+     (cronAsksFirst holds the server to it); the greyed button before the
+     boxes is the form's first, so Enter in a box can't pass that step. A
+     command of several lines gets the box that keeps them. */}}
+{{define "job-form"}}<form method="POST" action="/cron/edit" class="cronadd" id="job-text-{{.Job.TextKey}}" data-on:submit__prevent__throttle.1s="@post('/cron/edit', {contentType:'form', retryMaxCount:0})">
+    {{if .Job.NeedsSwitch}}<button type="submit" disabled hidden></button>{{end}}
+    <input type="hidden" name="job" value="{{.Job.ID}}">
+    <input type="hidden" name="seen" value="{{.Job.TextKey}}">
+    <label>{{if eq .Job.Kind "shell"}}The command to run{{else}}What to ask your agent{{end}}
+      {{if .Job.OneLine}}<input type="text" name="prompt" class="cinput wide job-line" value="{{.Job.Prompt}}" autocapitalize="off" autocomplete="off" spellcheck="false">
+      {{else}}<textarea name="prompt" class="cinput wide job-text{{if eq .Job.Kind "shell"}} job-line{{end}}" rows="4">{{.Job.Prompt}}</textarea>{{end}}
+    </label>
+    {{template "job-when" .When}}
+    <div class="actions">{{if .Job.NeedsSwitch}}<details class="confirm-step go"><summary class="btn on"><span class="c-open">Save</span><span class="c-cancel">Cancel</span></summary><div class="confirm-box" role="group" aria-label="Save"><p>{{.SaveSaid}}</p><button type="submit" name="confirm" value="yes" class="btn sm">Yes, save</button></div></details>{{else}}<button type="submit" class="btn on">Save</button>{{end}}</div>
+  </form>{{end}}
+
+{{/* jobs-edit is the popup that edits one job (job-form, then its
+     permissions), or sets the defaults (TEN-746). #jobs-edit is always on the page, empty while no popup
+     is open, so the answer to a tap on Edit has somewhere to
+     go. Every permission saves at once and the answer redraws the popup, so
      there is no OK: Done and Escape close it. The controls are the ones
      Approvals & safety uses (perm-seg in ui.html), without Ask, since a job
      runs with nobody to ask, and for a job with a fourth state, Default,
@@ -295,6 +270,8 @@
 <div class="modal" role="dialog" aria-modal="true" aria-labelledby="jobs-edit-head" data-on:keydown__window="evt.key === 'Escape' && document.getElementById('jobs-edit').replaceChildren()">
   <div class="modal-card wide">
     <div class="card-head" id="jobs-edit-head">{{.Head}}</div>
+    {{if .Job}}{{template "job-form" .}}
+    <h2 class="mt">Permissions</h2>{{end}}
     {{range .Segs}}
     <div class="perm">
       <div class="perm-text"><b>{{.Title}}</b></div>

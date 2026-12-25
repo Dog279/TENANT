@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"tenant/internal/cmdreg"
+	"unicode"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
@@ -81,7 +82,7 @@ func slashCron(m *model, line string) tea.Cmd {
 	case "fleet":
 		m.cronFleet(rest)
 	case "defaults", "job":
-		m.cronPerms(fields)
+		m.cronPerms(fields, rest)
 	case "exec":
 		arg := strings.ToLower(strings.TrimSpace(rest))
 		switch arg {
@@ -149,7 +150,10 @@ type CronPermsControl interface {
 	CronPerms(args []string) (string, error)
 }
 
-func (m *model) cronPerms(args []string) {
+func (m *model) cronPerms(args []string, rest string) {
+	if strings.EqualFold(args[0], "job") && m.cronEdit(rest) {
+		return
+	}
 	pc, ok := m.cfg.Cron.(CronPermsControl)
 	if !ok {
 		m.sysChat("cron permissions are not available in this session")
@@ -160,6 +164,38 @@ func (m *model) cronPerms(args []string) {
 		text = "cron: " + err.Error()
 	}
 	m.sysChat(text)
+}
+
+type CronEditControl interface {
+	CronEdit(id, field, text string) (string, error)
+}
+
+func cutWord(s string) (word, rest string) {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexFunc(s, unicode.IsSpace); i >= 0 {
+		return s[:i], strings.TrimSpace(s[i:])
+	}
+	return s, ""
+}
+
+func (m *model) cronEdit(rest string) bool {
+	id, rest := cutWord(rest)
+	field, text := cutWord(rest)
+	switch field = strings.ToLower(field); field {
+	case "prompt", "schedule", "tz", "name":
+	default:
+		return false
+	}
+	ec, ok := m.cfg.Cron.(CronEditControl)
+	if !ok {
+		return false
+	}
+	said, err := ec.CronEdit(id, field, text)
+	if err != nil {
+		said = "cron: " + err.Error()
+	}
+	m.sysChat(said)
+	return true
 }
 
 func (m *model) renderCronList() (string, string) {
@@ -346,6 +382,8 @@ func cronCommands() []*slashCommand {
 				{Syntax: "/cron defaults execute on|off | fleet <machine|group>...|none", Desc: "the default for execute, and for the fleet machines and groups a job may reach"},
 				{Syntax: "/cron defaults set <category> allow|deny", Desc: "the default for one kind of action, e.g. /cron defaults set send deny"},
 				{Syntax: "/cron defaults agent <host|host-exec|fleet|fleet-exec> allow|ask|deny", Desc: "what your agent may schedule: a job on this computer only, or one that runs on or reaches a fleet machine, with execute off or on"},
+				{Syntax: "/cron job <id> prompt <text or command>", Desc: "change what one job does, e.g. /cron job j1 prompt check the build and tell me what failed"},
+				{Syntax: "/cron job <id> schedule <sched> | tz <zone>|default | name <text>|none", Desc: "change when one job runs, its time zone or its name, one at a time, e.g. /cron job j1 schedule 0 9 * * 1-5"},
 				{Syntax: "/cron job <id> starts inside|outside", Desc: "whether one job's commands start in the sandbox (the default) or outside it"},
 				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | reset]", Desc: "one job's settings, each its own value or default; reset puts it back on the defaults"},
 			}},

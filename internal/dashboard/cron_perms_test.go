@@ -257,8 +257,8 @@ func TestCronPerms_PageShowsStateOnly(t *testing.T) {
 		`<span>A job on the computer running Tenant that makes no changes</span> <span class="risk">Ask</span>`,
 		`runs on the computer running Tenant · reaches mac-studio, build-box</div>`, `<span class="tag">own settings</span>`,
 		`runs on the computer running Tenant</div>`, `runs on build-box</div>`,
-		`<a class="btn sm" href="/cron?job=j1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>`,
-		`<a class="btn sm" href="/cron?job=j2"`, `<button type="button" class="btn sm" disabled>Permissions</button>`, `<div id="jobs-edit"></div>`,
+		`<a class="btn sm" href="/cron?job=j1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Edit</a>`,
+		`<a class="btn sm" href="/cron?job=j2"`, `<a class="btn sm" href="/cron?job=bare3"`, `<div id="jobs-edit"></div>`,
 		`<summary>Permissions</summary>`, `<option value="">Default: Deny</option>`, `<option value="category.exec=allow">Allow</option>`, `<option value="none">No fleet machine</option>`,
 		`<option id="own-group:web-servers" value="group:web-servers">web-servers (group)</option>`, `Fleet machines <span class="dim">Default: no fleet machine</span>`,
 	} {
@@ -346,7 +346,7 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 	rec := sendForm(s.Handler(), http.MethodGet, "/cron?job=j1", nil, datastar)
 	body := rec.Body.String()
 	for _, want := range []string{
-		`data: elements <div id="jobs-edit">`, `id="jobs-edit-head">Permissions for nightly</div>`,
+		`data: elements <div id="jobs-edit">`, `id="jobs-edit-head">Edit nightly</div>`,
 		`<button type="button" class="btn sm on" disabled aria-pressed="true">Default: Deny</button>`,
 		`<button type="button" class="btn sm on" disabled aria-pressed="true">Default: Allow</button>`,
 		`<input type="hidden" name="job" value="j1">`, `<p>This job can then change things without asking you, even while nobody is watching.</p>`,
@@ -362,7 +362,7 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 		t.Errorf("a tap on Permissions answers with the popup alone, and a job's has no agent rules:\n%s", body)
 	}
 	body = sendForm(s.Handler(), http.MethodGet, "/cron?job=j2", nil, datastar).Body.String()
-	if !strings.Contains(body, `id="jobs-edit-head">Permissions for sweep</div>`) || !strings.Contains(body, `aria-label="Run commands"`) ||
+	if !strings.Contains(body, `id="jobs-edit-head">Edit sweep</div>`) || !strings.Contains(body, `aria-label="Run commands"`) ||
 		strings.Contains(body, "Make changes") || strings.Contains(body, "Change files") || strings.Contains(body, "Fleet machines") {
 		t.Errorf("a job that runs a command has one setting, Run commands:\n%s", body)
 	}
@@ -397,8 +397,8 @@ func TestCronPerms_SetOneAtATime(t *testing.T) {
 		{"job=j1&category=category.write&mode=allow&confirm=yes", "Change files: Allow for nightly.", `<span class="tag">own settings</span>`},
 		{"job=j1&category=execute&mode=unset&confirm=yes", "Make changes: nightly follows the default, which is Allow.", `aria-pressed="true">Default: Allow</button>`},
 		{"job=j1&category=all&mode=unset&confirm=yes", "nightly is back on the defaults.", `<button type="button" class="btn sm" disabled>Use the defaults</button>`},
-		{"job=j1&category=fleet&mode=unset&confirm=yes", "nightly follows the default list of fleet machines.", `id="jobs-edit-head">Permissions for nightly`},
-		{"job=j2&category=category.exec&mode=allow&confirm=yes", "Run commands: Allow for sweep.", `id="jobs-edit-head">Permissions for sweep`},
+		{"job=j1&category=fleet&mode=unset&confirm=yes", "nightly follows the default list of fleet machines.", `id="jobs-edit-head">Edit nightly`},
+		{"job=j2&category=category.exec&mode=allow&confirm=yes", "Run commands: Allow for sweep.", `id="jobs-edit-head">Edit sweep`},
 		{"category=agent.fleet&mode=allow&confirm=yes", "A job that uses a fleet machine and makes no changes: your agent goes ahead without asking.", `<span class="tag">Allow</span>`},
 		{"category=agent.fleet&mode=ask", "A job that uses a fleet machine and makes no changes: your agent asks you first.", `<span class="risk">Ask</span>`},
 		{"category=agent.host&mode=deny", "A job on the computer running Tenant that makes no changes: your agent can&#39;t.", `id="jobs-edit-head">Defaults for jobs`},

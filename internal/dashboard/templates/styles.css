@@ -687,6 +687,14 @@ div.risk{white-space:normal;overflow-wrap:anywhere}
 .cronadd{display:flex;flex-direction:column;gap:12px}
 .cronadd label{display:flex;flex-direction:column;gap:4px;margin:0;font-size:12.5px;font-weight:550;color:var(--fg)}
 .cronadd label.check{flex-direction:row;align-items:center;gap:6px;font-weight:inherit}
+.cronadd>button[hidden]{display:none}
+.cronadd .confirm-step[open]>summary{background:transparent}
+@media (min-width:641px){.cronadd .confirm-step[open] .confirm-box{position-area:block-end span-inline-end}}
+.job-text,.job-line{font-weight:400}
+.job-text{field-sizing:content;min-height:112px;max-height:40vh;line-height:1.5}
+.job-line{font-family:ui-monospace,monospace}
+.cronadd .job-cmd,.cronadd:has(select[name=kind] option[value=shell]:checked) .job-ask{display:none}
+.cronadd:has(select[name=kind] option[value=shell]:checked) .job-cmd{display:flex}
 .crow{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
 .crow>label{flex:1 1 150px;min-width:0}
 .crow select,.crow .cinput{width:100%}

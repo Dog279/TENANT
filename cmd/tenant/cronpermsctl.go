@@ -10,8 +10,10 @@ import (
 )
 
 const (
+	cronEditUsage = "usage: /cron job <id> prompt <text or command> | schedule <sched> | tz <zone>|default | name <text>|none"
+
 	cronPermsUsage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]" +
-		"   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
+		"   |   /cron job <id> [prompt <text> | schedule <sched> | tz <zone>|default | name <text>|none | execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
 
 	maxCronPermWords = 70
 	maxCronPermLabel = 80
@@ -171,9 +173,9 @@ func renderCronDefaults(v cronPermsView, execOn bool) string {
 
 func renderCronJob(v cronPermsView) string {
 	var b strings.Builder
-	kind, change := "a prompt job", "execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset"
+	kind, change := "a prompt job", "prompt <text> · schedule <sched> · tz <zone>|default · name <text>|none · execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset"
 	if v.Shell {
-		kind, change = "a shell job: it runs one command and has no execute or fleet setting", "set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset"
+		kind, change = "a shell job: it runs one command and has no execute or fleet setting", "prompt <command> · schedule <sched> · tz <zone>|default · name <text>|none · set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset"
 	}
 	fmt.Fprintf(&b, "Job %s (id %s), %s\n", clipLine(v.Label, maxCronPermLabel), v.ID, kind)
 	for _, r := range v.Rows {
