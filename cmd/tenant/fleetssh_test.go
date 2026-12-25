@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tenant/internal/sandbox"
 )
 
 type sshFake struct {
@@ -66,8 +68,12 @@ func aroundAsked(t *testing.T, command string) (cards []string, blocked string) 
 }
 
 func aroundUnsureTexts(program, card, blocked string) (string, string) {
-	return fmt.Sprintf(`  [AROUND THE FLEET: %s to "nas". %s, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and approval settings do not apply.]`, program, card),
-		fmt.Sprintf(`blocked: this command opens %s to "nas" %s, so it may be one of this Tenant's fleet machines, and that was not approved. Work on a fleet machine with the fleet_* tools; if you have none, say so in your answer. This is a safety boundary, not a bug: do not look for another way onto the machine.`, program, blocked)
+	return aroundUnsureTo(program+` to "nas"`, card, blocked)
+}
+
+func aroundUnsureTo(to, card, blocked string) (string, string) {
+	return fmt.Sprintf(`  [AROUND THE FLEET: %s. %s, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and approval settings do not apply.]`, to, card),
+		fmt.Sprintf(`blocked: this command opens %s %s, so it may be one of this Tenant's fleet machines, and that was not approved. Work on a fleet machine with the fleet_* tools; if you have none, say so in your answer. This is a safety boundary, not a bug: do not look for another way onto the machine.`, to, blocked)
 }
 
 func sshStandIn(t *testing.T, script string) string {
@@ -171,10 +177,105 @@ func TestACommandWithItsOwnSSHSettingsAsks(t *testing.T) {
 	}
 }
 
+func TestSSHSettingsOfItsOwnAreKeptWhenASubstitutionCutsTheCommand(t *testing.T) {
+	r := newFleetToolRig(t)
+	web1 := r.child("web1", &kidTools{})
+	f := sshFakeFor(nil)
+	const unread = "ssh to a destination Tenant cannot read"
+	for command, to := range map[string]string{
+		`ssh -F "$(pwd)/ssh/config" nas uptime`:          `ssh to "nas"`,
+		`ssh -F $(pwd)/cfg nas uptime`:                   `ssh to "nas"`,
+		"ssh -F `pwd`/cfg nas uptime":                    `ssh to "nas"`,
+		`ssh -F "${PWD}/cfg" nas uptime`:                 `ssh to "nas"`,
+		`ssh -F ${PWD}/cfg nas uptime`:                   `ssh to "nas"`,
+		`ssh -F <(cat cfg) nas uptime`:                   `ssh to "nas"`,
+		`ssh -F "$(dirname "$(pwd)")/cfg" nas`:           `ssh to "nas"`,
+		`sh -c 'ssh -F "$(pwd)/cfg" nas'`:                `ssh to "nas"`,
+		`out=$(ssh -F "$(pwd)/cfg" nas uptime)`:          `ssh to "nas"`,
+		`cd x && scp -F "$(pwd)/cfg" f nas:`:             `scp to "nas"`,
+		`sftp -F "$(pwd)/cfg" nas`:                       `sftp to "nas"`,
+		`ssh -o "ProxyCommand=$(cat p)" nas`:             `ssh to "nas"`,
+		`ssh -o "$(cat p)" nas`:                          `ssh to "nas"`,
+		`ssh -F cfg "$(cat host)" id`:                    unread,
+		`ssh -F cfg $(cat host) id`:                      unread,
+		"ssh -F cfg `cat host` id":                       unread,
+		`ssh -F "$(echo ")")/cfg" nas`:                   unread,
+		`sshpass -p x ssh -F "$(pwd)/cfg" "$(cat host)"`: unread,
+	} {
+		card, refusal := aroundUnsureTo(to, "The command brings ssh settings of its own (-F or ProxyCommand), which Tenant does not read", "with ssh settings of its own (-F or ProxyCommand)")
+		cards, blocked := aroundAsked(t, command)
+		if !slices.Equal(cards, []string{command + card}) || blocked != refusal {
+			t.Errorf("%s: asked %q, blocked %q", command, cards, blocked)
+		}
+	}
+	command := `ssh -F "$(pwd)/cfg" web1 id`
+	if cards, _ := aroundAsked(t, command); !slices.Equal(cards, []string{command + fmt.Sprintf(aroundWeb1Card, web1.id)}) {
+		t.Errorf("%s: asked %q", command, cards)
+	}
+	if len(f.asked) != 0 {
+		t.Errorf("ssh was asked about %q", f.asked)
+	}
+}
+
+func TestADestinationThatCannotBeReadAsks(t *testing.T) {
+	r := newFleetToolRig(t)
+	r.child("web1", &kidTools{})
+	sshFakeFor(nil)
+	for command, program := range map[string]string{
+		`ssh "$(cat host)" id`:             "ssh",
+		`ssh $(cat host) id`:               "ssh",
+		"ssh `cat host` id":                "ssh",
+		`ssh "op@$(cat host)" id`:          "ssh",
+		`ssh -p 22 "nas-$(cat n)" id`:      "ssh",
+		`sudo ssh $(cat host) id`:          "ssh",
+		`sshpass -p x ssh "$(cat host)"`:   "ssh",
+		`ssh -J "$(cat hop)" nas id`:       "ssh",
+		`scp f "$(cat host):/x"`:           "scp",
+		`scp f "$(cat target)"`:            "scp",
+		`sftp "$(cat host)"`:               "sftp",
+		`x=$(ssh "$(cat host)" id)`:        "ssh",
+		`bash -c "ssh \"$(cat host)\" id"`: "ssh",
+	} {
+		card, refusal := aroundUnsureTo(program+" to a destination Tenant cannot read", "The command works it out only when it runs", "because the command works it out only when it runs")
+		cards, blocked := aroundAsked(t, command)
+		if !slices.Equal(cards, []string{command + card}) || blocked != refusal {
+			t.Errorf("%s: asked %q, blocked %q", command, cards, blocked)
+		}
+	}
+	for command, want := range map[string]string{
+		`ssh "$(whoami)@web1" id`:       "web1",
+		`ssh ${WHO}@web1 id`:            "web1",
+		`ssh -i ${KEY} web1 id`:         "web1",
+		`ssh -p $((2000 + 22)) web1 id`: "web1",
+		`ssh nas "$(ssh web1 id)"`:      "web1",
+		`scp "$(ls f)" web1:/x`:         "web1",
+	} {
+		if got := aroundNames(command); got != want {
+			t.Errorf("%s: found %q, want %q", command, got, want)
+		}
+	}
+}
+
+func TestAnOrdinarySSHLoopIsNotAskedAbout(t *testing.T) {
+	r := newFleetToolRig(t)
+	r.child("web1", &kidTools{})
+	for _, command := range []string{
+		"for h in a b; do ssh $h uptime; done", "for h in $(cat hosts); do ssh $h uptime; done",
+		`ssh "$h" id`, `ssh "${h}" id`, "ssh ${h} id", "rsync -e ssh -a dir nas:/x", "git push ssh://git@example.com/r.git",
+		`ssh nas "$(cat script.sh)"`, `ssh nas "echo $(date)" > "$(mktemp)"`, `ssh nas 'echo $(date)'`,
+		`scp "$(ls f)" nas:/x`, "grep ssh $(ls)", "grep ssh -rF foo", "echo ssh `date`", "ssh -V", "ssh", "ssh nas \\\n  uptime",
+	} {
+		f := sshFakeFor(nil)
+		if cards, blocked := aroundAsked(t, command); len(cards) != 0 || blocked != "" {
+			t.Errorf("%s: asked %q, blocked %q; ssh was asked about %q", command, cards, blocked, f.asked)
+		}
+	}
+}
+
 func TestSSHSettingsOfItsOwnAskNothingWithoutAFleet(t *testing.T) {
 	newFleetToolRig(t)
 	f := sshFakeFor(nil)
-	for _, command := range []string{"ssh -F cfg nas", "ssh nas"} {
+	for _, command := range []string{"ssh -F cfg nas", "ssh nas", `ssh -F "$(pwd)/cfg" nas`, `ssh "$(cat host)"`} {
 		if got := aroundNames(command); got != "" || len(f.asked) != 0 {
 			t.Errorf("%s: found %q, ssh was asked about %q", command, got, f.asked)
 		}
@@ -185,12 +286,14 @@ func TestOnlyAPlainHostNameIsGivenToSSH(t *testing.T) {
 	r := newFleetToolRig(t)
 	r.child("web1", &kidTools{})
 	long := strings.Repeat("a", 254)
-	for _, command := range []string{
-		"ssh '-oProxyCommand=x'", "ssh -- '-Fx'", "ssh 'a b'", "ssh 'a%h'", "ssh '$H'", "ssh 'a\nb'", "ssh " + long,
+	const unread = "a destination Tenant cannot read"
+	for command, want := range map[string]string{
+		"ssh '-oProxyCommand=x'": unread, "ssh -- '-Fx'": unread,
+		"ssh 'a b'": "", "ssh 'a%h'": "", "ssh '$H'": "", "ssh 'a\nb'": "", "ssh " + long: "",
 	} {
 		f := sshFakeFor(nil)
-		if aroundNames(command); len(f.asked) != 0 {
-			t.Errorf("%q: ssh was asked about %q", command, f.asked)
+		if got := aroundNames(command); got != want || len(f.asked) != 0 {
+			t.Errorf("%q: found %q, want %q; ssh was asked about %q", command, got, want, f.asked)
 		}
 	}
 	for _, command := range []string{"scp f op@build:/x", "ssh ssh://op@build:22"} {
@@ -221,6 +324,14 @@ func TestWhenSSHGivesNoAnswer(t *testing.T) {
 	f.err = &exec.Error{Name: "ssh", Err: exec.ErrNotFound}
 	if got := aroundNames(strings.Join(nine, "; ")); got != "" || len(f.asked) != 1 {
 		t.Errorf("no ssh installed: found %q, ssh was asked about %q", got, f.asked)
+	}
+	for command, want := range map[string]string{
+		"/opt/x/bin/ssh nas id": `"nas"`, `C:\Windows\System32\OpenSSH\ssh.exe nas`: `"nas"`, `"/opt/x y/ssh" nas`: `"nas"`,
+		"/opt/x/bin/ssh $h id": "", "ssh nas id": "",
+	} {
+		if got := aroundNames(command); got != want {
+			t.Errorf("no ssh on PATH, %s: found %q, want %q", command, got, want)
+		}
 	}
 	card, refusal := aroundUnsureTexts("ssh", "Tenant could not find out from ssh (ssh -G) where this goes", "and ssh did not say where that goes")
 	for name, set := range map[string]func(*sshFake){
@@ -328,6 +439,26 @@ func TestSSHGoesAsksTheRealSSH(t *testing.T) {
 	env, err := os.ReadFile(filepath.Join(dir, "env"))
 	if err != nil || !strings.Contains(string(env), "PATH=") || strings.Contains(string(env), "TENANT_TEST_TOKEN") {
 		t.Errorf("ssh's environment: %q, %v", env, err)
+	}
+}
+
+func TestTheSSHLookupRunsInTheSandbox(t *testing.T) {
+	real, err := exec.LookPath("ssh")
+	if backend, _ := chooseBuiltinExec(sandbox.Restricted); backend != "restricted" || err != nil {
+		t.Skip("no restricted sandbox or no ssh here")
+	}
+	withBuiltinExec(t, "restricted", "")
+	wrote := filepath.Join(t.TempDir(), "wrote")
+	cfg := filepath.Join(t.TempDir(), "cfg")
+	if err := os.WriteFile(cfg, []byte("Match originalhost build exec \"touch '"+wrote+"'; true\"\n  HostName 203.0.113.7\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sshStandIn(t, "exec '"+real+"' -F '"+cfg+"' \"$@\"")
+	if host, _, err := sshGoes(context.Background(), "build"); err != nil || host != "203.0.113.7" {
+		t.Errorf("sshGoes(build) = %q, %v", host, err)
+	}
+	if _, err := os.Stat(wrote); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a Match exec line wrote a file before anybody was asked: %v", err)
 	}
 }
 

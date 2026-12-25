@@ -530,6 +530,10 @@ The card shows the command, and after it one of these:
   fleet call: …]` ssh failed (an error in the configuration, or a `${VARIABLE}` in it that Tenant
   does not pass on), gave no answer in 2 seconds, or the command has more than 8 destinations to
   look up.
+- `[AROUND THE FLEET: ssh to a destination Tenant cannot read. The command works it out only when it
+  runs, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
+  not a fleet call: …]` The destination is written by a `$(...)` or a backtick. A name in a variable
+  (`ssh $h` in a loop) does not ask. With `-F` as well, the reason given is the one about settings.
 - `[AROUND THE FLEET: ssh to "web1". The fleet's machine list (fleet.json) cannot be read right
   now, so Tenant cannot tell whether this is one of your fleet machines. If it is, the command is
   not a fleet call: the machine's audit log has no record of it, and its pause, ceiling and
@@ -538,10 +542,14 @@ The card shows the command, and after it one of these:
 
 To see what Tenant sees: `ssh -G <alias>`, the lines `hostname` and `proxyjump`. The lookup runs
 before the card, and before a rule refuses the command. It reads the ssh configuration of the
-account Tenant runs as, and runs the `Match exec` lines in it, as any ssh does. The command supplies
-one word, the host name, and only letters, digits and `. _ : -`. Keep the configuration, and every
-file it includes or runs, out of the folders the agent may write to. With no ssh installed the
-word is compared as written.
+account Tenant runs as, and runs the `Match exec` lines in it. The command supplies one word, the
+host name, and only letters, digits and `. _ : -`. On macOS the lookup and what `Match exec` starts
+run in the command sandbox, whatever the sandbox settings say, with no network and nothing to write
+to but a temporary folder. On Linux and Windows, and on a Mac where that sandbox cannot run, they run
+as Tenant's account outside any sandbox, also when the command itself would be confined. Keep the
+configuration, and every file it includes or runs, out of the folders the agent may write to. With no
+ssh on Tenant's PATH the word is compared as written, and a command that names ssh, scp or sftp by
+its path asks.
 
 A command that opens several machines asks once: the one card names them all (at most 16, then how
 many more). `fleet/2204` records each named machine with the answer to this request. Approved there
@@ -554,8 +562,11 @@ it. Not seen:
   of a machine that is not connected to this process (a paused one is not), also as the `HostName`
   of an alias, an IPv6 address without brackets, and any `-o` option but `HostName`, `ProxyJump`
   and `ProxyCommand`;
-- a name written with a variable, what only `Match user` or `Match tagged` would change, a
+- a name written with a variable, what only `Match user` or `Match tagged` would change, on macOS a
+  `Match exec` line that needs the network or writes a file (it counts as not matching), a
   `ProxyCommand` in the configuration, and `scp -S`;
+- a `$(...)` or a backtick as the destination of an ssh that another program starts (`setsid`;
+  `sshpass` is seen) or that runs on the far side, or as the program itself (`$(which ssh) web1`);
 - a machine that is not confirmed yet;
 - rsync, mosh, PuTTY's tools and PowerShell remoting;
 - ssh opened from `os_python`, a script on disk, a skill's script, text typed into a running

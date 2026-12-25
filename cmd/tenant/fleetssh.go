@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -12,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"tenant/internal/procprotect"
+	"tenant/internal/sandbox"
 )
 
 const (
@@ -23,15 +21,6 @@ const (
 
 var sshAskable = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}$`)
 
-type sshOutput struct{ said bytes.Buffer }
-
-func (o *sshOutput) Write(p []byte) (int, error) {
-	if o.said.Len()+len(p) > sshLookupBytes {
-		return 0, errors.New("ssh -G printed too much")
-	}
-	return o.said.Write(p)
-}
-
 func sshGoes(ctx context.Context, word string) (string, []string, error) {
 	if !sshAskable.MatchString(word) {
 		return "", nil, errors.New("not a host name ssh is asked about")
@@ -40,20 +29,27 @@ func sshGoes(ctx context.Context, word string) (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	cmd := exec.CommandContext(ctx, bin, "-G", "--", word)
-	cmd.Dir, cmd.Env = filepath.Dir(bin), []string{}
-	for _, n := range envAllowlist([]string{"SSH_AUTH_SOCK"}, nil).Pass {
-		if v := os.Getenv(n); v != "" {
-			cmd.Env = append(cmd.Env, n+"="+v)
-		}
-	}
-	cmd.WaitDelay = 200 * time.Millisecond
-	out := &sshOutput{}
-	cmd.Stdout = out
-	if err := procprotect.Run(cmd); err != nil {
+	backend, _ := builtinExec()
+	be, err := sandbox.For(backend)
+	if err != nil {
 		return "", nil, err
 	}
-	return sshSaid(out.said.String())
+	res, err := be.Run(ctx, sandbox.Command{Args: []string{bin, "-G", "--", word}}, sandbox.Policy{
+		StartDir: filepath.Dir(bin),
+		Network:  sandbox.NetNone,
+		Env:      envAllowlist([]string{"SSH_AUTH_SOCK"}, nil),
+		Limits:   sandbox.Limits{MaxOutputBytes: sshLookupBytes},
+		Enforce:  true,
+	})
+	switch {
+	case err != nil:
+		return "", nil, err
+	case res.TimedOut || res.ExitCode != 0:
+		return "", nil, errors.New("ssh -G failed")
+	case len(res.Output) > sshLookupBytes:
+		return "", nil, errors.New("ssh -G printed too much")
+	}
+	return sshSaid(res.Output)
 }
 
 func sshSaid(text string) (string, []string, error) {
@@ -84,6 +80,8 @@ type sshLookup struct {
 	goes func(ctx context.Context, word string) (string, []string, error)
 	said map[string]sshRoute
 	left int
+	path bool
+	none bool
 }
 
 func (l *sshLookup) names(ctx context.Context, word string) (names []string, sure bool) {
@@ -96,6 +94,9 @@ func (l *sshLookup) names(ctx context.Context, word string) (names []string, sur
 		if !sshAskable.MatchString(w) || slices.Contains(queue[:i], w) {
 			continue
 		}
+		if l.none {
+			return names, !l.path
+		}
 		r, known := l.said[w]
 		if !known {
 			if l.left == 0 {
@@ -104,8 +105,8 @@ func (l *sshLookup) names(ctx context.Context, word string) (names []string, sur
 			l.left--
 			host, jumps, err := l.goes(ctx, w)
 			if errors.Is(err, exec.ErrNotFound) {
-				l.goes = nil
-				return names, true
+				l.none = true
+				return names, !l.path
 			}
 			if err != nil {
 				return names, false

@@ -75,7 +75,8 @@ Releases page.
   alias from the ssh configuration is seen: Tenant asks `ssh -G` where the destination goes,
   which runs before you are asked and opens no connection to the machine. A command that brings
   its own settings (`-F`, `-o ProxyCommand`) asks whatever its destination, once the fleet has a
-  machine. It is a rail and not a boundary: another DNS name for the machine, for one, is not
+  machine, and so does one whose destination is written by a `$(...)` or a backtick. On macOS the
+  lookup runs in the command sandbox, without the network. It is a rail and not a boundary: another DNS name for the machine, for one, is not
   seen (TEN-747).
 - **Fleet: a Mac asks for Screen Recording and Accessibility on its own screen.**
   `tenant child install` ends by having macOS ask for both, one list after the other, with

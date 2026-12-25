@@ -334,19 +334,29 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     from the ssh configuration is seen, and so are the jump hosts it names.
   - A command that brings ssh settings of its own (`-F`, `-o ProxyCommand`)
     asks whatever its destination: that file is never read here. So does one
-    ssh gives no answer about in 2 seconds, or with more than 8 destinations to
-    look up, and every one while the machine list cannot be read. With no ssh
-    installed the word is compared as written.
+    whose destination is written by a `$(...)` or a backtick, one ssh gives no
+    answer about in 2 seconds, one with more than 8 destinations to look up,
+    and every one while the machine list cannot be read. With no ssh on
+    Tenant's PATH the word is compared as written, and a command that names
+    ssh, scp or sftp by its path asks.
   - **The lookup runs before you are asked, and before a rule refuses the
     command.** It reads the ssh configuration of the account Tenant runs as,
-    and `ssh -G` runs the `Match exec` lines in it, as any ssh does. The
-    command supplies one word, the host name, and only letters, digits and
-    `. _ : -`. Keep the configuration, and every file it includes or runs, out
-    of the folders the agent may write to.
+    and `ssh -G` runs the `Match exec` lines in it. The command supplies one
+    word, the host name, and only letters, digits and `. _ : -`. On macOS the
+    lookup, and what those lines start, runs in the command sandbox, whatever
+    the sandbox settings say: it may write nothing but a temporary folder of
+    its own and has no network. On Linux and Windows, and on a Mac where that
+    sandbox cannot run, **it runs as Tenant's account outside any sandbox**,
+    also when the command itself would be confined. Keep the configuration,
+    and every file it includes or runs, out of the folders the agent may write
+    to.
   - It does not see another DNS name, the address of a machine that is not
     connected to this Tenant process (also as the `HostName` of an alias), a
-    name written with a variable, what only `Match user` or `Match tagged`
-    would change, a `ProxyCommand` in the configuration, `scp -S`, rsync, mosh,
+    name written with a variable, a `$(...)` as the destination of an ssh that
+    another program starts (`setsid`; `sshpass` is seen) or that runs on the
+    far side, what only `Match user` or `Match tagged` would change, on macOS a
+    `Match exec` line that needs the network or writes a file, a `ProxyCommand`
+    in the configuration, `scp -S`, rsync, mosh,
     PuTTY or PowerShell remoting, or ssh opened from `os_python`, a script, a
     skill, a running process or a scheduled shell job of the operator's own, or
     from one fleet machine to another. A shell job for this computer whose command does this is

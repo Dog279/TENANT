@@ -25,6 +25,65 @@ var sshValueFlags = map[string]string{
 
 var sshHostRE = regexp.MustCompile(`^(?i:(?:ssh|scp|sftp)://)?(?:[^/:\[\]]+@)?(?:\[([^\]]+)\]|([^:/\[\]]+))`)
 
+const sshCut = "\x00"
+
+var (
+	sshBraces = regexp.MustCompile(`\$\{(\w*)[^{}]*\}`)
+	sshByPath = regexp.MustCompile(`(?i)[\\/](?:ssh|scp|sftp)(?:\.exe)?(?:["'\s]|$)`)
+)
+
+type sshText struct {
+	text  strings.Builder
+	tick  bool
+	depth int
+}
+
+func sshUncut(command string) []string {
+	stack, inner := []*sshText{{}}, []string(nil)
+	leave := func() {
+		last := len(stack) - 1
+		inner, stack = append(inner, stack[last].text.String()), stack[:last]
+		stack[last-1].text.WriteString(sshCut)
+	}
+	for i := 0; i < len(command); i++ {
+		ch, rest, top := command[i], command[i+1:], stack[len(stack)-1]
+		within := len(stack) > 1 && !top.tick
+		switch {
+		case ch == '`' && top.tick, ch == ')' && within && top.depth == 0:
+			leave()
+			continue
+		case (ch == '`' || ch == '\\') && strings.HasPrefix(strings.TrimPrefix(rest, "\r"), "\n"):
+			ch = ' '
+			i += strings.IndexByte(rest, '\n') + 1
+		case ch == '`':
+			stack = append(stack, &sshText{tick: true})
+			continue
+		case strings.IndexByte("$<>", ch) >= 0 && strings.HasPrefix(rest, "("):
+			stack = append(stack, &sshText{})
+			i++
+			continue
+		case ch == '(' && within:
+			top.depth++
+		case ch == ')' && within:
+			top.depth--
+		}
+		top.text.WriteByte(ch)
+	}
+	for last := len(stack) - 1; last > 0; last-- {
+		if !stack[last].tick {
+			leave()
+			continue
+		}
+		stack[last-1].text.WriteString("`" + stack[last].text.String())
+		stack = stack[:last]
+	}
+	texts := append([]string{stack[0].text.String()}, inner...)
+	for i, t := range texts {
+		texts[i] = sshBraces.ReplaceAllString(t, "$$${1}")
+	}
+	return texts
+}
+
 func sshWord(word string) string {
 	m := sshHostRE.FindStringSubmatch(word)
 	if m == nil {
@@ -39,7 +98,10 @@ func sshOption(value string) (hosts []string, own bool) {
 	value = strings.TrimSpace(value)
 	at := strings.IndexAny(value, "= \t")
 	if at < 0 {
-		return nil, false
+		return nil, isSSHCut(value)
+	}
+	if isSSHCut(value[:at]) {
+		return nil, true
 	}
 	v := strings.Trim(value[at:], "= \t\"")
 	switch strings.ToLower(strings.Trim(value[:at], "\"")) {
@@ -100,6 +162,8 @@ type aroundHit struct {
 
 type aroundHits []aroundHit
 
+func isSSHCut(word string) bool { return strings.Contains(word, sshCut) }
+
 const (
 	aroundMaxPrograms = 32
 	aroundMaxNamed    = 16
@@ -113,7 +177,7 @@ func sshProgram(word string) string {
 	return p
 }
 
-func (hs *aroundHits) in(words []string) {
+func (hs *aroundHits) in(words []string, whole bool) {
 	for i, looked := 0, 0; i < len(words) && looked < aroundMaxPrograms; i++ {
 		p := sshProgram(words[i])
 		if p == "" {
@@ -121,12 +185,20 @@ func (hs *aroundHits) in(words []string) {
 		}
 		looked++
 		targets, own := sshTargets(p, words[i+1:])
+		targets = slices.DeleteFunc(targets, func(t string) bool {
+			host := sshHost(t)
+			return strings.Trim(host, "\\`$") == "" || (!whole && strings.ContainsAny(host, "`@"))
+		})
+		starts := whole && looked == 1 && (i == 0 || words[0] == "sshpass")
+		if len(targets) == 0 && starts && (own || slices.ContainsFunc(words[i+1:], isSSHCut)) {
+			targets = []string{sshCut}
+		}
 		for _, t := range targets {
 			hit := aroundHit{program: p, host: sshHost(t)}
 			if looked == 1 {
 				hit.word, hit.own = sshWord(t), own
 			}
-			if strings.Trim(hit.host, "\\`") == "" || slices.ContainsFunc(*hs, func(h aroundHit) bool {
+			if (isSSHCut(hit.host) && !starts && !hit.own) || slices.ContainsFunc(*hs, func(h aroundHit) bool {
 				return h.host == hit.host && h.word == hit.word && h.own == hit.own
 			}) {
 				continue
@@ -158,16 +230,29 @@ func (hs *aroundHits) add(h aroundHit) {
 	}
 }
 
+func sshAsked(command string) (asked aroundHits) {
+	scan := func(text string, whole bool) {
+		osys.Runs(text, func(program string, args []string) bool {
+			asked.in(append([]string{program}, args...), whole)
+			return false
+		})
+	}
+	texts := sshUncut(command)
+	for _, text := range texts {
+		scan(text, true)
+	}
+	if texts[0] != command {
+		scan(command, false)
+	}
+	return asked
+}
+
 func fleetReachedAround(ctx context.Context, command string) aroundHits {
 	d := fleetDeps
 	if d == nil {
 		return nil
 	}
-	var asked, found aroundHits
-	osys.Runs(command, func(program string, args []string) bool {
-		asked.in(append([]string{program}, args...))
-		return false
-	})
+	asked, found := sshAsked(command), aroundHits(nil)
 	if len(asked) == 0 {
 		return nil
 	}
@@ -177,7 +262,7 @@ func fleetReachedAround(ctx context.Context, command string) aroundHits {
 	}
 	ctx, cancel := context.WithTimeout(ctx, sshLookupTime)
 	defer cancel()
-	look := &sshLookup{goes: d.sshGoes, said: map[string]sshRoute{}, left: sshLookupMax}
+	look := &sshLookup{goes: d.sshGoes, said: map[string]sshRoute{}, left: sshLookupMax, path: sshByPath.MatchString(command)}
 	for _, h := range asked {
 		hosts, sure := []string{h.host}, true
 		if err == nil && h.word != "" && !h.own && fleetAt(list, h.host) < 0 {
@@ -202,8 +287,13 @@ func fleetReachedAround(ctx context.Context, command string) aroundHits {
 			h.why = aroundOwn
 		case !sure:
 			h.why = aroundNoAnswer
+		case isSSHCut(h.host):
+			h.why = aroundCut
 		default:
 			continue
+		}
+		if isSSHCut(h.host) {
+			h.host = sshCut
 		}
 		found.add(h)
 	}
@@ -213,6 +303,9 @@ func fleetReachedAround(ctx context.Context, command string) aroundHits {
 func (h aroundHit) name() string {
 	if h.known {
 		return h.m.Name
+	}
+	if isSSHCut(h.host) {
+		return "a destination Tenant cannot read"
 	}
 	return fleetQuote(h.host)
 }
@@ -225,6 +318,7 @@ const (
 	aroundNoList   = "list"
 	aroundOwn      = "own"
 	aroundNoAnswer = "answer"
+	aroundCut      = "cut"
 )
 
 func aroundUnsure(why string) (card, blocked string) {
@@ -233,6 +327,8 @@ func aroundUnsure(why string) (card, blocked string) {
 		return "The command brings ssh settings of its own (-F or ProxyCommand), which Tenant does not read", "with ssh settings of its own (-F or ProxyCommand)"
 	case aroundNoAnswer:
 		return "Tenant could not find out from ssh (ssh -G) where this goes", "and ssh did not say where that goes"
+	case aroundCut:
+		return "The command works it out only when it runs", "because the command works it out only when it runs"
 	}
 	return "The fleet's machine list (fleet.json) cannot be read right now", "while the fleet's machine list cannot be read"
 }

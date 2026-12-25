@@ -318,6 +318,8 @@ func TestCronGateRefusesAShellJobThatGoesAroundTheFleet(t *testing.T) {
 	for _, tc := range []struct{ command, opens string }{
 		{"ssh op@web1 uptime", "ssh to web1"},
 		{"ssh build uptime", `ssh to web1 ("build" in the ssh configuration)`},
+		{`ssh -F "$(pwd)/cfg" "$(cat host)" id`, `ssh to a destination Tenant cannot read with ssh settings of its own (-F or ProxyCommand), so it may be one of this Tenant's fleet machines`},
+		{`ssh "$(cat host)" id`, `ssh to a destination Tenant cannot read because the command works it out only when it runs, so it may be one of this Tenant's fleet machines`},
 		{"ssh -F cfg nas", `ssh to "nas" with ssh settings of its own (-F or ProxyCommand), so it may be one of this Tenant's fleet machines`},
 	} {
 		t.Run(tc.command, func(t *testing.T) { cronGateRefusesAround(t, tc.command, tc.opens) })
