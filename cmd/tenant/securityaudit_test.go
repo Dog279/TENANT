@@ -39,13 +39,13 @@ func TestSecurityAuditExecutionFromLiveProfiles(t *testing.T) {
 		t.Errorf("execution.host must name the surfaces and why: %+v", host)
 	}
 
-	stg := &settings{ExecProfiles: map[string]execProfileSetting{"local": {Backend: "restricted"}}}
+	stg := &settings{ExecProfiles: map[string]execProfileSetting{"default": {Backend: "restricted"}}}
 	if err := stg.Save(cfgDir, "main"); err != nil {
 		t.Fatal(err)
 	}
 	report, _ = runSecurityAuditJSON(t, "--config", cfgDir, "--data", dataDir, "--os", "--os-allow-exec")
 	if hasSecurityFinding(report.Findings, "permissions.host-exec-allow") || report.Execution.Backend != "restricted" {
-		t.Fatalf("a restricted local profile must not trip host-exec-allow: %+v / %+v", report.Execution, report.Findings)
+		t.Fatalf("a restricted default profile must not trip host-exec-allow: %+v / %+v", report.Execution, report.Findings)
 	}
 }
 
@@ -337,4 +337,37 @@ func captureTenantStdout(t *testing.T, fn func() error) (string, error) {
 		t.Fatal(got.err)
 	}
 	return strings.TrimSpace(string(got.b)), err
+}
+
+func TestHostExecAllowNamesEverySurfaceOnTheHost(t *testing.T) {
+	restrictedOrSkip(t)
+	resetExecProfiles(t)
+	withBuiltinExec(t, "restricted", "")
+	cfgDir, dataDir := t.TempDir(), t.TempDir()
+	for _, tc := range []struct {
+		host []string
+		want string
+	}{
+		{nil, ""},
+		{[]string{surfaceCronExec, surfaceDiscord}, "(cron-exec)"},
+		{[]string{surfaceLocal, surfaceCronShell}, "(local, cron-shell)"},
+	} {
+		stg := &settings{ExecProfiles: map[string]execProfileSetting{}}
+		for _, s := range tc.host {
+			stg.ExecProfiles[s] = execProfileSetting{Backend: "host"}
+		}
+		if err := stg.Save(cfgDir, "main"); err != nil {
+			t.Fatal(err)
+		}
+		report, _ := runSecurityAuditJSON(t, "--config", cfgDir, "--data", dataDir, "--os", "--os-allow-exec")
+		got := ""
+		for _, f := range report.Findings {
+			if f.ID == "permissions.host-exec-allow" {
+				got = f.Summary
+			}
+		}
+		if (got == "") != (tc.want == "") || !strings.HasSuffix(got, tc.want) {
+			t.Errorf("%v on the host: %q, want %q", tc.host, got, tc.want)
+		}
+	}
 }

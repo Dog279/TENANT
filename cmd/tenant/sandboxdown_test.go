@@ -161,3 +161,24 @@ func TestTheClaudeCallFolderIsClosedToCommands(t *testing.T) {
 		t.Fatalf("%s: %v", dir, err)
 	}
 }
+
+func TestTheReportsOfADryRunThatIsDown(t *testing.T) {
+	sandboxIsDown(t)
+	off := false
+	defaultExecProfiles.Load(map[string]execProfileSetting{"default": {Enforce: &off}})
+	e := &doctorEnv{c: &commonFlags{cfgDir: t.TempDir(), dataDir: t.TempDir(), agent: "main"}}
+	stg := &settings{ExecProfiles: map[string]execProfileSetting{"default": {Enforce: &off}}}
+	if err := stg.Save(e.c.cfgDir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	if r := checkExecSandbox(context.Background(), e); r.Status != statusWarn || !strings.HasPrefix(r.Fix, "repair what the error names") || !strings.Contains(r.Detail, downWhy) {
+		t.Errorf("doctor: %s %q %q", r.Status.tag(), r.Detail, r.Fix)
+	}
+	var found []string
+	executionFindings(probeExecSurfaces(context.Background(), "", ""), func(id, _ string, _ auditSeverity, summary, remedy string) {
+		found = append(found, id+" "+summary+" | "+remedy)
+	})
+	if len(found) != 1 || !strings.HasPrefix(found[0], "execution.host ") || !strings.Contains(found[0], downWhy) || !strings.Contains(found[0], "| repair what the error names") {
+		t.Errorf("the audit: %q", found)
+	}
+}

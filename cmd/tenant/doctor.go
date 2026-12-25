@@ -248,7 +248,10 @@ func checkExecSandbox(ctx context.Context, e *doctorEnv) checkResult {
 		case p.failsClosed():
 			r.Status = statusFail
 			r.Fix = "install what the error names (`tenant sandbox probe`), or set another backend for the surface in exec_profiles"
-		case (p.Fallback != "" || p.Error != "") && r.Status == statusOK:
+		case p.Error != "" && r.Status != statusFail:
+			r.Status = statusWarn
+			r.Fix = "repair what the error names (`tenant sandbox probe` has the detail): until then this dry run's commands run on the host"
+		case p.Fallback != "" && r.Status == statusOK:
 			r.Status = statusWarn
 			r.Fix = "commands run without a sandbox (the built-in one is macOS-only; with Docker installed, set \"backend\": \"container\" under \"default\" in exec_profiles); `tenant sandbox probe` has the detail"
 		}

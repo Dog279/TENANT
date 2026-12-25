@@ -15,6 +15,8 @@ macOS-only, and Linux and Windows run commands on the host until the container b
 > `"enforce": false` is a dry run of this same profile. An entry that says `"enforce": true` or
 > names a backend keeps the stricter profile it had: no added write folders, and no network for
 > `cron-shell` unless it names a backend. Linux and Windows still run on the host.
+> So does a fleet machine, a Mac included, unless it was installed with another `--sandbox`: these
+> profiles do not reach it.
 >
 > When the sandbox cannot start, no command moves to the host by itself. Where someone can answer,
 > it asks (`os_exec_unsandboxed`) and says "the sandbox could not start" and why. A scheduled job
@@ -49,9 +51,9 @@ still fail. `cron-shell` also defaults to **no network**. In a dry run that is o
 | Windows | `host` (PowerShell; `cmd /C` for cron) | No restricted backend. The container backend is opt-in. |
 | Linux | `host` | No restricted backend. The container backend is opt-in. |
 
-On the host nothing is confined, as before. The reason shows at startup (a `sandbox:` line in the
-feed), in `tenant doctor` (a WARN), in `tenant security audit` (the `execution.host` finding) and
-in `tenant sandbox probe`.
+On the host nothing is confined, as before. The reason shows at the startup of the terminal app and
+`tenant serve` (a `sandbox:` line in the feed; the one-shot commands print none), in `tenant doctor`
+(a WARN), in `tenant security audit` (the `execution.host` finding) and in `tenant sandbox probe`.
 
 **3. Commands get a clean environment.** A command no longer inherits all of Tenant's
 environment. The old default, which dropped only variables named like `KEY`, `TOKEN` or `SECRET`,
@@ -104,8 +106,9 @@ decision on a prompt saves one.
 **6. Presets.** `safe` denies exec, `balanced` asks, and `full` allows it, all inside the sandbox.
 `full` now leaves `sandbox` on **ask**. It used to allow it too, so every refused command re-ran
 outside the sandbox without asking. The audit still reports `permissions.host-exec-allow` as
-critical when exec is allowed on a surface whose commands really run on the host. A restricted
-profile, dry run included, no longer triggers it.
+critical when exec is allowed and the commands of any surface really run on the host, scheduled
+jobs included, and names those surfaces. A relay counts when it is on and its own exec is allowed.
+A restricted profile, dry run included, no longer triggers it.
 
 **7. The reports show what each surface really runs under.** `tenant security audit` (the
 `execution` block, now per surface), `tenant permissions effective` (`execution.profile`) and
@@ -162,7 +165,8 @@ All of this goes in `<config-dir>/settings.<agent>.json`. The terminal app and `
 re-read the file within about 3 s, with no restart. An `os_python` runner that is already open is
 ended at its next call when the profile it runs under changed, and the result says its variables
 are gone. Every other command (`tenant mcp-memory`, `orchestrate`, `research`) reads the file once,
-at its start: restart it.
+at its start: restart it. Before TEN-748 those three, and the evals, ignored `exec_profiles`; they
+follow it now on every system.
 
 **Give commands an environment variable** (here to every surface; use a surface key for one):
 ```json
@@ -206,6 +210,12 @@ refused in a dry run too.
   Inside it, it can. When a folder of yours above a denied path cannot be searched (`chmod 000`),
   Tenant cannot tell whether the path is a link, so commands do not run and the error names the
   folder.
+- **A scheduled shell job's folder must be a real folder too.** `cron-work` in the data folder may
+  not be a link when a confining backend runs the job: the job fails and names the folder. On the
+  host a link is followed, as before.
+- **A foreground command still running at its timeout is ended.** On the host it is moved to the
+  background instead. The timeout is 120 seconds unless the call says more, 600 at most. Start a long
+  build or install with `background: true`.
 - **A command has no terminal.** `/dev/tty` and every other terminal device are refused.
 - **An idle `os_python` runner notices a changed profile only at its next call.** A thread the
   code left running goes on under the old profile until then, or until the runner's 30 idle
@@ -220,7 +230,8 @@ refused in a dry run too.
   Put a surface that needs them on the host, or accept the failure.
 - **Linux and Windows run on the host** unless a profile names `container`.
 - **A background command and `os_python` cannot ask to leave the sandbox.** A refusal there is an
-  error of the command.
+  error of the command. The same goes for every command of `tenant os`, `mcp-memory --tools`,
+  `orchestrate`, `research` and the evals, which have nobody to ask.
 - **A program other than `git` that needs the keychain** fails, usually without a request.
 - **On a fleet Mac set to the `restricted` sandbox a command starts slowly** when the Mac has many
   accounts: the profile lists the credential stores of every account, system accounts included,

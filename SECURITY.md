@@ -418,17 +418,22 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - On macOS every surface runs the `restricted` backend (Seatbelt) by default,
     **enforcing**: a command writes only to Desktop, Documents, Downloads and
     the temp folders, and never reads the file tools' secret list. A refusal
-    asks to leave the sandbox, and fails an unattended job. When the sandbox
-    itself cannot start, the default does not fall back to the host: a command
+    asks to leave the sandbox. It fails without a request in an unattended job,
+    a background command and `os_python`, and in `tenant os`,
+    `mcp-memory --tools`, `orchestrate`, `research` and the evals, which have
+    nobody to ask. When the sandbox itself cannot start, the default does not fall back to the host: a command
     asks the same way, with the reason, and an unattended job, a background
     command and `os_python` fail. Tenant tries the sandbox again at the next
     command.
+    **A fleet machine is not covered**, a Mac included: its commands, and the
+    jobs placed on it, follow the `--sandbox` it was installed with, `host` by
+    default, where the machine's own child runs them as root or SYSTEM.
     `"backend": "host"` turns it off, `"enforce": false` makes it a dry run
     (`docs/changes/exec-defaults-dry-run.md`). Linux and
     Windows have no restricted backend: the default is the `host` backend, which
-    confines nothing, and `tenant doctor`, the audit and the startup feed say
-    so. A hardened `container` backend for every OS, driven through the `docker`
-    CLI, is now available and opt-in per surface (`"backend": "container"`). Its
+    confines nothing, and `tenant doctor`, the audit and the startup feed (the
+    terminal app and `tenant serve`) say so. A hardened `container` backend for
+    every OS, driven through the `docker` CLI, is now available and opt-in per surface (`"backend": "container"`). Its
     wave-1 hardening is covered by unit tests against a fake CLI; the live cases
     on a real engine, and what wave 1 still owes, are listed in
     `docs/plans/docker-sandbox-hardening.md` §9. It never mounts the Docker socket,

@@ -471,7 +471,7 @@ func TestSurfaceRunDir(t *testing.T) {
 	_ = os.Chtimes(stale, week, week)
 	runDir := surfaceRunDir("", data)
 	dir, err := runDir(withExecSurface(context.Background(), surfaceDiscord))
-	if err != nil || filepath.Dir(dir) != filepath.Join(data, "skill-runs") {
+	if err != nil || filepath.Dir(dir) != filepath.Join(resolvedPath(data), "skill-runs") {
 		t.Fatalf("the sandboxed surface: %q %v", dir, err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {

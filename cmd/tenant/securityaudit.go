@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 
@@ -389,10 +390,10 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 				"set computer to ask/deny before switching computer use on")
 		}
 	}
-	if category, ok := report.Permissions.Categories[catExec]; ok && category.Mode == modeAllow.String() && report.Execution.Isolation == "none" {
+	if on := unaskedOnHost(report); len(on) > 0 {
 		add("permissions.host-exec-allow", "permissions", auditCritical,
-			"host shell execution is allowed without approval and has no isolation boundary",
-			"set exec to ask/deny or use an isolated execution backend")
+			"host shell execution is allowed without approval and has no isolation boundary ("+strings.Join(on, ", ")+")",
+			"set exec to ask/deny, or give the surfaces named an isolated backend in exec_profiles")
 	}
 	if report.Execution.Enabled {
 		executionFindings(report.Execution.Surfaces, add)
@@ -426,9 +427,25 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 	report.Safe = report.Critical == 0
 }
 
+func unaskedOnHost(report *securityAuditReport) []string {
+	if report.Permissions.Categories[catExec].Mode != modeAllow.String() {
+		return nil
+	}
+	var on []string
+	for _, s := range report.Execution.Surfaces {
+		i := slices.IndexFunc(report.Surfaces, func(a surfaceAudit) bool { return a.Surface == s.Surface })
+		asks := i >= 0 && (!report.Surfaces[i].Active || report.Surfaces[i].Categories[catExec].Mode != modeAllow.String())
+		if s.unconfined() && !asks {
+			on = append(on, s.Surface)
+		}
+	}
+	return on
+}
+
 func executionFindings(surfaces []surfaceProbe, add func(id, area string, severity auditSeverity, summary, remedy string)) {
 	var host, dry, closed, down []string
 	why, downWhy := "", ""
+	remedy := "use deny/ask permissions; on macOS remove \"backend\": \"host\" from exec_profiles, elsewhere set \"backend\": \"container\" (needs Docker)"
 	for _, s := range surfaces {
 		switch {
 		case s.down():
@@ -437,7 +454,11 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 			closed = append(closed, s.Surface+" ("+s.Error+")")
 		case s.unconfined():
 			host = append(host, s.Surface)
-			if s.Fallback != "" {
+			switch {
+			case s.Error != "":
+				why = ": the dry run's sandbox is unavailable: " + s.Error
+				remedy = "repair what the error names (`tenant sandbox probe` has the detail)"
+			case s.Fallback != "":
 				why = ": the restricted backend can't run here: " + s.Fallback
 			}
 		case s.Mode != refusalMode(true):
@@ -446,8 +467,7 @@ func executionFindings(surfaces []surfaceProbe, add func(id, area string, severi
 	}
 	if len(host) > 0 {
 		add("execution.host", "execution", auditWarning,
-			"commands run directly on the host with no filesystem or network confinement ("+strings.Join(host, ", ")+")"+why,
-			"use deny/ask permissions; on macOS remove \"backend\": \"host\" from exec_profiles, elsewhere set \"backend\": \"container\" (needs Docker)")
+			"commands run directly on the host with no filesystem or network confinement ("+strings.Join(host, ", ")+")"+why, remedy)
 	}
 	if len(dry) > 0 {
 		add("execution.dry-run", "execution", auditWarning,

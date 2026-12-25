@@ -32,6 +32,7 @@ type SafetyFacts struct {
 	System      bool
 	Sandboxed   bool
 	SandboxDown bool
+	Unconfined  []string
 }
 
 type ApprovalItem struct {
@@ -293,6 +294,13 @@ func (s *Server) modeRows() []ModeRow {
 			row.Consequence, row.Allow = row.Consequence+down, row.Allow+down
 		default:
 			row.Allow += " Commands run inside the sandbox."
+		}
+		if p.Category == "exec" && boxed && len(facts.Unconfined) > 0 {
+			outside := " Commands from " + strings.Join(facts.Unconfined, ", ") + " run outside the sandbox."
+			row.Allow += outside
+			if p.Mode == "allow" || p.Session {
+				row.Consequence += outside
+			}
 		}
 		rows = append(rows, row)
 	}

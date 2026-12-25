@@ -6,37 +6,53 @@ Releases page.
 ## Unreleased
 
 - **Security: on macOS, commands run in an enforcing sandbox by default.** Every command the
-  agent runs, scheduled jobs included, can now write only to Desktop, Documents, Downloads
-  and the temp folders, and cannot read Tenant's own folders, the credential stores or any
-  other file the file tools call secret. Before, interactive commands ran without a sandbox
-  and scheduled jobs in a dry run that blocked nothing. When the sandbox stops a command,
-  Tenant asks whether to run it outside; **always** saves the one folder. A scheduled job has
-  nobody to ask, so it fails and raises an alert. **Check these after the update:** `git` over
-  ssh, private `git` over HTTPS, and tools that keep a login in a credential store (`gh`,
-  `aws`, `kubectl`, `docker`) ask each time, and fail in a scheduled job; a scheduled job that
-  writes elsewhere needs its folder in `write_roots`. A setup with `"enforce": true` keeps its
-  stricter profile: remove the key to get this one. The same longer list applies to the
-  `container` backend and to local MCP servers: a container folder that holds a listed file is
-  refused. Copying a folder with `clonefile` no longer opens a denied file in it, for MCP
-  servers too. A folder a command may write to, or works in, must be a real folder: when it is
-  a symbolic link, or is reached through one, the command does not run and the error names the
-  link. **Check** `write_roots`, `mcp_servers` work and write folders, and a Desktop, Documents
-  or Downloads you replaced by a link. **When the sandbox itself cannot start, commands do not
-  move to the host:** each one asks to run outside it, with the reason, and a scheduled job, a
-  background command or `os_python` fails. Tenant tries the sandbox again at the next command,
-  and startup, `tenant doctor`, `tenant security audit`, `tenant sandbox probe` and the
-  dashboard's safety page say that it is down. A command cannot change the mode, owner or access
-  list of a folder it may write to, or delete that folder, and it cannot open a terminal, neither
-  to read what is typed nor to write to the screen. The card that asks to leave the sandbox
-  always says that the command then has no file and no network boundary. With the claude CLI as
-  the model, the files of a call (system prompt, pictures) are in `claude/` in the data folder,
-  which commands cannot read, and no longer in the temp folder. To turn the sandbox off, set
-  `"exec_profiles": {"default": {"backend": "host"}}` in `settings.<agent>.json`. The terminal
-  app and `tenant serve` read it within seconds, and a Python runner that is already open is
-  ended at its next call; other commands, such as `tenant mcp-memory`, read it when they
-  start. A surface with an entry of its own needs it there too. On Linux and Windows commands
-  still run without a sandbox unless a profile names `container`; startup, `tenant doctor` and
-  `tenant sandbox probe` say so (TEN-748).
+  agent runs on the Mac Tenant runs on, scheduled jobs included, can now write only to
+  Desktop, Documents, Downloads and the temp folders, and cannot read Tenant's own folders,
+  the credential stores or any other file the file tools call secret. **A fleet machine is
+  not covered:** its commands, and the jobs placed on it, follow the `--sandbox` it was
+  installed with, `host` by default, which confines nothing. To change it, `tenant child
+  uninstall` on the machine and enroll it again with `tenant child install --sandbox
+  restricted`. Before, interactive commands ran without a sandbox and scheduled jobs in a
+  dry run that blocked nothing. When the sandbox stops a command, Tenant asks whether to run
+  it outside; **always** saves the one folder. A scheduled job has nobody to ask, so it
+  fails and raises an alert. These fail without a request too: a background command,
+  `os_python`, and every command of `tenant os`, `mcp-memory --tools`, `orchestrate`,
+  `research` and the evals, which have nobody to ask. **A command still running at its
+  timeout is now ended**, not moved to the background: that is 120 seconds unless the call
+  says more, and 600 at most, so a long build or install has to be started in the
+  background. **Check these after the update:** `git` over ssh, private `git` over HTTPS,
+  and tools that keep a login in a credential store (`gh`, `aws`, `kubectl`, `docker`) ask
+  each time, and fail in a scheduled job; a scheduled job that writes elsewhere needs its
+  folder in `write_roots`. A setup with `"enforce": true` keeps its stricter profile: remove
+  the key to get this one. The same longer list applies to the `container` backend and to
+  local MCP servers: a container folder that holds a listed file is refused. Copying a
+  folder with `clonefile` no longer opens a denied file in it, for MCP servers too. A folder
+  a command may write to, or works in, must be a real folder: when it is a symbolic link, or
+  is reached through one, the command does not run and the error names the link. **Check**
+  `write_roots`, `mcp_servers` work and write folders, and a Desktop, Documents or Downloads
+  you replaced by a link. **When the sandbox itself cannot start, commands do not move to
+  the host:** each one asks to run outside it, with the reason, and a scheduled job, a
+  background command or `os_python` fails. Tenant tries the sandbox again at the next
+  command, and the startup lines of the terminal app and `tenant serve`, `tenant doctor`,
+  `tenant security audit`, `tenant sandbox probe` and the dashboard's safety page say that
+  it is down. A command cannot change the mode, owner or access list of a folder it may
+  write to, or delete that folder, and it cannot open a terminal, neither to read what is
+  typed nor to write to the screen. The card that asks to leave the sandbox always says that
+  the command then has no file and no network boundary. With the claude CLI as the model,
+  the files of a call (system prompt, pictures) are in `claude/` in the data folder, which
+  commands cannot read, and no longer in the temp folder. To turn the sandbox off, set
+  `"exec_profiles": {"default": {"backend": "host"}}` in `settings.<agent>.json`. The
+  terminal app and `tenant serve` read it within seconds, and a Python runner that is
+  already open is ended at its next call; other commands, such as `tenant mcp-memory`, read
+  it when they start. **On every system**, `tenant mcp-memory --tools`, `orchestrate`,
+  `research` and the evals ignored `exec_profiles` before and now follow it: where a profile
+  names `container`, their commands run there, or do not run without Docker. A surface with
+  an entry of its own needs it there too. On Linux and Windows commands still run without a
+  sandbox unless a profile names `container`; the startup lines of the terminal app and
+  `tenant serve`, `tenant doctor` and `tenant sandbox probe` say so. `tenant security audit`
+  reports `permissions.host-exec-allow` as critical when `exec` is on Allow and any surface
+  runs on the host, not only the terminal's, and names the surfaces; the dashboard's safety
+  page names them too (TEN-748).
 - **Security: a command that names a secret file is refused.** `os_exec`, `os_python` and a
   line typed into a background command are refused before any approval when their text names
   a file the file tools refuse as secret, by absolute or relative path and in any letter

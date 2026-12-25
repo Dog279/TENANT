@@ -23,6 +23,8 @@ import (
 	"tenant/internal/procprotect"
 )
 
+var realBuiltinExec func() (backend, why string)
+
 func TestMain(m *testing.M) {
 	if was, code := runSessionWatcher(); was {
 		os.Exit(code)
@@ -42,6 +44,7 @@ func TestMain(m *testing.M) {
 		bootHelper(mode, os.Getenv("TENANT_BOOT_ROOT"))
 	}
 	consoleDriverIfAsked()
+	realBuiltinExec = builtinExec
 	builtinExec = func() (string, string) { return "host", "" }
 	runCmd = noServiceManager
 	childOwnDir = func() (string, error) { return filepath.Join(os.TempDir(), "tenant-tests-no-own-child"), nil }
