@@ -33,6 +33,7 @@ config.json: cron.jobs[].enabled
 config.json: cron.jobs[].exec
 config.json: cron.jobs[].fleet
 config.json: cron.jobs[].id
+config.json: cron.jobs[].improve
 config.json: cron.jobs[].kind
 config.json: cron.jobs[].machine
 config.json: cron.jobs[].name
@@ -46,6 +47,7 @@ config.json: cron.machine_jobs[].enabled
 config.json: cron.machine_jobs[].exec
 config.json: cron.machine_jobs[].fleet
 config.json: cron.machine_jobs[].id
+config.json: cron.machine_jobs[].improve
 config.json: cron.machine_jobs[].kind
 config.json: cron.machine_jobs[].machine
 config.json: cron.machine_jobs[].name

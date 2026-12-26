@@ -108,7 +108,7 @@ func cmdSkillsSeed(ctx context.Context, args []string) error {
 	defer st.Close()
 	emb, _, _ := router.EmbedderForRole(ctx, model.RoleEmbedder)
 
-	sc := skillControl{st: st, emb: emb, agentID: c.agent}
+	sc := skillControl{st: st, emb: emb, agentID: c.agent, cfgDir: c.cfgDir, dataDir: c.dataDir}
 	n, err := installSkillSeeds(bundle, seedAdder{sc})
 	if err != nil {
 		fmt.Printf("seeded %d skill(s) from %q (with errors: %v)\n", n, bundle, err)

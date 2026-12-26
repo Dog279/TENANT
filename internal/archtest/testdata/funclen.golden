@@ -21,7 +21,7 @@ cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
 cmd/tenant/commands.go:cmdOrchestrate 116
 cmd/tenant/commands.go:cmdSQL 66
-cmd/tenant/commands.go:cmdTUI 763
+cmd/tenant/commands.go:cmdTUI 759
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 95
@@ -76,7 +76,7 @@ cmd/tenant/sandboxredteam.go:sandboxRedteam 83
 cmd/tenant/securityaudit.go:evaluateSecurityAudit 107
 cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
-cmd/tenant/serve.go:serveOnce 516
+cmd/tenant/serve.go:serveOnce 512
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
 cmd/tenant/serve_subsystems.go:buildServeImprove 74
 cmd/tenant/serve_subsystems.go:buildServeRelay 68
@@ -128,7 +128,7 @@ internal/fleet/shadow/store.go:Store.AdoptAs 76
 internal/fleet/store.go:parseStore 79
 internal/improve/consolidatejob.go:ConsolidationJob.Run 117
 internal/improve/reflectjob.go:ReflectionJob.Run 75
-internal/improve/skilljob.go:SkillInductionJob.Run 94
+internal/improve/skilljob.go:SkillInductionJob.Run 93
 internal/logs/alerts/alerts.go:Evaluator.Run 75
 internal/logs/housekeeper.go:Hub.housekeep 61
 internal/logs/logapi/api.go:API.Change 64

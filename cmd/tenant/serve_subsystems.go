@@ -366,6 +366,7 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		TrustMinAcks: improveCfg.TrustMinAcks,
 		TrustWindow:  improveCfg.TrustWindow,
 		HoldForCheck: candidatesOn(improveCfg),
+		BeforeLive:   newCronSetups(c, d.skills).beforeSkill,
 	}, d.distillEvery)
 	sched.Register(&improve.ConsolidationJob{
 		Semantic: d.stores.semantic, Router: d.router, SummarizerRouter: proposerRouter,

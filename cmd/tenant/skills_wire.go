@@ -94,14 +94,15 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 	if err != nil {
 		return "invalid arguments: " + err.Error(), true, nil
 	}
-	sk, err := t.st.GetByName(ctx, cmp.Or(t.readAs, t.agentID), name)
+	from, tools := t.readFrom(ctx)
+	sk, err := t.st.GetByName(ctx, from, name)
 	switch {
 	case err != nil:
 		return "skill read failed: " + err.Error(), true, nil
 	case sk == nil:
 		return fmt.Sprintf("There is no skill named %q.", name), true, nil
 	}
-	ok, why := sk.Eligible(skillToolsAvailable(t.readTools(ctx)))
+	ok, why := sk.Eligible(skillToolsAvailable(tools))
 	if !ok {
 		if strings.HasPrefix(why, "untrusted") {
 			why = "it is not trusted yet; the operator reviews a skill before it is used"
@@ -111,11 +112,11 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 	return skillReadText(sk.Name, sk.Description, sk.Recipe), false, nil
 }
 
-func (t skillTool) readTools(ctx context.Context) toolLister {
+func (t skillTool) readFrom(ctx context.Context) (agentID string, tools toolLister) {
 	if r, ok := agent.SkillSource(ctx).(skillRetriever); ok {
-		return r.tools
+		return r.agentID, r.tools
 	}
-	return t.tools
+	return cmp.Or(t.readAs, t.agentID), t.tools
 }
 
 func (t skillTool) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
@@ -150,6 +151,14 @@ type skillControl struct {
 	agentID string
 	cfgDir  string
 	dataDir string
+}
+
+func (c skillControl) setups() cronSetups {
+	return cronSetups{cfgDir: c.cfgDir, dataDir: c.dataDir, agentID: c.agentID, st: c.st}
+}
+
+func (c skillControl) toJobs(name string) error {
+	return c.setups().each(func(own string) error { return c.st.CopyAgent(context.Background(), c.agentID, own, name) })
 }
 
 func (c skillControl) AutoAcceptMode() string {
@@ -206,7 +215,10 @@ func (c skillControl) addSkill(name, description, recipe, origin string) error {
 		Status: skills.StatusLive, Enabled: true, Embedding: embedSkill(ctx, c.emb, name, description),
 		Trust: skills.TrustTrusted, Origin: origin,
 	}, origin)
-	return err
+	if err != nil {
+		return err
+	}
+	return c.toJobs(name)
 }
 
 func (c skillControl) ImportSkill(path string, trust bool) (string, error) {
@@ -214,7 +226,7 @@ func (c skillControl) ImportSkill(path string, trust bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return res.Summary(), nil
+	return res.Summary(), c.toJobs(res.Name)
 }
 
 func (c skillControl) ExportSkill(name, dir string) (string, error) {
@@ -222,7 +234,7 @@ func (c skillControl) ExportSkill(name, dir string) (string, error) {
 }
 
 func (c skillControl) SetSkillTrust(name string, trusted bool) (bool, error) {
-	trust := skills.TrustUntrusted
+	trust, agentWrote := skills.TrustUntrusted, false
 	if trusted {
 		trust = skills.TrustTrusted
 		sk, err := c.st.GetByName(context.Background(), c.agentID, name)
@@ -232,8 +244,19 @@ func (c skillControl) SetSkillTrust(name string, trusted bool) (bool, error) {
 		if err := scriptsAsImported(c.dataDir, c.agentID, sk); err != nil {
 			return true, fmt.Errorf("not trusted: %w", err)
 		}
+		agentWrote = sk != nil && sk.Origin == skills.OriginAgent
 	}
-	return c.st.SetTrust(context.Background(), c.agentID, name, trust)
+	ok, err := c.st.SetTrust(context.Background(), c.agentID, name, trust)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if agentWrote {
+		return true, c.toJobs(name)
+	}
+	return true, c.setups().each(func(own string) error {
+		_, err := c.st.SetTrust(context.Background(), own, name, trust)
+		return err
+	})
 }
 
 func (c skillControl) SkillDetail(name string) (*tui.SkillDetail, error) {
@@ -260,7 +283,14 @@ func (c skillControl) SkillDetail(name string) (*tui.SkillDetail, error) {
 }
 
 func (c skillControl) SetSkillEnabled(name string, on bool) (bool, error) {
-	return c.st.SetEnabledByName(context.Background(), c.agentID, name, on)
+	ok, err := c.st.SetEnabledByName(context.Background(), c.agentID, name, on)
+	if err != nil || !ok {
+		return ok, err
+	}
+	return true, c.setups().each(func(own string) error {
+		_, err := c.st.SetEnabledByName(context.Background(), own, name, on)
+		return err
+	})
 }
 
 func (c skillControl) ForgetSkill(name string) (bool, error) {
@@ -273,6 +303,9 @@ func (c skillControl) ForgetSkill(name string) (bool, error) {
 			continue
 		}
 		if err := c.st.Tombstone(context.Background(), sk.ID); err != nil {
+			return true, err
+		}
+		if err := c.toJobs(name); err != nil {
 			return true, err
 		}
 		if sk.Package != nil && len(sk.Package.Scripts) > 0 {
@@ -294,6 +327,9 @@ func (c skillControl) AcceptSkill(name string) (bool, error) {
 	}
 	for _, sk := range list {
 		if sk.Name == name {
+			if err := c.setups().beforeSkill(context.Background()); err != nil {
+				return true, err
+			}
 			return true, c.st.Accept(context.Background(), sk.ID)
 		}
 	}
@@ -338,5 +374,5 @@ func (c skillControl) SkillRevert(name string, version int) error {
 			_, _ = c.st.UpsertWithSource(context.Background(), reverted, "revert")
 		}
 	}
-	return nil
+	return c.toJobs(name)
 }

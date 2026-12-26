@@ -297,8 +297,8 @@ func (a *Agent) projectSME() string {
 	return a.cfg.RenderProjectSME()
 }
 
-func (a *Agent) promptTop() (held *soul.Soul, userProfile, projectSME, goalHeader string) {
-	return a.soul(), a.cfg.UserProfile.Render(), a.projectSME(),
+func (a *Agent) promptTop(own *soul.Soul) (held *soul.Soul, userProfile, projectSME, goalHeader string) {
+	return cmp.Or(own, a.soul()), a.cfg.UserProfile.Render(), a.projectSME(),
 		compress.ExtractGoalHeader(latestSummaryContent(a.cfg.Working.Messages()))
 }
 
@@ -415,6 +415,8 @@ type TurnRequest struct {
 	ParentTraceID string
 	TraceID       string
 	Inbox         *Inbox
+	Soul          *soul.Soul
+	Skills        SkillRetriever
 }
 
 type TurnQueueEntry struct {
@@ -505,9 +507,16 @@ func SkillSource(ctx context.Context) SkillRetriever {
 	return r
 }
 
-func (a *Agent) turnContext(ctx context.Context, span *runtrace.Span) context.Context {
+func (a *Agent) skillsFor(req TurnRequest) SkillRetriever {
+	if req.Skills != nil {
+		return req.Skills
+	}
+	return a.cfg.Skills
+}
+
+func (a *Agent) turnContext(ctx context.Context, span *runtrace.Span, skills SkillRetriever) context.Context {
 	ctx = WithContextID(ctx, a.ConversationID())
-	ctx = WithSkillSource(WithCaller(runtrace.WithSpan(ctx, span), a.cfg.AgentID), a.cfg.Skills)
+	ctx = WithSkillSource(WithCaller(runtrace.WithSpan(ctx, span), a.cfg.AgentID), skills)
 	return WithConversation(ctx, a.SessionID())
 }
 
@@ -565,7 +574,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	defer a.turnTrace.Store(nil)
 	span := runtrace.NewSpan(traceID)
 	span.SetModel(string(a.plannerRole), "unresolved")
-	ctx = a.turnContext(ctx, span)
+	ctx = a.turnContext(ctx, span, a.skillsFor(req))
 	result = &TurnResult{TraceID: traceID}
 	started := time.Now().UTC()
 	source := string(req.RouteSurface)
@@ -738,12 +747,12 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 	}
 
 	sysPrompt := a.stablePrompt(lazy, profile)
-	skillsSection, availableTools := a.turnSkills(ctx, queryEmbedding, profile, availableTools)
+	skillsSection, availableTools := a.turnSkills(ctx, a.skillsFor(req), queryEmbedding, profile, availableTools)
 	a.noteToolSurface(lazy, availableTools, wholeCatalog, stickNote, profile)
 	sysPrompt += skillsSection
 	result.SkillsTokens = len(skillsSection) / toolResultCharsPerToken
 
-	heldSoul, userProfile, projectSME, goalHeader := a.promptTop()
+	heldSoul, userProfile, projectSME, goalHeader := a.promptTop(req.Soul)
 
 	defer func() {
 		if result == nil || a.cfg.Compactor == nil || ctx.Err() != nil || len(result.Reports) == 0 {
@@ -1509,11 +1518,11 @@ const SkillReadTool = "skill_read"
 
 const skillInlineMax = 600
 
-func (a *Agent) turnSkills(ctx context.Context, emb []float32, profile model.Profile, tools []model.ToolSpec) (string, []model.ToolSpec) {
-	if a.cfg.Skills == nil {
+func (a *Agent) turnSkills(ctx context.Context, from SkillRetriever, emb []float32, profile model.Profile, tools []model.ToolSpec) (string, []model.ToolSpec) {
+	if from == nil {
 		return "", tools
 	}
-	cards, err := a.cfg.Skills.RetrieveSkills(ctx, emb, 3)
+	cards, err := from.RetrieveSkills(ctx, emb, 3)
 	if err != nil || len(cards) == 0 {
 		return "", tools
 	}

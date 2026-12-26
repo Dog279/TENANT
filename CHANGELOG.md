@@ -5,6 +5,13 @@ Releases page.
 
 ## Unreleased
 
+- **Improvement is set for each scheduled job: Off, Ask or Allow.** Off is the default and freezes
+  the job: when improvement changes your agent's standing instructions or skills, the job keeps the
+  ones it had. The job's row on the Scheduled jobs page then shows "Own setup", with Reset to make it
+  follow the agent again. What you change by hand (standing instructions, also in the soul file, and
+  skills) still reaches every job. A job in Ask or Allow follows the agent, as every job did before;
+  the two do the same for now. Set it in the job's row or with `/cron job <id> improve off|ask|allow`.
+  A job that runs a command has no such setting. **On upgrade every existing job is Off.**
 - **Every run of a scheduled job starts with a clean conversation.** Prompt jobs shared one
   conversation (those that may make changes shared a second one), so what one job was asked and
   answered was still in view when the next one ran; only a run with a webhook's payload started

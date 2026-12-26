@@ -11,6 +11,9 @@ const (
 	SettingFleet = "fleet"
 	ModeAllow    = "allow"
 	ModeDeny     = "deny"
+	ImproveOff   = "off"
+	ImproveAsk   = "ask"
+	ImproveAllow = "allow"
 
 	maxJobFleet   = 64
 	maxFleetEntry = 80
@@ -38,6 +41,10 @@ func FleetEntries(entries []string) ([]string, error) {
 }
 
 func (d JobDef) UsesDefault(setting string) bool { return slices.Contains(d.UseDefault, setting) }
+
+func (d JobDef) improves() bool { return d.Improve == ImproveAsk || d.Improve == ImproveAllow }
+
+func (d JobDef) Frozen() bool { return d.KindOf() == KindPrompt && !d.improves() }
 
 func (d JobDef) execWith(def Defaults) bool {
 	if d.UsesDefault(SettingExec) {
@@ -73,6 +80,15 @@ func normalize(d *JobDef) error {
 	}
 	if len(use) > 0 && d.KindOf() == KindShell {
 		return fmt.Errorf("cron: a shell job takes no exec or fleet setting from the defaults")
+	}
+	if d.Improve == ImproveOff {
+		d.Improve = ""
+	}
+	switch {
+	case d.Improve != "" && !d.improves():
+		return fmt.Errorf("cron: improve is %q, not ask or allow", d.Improve)
+	case d.Improve != "" && d.KindOf() == KindShell:
+		return fmt.Errorf("cron: a shell job has no improve setting")
 	}
 	fleet, err := FleetEntries(d.Fleet)
 	if err != nil {

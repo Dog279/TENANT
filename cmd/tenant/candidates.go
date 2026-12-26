@@ -21,6 +21,7 @@ type candidateJob struct {
 	pick    func(*skills.Skill) []string
 	run     skillEffectRun
 	accept  func(context.Context) bool
+	setups  cronSetups
 }
 
 func (j *candidateJob) Name() string { return "candidate-check" }
@@ -99,6 +100,9 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 	case !candidateBetter(e):
 		outcome = fmt.Sprintf("no clear gain (fewer than %d more checks passed a run), so it waits for you", candidateGainMin)
 	case j.accept != nil && j.accept(ctx):
+		if err := j.setups.beforeSkill(ctx); err != nil {
+			return improve.JobResult{}, err
+		}
 		if err := j.st.Accept(ctx, sk.ID); err != nil {
 			return improve.JobResult{}, err
 		}
@@ -130,5 +134,6 @@ func (e evidenceJobs) candidates(b *improveBudget) *candidateJob {
 		pick:   skillEffectPicker(context.Background(), e.c, skillEffectChecks),
 		run:    b.bound(skillEffectRunner(e.c, e.pf, nil, nil)),
 		accept: e.autoAccept,
+		setups: newCronSetups(e.c, e.skills),
 	}
 }

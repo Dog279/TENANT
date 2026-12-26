@@ -17,6 +17,7 @@ type CronPermControl interface {
 	UseDefault(job, key string) error
 	SetFleet(job string, targets []string) error
 	SetAgentRule(key, mode string) error
+	ResetSetup(job string) error
 }
 
 const (
@@ -74,6 +75,8 @@ type CronPermsView struct {
 	Choices  []CronTarget
 	FleetErr error
 	Err      error
+
+	ImproveOff bool
 }
 
 type cronAgentRule struct{ Key, Title, What string }

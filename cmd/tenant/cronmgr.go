@@ -82,6 +82,8 @@ type cronAgentDeps struct {
 	ask func(ctx context.Context, category, action, detail string) bool
 
 	stopping func() bool
+
+	setups cronSetups
 }
 
 func notCron(name string) bool {
@@ -178,9 +180,13 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		}
 		job.Fleet, warn = cronMachines(ctx, job, warn)
 		prompt, override := cronPrompt(ctx, job)
+		own, ownSkills, err := d.ownSetup(job)
+		if err != nil {
+			return "", "", err
+		}
 		res, err := ag.Turn(d.runCtx(ctx, job), agent.TurnRequest{
 			UserQuery: prompt, RouteSurface: agent.RouteSurfaceCron, RouteOverride: override,
-			TraceID: trace, ParentTraceID: parent,
+			TraceID: trace, ParentTraceID: parent, Soul: own, Skills: ownSkills,
 		})
 		if err != nil {
 			return strings.TrimSpace(warn), trace, err
@@ -623,6 +629,7 @@ type cronManager struct {
 	defaults  config.CronDefaults
 	agentMay  map[string]string
 	savePerms func(edit func(*config.Cron)) error
+	setups    cronSetups
 	loop      func() bool
 }
 
@@ -693,6 +700,7 @@ func (m *cronManager) removeJob(ctx context.Context, id, actor, surface string) 
 	if removed {
 		_ = catalog.ScheduledJobRemoved.Audit(ctx, "id", id, "actor", actor, "surface", surface)
 		m.jobs.kick()
+		err = m.setups.drop(ctx, id)
 	}
 	return removed, err
 }
@@ -1009,7 +1017,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
-			Settings: settings, Fleet: reach,
+			Settings: settings, Fleet: reach, Improve: j.Improve, OwnSetup: a.m.setups.has(j.ID),
 		}
 		if j.Machine != "" {
 			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)

@@ -522,3 +522,23 @@ func TestANewScheduleIsNotMeasuredFromTheOldLastRun(t *testing.T) {
 		}
 	}
 }
+
+func TestImproveSetting(t *testing.T) {
+	for _, c := range []struct {
+		kind, improve, saved string
+		frozen, refused      bool
+	}{
+		{KindPrompt, "", "", true, false},
+		{KindPrompt, "off", "", true, false},
+		{"", "ask", "ask", false, false},
+		{KindPrompt, "allow", "allow", false, false},
+		{KindPrompt, "always", "always", true, true},
+		{KindShell, "off", "", false, false},
+		{KindShell, "ask", "ask", false, true},
+	} {
+		d := JobDef{Kind: c.kind, Improve: c.improve}
+		if err := normalize(&d); (err != nil) != c.refused || d.Improve != c.saved || d.Frozen() != c.frozen {
+			t.Errorf("%s job, improve %q: saved %q, frozen %v, %v", d.KindOf(), c.improve, d.Improve, d.Frozen(), err)
+		}
+	}
+}

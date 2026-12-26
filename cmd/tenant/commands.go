@@ -2048,6 +2048,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		dataDir:       c.dataDir,
 		allowExec:     cronExecGate,
 		writeRoots:    cronWriteRoots(wikiIx),
+		setups:        newCronSetups(c, skillStore),
 		authProblems:  mcpAuthProblemsFn(c.cfgDir, mainTools),
 		violations:    sandboxViolationsSince(hub),
 		ask:           broker.Ask,
@@ -2068,12 +2069,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			},
 		})
 		cronEngine.SetNotify(deliver.cronRun)
-		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, func(on bool) error {
-			if c.lc == nil {
-				return nil
-			}
-			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
-		})
+		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, cronSaveExec(c.cfgDir, c.lc))
+		cronMgr.setups = newCronSetups(c, skillStore)
 		cronMgr.usePerms(c.cfgDir, c.lc)
 		cronMgr.named = cronSecretNames(c, pf)
 		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
@@ -2370,6 +2367,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			TrustMinAcks: improveCfg.TrustMinAcks,
 			TrustWindow:  improveCfg.TrustWindow,
 			HoldForCheck: candidatesOn(improveCfg),
+			BeforeLive:   newCronSetups(c, skillStore).beforeSkill,
 		}, *distillEvery)
 		sched.Register(&improve.ConsolidationJob{
 			Semantic: st.semantic, Router: router, SummarizerRouter: proposerRouter,
@@ -2554,7 +2552,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		Eval:     evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir},
 		Route:    routeRT,
 		SkillSeeds: func(bundle string) (int, error) {
-			return installSkillSeeds(bundle, seedAdder{skillControl{st: skillStore, emb: skEmb, agentID: c.agent}})
+			return installSkillSeeds(bundle, seedAdder{skillControl{st: skillStore, emb: skEmb, agentID: c.agent, cfgDir: c.cfgDir, dataDir: c.dataDir}})
 		},
 		Memory:          memCtl,
 		Approvals:       broker.Requests(),

@@ -227,6 +227,17 @@
   <div class="dim">runs on {{.Where}}{{if .Fleet}} · reaches {{.Reach}}{{end}}</div>
   {{if .Note}}<div class="dim">{{visibleText .Note}}</div>{{end}}
   {{if .LastError}}<div class="risk">{{if ne .LastStatus "missed"}}last run failed: {{end}}{{visibleText .LastError}}</div>{{end}}
+  {{if and $.Perms (not $.PermsErr)}}
+  <div class="cronfact">
+    <span class="dim">Improvement</span>
+    {{$id := .ID}}<div class="seg" role="group" aria-label="Improvement">
+      {{- range $.ImproveChoices .}}{{if .Off}}<button type="button" class="btn sm{{if .On}} on{{end}}" disabled aria-pressed="{{.On}}">{{.Label}}</button>
+      {{- else}}<form method="POST" action="/cron/improve" data-on:submit__prevent__throttle.1s="@post('/cron/improve', {contentType:'form', retryMaxCount:0})"><input type="hidden" name="job" value="{{$id}}"><button type="submit" name="mode" value="{{.Mode}}" class="btn sm">{{.Label}}</button></form>{{end}}{{end -}}
+    </div>
+    {{if .OwnSetup}}<span class="tag">Own setup</span>
+    {{template "ui-confirm" (inline (confirm "/cron/setup/reset" "Reset" "This job then follows your agent's instructions and skills as they are now. The ones it kept are deleted." "job" .ID))}}{{end}}
+  </div>
+  {{end}}
   <div class="prompt">{{visibleText .Prompt}}</div>
   <div class="cronactions">
     <form method="POST" action="/cron/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/cron/run', {contentType:'form', retryMaxCount:0})">

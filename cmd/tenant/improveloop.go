@@ -139,10 +139,7 @@ func shown(t *eval.Task) bool {
 }
 
 func (l *improveLoop) current(ctx context.Context, tasks []*eval.Task) (loopSetup, error) {
-	sl, err := soul.Load(l.cfgDir, l.agentID)
-	if errors.Is(err, soul.ErrNotFound) {
-		sl, err = soul.NewDefault(l.agentID), nil
-	}
+	sl, err := agentSoul(l.cfgDir, l.agentID)
 	if err != nil {
 		return loopSetup{}, err
 	}
@@ -660,10 +657,7 @@ func (l *improveLoop) write(ctx context.Context, rec *loopRecord) error {
 	if err := l.conflict(ctx, rec); err != nil {
 		return err
 	}
-	sl, err := soul.Load(l.cfgDir, l.agentID)
-	if errors.Is(err, soul.ErrNotFound) {
-		sl, err = soul.NewDefault(l.agentID), nil
-	}
+	sl, err := agentSoul(l.cfgDir, l.agentID)
 	if err != nil {
 		return err
 	}
@@ -678,6 +672,10 @@ func (l *improveLoop) write(ctx context.Context, rec *loopRecord) error {
 			return err
 		}
 		list = append(list, sk)
+	}
+	setups := cronSetups{cfgDir: l.cfgDir, dataDir: l.dataDir, agentID: l.agentID, st: l.st}
+	if err := setups.freeze(ctx, want); err != nil {
+		return err
 	}
 	for _, sk := range list {
 		id, err := l.st.UpsertWithSource(ctx, sk, skills.OriginInduction)

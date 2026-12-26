@@ -224,6 +224,8 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /cron/permission":                       unless("mode", "ask", "deny"),
 	"POST /cron/fleet":                            unless("action", "remove"),
 	"POST /cron/exec":                             unless("enabled", "", "false"),
+	"POST /cron/improve":                          noStep,
+	"POST /cron/setup/reset":                      always,
 	"POST /settings/keys/set":                     noStep,
 	"POST /settings/keys/remove":                  always,
 	"POST /eval/switch":                           noStep,

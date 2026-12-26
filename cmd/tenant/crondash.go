@@ -17,7 +17,8 @@ func (a dashCron) Permissions() dashboard.CronPermsView {
 		return dashboard.CronPermsView{Err: err}
 	}
 	choices, err := dashCronChoices()
-	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err}
+	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err,
+		ImproveOff: switchedOff(a.m.setups.cfgDir, improveConfig.ImprovementOn)}
 	settings, reach := dashCronSettings(perms.Rows)
 	v.Settings = settings
 	if reach != nil {
@@ -91,6 +92,8 @@ func (a dashCron) UseDefault(job, key string) error {
 	}
 	return a.m.setPerm(job, key, []string{cronPermDefault}, surfaceDashboard)
 }
+
+func (a dashCron) ResetSetup(job string) error { return a.m.resetSetup(job, surfaceDashboard) }
 
 func (a dashCron) SetFleet(job string, targets []string) error {
 	if len(targets) == 0 {

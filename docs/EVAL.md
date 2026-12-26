@@ -460,6 +460,32 @@ The improvement side has three more settings, on the same card:
 | `improve.time_limit` | none | A length such as `"6h"`: how long `candidate-check` and `improve-loop` may work, together, in the 24 hours from the first of them starting. Once it is used up no new run starts; a run already going finishes. The next night goes on where they stopped. The count starts again when Tenant restarts. A loop started by hand has no limit |
 | `improve.approval` | `"allow"` | `"allow"`: a change the loop kept goes live by itself. `"ask"`: it waits for Apply on the Quality page or `tenant improve loop apply`. `improve.auto_accept` is a separate setting, for proposed skills |
 
+### Improvement and scheduled jobs
+
+Each scheduled prompt job has its own `improve` setting (`cron.jobs[].improve`; the job's row on the
+Scheduled jobs page, or `/cron job <id> improve off|ask|allow`):
+
+| Setting | What it means |
+|---|---|
+| Off (not set, the default) | The job is frozen: a change made by improvement does not reach it |
+| `"ask"`, `"allow"` | The job follows the agent. The two do the same for now |
+
+- **When a job is frozen.** Just before a change made by improvement goes live, every job that is Off and has
+  no setup of its own gets a copy of the agent's standing instructions and skills. That is before the loop
+  applies a change, before an induced or a checked skill is accepted, and before you accept a proposed skill. If the
+  copy cannot be made, the change does not go live. A job added later is copied at the next change.
+- **Where the copy is.** The instructions are in `<data>/cron-setup/<job id>.json`, the skills in `skills.db`
+  under the agent id `job:<job id>`. A run uses them in place of the agent's, for `skill_read` too. A job
+  whose copy cannot be read does not run.
+- **What you change by hand reaches a frozen job.** The file also holds the agent's instructions as improvement
+  last left them. Whatever differs between those and the soul file at the time of a run was changed by hand, on the
+  Memory page, with an import or in the file itself: the job gets the same lines added and removed. An edited line
+  moves to the end of the job's list. Skills you add, import, seed, revert, trust, switch or forget are changed for the
+  frozen jobs in the same step. A skill that improvement wrote does not reach them that way.
+- **Reset** on the job's row removes the copy, and the job follows the agent until the next change. Setting a job
+  to Ask or Allow does not remove a copy it already has. Deleting the job does.
+- The setting is refused for a job that runs a command, and while `improve.improvement` is off.
+
 A loop goes on only while the live checks, skills, instructions and models are the ones it began with; with
 `improve.intake_accept` on, new checks each night start a new loop instead.
 
