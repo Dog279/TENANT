@@ -758,6 +758,18 @@ func (r *TeamRuntime) EndRun(reason ...string) {
 
 func (r *TeamRuntime) BudgetStatus() orchestra.BudgetStatus { return r.budget.Status() }
 
+func (r *TeamRuntime) Running() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, id := range r.order {
+		if m := r.agents[id]; m != nil && m.status == "running" {
+			out = append(out, m.id+" ("+m.role+")")
+		}
+	}
+	return out
+}
+
 func (r *TeamRuntime) ObserveMain(e agent.Event, next func(agent.Event)) {
 	if e.Kind == agent.EventUsage {
 		_ = r.budget.RecordUsage(e.PromptTokens, e.CompletionTokens)
