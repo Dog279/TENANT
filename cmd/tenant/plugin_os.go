@@ -222,6 +222,7 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	if dataDir != "" {
 		db := filepath.Join(dataDir, "skills.db")
 		add(&protect, filepath.Join(dataDir, "skills"), db, db+"-wal", db+"-shm")
+		add(&secret, filepath.Join(dataDir, ownChecksRoot))
 	}
 	managed, _ := managedSecrets(cfgDir, dataDir)
 	for _, m := range managed {

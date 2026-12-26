@@ -32,7 +32,7 @@ cmd/tenant/discordrelay.go:relay.handleInbound 63
 cmd/tenant/doctor.go:cmdDoctor 91
 cmd/tenant/doctorfleet.go:checkFleetMachine 74
 cmd/tenant/eval.go:cmdEval 125
-cmd/tenant/eval.go:wireLiveHarness 129
+cmd/tenant/eval.go:wireLiveHarness 120
 cmd/tenant/eval_diff.go:renderBaselineDiff 97
 cmd/tenant/fleet_dashctl.go:dashFleet.View 134
 cmd/tenant/fleetctl.go:fleetPermissionsCmd 80
@@ -78,7 +78,7 @@ cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
 cmd/tenant/serve.go:serveOnce 516
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
-cmd/tenant/serve_subsystems.go:buildServeImprove 83
+cmd/tenant/serve_subsystems.go:buildServeImprove 80
 cmd/tenant/serve_subsystems.go:buildServeRelay 68
 cmd/tenant/service.go:cmdService 65
 cmd/tenant/sessionend_windows.go:watchSessionEnd 64
@@ -116,7 +116,7 @@ internal/dashboard/ssr_logs.go:Server.logsDetailView 69
 internal/dashboard/ssr_memory.go:Server.memFactsView 83
 internal/dashboard/ssr_memory_svg.go:renderTemporalSVG 66
 internal/dashboard/update.go:Server.handleUpdateFleet 82
-internal/eval/live.go:Harness.runLive 94
+internal/eval/live.go:Harness.runLive 69
 internal/eval/route_classifier.go:Harness.runRouteClassifier 88
 internal/eval/task.go:Task.validate 66
 internal/fleet/audit.go:VerifyAudit 61
@@ -130,7 +130,6 @@ internal/fleet/store.go:parseStore 79
 internal/improve/consolidatejob.go:ConsolidationJob.Run 117
 internal/improve/reflectjob.go:ReflectionJob.Run 75
 internal/improve/skilljob.go:SkillInductionJob.Run 94
-internal/improve/souljob.go:llmSoulProposer.Propose 79
 internal/logs/alerts/alerts.go:Evaluator.Run 75
 internal/logs/housekeeper.go:Hub.housekeep 61
 internal/logs/logapi/api.go:API.Change 64

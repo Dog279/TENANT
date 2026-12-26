@@ -20,6 +20,7 @@ const SchemaVersion = 1
 
 type Harness struct {
 	Tasks []*Task
+	Only  map[string]bool
 	Log   *slog.Logger
 
 	AgentFactory AgentFactory
@@ -76,7 +77,11 @@ func (h *Harness) FilterSubset(sub Subset) []*Task {
 	full := sub == "" || sub == SubsetFull
 	out := make([]*Task, 0, len(h.Tasks))
 	for _, t := range h.Tasks {
-		if t.Subset == sub || (full && t.Subset != SubsetVision && t.Subset != SubsetToolLoop) {
+		in := t.Subset == sub || (full && t.Subset != SubsetVision && t.Subset != SubsetToolLoop && t.Subset != SubsetOwn)
+		if h.Only != nil {
+			in = h.Only[t.ID]
+		}
+		if in {
 			out = append(out, t)
 		}
 	}
@@ -244,6 +249,7 @@ func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {
 		}
 	}
 	res.ElapsedMS = time.Since(start).Milliseconds()
+	res.failAllPoints(t)
 	return res
 }
 

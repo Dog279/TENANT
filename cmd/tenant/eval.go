@@ -25,6 +25,7 @@ import (
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/semantic"
+	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
@@ -53,7 +54,7 @@ func cmdEval(ctx context.Context, args []string) error {
 		baselineDiff   bool
 		jOpts          qualityOpts
 	)
-	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop")
+	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop | own")
 	fs.IntVar(&jOpts.concurrency, "concurrency", 1, "live mode: run up to N tasks at once (>1 parallelizes; web/Chrome tasks auto-serialize). 1 = sequential (TEN-221)")
 	fs.StringVar(&jOpts.out, "out", "", "also write the JSON report to this file, rewritten as each task finishes, so a stopped run keeps the tasks that finished and how long each took")
 	fs.DurationVar(&jOpts.taskTimeout, "task-timeout", 10*time.Minute, "live mode: max wall-time per task before it's failed (0 = unlimited). Bounds a runaway on a flaky endpoint (TEN-222)")
@@ -118,11 +119,11 @@ func cmdEval(ctx context.Context, args []string) error {
 
 	sub := eval.Subset(subset)
 	if !sub.IsValid() {
-		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop", sub)
+		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop | own", sub)
 	}
 
 	if listOnly {
-		h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+		h, err := loadSubsetHarness(c, sub)
 		if err != nil {
 			return fmt.Errorf("load harness: %w", err)
 		}
@@ -247,16 +248,17 @@ func runEvalToReport(ctx context.Context, c *commonFlags, pf *pluginFlags, sub e
 }
 
 func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event), progress *evalProgress) (*eval.Report, error) {
-	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	h, err := loadSubsetHarness(c, sub)
 	if err != nil {
 		return nil, fmt.Errorf("load harness: %w", err)
 	}
 	h.Concurrency = jOpts.concurrency
 	h.TaskTimeout = jOpts.taskTimeout
 	h.Partial = partialReportWriter(ctx, jOpts.out)
+	h.Only = jOpts.only
 	if sub != eval.SubsetSmoke {
 		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
-			jOpts = applyQualityConfig(jOpts, lc)
+			jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)
 		}
 		if progress != nil {
 			progress.begin()
@@ -281,6 +283,8 @@ type qualityOpts struct {
 	concurrency int
 	taskTimeout time.Duration
 	out         string
+	skills      *skills.Store
+	only        map[string]bool
 }
 
 func partialReportWriter(ctx context.Context, path string) func(*eval.Report) {
@@ -586,7 +590,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
 		agentID := "eval-" + taskID
 		t, records := tasksByID[taskID], newTLRecords(tasksByID[taskID])
-		tr, err := openEvalTask(fctx, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
+		tr, err := openEvalTaskWith(fctx, jOpts.skills, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
 		if err != nil {
 			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)
 		}
@@ -610,7 +614,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Logger:                 log,
 			Observer:               obs,
 			Runs:                   tr.runs,
-			Skills:                 taskSkills(t),
+			Skills:                 evalSkillSource(t, jOpts.skills),
 			ConfirmSensitiveEgress: fixtures.egress(),
 			LazyTools:              launchLazyTools(c.lc),
 		})
@@ -638,18 +642,9 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		return cleanup, nil
 	}
 
-	kind := strings.TrimSpace(jOpts.kind)
-	if kind == "" {
-		kind = "anthropic"
-	}
-	key, kerr := resolveJudgeKey(kind, jOpts.keyEnv)
-	if kerr != nil {
+	if err := attachQualityModel(router, jOpts); err != nil {
 		cleanup()
-		return nil, kerr
-	}
-	if err := attachJudge(router, kind, jOpts.endpoint, jOpts.model, key); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("eval: configure override judge: %w", err)
+		return nil, err
 	}
 	judgeLLM, judgeProf, jerr := router.LLMForRole(ctx, model.RoleJudge)
 	if jerr != nil {
@@ -661,6 +656,21 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	}
 	h.Grader = &eval.LLMJudge{LLM: judgeLLM, Profile: judgeProf}
 	return cleanup, nil
+}
+
+func attachQualityModel(router *model.Router, jOpts qualityOpts) error {
+	kind := strings.TrimSpace(jOpts.kind)
+	if kind == "" {
+		kind = "anthropic"
+	}
+	key, err := resolveJudgeKey(kind, jOpts.keyEnv)
+	if err != nil {
+		return err
+	}
+	if err := attachJudge(router, kind, jOpts.endpoint, jOpts.model, key); err != nil {
+		return fmt.Errorf("eval: configure override judge: %w", err)
+	}
+	return nil
 }
 
 type evalTask struct {

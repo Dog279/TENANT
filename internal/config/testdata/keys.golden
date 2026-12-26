@@ -115,8 +115,10 @@ config.json: imessage.passive
 config.json: imessage.permissions
 config.json: improve
 config.json: improve.auto_accept
+config.json: improve.candidate_every
 config.json: improve.eval_at
 config.json: improve.eval_every
+config.json: improve.grade_every
 config.json: improve.judge
 config.json: improve.judge_endpoint
 config.json: improve.judge_key_env

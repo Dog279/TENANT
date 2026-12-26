@@ -71,6 +71,16 @@ func (s *Store) Get(ctx context.Context, id int64) (*Episode, error) {
 	return scanEpisode(row)
 }
 
+func (s *Store) ByRun(ctx context.Context, agentID, runID string) (*Episode, error) {
+	row := s.db.QueryRowContext(ctx, `
+        SELECT id, agent_id, visibility, session_id, source_run_id, ts, prompt, response,
+               tool_calls, outcome, user_feedback, tags, embedder_id, embedding, tombstoned
+        FROM episodes WHERE tombstoned = 0 AND agent_id = ? AND source_run_id = ?
+        ORDER BY id DESC LIMIT 1
+    `, agentID, runID)
+	return scanEpisode(row)
+}
+
 func (s *Store) Tombstone(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE episodes SET tombstoned = 1 WHERE id = ?`, id)
 	if err != nil {

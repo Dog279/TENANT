@@ -361,6 +361,37 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **Checks from your own work on the Quality page.** A new card under Skills lists the
+  proposed and live checks with their points and full requests, with Accept and Dismiss in
+  the row. "Draft from good answers" does what `tenant improve check draft --marked` does, in
+  the background, and the card shows how many were drafted or why it failed. A check file
+  that cannot be used is shown with the reason.
+- **Quality checks from your own work.** `tenant improve check draft` turns a turn you were
+  happy with (`--run <id>`, or `--marked` for the ones you marked good) into a quality check:
+  the request, and 4 to 10 points a good answer must contain. A draft waits in
+  `<data>/eval-checks/proposed` until you `accept` it; `list`, `show` and `dismiss` do the
+  rest. Each point is graded pass or fail on its own. Accepted checks run with
+  `tenant eval --subset own` and when a skill is measured, where every point counts as a
+  check; the nightly run leaves them out. A skill whose text holds one of your checks' ids,
+  prompts or points is refused like one that names a built-in check. Without the saved
+  `egress` permission set to allow, the agent's own model drafts and grades them, not the
+  saved quality model.
+- **A proposed skill is run for real before it can go live.** New setting
+  `improve.candidate_every` (off by default): a `candidate-check` job measures one proposed
+  skill a pass, three runs with it and three without. While it is on, auto-accept no longer
+  switches a new skill on at once: the skill waits for its check and is accepted afterwards
+  only on a clear gain (at least two more checks passed in an average run with it than
+  without it). One that made the checks worse stays off, anything in between waits for you,
+  and the measurement is on the Quality page either way. A skill whose text names a quality check is refused unmeasured.
+- **The agent cannot read the checks made from your work.** Its file tools could read
+  `<data>/eval-checks`, the points a check is graded on included, during the check itself.
+  That folder is now one the file tools never read.
+- **A skill measurement stopped part-way is not saved as finished.** A run that was cancelled
+  or timed out came back as a short report with no error and was stored as a complete run, so
+  a repeat of the measurement kept it. It is an error now, and the run is done again.
+- **Measuring a skill survives a crash.** Each finished run is saved as it ends, a repeat
+  of the measurement does only the missing runs, and one failed run is tried again before
+  the measurement stops.
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`
@@ -420,6 +451,47 @@ Releases page.
   is offered, its orchestrator's skills, under the same rule as the orchestrator: only
   one the operator trusts. What a sub-agent saves with `skill_save` stays under its own
   name, untrusted.
+- **The Quality page lists the skills that wait for you, and what each skill is worth.** A
+  Skills card shows the skills waiting for your OK or your review (not the ones you
+  imported), with Accept, Trust and Dismiss in the row, and every skill that has been
+  measured. Measure runs the same quality checks with the skill and without it, three
+  times each, in the background, and the row then shows the difference in points, how
+  many checks were compared, and which ones got better or worse. A check counts as
+  changed only when it changes in most of the runs, and the row is coloured by the checks
+  that changed, not by the points, since a model that answers differently from run to run
+  moves the average by itself. `tenant improve effect <skill>` does the same from the
+  command line. A skill that waits is measured as if it were accepted; nothing about it
+  changes.
+- **Tenant can grade its own turns, and a verdict is kept with each turn.** With
+  `improve.grade_every` set (for example `"24h"`; off by default), a self-improvement job
+  goes through the turns not graded yet, at most 40 a run, and asks a model the four
+  questions the judge asks: is the request done, is every part done, does the answer
+  claim an action no tool call shows, did it hand the work back. The verdict (done or
+  not, and what is missing) is stored on the turn's run record, shows in
+  `tenant runs export` and in `tenant improve evidence`, and the soul nudge reads it. A
+  chat or a plain question is marked as no task. The judge's own verdict on a turn is now
+  stored the same way, and such a turn is not graded again. The grader is the agent's
+  own model. A quality model (`/eval model`) grades real turns only when the saved
+  `egress` permission is allow; otherwise the agent's own model does and the job says so.
+  With `runs.redact_tool_bodies` on, the verdict is kept without its reason.
+  `tenant improve grade` runs it once by hand.
+- **A run record says how long each tool call took.** Tenant timed every tool call for
+  its live view and then dropped the figure. It is now kept on the call (`took_ms` in
+  `tenant runs export`), and the self-improvement evidence uses it: a case says how many
+  of its tool calls took over 30 seconds and which was the longest, and such a step is
+  shown with its time. Waiting on a helper (the `team_` tools) is not counted as slow.
+  Records written before this have no times.
+- **Fixed: the self-improvement jobs read the newest turns, and the soul nudge sees how
+  they went.** Skill induction, the soul nudge and reflection asked for a number of
+  episodes and were given the oldest ones, so once an agent had more turns than a job
+  scans, its new work was never looked at. They now read the newest. The soul nudge's
+  proposer used to get the first 100 characters of each marked prompt. It now gets cases
+  from recent work, the most troubled first: the request, the steps and how each ended,
+  the answer, and what is known about the turn (marked good or bad, the run failed or was
+  cut short, tool calls failed or were denied, sub-agents failed, and the steps that
+  failed inside them). When `improve.profile` names a model other than the agent's own,
+  the cases leave out what the tools were given and what they returned. The new
+  `tenant improve evidence` prints the same cases.
 - **Fixed: on a self-hosted model, a tool that returned nothing could end the turn with
   `400 'content'`.** A tool result with no text was sent to the server without its
   `content` field, and a server that checks the chat format refused the request. The

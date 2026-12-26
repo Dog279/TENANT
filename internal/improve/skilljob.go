@@ -23,9 +23,18 @@ type SkillInductionJob struct {
 	AutoAccept   func() string
 	TrustMinAcks int
 	TrustWindow  int
+	HoldForCheck bool
+}
+
+func (j *SkillInductionJob) AutoAcceptOK(ctx context.Context) bool {
+	ok, _ := j.autoAcceptOK(ctx)
+	return ok
 }
 
 func (j *SkillInductionJob) autoAcceptOK(ctx context.Context) (bool, string) {
+	if j.HoldForCheck {
+		return false, "checked first"
+	}
 	mode := "off"
 	if j.AutoAccept != nil {
 		mode = strings.ToLower(strings.TrimSpace(j.AutoAccept()))
@@ -63,9 +72,9 @@ func (j *SkillInductionJob) Run(ctx context.Context) (JobResult, error) {
 	if scan <= 0 {
 		scan = 300
 	}
-	eps, err := j.Episodic.List(ctx, episodic.ListFilter{AgentIDs: []string{j.AgentID}, Limit: scan})
+	eps, err := j.Episodic.Recent(ctx, j.AgentID, scan)
 	if err != nil {
-		return JobResult{}, fmt.Errorf("skilljob: list episodes: %w", err)
+		return JobResult{}, fmt.Errorf("skilljob: recent episodes: %w", err)
 	}
 
 	type group struct {
@@ -163,5 +172,5 @@ func clipStr(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }

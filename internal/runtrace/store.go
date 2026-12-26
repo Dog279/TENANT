@@ -62,7 +62,7 @@ func Open(path string, cfg Config) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("runtrace: schema: %w", err)
 	}
-	for _, c := range [][2]string{{"parent_trace_id", "TEXT"}, {"think_ms", "INTEGER NOT NULL DEFAULT 0"}, {"tools_ms", "INTEGER NOT NULL DEFAULT 0"}} {
+	for _, c := range [][2]string{{"parent_trace_id", "TEXT"}, {"think_ms", "INTEGER NOT NULL DEFAULT 0"}, {"tools_ms", "INTEGER NOT NULL DEFAULT 0"}, {"verdict", "TEXT"}} {
 		if err := addColumn(db, c[0], c[1]); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("runtrace: migrate %s: %w", c[0], err)
@@ -168,15 +168,55 @@ func (s *Store) Finish(ctx context.Context, r Run) error {
 	if r.CostEstimateUSD != nil {
 		cost = *r.CostEstimateUSD
 	}
+	verdict, err := s.verdictColumn(r.Verdict)
+	if err != nil {
+		return err
+	}
 	res, err := s.db.ExecContext(ctx, `UPDATE runs SET completed_at=?,model=?,provider=?,latency_ms=?,think_ms=?,tools_ms=?,
- prompt_tokens=?,completion_tokens=?,cost_estimate_usd=?,retries=?,fallbacks=?,tool_calls=?,approvals=?,outcome=?,error_class=?
+ prompt_tokens=?,completion_tokens=?,cost_estimate_usd=?,retries=?,fallbacks=?,tool_calls=?,approvals=?,outcome=?,error_class=?,verdict=?
  WHERE trace_id=?`, completed, r.Model, r.Provider, r.LatencyMS, r.ThinkMS, r.ToolsMS, r.PromptTokens, r.CompletionTokens,
-		cost, r.Retries, string(fallbacks), string(tools), string(approvals), r.Outcome, r.ErrorClass, r.TraceID)
+		cost, r.Retries, string(fallbacks), string(tools), string(approvals), r.Outcome, r.ErrorClass, verdict, r.TraceID)
 	if err != nil {
 		return fmt.Errorf("runtrace: finish: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("runtrace: finish: trace %s not found", r.TraceID)
+	}
+	return nil
+}
+
+func (s *Store) verdictColumn(v *Verdict) (any, error) {
+	if v == nil {
+		return nil, nil
+	}
+	keep := *v
+	if s.cfg.RedactBodies {
+		keep.Summary = ""
+	}
+	b, err := json.Marshal(keep)
+	if err != nil {
+		return nil, err
+	}
+	return string(b), nil
+}
+
+func (s *Store) SetVerdict(ctx context.Context, traceID string, v Verdict) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	if v.At.IsZero() {
+		v.At = time.Now().UTC()
+	}
+	col, err := s.verdictColumn(&v)
+	if err != nil {
+		return err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET verdict=? WHERE trace_id=?`, col, traceID)
+	if err != nil {
+		return fmt.Errorf("runtrace: set verdict: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("runtrace: set verdict: trace %s not found", traceID)
 	}
 	return nil
 }
@@ -191,7 +231,7 @@ func (s *Store) Get(ctx context.Context, traceID string) (Run, error) {
 }
 
 const selectRuns = `SELECT trace_id,parent_trace_id,agent_id,session_id,source,started_at,completed_at,model,provider,
- latency_ms,think_ms,tools_ms,prompt_tokens,completion_tokens,cost_estimate_usd,retries,fallbacks,tool_calls,approvals,outcome,error_class FROM runs`
+ latency_ms,think_ms,tools_ms,prompt_tokens,completion_tokens,cost_estimate_usd,retries,fallbacks,tool_calls,approvals,outcome,error_class,verdict FROM runs`
 
 func (s *Store) List(ctx context.Context) ([]Run, error) {
 	rows, err := s.db.QueryContext(ctx, selectRuns+` ORDER BY started_at, trace_id`)
@@ -253,13 +293,19 @@ type scanner interface{ Scan(...any) error }
 func scanRun(row scanner) (Run, error) {
 	var r Run
 	var started string
-	var parent, completed, model, provider, errClass sql.NullString
+	var parent, completed, model, provider, errClass, verdict sql.NullString
 	var cost sql.NullFloat64
 	var fallbacks, tools, approvals string
 	err := row.Scan(&r.TraceID, &parent, &r.AgentID, &r.SessionID, &r.Source, &started, &completed, &model, &provider,
-		&r.LatencyMS, &r.ThinkMS, &r.ToolsMS, &r.PromptTokens, &r.CompletionTokens, &cost, &r.Retries, &fallbacks, &tools, &approvals, &r.Outcome, &errClass)
+		&r.LatencyMS, &r.ThinkMS, &r.ToolsMS, &r.PromptTokens, &r.CompletionTokens, &cost, &r.Retries, &fallbacks, &tools, &approvals, &r.Outcome, &errClass, &verdict)
 	if err != nil {
 		return Run{}, err
+	}
+	if verdict.String != "" {
+		r.Verdict = new(Verdict)
+		if err := json.Unmarshal([]byte(verdict.String), r.Verdict); err != nil {
+			return Run{}, fmt.Errorf("runtrace: verdict: %w", err)
+		}
 	}
 	r.StartedAt, err = time.Parse(time.RFC3339Nano, started)
 	if err != nil {

@@ -45,6 +45,92 @@
 <div class="dim mb">Last checked {{.Sched.LastWhen}}{{if .Sched.Skipped}} · {{.Sched.Skipped}} skipped (tools your agent doesn't have){{end}}{{if .Sched.Ungraded}} · {{.Sched.Ungraded}} couldn't be graded{{end}}</div>
 {{end}}
 
+{{if .SkillsOn}}
+<div class="card"{{if and .Measuring (not .Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+  <div class="card-head">Skills{{if .SkillsWaiting}}: {{.SkillsWaiting}} waiting{{end}}</div>
+  {{range .Skills}}
+  <div class="soul-row">
+    <div>
+      <div class="nm">{{visibleText .Name}} <span class="dim">({{.State}})</span></div>
+      <div class="dim">{{visibleText .Description}}</div>
+      <div>
+        {{if .Effect.Running}}<span class="loading">Measuring</span>
+        {{else if .Effect.Measured}}<span class="{{if eq .Effect.Direction "up"}}trend-up{{else if eq .Effect.Direction "down"}}trend-down{{else}}dim{{end}}">{{.Effect.Points}} points</span><span class="dim"> · {{.Effect.Compared}} checks{{if gt .Effect.Runs 1}} × {{.Effect.Runs}} runs{{end}} · {{len .Effect.Better}} better · {{len .Effect.Worse}} worse · {{.Effect.When}}</span>
+        {{else}}<span class="dim">Not measured</span>{{end}}
+        {{if .Effect.Failed}}<span class="risk"> · {{visibleText .Effect.Failed}}</span>{{end}}
+      </div>
+      {{if or .Effect.Better .Effect.Worse}}<details><summary class="dim">Checks that changed</summary>
+        {{range .Effect.Better}}<div class="trend-up">{{visibleText .}}</div>{{end}}
+        {{range .Effect.Worse}}<div class="trend-down">{{visibleText .}}</div>{{end}}
+      </details>{{end}}
+      {{if .Recipe}}<details><summary class="dim">Instructions</summary><pre class="recipe">{{visibleText .Recipe}}</pre></details>{{end}}
+    </div>
+    <div class="cronactions">
+      <form method="POST" action="/eval/skill/measure" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/skill/measure', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit" class="btn sm"{{if or (not $.CanMeasure) $.Measuring $.Sched.Running}} disabled{{end}}>Measure</button>
+      </form>
+      {{if .Proposed}}
+      <form method="POST" action="/skills/accept" class="inline" data-on:submit__prevent__throttle.1s="@post('/skills/accept', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <input type="hidden" name="from" value="eval">
+        <button type="submit" class="btn on sm">Accept</button>
+      </form>
+      {{else if .Untrusted}}
+      {{template "ui-confirm" (inline (confirmGo "/skills/trust" "Trust" "Read the instructions first: something your agent read could have told it to save this skill. Your agent will follow them from now on, in every conversation where they fit." "name" .Name "trusted" "true" "from" "eval"))}}
+      {{end}}
+      {{if .Waiting}}{{template "ui-confirm" (inline (confirm "/skills/forget" "Dismiss" "Your agent forgets this skill. It can't be brought back here." "name" .Name "from" "eval"))}}{{end}}
+    </div>
+  </div>
+  {{else}}
+  {{template "ui-empty" "No skills are waiting, and none has been measured."}}
+  {{end}}
+</div>
+{{end}}
+
+{{with .Checks}}
+<div class="card"{{if and .Drafting (not $.Measuring) (not $.Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+  <div class="card-head">Checks from your work{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
+  <div class="cronactions">
+    <form method="POST" action="/eval/check/draft" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/draft', {contentType:'form', retryMaxCount:0})">
+      <button type="submit" class="btn sm"{{if .Drafting}} disabled{{end}}>Draft from good answers</button>
+    </form>
+    {{if .Drafting}}<span class="loading">Drafting</span>{{end}}
+    {{if .Drafted}}<span class="dim">{{.Drafted}}</span>{{end}}
+    {{if .Failed}}<span class="risk">{{visibleText .Failed}}</span>{{end}}
+  </div>
+  {{range .Checks}}
+  <div class="soul-row">
+    {{if .Broken}}
+    <div>
+      <div class="nm">Can't be used</div>
+      <div class="risk">{{visibleText .Broken}}</div>
+    </div>
+    {{else}}
+    <div>
+      <div class="nm">{{visibleText .Title}} <span class="dim">({{.State}})</span></div>
+      <details><summary class="dim">{{len .Points}} point{{if ne (len .Points) 1}}s{{end}}</summary><ol>{{range .Points}}<li>{{visibleText .}}</li>{{end}}</ol></details>
+      <details><summary class="dim">Request</summary><pre class="recipe">{{visibleText .Request}}</pre></details>
+    </div>
+    <div class="cronactions">
+      {{if .Live}}
+      {{template "ui-confirm" (inline (confirm "/eval/check/dismiss" "Dismiss" "This check stops running." "id" .ID))}}
+      {{else}}
+      <form method="POST" action="/eval/check/accept" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/accept', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <button type="submit" class="btn on sm">Accept</button>
+      </form>
+      {{template "ui-confirm" (inline (confirm "/eval/check/dismiss" "Dismiss" "This request won't be drafted again." "id" .ID))}}
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{else}}
+  {{template "ui-empty" "No checks from your work yet."}}
+  {{end}}
+</div>
+{{end}}
+
 <div class="card">
   <div class="card-head">How is my agent doing over time?</div>
   {{if .Chart}}{{.Chart}}<div class="dim mt">Red dots scored worse than the saved baseline.</div>

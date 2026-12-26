@@ -22,6 +22,7 @@ var adoptedConfirms = []struct {
 	safe  []string
 }{
 	{route: "/skills/forget", form: url.Values{"name": {"x"}}},
+	{route: "/eval/check/dismiss", form: url.Values{"id": {"own-x"}}},
 	{route: "/mcp/remove", form: url.Values{"target": {"svc"}}},
 	{route: "/mcp/confirm", form: url.Values{"target": {"svc"}}},
 	{route: "/integrations/disconnect", form: url.Values{"integration": {"gsuite"}}},

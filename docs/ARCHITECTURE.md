@@ -175,7 +175,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/memory/**` | `internal/memory/**`, `internal/model`, `internal/fsperm` | tiers compose only through assemble, distill and compress |
 | `internal/plugins/*` | `internal/model`, `internal/secrets`, `internal/fsperm`, `internal/datalock`, `internal/httplimits`, `internal/memory/cosine`, `internal/pluginreg` | capabilities never import each other; each declares its events through pluginreg |
 | `internal/eval/**` | `internal/model`, `internal/route`, `internal/memory/working` |  |
-| `internal/improve` | `internal/memory/**`, `internal/model`, `internal/fsperm` |  |
+| `internal/improve` | `internal/memory/**`, `internal/model`, `internal/fsperm`, `internal/runtrace` | reads the run records to see how a turn went; writes none |
 | `internal/privacy` | `internal/memory/**`, `internal/fsperm`, `internal/logs`, `internal/logs/store` |  |
 | `internal/logs/alerts` | `internal/logs`, `internal/logs/event`, `internal/logs/query`, `internal/logs/store` | alert rules, evaluated in the housekeeper-lease holder; the composition root sends the actions |
 | `internal/mcpserver` | `internal/mcp/**`, `internal/memory/**`, `internal/model` |  |

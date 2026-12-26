@@ -23,6 +23,9 @@ func WriteTerminal(w io.Writer, rep *Report) {
 			fmt.Fprintf(w, "    └─ pass^%d = %.2f (%d/%d rollouts passed)\n",
 				r.Rollouts, PassFraction(r.RolloutsPassed, r.Rollouts), r.RolloutsPassed, r.Rollouts)
 		}
+		if len(r.Points) > 0 {
+			fmt.Fprintf(w, "    └─ points %d/%d\n", passedPoints(r.Points), len(r.Points))
+		}
 		for _, f := range r.Failures {
 			fmt.Fprintf(w, "    └─ %s\n", f)
 		}

@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"tenant/internal/runtrace"
 )
 
 type Judge interface {
@@ -113,6 +115,7 @@ func (a *Agent) judgeFinal(ctx context.Context, jt *judgeTurn, iter int, room bo
 	blocked := hitBoundary(tools)
 	switch {
 	case v.Done:
+		span.SetVerdict(runtrace.Verdict{Task: true, Done: true, Summary: v.Summary, By: v.Use.Model})
 		a.emit(Event{Kind: EventJudge, Iter: iter, Text: "done ✓ " + v.Summary + cost})
 		return "", ""
 	case jt.rounds < max && room && !blocked:
@@ -127,6 +130,7 @@ func (a *Agent) judgeFinal(ctx context.Context, jt *judgeTurn, iter int, room bo
 		case !room:
 			why = "the loop forced this answer"
 		}
+		span.SetVerdict(runtrace.Verdict{Task: true, Summary: v.Summary, By: v.Use.Model})
 		a.emit(Event{Kind: EventJudge, Iter: iter, Text: "not confirmed (" + why + "): " + v.Summary + cost})
 		note = "\n\n— judge: not confirmed (" + v.Summary + ")"
 		a.cfg.Working.NoteAnswer(answer, at, note)
@@ -171,4 +175,7 @@ func (a *Agent) judgeForced(ctx context.Context, jt *judgeTurn, iter int, tools 
 	return note
 }
 
-type spanUsage interface{ AddUsage(prompt, completion int) }
+type spanUsage interface {
+	AddUsage(prompt, completion int)
+	SetVerdict(v runtrace.Verdict)
+}

@@ -65,7 +65,7 @@ var rules = []rule{
 	{Pkg: "internal/memory/**", May: []string{"internal/memory/**", "internal/model", "internal/fsperm"}, Notes: "tiers compose only through assemble, distill and compress"},
 	{Pkg: "internal/plugins/*", May: []string{"internal/model", "internal/secrets", "internal/fsperm", "internal/datalock", "internal/httplimits", "internal/memory/cosine", "internal/pluginreg"}, Notes: "capabilities never import each other; each declares its events through pluginreg"},
 	{Pkg: "internal/eval/**", May: []string{"internal/model", "internal/route", "internal/memory/working"}},
-	{Pkg: "internal/improve", May: []string{"internal/memory/**", "internal/model", "internal/fsperm"}},
+	{Pkg: "internal/improve", May: []string{"internal/memory/**", "internal/model", "internal/fsperm", "internal/runtrace"}, Notes: "reads the run records to see how a turn went; writes none"},
 	{Pkg: "internal/privacy", May: []string{"internal/memory/**", "internal/fsperm", "internal/logs", "internal/logs/store"}},
 	{Pkg: "internal/logs/alerts", May: []string{"internal/logs", "internal/logs/event", "internal/logs/query", "internal/logs/store"}, Notes: "alert rules, evaluated in the housekeeper-lease holder; the composition root sends the actions"},
 	{Pkg: "internal/mcpserver", May: []string{"internal/mcp/**", "internal/memory/**", "internal/model"}},

@@ -83,6 +83,10 @@ func (s *Server) skillsData() skillsPageData {
 }
 
 func (s *Server) skillsDone(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
+	if r.FormValue("from") == "eval" {
+		s.evalDone(w, r, msg, errMsg)
+		return
+	}
 	s.formDone(w, r, "/skills", msg, errMsg, func() (string, error) {
 		return part(s.tmpl.skills, "skills-body", s.skillsData())
 	})
