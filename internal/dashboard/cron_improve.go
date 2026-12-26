@@ -11,21 +11,21 @@ const (
 	CronKeyData    = "data"
 )
 
-type cronPick struct {
+type cronChoice struct {
 	Mode, Label string
 	On, Off     bool
 }
 
 type cronPicks struct {
-	Path, Key, Title, Choose, Job string
-	Choices                       []cronPick
+	Path, Key, Title, Choose, Job, Seen string
+	Choices                             []cronChoice
 }
 
 var (
 	cronImprovePicks = cronPicks{Path: "/cron/improve", Key: CronKeyImprove, Title: "Improvement", Choose: "Choose Off, Ask or Allow. Nothing changed.",
-		Choices: []cronPick{{Mode: "off", Label: "Off"}, {Mode: "ask", Label: "Ask"}, {Mode: "allow", Label: "Allow"}}}
+		Choices: []cronChoice{{Mode: "off", Label: "Off"}, {Mode: "ask", Label: "Ask"}, {Mode: "allow", Label: "Allow"}}}
 	cronDataPicks = cronPicks{Path: "/cron/data", Key: CronKeyData, Title: "Data", Choose: "Choose Internal or External. Nothing changed.",
-		Choices: []cronPick{{Mode: "internal", Label: "Internal"}, {Mode: "external", Label: "External"}}}
+		Choices: []cronChoice{{Mode: "internal", Label: "Internal"}, {Mode: "external", Label: "External"}}}
 )
 
 func (d cronPageData) improveRefused(j CronJobView) string {
@@ -39,7 +39,7 @@ func (d cronPageData) improveRefused(j CronJobView) string {
 }
 
 func (d cronPageData) pickSeg(w cronPicks, j CronJobView, now string) cronPicks {
-	w.Job, w.Choices = j.ID, slices.Clone(w.Choices)
+	w.Job, w.Seen, w.Choices = j.ID, j.Seen, slices.Clone(w.Choices)
 	for i := range w.Choices {
 		c := &w.Choices[i]
 		c.On = c.Mode == now && j.Kind != "shell"
@@ -62,7 +62,7 @@ func (s *Server) handleCronPick(set cronPicks) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		i := slices.IndexFunc(set.Choices, func(c cronPick) bool { return c.Mode == r.FormValue("mode") })
+		i := slices.IndexFunc(set.Choices, func(c cronChoice) bool { return c.Mode == r.FormValue("mode") })
 		problem := ""
 		switch {
 		case job == nil:
@@ -73,7 +73,7 @@ func (s *Server) handleCronPick(set cronPicks) http.HandlerFunc {
 			problem = set.Choose
 		}
 		if problem == "" {
-			if err := pc.SetPermission(job.ID, set.Key, set.Choices[i].Mode); err != nil {
+			if err := pc.SetPermission(job.ID, set.Key, set.Choices[i].Mode, r.FormValue("seen")); err != nil {
 				problem = s.flashFor(r.Context(), "cron "+set.Key, err, cronPermFailed)
 			}
 		}

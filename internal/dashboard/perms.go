@@ -14,10 +14,15 @@ type PermSeg struct {
 	UnsetSaid             string
 	UnsetLabel            string
 	NoAsk                 bool
+	AllowLabel, DenyLabel string
 }
 
+func (p PermSeg) AllowName() string { return cmp.Or(p.AllowLabel, "Allow") }
+
+func (p PermSeg) DenyName() string { return cmp.Or(p.DenyLabel, "Deny") }
+
 func (p PermSeg) AllowStep() (ConfirmView, error) {
-	v, err := confirmGo(p.Action, "Allow", p.Allow, append(flat(p.Hidden), "category", p.Category, "mode", "allow")...)
+	v, err := confirmGo(p.Action, p.AllowName(), p.Allow, append(flat(p.Hidden), "category", p.Category, "mode", "allow")...)
 	return inlineStep(v), err
 }
 

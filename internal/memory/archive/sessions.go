@@ -23,6 +23,8 @@ const (
 	SessionTitleKind = "session_title"
 	SessionTitleMax  = 80
 	sessionTitleIn   = 4 << 10
+	titleByAgent     = "agent"
+	TitleEvery       = 10
 )
 
 var (
@@ -31,14 +33,13 @@ var (
 )
 
 const (
-	sessionPeek      = 512
-	sessionBuf       = 64 << 10
-	sessionLineMax   = 4 << 20
-	sessionScanMax   = 1 << 30
-	sessionFilesMax  = 50000
-	sessionHeadKeys  = 8
-	sessionResultCap = 32 << 10
-	sessionSettled   = 5 * time.Second
+	sessionPeek     = 512
+	sessionBuf      = 64 << 10
+	sessionLineMax  = 4 << 20
+	sessionScanMax  = 1 << 30
+	sessionFilesMax = 50000
+	sessionHeadKeys = 8
+	sessionSettled  = 5 * time.Second
 )
 
 type SessionInfo struct {
@@ -46,7 +47,8 @@ type SessionInfo struct {
 	Title    string
 	LastUsed time.Time
 	Messages int
-	Tokens   int
+	TitleDue bool
+	Replay   Replay
 }
 
 type SessionIndex struct {
@@ -55,6 +57,9 @@ type SessionIndex struct {
 	writer *Writer
 	mu     sync.Mutex
 	files  map[string]*sessionFile
+
+	resultCap int
+	hideAuto  bool
 }
 
 func NewSessionIndex(w *Writer, agentID string) *SessionIndex {
@@ -78,9 +83,11 @@ type sessionScan struct {
 	first    string
 	title    string
 	titled   bool
+	auto     string
+	autoAt   int
 	asked    bool
 	messages int
-	bytes    int64
+	replay   Replay
 }
 
 type sessionFile struct {
@@ -103,10 +110,28 @@ type sessionLine struct {
 	Origin  string    `json:"origin"`
 	Role    string    `json:"role"`
 	Content string    `json:"content"`
-	Meta    struct {
-		Kind  string `json:"kind"`
-		Title string `json:"title"`
-	} `json:"meta"`
+	Meta    titleMeta `json:"meta"`
+
+	ToolCalls    []ToolCall `json:"tool_calls"`
+	PromptTokens int        `json:"prompt_tokens"`
+}
+
+type titleMeta struct {
+	Kind     string `json:"kind"`
+	Title    string `json:"title"`
+	By       string `json:"by"`
+	Messages int    `json:"messages"`
+}
+
+func IsAgentTitle(role string, meta json.RawMessage) bool {
+	var m titleMeta
+	return json.Unmarshal(meta, &m) == nil && role == "system" && m.Kind == SessionTitleKind && m.By == titleByAgent
+}
+
+func (ix *SessionIndex) HideAgentTitles(hide bool) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	ix.hideAuto = hide
 }
 
 func (ix *SessionIndex) List(limit int) ([]SessionInfo, error) {
@@ -255,19 +280,25 @@ func (ix *SessionIndex) session(c sessionCand, older []string, live map[string]b
 		scans = append(scans, s)
 	}
 	out := SessionInfo{ID: c.id, LastUsed: c.tail.ts}
-	asked, title := false, ""
-	var size int64
+	asked, title, auto, autoAt := false, "", "", 0
 	for _, s := range slices.Backward(scans) {
 		asked = asked || s.asked
 		out.Messages += s.messages
-		size += s.bytes
+		out.Replay.join(s.replay)
 		out.Title = cmp.Or(out.Title, s.first)
 		if s.titled {
 			title = s.title
 		}
+		if s.auto != "" {
+			auto, autoAt = s.auto, s.autoAt
+		}
 	}
-	out.Title = cmp.Or(title, out.Title)
-	out.Tokens = int(size / 4)
+	added := out.Messages - autoAt
+	out.TitleDue = title == "" && (auto == "" || added < 0 || added >= TitleEvery)
+	if ix.hideAuto {
+		auto = ""
+	}
+	out.Title = cmp.Or(title, auto, out.Title)
 	return out, asked
 }
 
@@ -281,7 +312,7 @@ func (ix *SessionIndex) scanOf(path string, f *sessionFile) (*sessionScan, error
 	}
 	defer file.Close()
 	s := &sessionScan{}
-	if err := scanSession(io.LimitReader(file, sessionScanMax), ix.agent, s); err != nil {
+	if err := scanSession(io.LimitReader(file, sessionScanMax), ix.agent, ix.resultCap, s); err != nil {
 		return nil, err
 	}
 	f.scan = s
@@ -320,7 +351,7 @@ func peekLine(head []byte) (lineHead, bool) {
 		}
 		if h.role != "" {
 			switch k {
-			case "content", "tool_calls", "tool_result", "meta", json.Delim('}'):
+			case "content", "tool_calls", "tool_result", "meta", "prompt_tokens", json.Delim('}'):
 				return h, h.agentID != "" && !h.ts.IsZero()
 			}
 			return h, false
@@ -347,11 +378,11 @@ func peekLine(head []byte) (lineHead, bool) {
 	return h, false
 }
 
-func scanSession(r io.Reader, agent string, s *sessionScan) error {
+func scanSession(r io.Reader, agent string, resultCap int, s *sessionScan) error {
 	br := bufio.NewReaderSize(r, sessionBuf)
+	keep := resultBytesKept(resultCap)
 	var line []byte
-	var n int64
-	fresh, skip, own, tool := true, false, false, false
+	fresh, skip, tool := true, false, false
 	for {
 		part, err := br.ReadSlice('\n')
 		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
@@ -362,38 +393,38 @@ func scanSession(r io.Reader, agent string, s *sessionScan) error {
 		}
 		if fresh {
 			h, ok := peekLine(part[:min(len(part), sessionPeek)])
-			own, tool = ok && h.agentID == agent, ok && h.role == "tool"
-			skip = ok && (tool || !own)
+			skip = ok && h.agentID != agent
+			tool = ok && !skip && h.role == "tool"
 			fresh = false
 		}
-		n += int64(len(part))
-		if !skip && len(line)+len(part) > sessionLineMax {
+		switch {
+		case tool:
+			line = append(line, part[:min(len(part), keep-len(line))]...)
+		case !skip && len(line)+len(part) > sessionLineMax:
 			skip, line = true, line[:0]
-		}
-		if !skip {
+		case !skip:
 			line = append(line, part...)
 		}
 		if err == nil {
-			if !skip {
-				own, tool = s.add(line, agent)
-			}
 			switch {
-			case own && tool:
-				s.bytes += min(n, sessionResultCap)
-			case own:
-				s.bytes += n
+			case tool:
+				s.replay.addResult(line, resultCap)
+			case !skip:
+				s.add(line, agent, resultCap)
 			}
-			line, n, fresh, skip = line[:0], 0, true, false
+			line, fresh, skip, tool = line[:0], true, false, false
 		}
 	}
 }
 
-func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
+func (s *sessionScan) add(line []byte, agent string, resultCap int) {
 	var l sessionLine
 	if json.Unmarshal(line, &l) != nil || l.AgentID != agent {
-		return false, false
+		return
 	}
 	switch {
+	case l.Role == "system" && l.Meta.Kind == SessionTitleKind && l.Meta.By == titleByAgent:
+		s.auto, s.autoAt = clipTitle(l.Meta.Title), l.Meta.Messages
 	case l.Role == "system" && l.Meta.Kind == SessionTitleKind:
 		s.title, s.titled = clipTitle(l.Meta.Title), true
 	case l.Role == "user" && l.Meta.Kind != KindJudgeNudge:
@@ -405,7 +436,11 @@ func (s *sessionScan) add(line []byte, agent string) (own, tool bool) {
 	case l.Role == "assistant" && strings.TrimSpace(l.Content) != "":
 		s.messages++
 	}
-	return true, l.Role == "tool"
+	if l.Role == "tool" {
+		s.replay.addResult(line, resultCap)
+		return
+	}
+	s.replay.addMessage(l)
 }
 
 func headOf(line []byte) (lineHead, bool) {
@@ -428,11 +463,42 @@ func clipTitle(s string) string {
 	return s
 }
 
+func (ix *SessionIndex) Session(id string) (SessionInfo, error) {
+	if !ValidSessionID(id) {
+		return SessionInfo{}, ErrNoSession
+	}
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	months, err := sessionMonths(ix.dir)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	c, err := ix.locate(months, id)
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	newest := slices.Index(months, filepath.Base(filepath.Dir(c.path)))
+	info, ok := ix.session(c, months[newest+1:], map[string]bool{})
+	if !ok {
+		return SessionInfo{}, ErrNoSession
+	}
+	return info, nil
+}
+
 func (ix *SessionIndex) Rename(id, title string) error {
+	return ix.writeTitle(id, title, map[string]any{})
+}
+
+func (ix *SessionIndex) SetAgentTitle(id, title string, messages int) error {
+	return ix.writeTitle(id, title, map[string]any{"by": titleByAgent, "messages": messages})
+}
+
+func (ix *SessionIndex) writeTitle(id, title string, meta map[string]any) error {
 	title, err := cleanTitle(title)
 	if err != nil {
 		return err
 	}
+	meta["at"], meta["kind"], meta["title"] = time.Now().UTC().Format(time.RFC3339), SessionTitleKind, title
 	if !ValidSessionID(id) {
 		return ErrNoSession
 	}
@@ -448,7 +514,7 @@ func (ix *SessionIndex) Rename(id, title string) error {
 	if err != nil {
 		return err
 	}
-	return ix.writer.appendTitle(c, id, title)
+	return ix.writer.appendTitle(c, id, meta)
 }
 
 func (ix *SessionIndex) locate(months []string, id string) (sessionCand, error) {
@@ -494,18 +560,14 @@ func cleanTitle(s string) (string, error) {
 	return s, nil
 }
 
-func (w *Writer) appendTitle(c sessionCand, id, title string) error {
+func (w *Writer) appendTitle(c sessionCand, id string, meta map[string]any) error {
 	record, err := json.Marshal(Event{
 		Timestamp: c.tail.ts,
 		AgentID:   c.tail.agentID,
 		SessionID: id,
 		Origin:    c.tail.origin,
 		Role:      "system",
-		Metadata: map[string]any{
-			"at":    time.Now().UTC().Format(time.RFC3339),
-			"kind":  SessionTitleKind,
-			"title": title,
-		},
+		Metadata:  meta,
 	})
 	if err != nil {
 		return fmt.Errorf("archive: marshal session title: %w", err)

@@ -123,6 +123,9 @@ type Config struct {
 
 	OnSessionLoad func()
 
+	TitlesUntil context.Context
+	TitlesOn    func() bool
+
 	EpisodeVisibility string
 
 	LazyTools *bool
@@ -247,6 +250,8 @@ type Agent struct {
 
 	compaction *hysteresis
 	infoFlow   *infoFlowTracker
+	titles     titleCalls
+	fixed      atomic.Pointer[fixedPart]
 
 	routeMu            sync.Mutex
 	previousRoute      model.Role
@@ -533,11 +538,14 @@ func FromOperator(ctx context.Context) bool {
 	return v
 }
 
-func (a *Agent) Turn(ctx context.Context, req TurnRequest) (*TurnResult, error) {
+func (a *Agent) Turn(ctx context.Context, req TurnRequest) (res *TurnResult, err error) {
 	if err := a.awaitCompaction(ctx); err != nil {
 		return nil, err
 	}
 	defer a.turnMu.RUnlock()
+	session := a.SessionID()
+	a.taskStarted()
+	defer func() { a.taskEnded(ctx, session, res, err) }()
 	return a.turn(context.WithValue(model.ClearScriptCall(ctx), fromScriptKey{}, false), req)
 }
 
@@ -834,7 +842,7 @@ func (a *Agent) turn(ctx context.Context, req TurnRequest) (result *TurnResult, 
 		br := assembled.BudgetReport
 		contextUpper := estimateAssembledContextUpper(assembled.Messages, iterTools)
 		a.noteRouteContext(max(br.Total, contextUpper), estimateRouteContextBytes(a.cfg.Working.Messages()))
-		sent := a.noteBudget(iter, br, result.SkillsTokens, profile.ReserveResponse)
+		sent := a.noteBudget(iter, br, result.SkillsTokens, profile)
 
 		iterCtx, iterCancel := context.WithCancel(ctx)
 		a.setIterCancel(req.Inbox, iterCancel)
@@ -1268,6 +1276,7 @@ func (a *Agent) ClearContext() (messages int, cleared bool) {
 }
 
 func (a *Agent) switchSession(id string, msgs []working.Message) {
+	a.stopTitle()
 	a.takeInjections()
 	a.cfg.Working.Replace(msgs)
 	a.stickyTools = nil
@@ -1317,6 +1326,7 @@ const finalAnswerRule = "== FINAL ANSWER MODE: NO MORE TOOLS ==\n" +
 
 func (a *Agent) finalReply(ctx context.Context, planner model.LLM, asm *assemble.Assembler, req assemble.Request) (*model.GenerateResponse, error) {
 	req.UserQuery = finalAnswerRule
+	ctx = a.noteAnswerer(ctx)
 	ask := func() (*model.GenerateResponse, error) {
 		final, err := asm.Assemble(ctx, req)
 		if err != nil {
@@ -1653,7 +1663,7 @@ func (a *Agent) innerToolEvents(iter int) model.InnerToolFunc {
 }
 
 func (a *Agent) planOnce(ctx context.Context, planner model.LLM, format string, iter int, req model.GenerateRequest) (*model.GenerateResponse, error) {
-	ctx = model.WithInnerTools(ctx, a.innerToolEvents(iter))
+	ctx = a.noteAnswerer(model.WithInnerTools(ctx, a.innerToolEvents(iter)))
 	if !a.cfg.Stream {
 		return planner.Generate(ctx, req)
 	}
@@ -1885,7 +1895,7 @@ func (a *Agent) archiveAssistant(ctx context.Context, resp *model.GenerateRespon
 	now := time.Now().UTC()
 	ev := archive.Event{
 		Timestamp: now, AgentID: a.cfg.AgentID, SessionID: a.SessionID(),
-		Role: "assistant", Content: resp.Text,
+		Role: "assistant", Content: resp.Text, PromptTokens: a.promptOnRecord(resp.Usage),
 	}
 	if len(resp.ToolCalls) > 0 {
 		ev.ToolCalls = make([]archive.ToolCall, len(resp.ToolCalls))

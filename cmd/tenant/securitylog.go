@@ -7,6 +7,7 @@ import (
 	"tenant/internal/logs"
 	"tenant/internal/logs/catalog"
 	"tenant/internal/logs/event"
+	"tenant/internal/plugins/osys"
 	"tenant/internal/sandbox"
 )
 
@@ -47,6 +48,14 @@ func auditExec(ctx context.Context, backend string, cmd sandbox.Command, enforce
 		_ = catalog.ExecEscalated.Audit(ctx, append([]any{"command", command, "backend", backend, "violations", describeViolations(res), "why", why, "where", where}, who...)...)
 	case res.Refused():
 		_ = catalog.ExecRefused.Audit(ctx, append([]any{"command", command, "backend", backend, "violations", describeViolations(res)}, who...)...)
+	}
+}
+
+func auditForeignProcess(cfgDir, dataDir string) func(ctx context.Context, asked string, r *osys.ForeignProcess) {
+	return func(ctx context.Context, asked string, r *osys.ForeignProcess) {
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+		_ = catalog.ExecRefused.Audit(context.WithoutCancel(ctx), "command", clipLog(asked), "backend", p.Backend,
+			"violations", "process: "+r.ID+" was started outside the sandbox by another conversation", "actor", "agent", "surface", surface)
 	}
 }
 

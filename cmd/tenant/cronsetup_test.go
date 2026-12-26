@@ -125,12 +125,12 @@ const (
 )
 
 func TestFrozenJobKeepsItsInstructionsAndSkills(t *testing.T) {
-	l := newSetupLab(t, croneng.JobDef{ID: "off"}, croneng.JobDef{ID: "exec", Exec: true}, croneng.JobDef{ID: "ask", Improve: "ask"}, croneng.JobDef{ID: "allow", Improve: "allow"})
+	l := newSetupLab(t, croneng.JobDef{ID: "off"}, croneng.JobDef{ID: "held", Outside: true}, croneng.JobDef{ID: "exec", Exec: true}, croneng.JobDef{ID: "ask", Improve: "ask"}, croneng.JobDef{ID: "allow", Improve: "allow"})
 	if l.loop(); l.live() != liveAfter {
 		t.Fatalf("the change did not go live: %q", l.live())
 	}
-	for _, job := range []string{"off", "ask", "allow"} {
-		frozen := job == "off"
+	for _, job := range []string{"off", "held", "ask", "allow"} {
+		frozen := job == "off" || job == "held"
 		system, steps := l.turn(job, "base")
 		_, added := l.turn(job, "state-findings")
 		if l.m.setups.has(job) != frozen {
@@ -408,7 +408,7 @@ func TestCronImproveSettingFromBothEditPaths(t *testing.T) {
 	l.records("security/4702 job=nightly id=j1 state=improve ask actor=operator surface=tui",
 		"security/4702 job=nightly id=j1 state=improve allow actor=operator surface=tui",
 		"security/4702 job=nightly id=j1 state=improve off actor=operator surface=tui")
-	if err := dash.SetPermission("j1", dashboard.CronKeyImprove, "allow"); err != nil {
+	if err := dash.SetPermission("j1", dashboard.CronKeyImprove, "allow", l.shown("j1")); err != nil {
 		t.Fatal(err)
 	}
 	saved("allow")

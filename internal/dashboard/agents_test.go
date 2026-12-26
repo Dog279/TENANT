@@ -18,6 +18,7 @@ type fakeAgents struct {
 	loadErr error
 	err     error
 	restart string
+	budgets orchestra.Budgets
 	calls   []string
 }
 
@@ -37,7 +38,19 @@ func (f *fakeAgents) Rename(from, to string) error  { return f.record("Rename", 
 func (f *fakeAgents) Remove(n string) error         { return f.record("Remove", n) }
 func (f *fakeAgents) RestartNote() string           { return f.restart }
 func (f *fakeAgents) Limits() ([]orchestra.LimitRow, error) {
-	return orchestra.Budgets{MaxTokensPerRun: 300_000}.LimitRows(), nil
+	return f.budgets.LimitRows(), nil
+}
+func (f *fakeAgents) SetLimit(key, value string) (orchestra.LimitRow, error) {
+	next, err := f.budgets.With(key, value)
+	if err != nil {
+		return orchestra.LimitRow{}, PlainError(err.Error())
+	}
+	if err := f.record("SetLimit", key, value); err != nil {
+		return orchestra.LimitRow{}, err
+	}
+	f.budgets = next
+	row, _ := next.LimitRow(key)
+	return row, nil
 }
 func (f *fakeAgents) SendsTo(kind string) string {
 	if kind == "openai" {
@@ -57,7 +70,8 @@ func sampleAgents() *fakeAgents {
 			{Name: "researcher", Provider: "cloud", Model: "gpt-4o", SendsTo: "OpenAI", Description: "reads the web", Valid: true},
 			{Name: "orphan", Provider: "gone", Valid: false},
 		},
-		souls: map[string]string{"Programmer": "Smallest diff first.", "researcher": ""},
+		souls:   map[string]string{"Programmer": "Smallest diff first.", "researcher": ""},
+		budgets: orchestra.Budgets{MaxTokensPerRun: 300_000},
 	}
 }
 
@@ -176,11 +190,47 @@ func TestAgents_LimitsCard(t *testing.T) {
 		`Estimated cost per run <span class="tag">off</span>`, "<code>max_cost_usd</code>",
 		`Time per run <span class="tag">off</span>`,
 		`Sub-agents at once <span class="tag">4</span>`,
-		"not set (no cost estimate)",
+		`Input cost rate <span class="tag">not set</span>`,
+		`<form method="POST" action="/agents/limit" class="cronactions" data-on:submit__prevent__throttle.1s="@post('/agents/limit', {contentType:'form', retryMaxCount:0})">`,
+		`<input type="text" name="value" class="cinput" maxlength="32" autocomplete="off" inputmode="decimal" value="300000" aria-label="Tokens per run">`,
+		`placeholder="30m" value="" aria-label="Time per run">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the limits card lacks %q", want)
 		}
+	}
+	if strings.Contains(body, "Set in config.json") {
+		t.Error("the limits card still sends the operator to config.json")
+	}
+}
+
+func TestAgents_SetLimit(t *testing.T) {
+	fa := sampleAgents()
+	s := agentsServer(fa, cloudModels...)
+	for _, tc := range []struct{ key, value, msg, err string }{
+		{"max_tokens_per_run", "5000", "Tokens per run: 5000, from the next run.", ""},
+		{"max_wall_time", "2h", "Time per run: 2h, from the next run.", ""},
+		{"max_tokens_per_run", "", "Tokens per run: off, from the next run.", ""},
+		{"max_concurrent_subagents", "0", "Sub-agents at once: 4, from the next run.", ""},
+		{"max_tokens_per_run", strings.Repeat("9", 10_000), "", "Type a whole number like 50, or 0 to turn the limit off."},
+		{"max_wall_time", "abc", "", "Type a time like 30m or 2h, or 0 to turn the limit off."},
+		{"providers", "1", "", "That limit doesn't exist."},
+	} {
+		before := len(fa.changes())
+		page, msg, errMsg := agentsFlash(t, post(t, s, "/agents/limit", url.Values{"key": {tc.key}, "value": {tc.value}}))
+		if page != "/agents?" || msg != tc.msg || errMsg != tc.err {
+			t.Errorf("%s=%.20q: back to %q, msg %q, err %q; want %q, %q", tc.key, tc.value, page, msg, errMsg, tc.msg, tc.err)
+		}
+		if saved := len(fa.changes()) > before; saved != (tc.err == "") {
+			t.Errorf("%s=%.20q: saved %v", tc.key, tc.value, saved)
+		}
+	}
+	fa.err = errors.New(rawProviderErr)
+	if _, _, errMsg := agentsFlash(t, post(t, s, "/agents/limit", url.Values{"key": {"max_wall_time"}, "value": {"1h"}})); errMsg != "Couldn't save that limit. Nothing changed." {
+		t.Errorf("a save that failed says %q", errMsg)
+	}
+	if rec := post(t, agentsServer(nil), "/agents/limit", url.Values{"key": {"max_wall_time"}}); rec.Header().Get("Location") != "/agents" {
+		t.Errorf("with a nil control: to %q", rec.Header().Get("Location"))
 	}
 }
 
@@ -457,7 +507,7 @@ func TestAgents_RefusesCrossSite(t *testing.T) {
 		s.served().ServeHTTP(rec, req)
 		return rec.Code
 	}
-	for _, p := range []string{"/agents/add", "/agents/edit", "/agents/soul", "/agents/remove", "/agents/reset"} {
+	for _, p := range []string{"/agents/add", "/agents/edit", "/agents/limit", "/agents/soul", "/agents/remove", "/agents/reset"} {
 		if code := send(p, ""); code != http.StatusForbidden {
 			t.Errorf("%s without an Origin = %d, want 403", p, code)
 		}

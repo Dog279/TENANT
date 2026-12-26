@@ -431,6 +431,7 @@ type CronJobView struct {
 	Machine    string
 	State      string
 	Note       string
+	Held       string
 }
 
 type SecretsControl interface {
@@ -1696,8 +1697,8 @@ func (m *model) applyEvent(e agent.Event) {
 					note = " " + cErr.Render("(compaction soon)")
 				}
 				m.turnFeed(cDim.Render(fmt.Sprintf("ctx %s tok (%d%%) · soul %s · sys %s · tools %s · working %s",
-					humanTokens(e.Budget.Total), m.budgetPct, humanTokens(e.Budget.SoulTokens), humanTokens(e.Budget.SystemTokens),
-					humanTokens(e.Budget.ToolTokens), humanTokens(e.Budget.WorkingTokens))) + note)
+					control.Tokens(e.Budget.Total), m.budgetPct, control.Tokens(e.Budget.SoulTokens), control.Tokens(e.Budget.SystemTokens),
+					control.Tokens(e.Budget.ToolTokens), control.Tokens(e.Budget.WorkingTokens))) + note)
 			}
 		}
 	case agent.EventToken:
@@ -2411,9 +2412,9 @@ func (m *model) statusBar() string {
 
 func (m *model) contextIndicator() string {
 	bar := ctxBar(m.budgetPct, 12)
-	s := fmt.Sprintf("ctx %s %d%% %s/%s · session %s", bar, m.budgetPct, humanTokens(m.budgetUsed), humanTokens(m.budgetCap), humanTokens(m.sessionTok))
+	s := fmt.Sprintf("ctx %s %d%% %s/%s · session %s", bar, m.budgetPct, control.Tokens(m.budgetUsed), control.Tokens(m.budgetCap), control.Tokens(m.sessionTok))
 	if m.teamTok > 0 {
-		s += cDim.Render(" · team " + humanTokens(m.teamTok))
+		s += cDim.Render(" · team " + control.Tokens(m.teamTok))
 	}
 	return s + " tok"
 }
@@ -2422,7 +2423,7 @@ func (m *model) tokenCounter() string {
 	if m.sessionTokIn == 0 && m.sessionTokOut == 0 {
 		return ""
 	}
-	return cDim.Render(fmt.Sprintf("↑%s ↓%s", humanTokens(m.sessionTokIn), humanTokens(m.sessionTokOut))) + " "
+	return cDim.Render(fmt.Sprintf("↑%s ↓%s", control.Tokens(m.sessionTokIn), control.Tokens(m.sessionTokOut))) + " "
 }
 
 func (m *model) reqTimer() string {
@@ -2471,17 +2472,6 @@ func ctxBar(pct, width int) string {
 	}
 	return cDim.Render("[") + st.Render(strings.Repeat("█", filled)) +
 		cDim.Render(strings.Repeat("░", width-filled)+"]")
-}
-
-func humanTokens(n int) string {
-	switch {
-	case n >= 1_000_000:
-		return fmt.Sprintf("%.1fM", float64(n)/1e6)
-	case n >= 1_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1e3)
-	default:
-		return fmt.Sprintf("%d", n)
-	}
 }
 
 func (m *model) View() string {

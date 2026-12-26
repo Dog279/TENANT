@@ -47,9 +47,9 @@ var ExecRan = Security.Event(4201, event.Info, "Execution", "Command ran on {bac
 
 var ExecRefused = Security.Event(4202, event.Warning, "Execution", "The sandbox refused a command on {backend}: {violations}", "command", "backend", "violations").
 	Keywords("audit.failure").
-	Doc("A confining exec backend refused what a command tried to reach, and the command was not re-run outside it.",
-		"The command read or wrote outside its profile's roots, or used the network where the profile forbids it.",
-		"None when the refusal is right. Otherwise widen the surface's exec profile (exec_profiles in settings), or approve the escalation when asked.")
+	Doc("A confining exec backend refused what a command tried to reach, and the command was not re-run outside it. Or a task whose commands run in a sandbox named a background process that another conversation started outside it (command is then the os_process action and the process's id, or os_read_file and the path of its log; the text to type is not recorded).",
+		"The command read or wrote outside its profile's roots, or used the network where the profile forbids it; or the task tried to read, write to, stop or wait on such a process.",
+		"None when the refusal is right. For a process, use it from the conversation that started it. Otherwise widen the surface's exec profile (exec_profiles in settings), or approve the escalation when asked.")
 
 var ExecEscalated = Security.Event(4203, event.Warning, "Execution", "A command the sandbox refused was re-run {where} ({why}): {violations}", "command", "backend", "violations", "why", "where").
 	Keywords("audit.success").

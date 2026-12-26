@@ -76,12 +76,13 @@ func (r *ContextReport) fit(total int) {
 	r.Used, r.Exact = total, true
 }
 
-func (a *Agent) noteBudget(iter int, br assemble.BudgetReport, skills, reply int) *contextSnap {
+func (a *Agent) noteBudget(iter int, br assemble.BudgetReport, skills int, profile model.Profile) *contextSnap {
 	s := &contextSnap{
-		report: br, skills: skills, reply: reply, conv: a.ConversationID(),
+		report: br, skills: skills, reply: profile.ReserveResponse, conv: a.ConversationID(),
 		compacted: lastCompaction(a.cfg.Working.Messages()),
 	}
 	a.ctxSnap.Store(s)
+	a.fixed.Store(&fixedPart{profile: profile.ID, tools: len(a.cfg.Tools.All()), tokens: br.Total - br.WorkingTokens - br.UserQueryToks})
 	a.emit(Event{Kind: EventMemory, Iter: iter, Budget: &br})
 	return s
 }

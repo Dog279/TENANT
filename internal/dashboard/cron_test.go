@@ -26,6 +26,8 @@ type fakeCronCtl struct {
 	addTZ       string
 	added       []CronAddSpec
 	addErr      error
+	edits       []CronJobEdit
+	editErr     error
 	removeCalls []string
 	enableCalls []string
 	runCalls    []string
@@ -52,6 +54,24 @@ func (f *fakeCronCtl) Add(s CronAddSpec) error {
 	}
 	return f.addErr
 }
+func (f *fakeCronCtl) Edit(id, _ string, e CronJobEdit) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.editErr != nil {
+		return f.editErr
+	}
+	f.edits = append(f.edits, e)
+	i := slices.IndexFunc(f.jobs, func(j CronJobView) bool { return j.ID == id })
+	if i < 0 {
+		return errors.New("no such job")
+	}
+	for dst, v := range map[*string]*string{&f.jobs[i].Name: e.Name, &f.jobs[i].Spec: e.Spec, &f.jobs[i].Prompt: e.Prompt, &f.jobs[i].TZ: e.TZ} {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	return nil
+}
 func (f *fakeCronCtl) Remove(id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -59,9 +79,12 @@ func (f *fakeCronCtl) Remove(id string) error {
 	f.jobs = slices.DeleteFunc(f.jobs, func(j CronJobView) bool { return j.ID == id })
 	return nil
 }
-func (f *fakeCronCtl) SetEnabled(id string, on bool) error {
+func (f *fakeCronCtl) SetEnabled(id string, on, inPerson bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if on && !inPerson && f.held(id) {
+		return ErrCronInPerson
+	}
 	f.enableCalls = append(f.enableCalls, fmt.Sprintf("%s:%t", id, on))
 	for i := range f.jobs {
 		if f.jobs[i].ID == id {
@@ -70,15 +93,21 @@ func (f *fakeCronCtl) SetEnabled(id string, on bool) error {
 	}
 	return nil
 }
-func (f *fakeCronCtl) RunNow(id string) error {
+func (f *fakeCronCtl) RunNow(id string, inPerson bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if !inPerson && f.held(id) {
+		return ErrCronInPerson
+	}
 	f.runCalls = append(f.runCalls, id)
 	return nil
 }
 func (f *fakeCronCtl) Trigger(id, payload string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.held(id) {
+		return ErrCronInPerson
+	}
 	f.trigCalls = append(f.trigCalls, id+"|"+payload)
 	return f.trigErr
 }
@@ -96,6 +125,10 @@ func (f *fakeCronCtl) SetExec(on bool) error {
 	f.execCalls = append(f.execCalls, on)
 	f.execOn = on
 	return nil
+}
+
+func (f *fakeCronCtl) held(id string) bool {
+	return slices.ContainsFunc(f.jobs, func(j CronJobView) bool { return j.ID == id && len(j.Powers()) > 0 })
 }
 
 func (f *fakeCronCtl) set(change func()) {
@@ -254,9 +287,9 @@ func TestCron_FormsNilSafe(t *testing.T) {
 
 func TestCron_ExecToggleFromDashboard(t *testing.T) {
 	f := &fakeCronCtl{}
-	s := cronServer(f)
+	s := cronPermsServer(f)
 
-	if rec := cronPostForm(t, s, "/cron/exec", "enabled=true&confirm=yes"); rec.Code != http.StatusSeeOther {
+	if rec := sendForm(s.Handler(), http.MethodPost, "/cron/exec", url.Values{"enabled": {"true"}, "confirm": {"yes"}}, here); rec.Code != http.StatusSeeOther {
 		t.Fatalf("enable: status = %d, want 303", rec.Code)
 	}
 	if !f.execOn || len(f.execCalls) != 1 || f.execCalls[0] != true {
@@ -293,7 +326,7 @@ func TestCron_InlineAnswersEveryForm(t *testing.T) {
 			if on {
 				fc = &fakeCronCtl{jobs: []CronJobView{{ID: "j1", Spec: "@daily", Enabled: true}}}
 			}
-			rec := sendForm(cronServer(fc).Handler(), http.MethodPost, path, withField(f, "confirm", "yes"), datastar)
+			rec := sendForm(cronPermsServer(fc).Handler(), http.MethodPost, path, withField(f, "confirm", "yes"), inPlace)
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Header().Get("Location") != "" {
 				t.Errorf("%s (control %v): %d %q to %q, want 200 text/event-stream", path, on, rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Location"))

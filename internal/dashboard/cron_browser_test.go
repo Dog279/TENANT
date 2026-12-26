@@ -123,7 +123,7 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 		}
 	})
 
-	const typed = `[...document.querySelectorAll('#jobs-add input[type=text]')].map(i => i.value).join('|')`
+	const typed = `[...document.querySelectorAll('#jobs-add textarea[name=prompt], #jobs-add input[name=name], #jobs-add input[name=spec]')].map(i => i.value).join('|')`
 	var left string
 	var listed bool
 	c.run("Add",
@@ -131,7 +131,7 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 		markPlace(`#jobs-add`, `#jobs-add`, &at),
 		chromedp.Click(`#jobs-add details.advanced > summary`, chromedp.ByQuery),
 		chromedp.SendKeys(`#jobs-add input[name=spec]`, "@weekly", chromedp.ByQuery),
-		chromedp.SendKeys(`#jobs-add input[name=prompt]`, "Send the weekly report.", chromedp.ByQuery),
+		chromedp.SendKeys(`#jobs-add textarea[name=prompt]`, "Send the weekly report.", chromedp.ByQuery),
 		chromedp.Click(`#jobs-add button[type=submit]`, chromedp.ByQuery),
 		toastSays("ok", "Job scheduled."),
 		c.shot("add"),
@@ -148,7 +148,7 @@ func TestCronInlineFormsInChrome(t *testing.T) {
 		tapsOpen,
 		chromedp.Click(`#jobs-add details.advanced > summary`, chromedp.ByQuery),
 		chromedp.SendKeys(`#jobs-add input[name=spec]`, "every tuesday", chromedp.ByQuery),
-		chromedp.SendKeys(`#jobs-add input[name=prompt]`, "Report.", chromedp.ByQuery),
+		chromedp.SendKeys(`#jobs-add textarea[name=prompt]`, "Report.", chromedp.ByQuery),
 		chromedp.Click(`#jobs-add button[type=submit]`, chromedp.ByQuery),
 		toastSays("err", "Couldn't schedule that job."),
 		c.shot("add-error"),

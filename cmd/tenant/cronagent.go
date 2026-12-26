@@ -72,6 +72,9 @@ const (
 	cronRefusedAround    = "refused: the command opens %s, and a scheduled job never reaches a fleet machine that way: it goes around the machine's own permissions and audit log. " +
 		"Use runs_on to run the command on the machine, or machines for a prompt job. Do not look for another way onto it."
 	cronRefusedRule     = "refused: a permission rule denies %s (/permissions). Only the operator changes it."
+	cronRefusedHeld     = "refused: the operator gave this job a power only they give (%s), so the agent does not change it or turn it on, and runs it only when the operator asks for that here and approves it. Only the operator changes it, on the dashboard's Scheduled jobs page. Do not set the job up another way."
+	cronHeldBy          = "what only the operator gives a job"
+	cronHeldNote        = "[asked because this job has what only you give a job: %s] "
 	cronRefusedCategory = "refused: %q is set to Block on the Permissions page, and this change needs it. Only the operator changes it."
 )
 
@@ -150,11 +153,18 @@ func newCronGate(host *approvalBroker, confirm func(context.Context, string, str
 	return g.decide
 }
 
+func cronHeldError(j cronp.JobView) error { return fmt.Errorf(cronRefusedHeld, j.Held) }
+
 func (g *cronGate) decide(ctx context.Context, c cronp.Change) (bool, string) {
-	if !operatorTurn(ctx) {
+	cat, exec := categorize(c.Action), cronp.CommandJob(c.Job.Kind, c.Job.Exec)
+	operator, held := operatorTurn(ctx), c.Job.Held != "" && !c.Lessens
+	if held && (!operator || c.Action != "cron_run_now") {
+		approval.Verdict(ctx, cat, c.Action, "[refused by "+cronHeldBy+"] "+c.Detail, execSurfaceFrom(ctx), cronPresetVia, false)
+		return false, cronHeldError(c.Job).Error()
+	}
+	if !operator {
 		return g.legacy(ctx, c)
 	}
-	cat, exec := categorize(c.Action), cronp.CommandJob(c.Job.Kind, c.Job.Exec)
 	mode, setting, refusal := g.rule(ctx, c)
 	why := ""
 	if refusal == "" {
@@ -166,6 +176,9 @@ func (g *cronGate) decide(ctx context.Context, c cronp.Change) (bool, string) {
 		approval.Verdict(ctx, cat, c.Action, "[refused by "+setting+"] "+c.Detail, surfaceLocal, cronPresetVia, false)
 		return false, refusal
 	}
+	if held {
+		mode, why = modeAsk, fmt.Sprintf(cronHeldNote, c.Job.Held)+why
+	}
 	if mode == modeAllow && exec {
 		if tool, read := turnReadOutside(ctx); read {
 			mode, why = modeAsk, outsideNote(tool)
@@ -173,7 +186,7 @@ func (g *cronGate) decide(ctx context.Context, c cronp.Change) (bool, string) {
 			mode, why = modeAsk, cronLoopNote
 		}
 	}
-	person := mode == modeAsk && !c.Lessens && (exec || c.Job.OnFleet())
+	person := mode == modeAsk && !c.Lessens && (exec || held || c.Job.OnFleet())
 	if mode == modeAllow || person {
 		if via, by, refusal := g.guards(c); refusal != "" {
 			approval.Verdict(ctx, cat, c.Action, "[refused by "+by+"] "+c.Detail, surfaceLocal, via, false)

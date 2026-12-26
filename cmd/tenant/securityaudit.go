@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strings"
 
+	croneng "tenant/internal/cron"
 	"tenant/internal/sandbox"
 	"tenant/internal/secrets"
 )
@@ -123,10 +124,52 @@ type securityAuditReport struct {
 	Execution         executionAudit         `json:"execution"`
 	Logbook           logbookAudit           `json:"logbook"`
 	ProcessProtection processProtectionAudit `json:"process_protection"`
+	ScheduledJobs     []scheduledJobAudit    `json:"scheduled_jobs,omitempty"`
 	Findings          []securityFinding      `json:"findings"`
 	Critical          int                    `json:"critical"`
 	Warnings          int                    `json:"warnings"`
 	Safe              bool                   `json:"safe"`
+}
+
+type scheduledJobAudit struct {
+	ID    string   `json:"id"`
+	Label string   `json:"label"`
+	Holds []string `json:"holds"`
+}
+
+func auditScheduledJobs(lc *launchConfig) []scheduledJobAudit {
+	var out []scheduledJobAudit
+	for _, d := range cronJobDefs(lc) {
+		if held := d.Held(); len(held) > 0 {
+			out = append(out, scheduledJobAudit{ID: d.ID, Label: d.Label(), Holds: held})
+		}
+	}
+	return out
+}
+
+var scheduledJobRisks = map[string]struct{ consequence, remedy string }{
+	catSandbox: {"runs a command again outside the execution sandbox when the sandbox refuses it, with nobody asked",
+		"/cron job %s set sandbox deny, or give the surface the folder it needs (exec_exceptions)"},
+	catComputer: {"may see this computer's screen and click and type in any program, with nobody asked, while computer use is switched on",
+		"/cron job %s set computer deny"},
+	croneng.StartOutside: {"starts outside the execution sandbox, so nothing confines the commands it runs",
+		"/cron job %s starts inside"},
+}
+
+func scheduledJobFindings(jobs []scheduledJobAudit, add func(id, area string, severity auditSeverity, summary, remedy string)) {
+	for _, j := range jobs {
+		for _, power := range j.Holds {
+			risk := scheduledJobRisks[power]
+			add("cron."+j.ID+"."+power, "scheduled_jobs", auditWarning,
+				fmt.Sprintf("the scheduled job %s (id %s) %s", clipLine(j.Label, maxCronPermLabel), j.ID, risk.consequence), fmt.Sprintf(risk.remedy, j.ID))
+		}
+	}
+}
+
+func jobsLogsAndProcessFindings(report *securityAuditReport, add func(id, area string, severity auditSeverity, summary, remedy string)) {
+	scheduledJobFindings(report.ScheduledJobs, add)
+	logbookFindings(report, add)
+	processProtectionFindings(report.ProcessProtection, add)
 }
 
 func cmdSecurity(ctx context.Context, args []string) error {
@@ -233,6 +276,7 @@ func buildSecurityAuditReport(c *commonFlags, pf *pluginFlags, permissions effec
 		},
 		Execution:         auditExecution(c, permissions.Execution.Enabled, modelBackend),
 		ProcessProtection: auditProcessProtection(c),
+		ScheduledJobs:     auditScheduledJobs(c.lc),
 	}
 	return report
 }
@@ -413,8 +457,7 @@ func evaluateSecurityAudit(report *securityAuditReport) {
 				offsiteRemedy(surface.Surface, risk.category, effective.Source))
 		}
 	}
-	logbookFindings(report, add)
-	processProtectionFindings(report.ProcessProtection, add)
+	jobsLogsAndProcessFindings(report, add)
 
 	report.Critical, report.Warnings = 0, 0
 	for _, finding := range report.Findings {

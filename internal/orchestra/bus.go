@@ -38,6 +38,15 @@ func NewBusWithHistoryCap(cap int) *Bus {
 	return &Bus{mailboxes: map[string][]Message{}, notify: make(chan struct{}, 1), historyCap: cap}
 }
 
+func (b *Bus) SetHistoryCap(n int) {
+	if n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	b.historyCap = n
+	b.mu.Unlock()
+}
+
 func (b *Bus) Register(agentID string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -183,10 +192,8 @@ func (b *Bus) Close() {
 }
 
 func appendBounded(dst []Message, m Message, cap int) []Message {
-	if len(dst) < cap {
-		return append(dst, m)
+	if drop := len(dst) + 1 - cap; drop > 0 {
+		dst = dst[:copy(dst, dst[drop:])]
 	}
-	copy(dst, dst[1:])
-	dst[len(dst)-1] = m
-	return dst
+	return append(dst, m)
 }

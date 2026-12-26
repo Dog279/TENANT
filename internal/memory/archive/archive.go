@@ -39,7 +39,11 @@ type Event struct {
 	ToolCalls  []ToolCall     `json:"tool_calls,omitempty"`
 	ToolResult *ToolResult    `json:"tool_result,omitempty"`
 	Metadata   map[string]any `json:"meta,omitempty"`
+
+	PromptTokens int `json:"prompt_tokens,omitempty"`
 }
+
+const MaxPromptTokens = 100_000_000
 
 type ToolCall struct {
 	ID        string          `json:"id"`

@@ -108,7 +108,7 @@ func TestScheduledJobChangesAreAuditedFromEverySurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := m.engine.List()[0].ID
-	if err := dashC.SetEnabled(id, false); err != nil {
+	if err := dashC.SetEnabled(id, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := dashC.Remove(id); err != nil {

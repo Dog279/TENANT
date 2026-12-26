@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -81,6 +82,8 @@ type proc struct {
 	ID, Command, Log string
 	PID              int
 	Started          time.Time
+	owner            string
+	outside          bool
 	p                Proc
 	pumped           chan struct{}
 	mu               sync.Mutex
@@ -92,6 +95,41 @@ func (p *proc) state() (status string, exited time.Time) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.status, p.exited
+}
+
+type ForeignProcess struct{ ID string }
+
+func (e *ForeignProcess) Error() string {
+	return fmt.Sprintf("blocked: %s was started outside the sandbox by another conversation, and this task's commands run in the sandbox, "+
+		"so it can't read, write to, stop or wait on it. This is a safety boundary, not a bug", e.ID)
+}
+
+func (s *Service) asker(ctx context.Context) (conversation string, confined bool) {
+	if s.caller == nil {
+		return "", false
+	}
+	return s.caller(ctx)
+}
+
+func (s *Service) mayReach(ctx context.Context, pr *proc) bool {
+	if !pr.outside {
+		return true
+	}
+	conversation, confined := s.asker(ctx)
+	return !confined || (conversation != "" && conversation == pr.owner)
+}
+
+func (s *Service) mayReadLog(ctx context.Context, target string) error {
+	if _, confined := s.asker(ctx); !confined || (Roots{Deny: []string{s.procDir}}).Check(target, false) == nil {
+		return nil
+	}
+	_, err := s.find(ctx, strings.TrimSuffix(filepath.Base(target), ".log"))
+	return err
+}
+
+func startedOutside(p Proc) bool {
+	c, ok := p.(interface{ Confined() bool })
+	return !ok || !c.Confined()
 }
 
 func (s *Service) launch(ctx context.Context, command string) (*proc, error) {
@@ -114,7 +152,8 @@ func (s *Service) launch(ctx context.Context, command string) (*proc, error) {
 		os.Remove(logPath)
 		return nil, err
 	}
-	pr := &proc{ID: id, Command: command, Log: logPath, PID: p.Pid(), Started: time.Now(), p: p, pumped: make(chan struct{})}
+	owner, _ := s.asker(ctx)
+	pr := &proc{ID: id, Command: command, Log: logPath, PID: p.Pid(), Started: time.Now(), owner: owner, outside: startedOutside(p), p: p, pumped: make(chan struct{})}
 	s.mu.Lock()
 	s.procs[id] = pr
 	s.mu.Unlock()
@@ -202,7 +241,7 @@ func (s *Service) prune() {
 	}
 }
 
-func (s *Service) find(id string) (*proc, error) {
+func (s *Service) find(ctx context.Context, id string) (*proc, error) {
 	s.prune()
 	s.mu.Lock()
 	pr := s.procs[strings.TrimSpace(id)]
@@ -210,10 +249,13 @@ func (s *Service) find(id string) (*proc, error) {
 	if pr == nil {
 		return nil, fmt.Errorf("no background process %q (os_process list shows them; a finished one is kept an hour)", id)
 	}
+	if !s.mayReach(ctx, pr) {
+		return nil, &ForeignProcess{ID: pr.ID}
+	}
 	return pr, nil
 }
 
-func (s *Service) ProcessList() string {
+func (s *Service) ProcessList(ctx context.Context) string {
 	s.prune()
 	s.mu.Lock()
 	all := make([]*proc, 0, len(s.procs))
@@ -221,6 +263,7 @@ func (s *Service) ProcessList() string {
 		all = append(all, pr)
 	}
 	s.mu.Unlock()
+	all = slices.DeleteFunc(all, func(pr *proc) bool { return !s.mayReach(ctx, pr) })
 	if len(all) == 0 {
 		return "no background processes"
 	}
@@ -241,8 +284,8 @@ func (s *Service) ProcessList() string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-func (s *Service) ProcessLog(id string, offset, limit int) (string, error) {
-	pr, err := s.find(id)
+func (s *Service) ProcessLog(ctx context.Context, id string, offset, limit int) (string, error) {
+	pr, err := s.find(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -305,7 +348,7 @@ func (s *Service) running(pr *proc) bool {
 }
 
 func (s *Service) ProcessWait(ctx context.Context, id string, timeout time.Duration) (string, error) {
-	pr, err := s.find(id)
+	pr, err := s.find(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -320,14 +363,14 @@ func (s *Service) ProcessWait(ctx context.Context, id string, timeout time.Durat
 	case <-ctx.Done():
 		return "", ctx.Err()
 	case <-time.After(timeout):
-		tail, _ := s.ProcessLog(id, 0, 0)
+		tail, _ := s.ProcessLog(ctx, id, 0, 0)
 		return fmt.Sprintf("%s is still running after %s\n%s", pr.ID, timeout, tail), nil
 	}
-	return s.ProcessLog(id, 0, 0)
+	return s.ProcessLog(ctx, id, 0, 0)
 }
 
-func (s *Service) ProcessKill(id string) (string, error) {
-	pr, err := s.find(id)
+func (s *Service) ProcessKill(ctx context.Context, id string) (string, error) {
+	pr, err := s.find(ctx, id)
 	if err != nil {
 		return "", err
 	}
@@ -343,8 +386,8 @@ func (s *Service) ProcessKill(id string) (string, error) {
 	return fmt.Sprintf("killed %s (%s)", pr.ID, orExit0(status)), nil
 }
 
-func (s *Service) ProcessWrite(id, input string) (string, error) {
-	pr, err := s.find(id)
+func (s *Service) ProcessWrite(ctx context.Context, id, input string) (string, error) {
+	pr, err := s.find(ctx, id)
 	if err != nil {
 		return "", err
 	}

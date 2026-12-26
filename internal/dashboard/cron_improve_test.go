@@ -12,6 +12,18 @@ func postCron(t *testing.T, s *Server, path string, v url.Values) string {
 	return sendForm(s.Handler(), http.MethodPost, path, v, inPlace).Body.String()
 }
 
+func TestCronImprove_AJobThatChangedAfterThePageWasDrawnKeepsItsSetting(t *testing.T) {
+	f := twoJobs()
+	s := cronPermsServer(f)
+	wantAll(t, cronCard(get(t, s, "/cron").Body.String(), "j1"), `<input type="hidden" name="seen" value="`+f.Jobs()[0].Seen+`"><button type="submit" name="mode" value="external"`)
+	form := f.asShown(url.Values{"job": {"j1"}, "mode": {"external"}})
+	f.set(func() { f.jobs[0].Prompt = "the agent's words" })
+	wantAll(t, sendForm(s.Handler(), http.MethodPost, "/cron/data", form, inPlace).Body.String(), cronMoved)
+	if f.said() != "" {
+		t.Errorf("calls %q", f.said())
+	}
+}
+
 func TestCronImprove_SetFromTheRow(t *testing.T) {
 	f := twoJobs()
 	s := cronPermsServer(f)
@@ -21,7 +33,7 @@ func TestCronImprove_SetFromTheRow(t *testing.T) {
 	if shell := cronCard(body, "j2"); strings.Contains(shell, `action="/cron/improve"`) || strings.Contains(shell, `action="/cron/data"`) || strings.Count(shell, `disabled aria-pressed="false"`) != 5 {
 		t.Errorf("a shell job's control is not greyed out:\n%s", shell)
 	}
-	wantAll(t, postCron(t, s, "/cron/improve", url.Values{"job": {"j1"}, "mode": {"ask"}}), "Improvement: Ask for nightly.")
+	wantAll(t, postCron(t, s, "/cron/improve", f.asShown(url.Values{"job": {"j1"}, "mode": {"ask"}})), "Improvement: Ask for nightly.")
 	for _, c := range []struct{ job, mode, says string }{
 		{"j2", "ask", "A job that runs a command has no improvement."},
 		{"j1", "deny", "Choose Off, Ask or Allow."},
@@ -31,7 +43,7 @@ func TestCronImprove_SetFromTheRow(t *testing.T) {
 	}
 	wantAll(t, cronCard(body, "j1"), `<button type="button" class="btn sm on" disabled aria-pressed="true">Internal</button>`,
 		`action="/cron/data" data-on:submit__prevent__throttle.1s="@post('\/cron\/data', `, `<button type="submit" name="mode" value="external" class="btn sm">External</button>`)
-	wantAll(t, postCron(t, s, "/cron/data", url.Values{"job": {"j1"}, "mode": {"external"}}), "Data: External for nightly.")
+	wantAll(t, postCron(t, s, "/cron/data", f.asShown(url.Values{"job": {"j1"}, "mode": {"external"}})), "Data: External for nightly.")
 	wantAll(t, postCron(t, s, "/cron/data", url.Values{"job": {"j1"}, "mode": {"ask"}}), "Choose Internal or External.")
 	wantAll(t, postCron(t, s, "/cron/data", url.Values{"job": {"j2"}, "mode": {"external"}}), "A job that runs a command has no improvement.")
 	f.view.ImproveOff = true

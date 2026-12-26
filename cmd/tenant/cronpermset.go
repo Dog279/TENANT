@@ -23,12 +23,13 @@ type cronPermChange struct {
 
 var (
 	errCronPermSame     = errors.New("nothing changes")
+	errCronNoAsk        = errors.New("a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny")
 	errCronShellJob     = errors.New("a shell job runs one command, so it has no execute or fleet setting: deny exec for it, or turn it off")
 	errCronImproveShell = errors.New("a shell job runs no model, so it has no improve and no data setting")
 	errCronImproveOff   = errors.New("improvement is switched off for this Tenant")
 )
 
-func (m *cronManager) setPerm(id, setting string, values []string, surface string) error {
+func (m *cronManager) setPerm(id, setting string, values []string, surface string, checks ...func(croneng.Job) error) error {
 	if len(values) > maxCronPermValues {
 		return fmt.Errorf("at most %d machines and groups", maxCronPermValues)
 	}
@@ -53,19 +54,19 @@ func (m *cronManager) setPerm(id, setting string, values []string, surface strin
 	if (c.name == cronPermImprove || c.name == cronPermData) && switchedOff(m.setups.cfgDir, improveConfig.ImprovementOn) {
 		return errCronImproveOff
 	}
-	return m.editJob(id, c.state(), surface, c.onJob)
+	return m.editJob(id, c.state(), surface, c.onJob, checks...)
 }
 
-func (m *cronManager) resetPerms(id, surface string) error {
+func (m *cronManager) resetPerms(id, surface string, checks ...func(croneng.Job) error) error {
 	return m.editJob(id, "back on the defaults", surface, func(d *croneng.JobDef) {
-		d.Exec, d.Fleet, d.UseDefault, d.Permissions = false, nil, nil, nil
+		d.Exec, d.Outside, d.Fleet, d.UseDefault, d.Permissions = false, false, nil, nil, nil
 		if d.KindOf() != croneng.KindShell {
 			d.UseDefault = []string{croneng.SettingExec, croneng.SettingFleet}
 		}
-	})
+	}, checks...)
 }
 
-func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobDef)) error {
+func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobDef), checks ...func(croneng.Job) error) error {
 	if _, err := m.job(id); err != nil {
 		return err
 	}
@@ -73,11 +74,11 @@ func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobD
 		was := *d
 		was.UseDefault, was.Permissions = slices.Clone(d.UseDefault), maps.Clone(d.Permissions)
 		edit(d)
-		if d.Exec == was.Exec && d.Improve == was.Improve && d.Data == was.Data && slices.Equal(d.Fleet, was.Fleet) && slices.Equal(d.UseDefault, was.UseDefault) && maps.Equal(d.Permissions, was.Permissions) {
+		if d.Exec == was.Exec && d.Outside == was.Outside && d.Improve == was.Improve && d.Data == was.Data && slices.Equal(d.Fleet, was.Fleet) && slices.Equal(d.UseDefault, was.UseDefault) && maps.Equal(d.Permissions, was.Permissions) {
 			return errCronPermSame
 		}
 		return nil
-	})
+	}, checks...)
 	if errors.Is(err, errCronPermSame) {
 		return nil
 	}
@@ -161,13 +162,15 @@ func (c cronPermChange) onJob(d *croneng.JobDef) {
 		d.Improve = strings.TrimSuffix(c.value, croneng.ImproveOff)
 	case cronPermData:
 		d.Data = strings.TrimSuffix(c.value, croneng.DataInternal)
+	case cronPermStarts:
+		d.Outside = c.value == cronOutside
 	case cronPermFleet:
 		cronFollow(d, croneng.SettingFleet, follow)
 		if !follow {
 			d.Fleet = c.entries
 		}
 	default:
-		if follow {
+		if follow || croneng.JobOnly(c.name) && c.value != croneng.ModeAllow {
 			delete(d.Permissions, c.name)
 			return
 		}
@@ -223,6 +226,8 @@ func parseCronPerm(setting string, values []string, forJob, shell bool) (cronPer
 		return c, checkCronWord(setting, word, forJob, shell, croneng.ImproveOff, croneng.ImproveAsk, croneng.ImproveAllow)
 	case setting == cronPermData:
 		return c, checkCronWord(setting, word, forJob, shell, croneng.DataInternal, croneng.DataExternal)
+	case setting == cronPermStarts && forJob:
+		return parseCronStarts(word)
 	case setting != cronPermExecute && setting != cronPermFleet:
 		return c, fmt.Errorf("unknown setting %s", fleetQuote(setting))
 	case shell:
@@ -254,7 +259,36 @@ func checkCronWord(setting, word string, forJob, shell bool, words ...string) er
 	return nil
 }
 
+func parseCronStarts(word string) (cronPermChange, error) {
+	switch word {
+	case cronPermDefault:
+		word = cronInside
+	case cronInside, cronOutside:
+	default:
+		return cronPermChange{}, errors.New("a job starts inside or outside the sandbox")
+	}
+	return cronPermChange{name: cronPermStarts, value: word}, nil
+}
+
+func parseCronJobOnly(cat, word string, forJob bool) (string, error) {
+	mode, ok := approval.ParseMode(word)
+	switch {
+	case !forJob:
+		return "", fmt.Errorf("%[1]s stays blocked by default and is allowed for one job at a time: /cron job <id> set %[1]s allow", cat)
+	case word == cronPermDefault || ok && mode == approval.ModeDeny:
+		return croneng.ModeDeny, nil
+	case ok && mode == approval.ModeAllow:
+		return croneng.ModeAllow, nil
+	case ok:
+		return "", errCronNoAsk
+	}
+	return "", fmt.Errorf("%s is allow or deny", cat)
+}
+
 func parseCronMode(cat, word string, forJob, shell bool) (string, error) {
+	if croneng.JobOnly(cat) {
+		return parseCronJobOnly(cat, word, forJob)
+	}
 	if _, settable := cronFirstModes[cat]; !settable {
 		if slices.Contains(approval.Categories, cat) {
 			return "", fmt.Errorf("%s stays blocked for every scheduled job and cannot be allowed here", cat)
@@ -270,7 +304,7 @@ func parseCronMode(cat, word string, forJob, shell bool) (string, error) {
 	mode, ok := approval.ParseMode(word)
 	switch {
 	case ok && mode == approval.ModeAsk:
-		return "", errors.New("a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny")
+		return "", errCronNoAsk
 	case ok:
 		return mode.String(), nil
 	case forJob:

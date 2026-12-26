@@ -316,12 +316,15 @@ func TestApproval_PromptThenApproveAlways(t *testing.T) {
 	}
 }
 
-func TestHumanTokens(t *testing.T) {
-	cases := map[int]string{0: "0", 999: "999", 1234: "1.2k", 42300: "42.3k", 1_500_000: "1.5M"}
-	for n, want := range cases {
-		if got := humanTokens(n); got != want {
-			t.Errorf("humanTokens(%d)=%q want %q", n, got, want)
+func TestTokenCounts(t *testing.T) {
+	m := &model{budgetPct: 41, budgetUsed: 42300, budgetCap: 128000, sessionTok: 1_383_380_000, teamTok: 7400, sessionTokIn: 1_380_000_000, sessionTokOut: 3_380_000}
+	for _, want := range []string{"41% 42K/128K · session 1.38B", "team 7.4K"} {
+		if got := m.contextIndicator(); !strings.Contains(got, want) {
+			t.Errorf("the context line %q lacks %q", got, want)
 		}
+	}
+	if got := m.tokenCounter(); !strings.Contains(got, "↑1.38B ↓3.38M") {
+		t.Errorf("the token counter is %q", got)
 	}
 }
 

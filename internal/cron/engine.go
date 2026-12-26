@@ -42,6 +42,7 @@ type JobDef struct {
 	Machine     string            `json:"machine,omitempty"`
 	Improve     string            `json:"improve,omitempty"`
 	Data        string            `json:"data,omitempty"`
+	Outside     bool              `json:"outside,omitempty"`
 }
 
 var ErrOnMachine = errors.New("cron: this job runs on a fleet machine, not on this computer")

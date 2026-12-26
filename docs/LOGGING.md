@@ -905,7 +905,9 @@ for the agent, its turn's surface: `local`, `discord`, `telegram`,
   with the API key they ask first, never make, turn on or run a job that runs
   commands, name no fleet machine and edit nothing. `4705` is a run a
   webhook queued (`POST /api/cron/{id}/run`), with the remote address and the
-  size of the payload it sent.
+  size of the payload it sent. A job that may leave the sandbox, use the
+  computer or start outside it is never started that way, nor turned on or run
+  with the API key alone: each try is an access refused record.
 - **Data lifecycle**: `4801` a privacy deletion (forget, prune, and the
   retention sweep as `tenant`), with what it removed; `4802` a privacy
   export; `4803` a backup written; `4804` a backup restored, after the

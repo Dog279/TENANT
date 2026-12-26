@@ -2,10 +2,14 @@ package orchestra
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -104,45 +108,113 @@ type LimitRow struct {
 	Key   string
 	Value string
 	Note  string
+	Input string
+	Want  string
+}
+
+const (
+	wallTimeKey  = "max_wall_time"
+	maxLimitText = 32
+
+	wantCount = "Type a whole number like 50, or 0 to turn the limit off."
+	wantGuard = "Type a whole number like 8, or 0 to go back to the default."
+	wantCost  = "Type a dollar amount like 2.50, or 0 to turn the limit off."
+	wantRate  = "Type a dollar amount like 2.50, or 0 to leave it unset."
+	wantTime  = "Type a time like 30m or 2h, or 0 to turn the limit off."
+)
+
+func countRow(name, key string, n int, note, want string) LimitRow {
+	r := LimitRow{Name: name, Key: key, Value: "off", Note: note, Want: want}
+	if n > 0 {
+		r.Input = strconv.Itoa(n)
+		r.Value = r.Input
+	}
+	return r
+}
+
+func dollarRow(name, key string, v float64, unset, per, note, want string) LimitRow {
+	r := LimitRow{Name: name, Key: key, Value: unset, Note: note, Want: want}
+	if v > 0 {
+		b, _ := json.Marshal(v)
+		r.Input = string(b)
+		r.Value = "$" + r.Input + per
+		if _, cents, _ := strings.Cut(r.Input, "."); len(cents) < 2 && !strings.Contains(r.Input, "e") {
+			r.Value = fmt.Sprintf("$%.2f%s", v, per)
+		}
+	}
+	return r
+}
+
+func typedDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func (b Budgets) LimitRows() []LimitRow {
 	b = b.WithDefaults()
-	num := func(n int) string {
-		if n <= 0 {
-			return "off"
-		}
-		return fmt.Sprint(n)
-	}
-	cost := "off"
-	if b.MaxCostUSD > 0 {
-		cost = fmt.Sprintf("$%.2f", b.MaxCostUSD)
-	}
-	wall := "off"
+	wall := LimitRow{Name: "Time per run", Key: wallTimeKey, Value: "off", Note: `Set a duration like "30m" to stop a run that takes longer.`, Want: wantTime}
 	if b.MaxWallTime > 0 {
-		wall = b.MaxWallTime.String()
-	}
-	rates := "not set (no cost estimate)"
-	if b.InputCostPerMillionUSD > 0 || b.OutputCostPerMillionUSD > 0 {
-		rates = fmt.Sprintf("$%.2f in / $%.2f out per million tokens", b.InputCostPerMillionUSD, b.OutputCostPerMillionUSD)
+		wall.Input = typedDuration(b.MaxWallTime)
+		wall.Value = wall.Input
 	}
 	costNote := "Set a dollar amount to stop a run that costs more."
-	if b.MaxCostUSD > 0 && rates == "not set (no cost estimate)" {
+	if b.MaxCostUSD > 0 && b.InputCostPerMillionUSD <= 0 && b.OutputCostPerMillionUSD <= 0 {
 		costNote = "On, but it can't stop anything until the cost rates below are set."
 	}
 	runNote := "Set a positive number to stop a run that goes past it."
+	perMillion := " per million tokens"
 	return []LimitRow{
-		{"Tokens per run", "max_tokens_per_run", num(b.MaxTokensPerRun), runNote},
-		{"Estimated cost per run", "max_cost_usd", cost, costNote},
-		{"Time per run", "max_wall_time", wall, `Set a duration like "30m" to stop a run that takes longer.`},
-		{"Tool calls per run", "max_tool_calls_per_run", num(b.MaxToolCallsPerRun), runNote},
-		{"Tool calls per answer", "max_tool_calls_per_turn", num(b.MaxToolCallsPerTurn), "Set a positive number to refuse one answer's tool calls past it (the run goes on)."},
-		{"Sub-agents per run", "max_agents_per_run", num(b.MaxAgentsPerRun), "Set a positive number to refuse more sub-agents in one run."},
-		{"Cost rates", "input_cost_per_million_usd, output_cost_per_million_usd", rates, "Your model's price per million tokens; needed for the cost estimate and limit."},
-		{"Sub-agents at once", "max_concurrent_subagents", num(b.MaxConcurrentSubagents), "Guards this machine; on by default."},
-		{"Browsers at once", "max_browser_instances", num(b.MaxBrowserInstances), "Guards this machine; on by default."},
-		{"Message history kept", "bus_history_cap", num(b.BusHistoryCap), "Guards memory; on by default."},
+		countRow("Tokens per run", "max_tokens_per_run", b.MaxTokensPerRun, runNote, wantCount),
+		dollarRow("Estimated cost per run", "max_cost_usd", b.MaxCostUSD, "off", "", costNote, wantCost),
+		wall,
+		countRow("Tool calls per run", "max_tool_calls_per_run", b.MaxToolCallsPerRun, runNote, wantCount),
+		countRow("Tool calls per answer", "max_tool_calls_per_turn", b.MaxToolCallsPerTurn, "Set a positive number to refuse one answer's tool calls past it (the run goes on).", wantCount),
+		countRow("Sub-agents per run", "max_agents_per_run", b.MaxAgentsPerRun, "Set a positive number to refuse more sub-agents in one run.", wantCount),
+		dollarRow("Input cost rate", "input_cost_per_million_usd", b.InputCostPerMillionUSD, "not set", perMillion, "What your model charges for what it reads; needed for the cost estimate and limit.", wantRate),
+		dollarRow("Output cost rate", "output_cost_per_million_usd", b.OutputCostPerMillionUSD, "not set", perMillion, "What your model charges for what it writes; needed for the cost estimate and limit.", wantRate),
+		countRow("Sub-agents at once", "max_concurrent_subagents", b.MaxConcurrentSubagents, "Guards this machine; on by default.", wantGuard),
+		countRow("Browsers at once", "max_browser_instances", b.MaxBrowserInstances, "Guards this machine; on by default.", wantGuard),
+		countRow("Message history kept", "bus_history_cap", b.BusHistoryCap, "Guards memory; on by default.", wantGuard),
 	}
+}
+
+func (b Budgets) LimitRow(key string) (LimitRow, bool) {
+	rows := b.LimitRows()
+	i := slices.IndexFunc(rows, func(r LimitRow) bool { return r.Key == key })
+	if i < 0 {
+		return LimitRow{}, false
+	}
+	return rows[i], true
+}
+
+func (b Budgets) With(key, value string) (Budgets, error) {
+	row, ok := b.LimitRow(key)
+	if !ok {
+		return b, errors.New("That limit doesn't exist.")
+	}
+	value = strings.TrimSpace(value)
+	if len(value) > maxLimitText || strings.HasPrefix(value, "-") {
+		return b, errors.New(row.Want)
+	}
+	var v any = json.Number(value)
+	if key == wallTimeKey {
+		v = cmp.Or(value, "0")
+	}
+	next := b
+	patch, err := json.Marshal(map[string]any{key: v})
+	if err == nil {
+		err = json.Unmarshal(patch, &next)
+	}
+	if err != nil {
+		return b, errors.New(row.Want)
+	}
+	return next, nil
 }
 
 type BudgetStatus struct {
@@ -212,6 +284,7 @@ type Governor struct {
 	beginMu    sync.Mutex
 	mu         sync.Mutex
 	limits     Budgets
+	read       func() (Budgets, error)
 	observe    func(BudgetStatus)
 	runID      uint64
 	open       bool
@@ -237,6 +310,23 @@ func NewGovernor(b Budgets, observe func(BudgetStatus)) *Governor {
 	return &Governor{limits: b.WithDefaults(), observe: observe, toolCallsByTurn: map[string]int{}}
 }
 
+func (g *Governor) Follow(read func() (Budgets, error)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.read = read
+}
+
+func (g *Governor) latest() (b Budgets, ok bool) {
+	g.mu.Lock()
+	read := g.read
+	g.mu.Unlock()
+	if read == nil {
+		return Budgets{}, false
+	}
+	b, err := read()
+	return b.WithDefaults(), err == nil
+}
+
 func (g *Governor) Limits() Budgets { g.mu.Lock(); defer g.mu.Unlock(); return g.limits }
 
 func (g *Governor) Begin(parent context.Context) context.Context {
@@ -260,10 +350,14 @@ func (g *Governor) Ensure(parent context.Context) context.Context {
 
 func (g *Governor) EnsureAgent(parent context.Context) (context.Context, func(), error) {
 	g.beginMu.Lock()
+	limits, fresh := g.latest()
 	g.mu.Lock()
 	retire, opened := func() {}, !g.open || g.overLocked()
 	var began BudgetStatus
 	if opened {
+		if fresh {
+			g.limits = limits
+		}
 		retire = g.beginLocked(parent)
 		began = g.snapshotLocked()
 	}
@@ -282,7 +376,11 @@ func (g *Governor) EnsureAgent(parent context.Context) (context.Context, func(),
 }
 
 func (g *Governor) begin(parent context.Context) context.Context {
+	limits, fresh := g.latest()
 	g.mu.Lock()
+	if fresh {
+		g.limits = limits
+	}
 	retire := g.beginLocked(parent)
 	ctx, st := g.runCtx, g.snapshotLocked()
 	g.mu.Unlock()
@@ -306,9 +404,9 @@ func (g *Governor) beginLocked(parent context.Context) (retire func()) {
 	g.runCtx, g.cancel = context.WithCancelCause(parent)
 	runID := g.runID
 	g.timer = nil
-	if g.limits.MaxWallTime > 0 {
-		g.timer = time.AfterFunc(g.limits.MaxWallTime, func() {
-			g.terminateRun(runID, fmt.Sprintf("wall time limit exceeded (%s)", g.limits.MaxWallTime))
+	if wall := g.limits.MaxWallTime; wall > 0 {
+		g.timer = time.AfterFunc(wall, func() {
+			g.terminateRun(runID, fmt.Sprintf("wall time limit exceeded (%s)", wall))
 		})
 	}
 	g.stopParent = context.AfterFunc(parent, func() {
@@ -514,7 +612,11 @@ func (g *Governor) RecordUsage(prompt, completion int) error {
 }
 
 func (g *Governor) AcquireBrowser() (func(), error) {
+	limits, fresh := g.latest()
 	g.mu.Lock()
+	if fresh && (!g.open || g.overLocked()) {
+		g.limits = limits
+	}
 	if g.terminated && !g.overLocked() {
 		err := fmt.Errorf("orchestra: team run terminated: %s", g.reason)
 		g.mu.Unlock()

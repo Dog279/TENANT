@@ -92,14 +92,33 @@ no effect.
 ## Team budgets
 
 Every team run (a turn that spawns sub-agents, `tenant orchestrate`, `/research`)
-can be held to limits you set under `budgets` in `config.json`. **The run limits
+can be held to limits you set on the dashboard's Sub-agents page (the **Run
+limits** card) or under `budgets` in `config.json`. **The run limits
 are off by default** (TEN-508): a run is bounded only by the loop ceiling and the
 machine guards below. On local hardware tokens are free, and a limit nobody chose
 ended real work partway through. Set a positive value to turn one on. When a run
 reaches it, the run stops and the feed and the log say which limit it hit.
 
-`/agents limits` in the TUI and the **Run limits** card on the dashboard's
-Sub-agents page list every key with its value ("off" when unset).
+`/agents limits` in the TUI and the **Run limits** card list every key with its
+value ("off" when unset). The card's Edit saves one key: an empty value or 0
+removes it from the file, which turns a run limit off and puts a machine guard
+back to its default. The page takes what the file takes (`Budgets.With` runs a
+value through the same `UnmarshalJSON`), except a negative number and, for the
+time, a bare number, which the file reads as nanoseconds.
+
+A change needs no restart. Every team runtime reads `budgets` from `config.json`
+when a run begins (`Governor.Follow`), so it applies from the next run in every
+Tenant process that uses that file, whether the page, another process or an editor
+wrote it; a run already going keeps the limits it started with. While `config.json`
+can't be read, the last limits stay, and a line in the log says so. A file that was
+there and is gone counts as one that can't be read; a Tenant that never had one runs
+on the defaults. The page never replaces a `config.json` it can't read: the save fails
+and the file is left alone. Without a `config.json` a save is refused too, because a
+file with only `budgets` in it would keep `tenant setup` from being offered at the next
+start. The history cap reaches the team's message bus with the first status of the run.
+
+A save from the page and another program writing `config.json` at the same instant can
+lose one of the two changes, because the file has no shared lock.
 
 Run limits (off unless set):
 

@@ -50,6 +50,7 @@ type Config struct {
 	PythonProfile func(context.Context) string
 	Shell         func(context.Context) string
 	RunDir        func(context.Context) (string, error)
+	Caller        func(context.Context) (conversation string, confined bool)
 }
 
 type Service struct {
@@ -69,6 +70,7 @@ type Service struct {
 
 	shellFor func(context.Context) string
 	runDir   func(context.Context) (string, error)
+	caller   func(context.Context) (conversation string, confined bool)
 }
 
 func Open(cfg Config) (*Service, error) {
@@ -85,7 +87,7 @@ func Open(cfg Config) (*Service, error) {
 		dir = filepath.Join(os.TempDir(), "tenant-proc")
 	}
 	return &Service{run: run, start: cfg.Starter, procDir: dir, timeout: to, procs: map[string]*proc{},
-		pyStart: cfg.Python, pyKey: cfg.PythonKey, pyProfile: cfg.PythonProfile, pys: map[string]*pyRunner{}, shellFor: cfg.Shell, runDir: cfg.RunDir}, nil
+		pyStart: cfg.Python, pyKey: cfg.PythonKey, pyProfile: cfg.PythonProfile, pys: map[string]*pyRunner{}, shellFor: cfg.Shell, runDir: cfg.RunDir, caller: cfg.Caller}, nil
 }
 
 func (s *Service) shell(ctx context.Context) string {

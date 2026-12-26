@@ -55,6 +55,7 @@ type Launch struct {
 	Runs               RunTrace                 `json:"runs,omitempty"`
 	Privacy            Privacy                  `json:"privacy,omitempty"`
 	UpdateCheck        *bool                    `json:"update_check,omitempty"`
+	ConversationTitles *bool                    `json:"conversation_titles,omitempty"`
 
 	Backend       string `json:"backend,omitempty"`
 	VLLMEndpoint  string `json:"vllm_endpoint,omitempty"`
@@ -403,6 +404,7 @@ type CronJob struct {
 	Machine     string            `json:"machine,omitempty"`
 	Improve     string            `json:"improve,omitempty"`
 	Data        string            `json:"data,omitempty"`
+	Outside     bool              `json:"outside,omitempty"`
 }
 
 type Skill struct {

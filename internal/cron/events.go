@@ -9,8 +9,8 @@ var SchedulerStarted = Cron.Event(1, event.Info, "Scheduler", "Scheduler started
 		"Serve or the TUI started with cron available.",
 		"None. A job that can't be scheduled is reported on its own (cron/2001).")
 
-var JobRun = Cron.Event(1001, event.Info, "Job run", "Run of job {job}", "job", "id", "kind", "exec").
-	Doc("A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes.",
+var JobRun = Cron.Event(1001, event.Info, "Job run", "Run of job {job}", "job", "id", "kind", "exec", "starts").
+	Doc("A scheduled job ran: start, then stop with its duration, or fail with its error. exec is true for a job that runs a command (kind shell, always) and for a prompt job that may make changes. starts is there for such a job: inside when its commands start in the sandbox, outside when they start on the host, because the job is set to or because this computer or its exec_profiles has no sandbox for it.",
 		"Its schedule came due, catch-up fired it, or someone ran it now (cron_run, /cron run, the dashboard).",
 		"On a failure, read the error; for a prompt job, open its turn (the trace) to see what it did.")
 

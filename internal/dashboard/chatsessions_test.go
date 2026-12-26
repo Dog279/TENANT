@@ -174,7 +174,7 @@ func TestChatSessions_States(t *testing.T) {
 			t.Errorf("row %d (open %v): only a row that can be opened follows the page's signals:\n%s", i, open, row)
 		}
 	}
-	if !strings.Contains(rows[0], `<span class="dim">2026-12-22 21:14 · 42 messages · about 18K tokens</span>`) {
+	if !strings.Contains(rows[0], `<span class="dim">2026-12-22 21:14 · 42 messages · about 18K tokens to continue</span>`) {
 		t.Errorf("the second line:\n%s", rows[0])
 	}
 	if !strings.Contains(rows[2], `<span class="nm">Conversation of 2026-12-22 19:14</span>`) || !strings.Contains(rows[2], `<span class="dim">2026-12-22 19:14 · 1 message</span>`) {

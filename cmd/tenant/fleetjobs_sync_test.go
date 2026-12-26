@@ -486,7 +486,7 @@ func (l *machineJobsLab) refusedRun(id, want string, own bool) {
 			l.t.Errorf("%s: %v, want %q", path, err, want)
 		}
 	}
-	err := dashCron{l.m}.RunNow(id)
+	err := dashCron{l.m}.RunNow(id, false)
 	var plain dashboard.PlainError
 	if errors.As(err, &plain) != own {
 		l.t.Errorf("the page got %T %v, want its own sentence %v", err, err, own)
@@ -502,7 +502,7 @@ func TestMachineJobRunsNow(t *testing.T) {
 	j := l.add(say("now"))
 	seen := cronView(j)
 	for i, run := range []func() error{
-		func() error { return dashCron{l.m}.RunNow(j.ID) },
+		func() error { return dashCron{l.m}.RunNow(j.ID, false) },
 		func() error { return tuiCron{l.m}.RunNow(j.ID) },
 		func() error { return dashCron{l.m}.Trigger(j.ID, "") },
 		func() error {

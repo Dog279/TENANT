@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"runtime"
 	"strings"
 
@@ -22,6 +25,23 @@ func newDashAgents(ac *agentControl) dashboard.AgentControl {
 }
 
 func (d dashAgents) Limits() ([]orchestra.LimitRow, error) { return d.ac.limitRows() }
+
+func (d dashAgents) SetLimit(key, value string) (orchestra.LimitRow, error) {
+	if _, err := (orchestra.Budgets{}).With(key, value); err != nil {
+		return orchestra.LimitRow{}, dashboard.PlainError(err.Error())
+	}
+	d.ac.mu.Lock()
+	defer d.ac.mu.Unlock()
+	if _, err := os.Stat(launchConfigPath(d.ac.cfgDir)); errors.Is(err, fs.ErrNotExist) {
+		return orchestra.LimitRow{}, dashboard.PlainError("There is no config.json to save this limit in. Run setup on the computer running Tenant first.")
+	}
+	var row orchestra.LimitRow
+	err := persistLaunchConfig(d.ac.cfgDir, nil, func(lc *launchConfig) {
+		lc.Budgets, _ = lc.Budgets.With(key, value)
+		row, _ = lc.Budgets.LimitRow(key)
+	})
+	return row, err
+}
 
 func (d dashAgents) Agents() ([]dashboard.AgentProfileView, error) {
 	rows, err := d.ac.List()

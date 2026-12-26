@@ -110,7 +110,7 @@ func TestSSR_DashboardPage(t *testing.T) {
 		t.Fatalf("want 200, got %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"Overview", "Needs you", `<span class="dim">Nothing needs you right now.</span>`, "Look only", `href="/?range=7d"`} {
+	for _, want := range []string{"Overview", "Needs you", `<span class="dim">Nothing needs you right now.</span>`, "Look only", `name="range" value="7d"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("dashboard page missing %q", want)
 		}

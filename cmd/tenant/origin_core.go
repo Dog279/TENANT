@@ -16,25 +16,38 @@ type turnOrigin struct {
 	surface  string
 	offsite  bool
 	script   bool
+
+	jobScreen bool
 }
 
 /*@
-// byOperatorHere is the one origin the screen tools serve: a person stamped
-// it, it is local, and no relay, job or script is behind it.
+// byOperatorHere is one of the two origins the screen tools serve: a person
+// stamped it, it is local, and no relay, job or script is behind it.
 ghost
 decreases
 pure func byOperatorHere(o turnOrigin) bool {
 	return o.operator && o.surface == surfaceLocal && !o.offsite && !o.script
 }
+
+// byAllowedJob is the other: a turn of a scheduled job that makes changes,
+// whose own setting allows the computer, with no script behind it.
+ghost
+decreases
+pure func byAllowedJob(o turnOrigin) bool {
+	return o.surface == surfaceCronExec && o.jobScreen && !o.script
+}
 @*/
 
-// @ ensures ok == byOperatorHere(o)
+// @ ensures ok == (byOperatorHere(o) || byAllowedJob(o))
 // @ decreases
 func screenAllowed(o turnOrigin) (ok bool) {
-	if !o.operator || o.offsite || o.script {
+	if o.script {
 		return false
 	}
-	return o.surface == surfaceLocal
+	if o.surface == surfaceCronExec {
+		return o.jobScreen
+	}
+	return o.operator && !o.offsite && o.surface == surfaceLocal
 }
 
 // @ ensures ok == (!guarded || switchOn)

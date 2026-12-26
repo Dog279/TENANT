@@ -111,7 +111,7 @@ func fleetOrigin(ctx context.Context) approval.Origin {
 		var allows func(action, detail string) bool
 		if modes := cronModesFrom(ctx); offsiteConfirmFrom(ctx) != nil && modes != nil {
 			home, _ := os.UserHomeDir()
-			allows = cronAllows(home, h.cfgDir, h.dataDir, nil, modes)
+			allows = cronAllows(home, h.cfgDir, h.dataDir, nil, cronModesHereOnly(modes))
 		}
 		return approval.CronOrigin(ids, allows)
 	}

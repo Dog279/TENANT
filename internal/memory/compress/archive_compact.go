@@ -35,7 +35,7 @@ type archiveSpan struct {
 func (c *Compressor) CompactWithArchive(ctx context.Context, msgs []working.Message, reader *archive.Reader, agentID, sessionID string) ([]working.Message, bool, error) {
 	minMsgs := c.MinMessages
 	if minMsgs <= 0 {
-		minMsgs = 6
+		minMsgs = defaultMinMessages
 	}
 	if len(msgs) < minMsgs {
 		return msgs, false, nil
@@ -146,9 +146,10 @@ func chooseSource(ctx context.Context, reader *archive.Reader, span archive.Filt
 }
 
 const (
-	floorExchanges    = 3
-	defaultTailTokens = 6000
-	verbatimUserTurns = 4
+	floorExchanges     = 3
+	defaultTailTokens  = 6000
+	defaultMinMessages = 6
+	verbatimUserTurns  = 4
 )
 
 func exchangeStartIndices(msgs []working.Message) []int {

@@ -1,8 +1,9 @@
 {{/* The Overview (overview.go): what needs the operator, how the agent is,
-     and what it did over the range the switch picks (?range=1d, 7d or 30d;
-     plain links, so the page is asked for again). The chart is bars sized on
-     the server: a bar an hour or a day, input under output, each with its
-     figures in its tip and in the table under the chart. */}}
+     and what it did over the range the switch picks (?range=1d, 7d or 30d).
+     What reads the range is in the four .ov-part regions, which "range-all"
+     draws again for a switch in place. The chart is bars sized on the server:
+     a bar an hour or a day, input under output, each with its figures in its
+     tip and in the table under the chart. */}}
 {{define "content"}}
 <div class="ov-top">
   <div class="card ov-needs">
@@ -10,9 +11,20 @@
     {{range .Needs}}<div class="ov-need"><span class="ov-dot {{.Tone}}" aria-hidden="true"></span><span>{{.Text}}</span> <a href="{{.Href}}">{{.Link}}</a></div>
     {{else}}<span class="dim">Nothing needs you right now.</span>{{end}}
   </div>
-  <div class="ov-range" role="group" aria-label="Time range">
-    {{range .Ranges}}<a href="/?range={{.Key}}"{{if .On}} class="on" aria-current="true"{{end}}>{{.Label}}</a>{{end}}
-  </div>
+  {{/* The range switch: a GET form of three radios, so arrow keys, focus and
+       "chosen" are the browser's, and CSS slides .ov-thumb to the checked one.
+       Datastar drops an unanswered request when the form asks again, so the
+       last choice wins. The form has no action, which keeps the tap guard
+       (layout.html) from swallowing a second quick choice. A request that
+       fails puts the switch and the address back to the range on the page. */}}
+  <form method="GET" class="ov-pick" autocomplete="off" data-on:change="el.requestSubmit()"
+    data-on:submit__prevent="history.replaceState(null, '', '?range=' + el.elements.range.value); @get('/', {contentType:'form', retryMaxCount:0})"
+    data-on:datastar-fetch="evt.detail.el === el && (evt.detail.type === 'started' ? ($_formfail = false) : ['error', 'retries-failed'].includes(evt.detail.type) && ($_formfail = true, el.elements.range.value = document.getElementById('range-tiles').dataset.range, history.replaceState(null, '', '?range=' + el.elements.range.value)))">
+    <div class="ov-range" role="radiogroup" aria-label="Time range"><span class="ov-thumb" aria-hidden="true"></span>
+      {{range .Ranges}}<label><input type="radio" name="range" value="{{.Key}}"{{if .On}} checked{{end}}>{{.Label}}</label>{{end}}
+    </div>
+    <noscript><button type="submit" class="btn sm">Show</button></noscript>
+  </form>
 </div>
 
 <div class="cards">
@@ -35,64 +47,15 @@
     {{template "ov-model" .}}
   </a>
   {{end}}
-  {{if and .HasUsage (not .LoadErr)}}
-  {{template "ov-tile" .Tokens}}
-  {{if .HasRates}}{{template "ov-tile" .Cost}}{{else}}
-  <div class="card stat">
-    <div class="stat-label">{{.Cost.Label}}</div>
-    <div class="stat-value small"><span class="dim">No rates set</span></div>
-    <div class="dim ov-sub">Say what a million tokens cost to see an estimate. <a href="/agents#limits">Where to set it</a></div>
-  </div>
-  {{end}}
-  {{template "ov-tile" .Turns}}
-  {{end}}
+  {{template "range-tiles" .}}
 </div>
 
-{{with .LoadErr}}<div class="banner err" role="alert">{{.}}</div>{{end}}
-{{if and .HasUsage (not .LoadErr)}}
-<div class="card">
-  <div class="card-head">{{.Chart.Title}}</div>
-  {{if .Chart.Empty}}{{template "ui-empty" "No tasks in this range yet."}}{{else}}
-  <div class="ov-legend">
-    <span class="ov-key"><i></i>Input tokens</span><span class="ov-key"><i class="out"></i>Output tokens</span>
-    <span class="dim ov-note">{{.Chart.Note}}{{if .HasRates}} Cost uses your rates. <a href="/agents#limits">See them</a>{{end}}</span>
-  </div>
-  <div class="ov-chart">
-    <div class="ov-y" aria-hidden="true">{{range .Chart.Ticks}}<span style="top:{{.Top}}px">{{.Label}}</span>{{end}}</div>
-    <div class="ov-main">
-      <div class="ov-plot">{{range .Chart.Ticks}}<i style="top:{{.Top}}px"></i>{{end}}
-        <div class="ov-cols">{{range .Chart.Cols}}<div class="ov-col" title="{{.Tip}}">{{if .Label}}<span class="{{.Side}}">{{.Label}}</span>{{end}}{{if .Out}}<b class="out" style="height:{{.Out}}px"></b>{{end}}{{if .In}}<b style="height:{{.In}}px"></b>{{end}}</div>{{end}}</div>
-      </div>
-      <div class="ov-x" aria-hidden="true">{{range .Chart.Cols}}<span>{{.X}}</span>{{end}}</div>
-    </div>
-  </div>
-  <details class="advanced ov-table"><summary>Show the numbers</summary>
-    <div class="table-wrap"><table>
-      <thead><tr><th>When</th><th>Tasks</th><th>Input tokens</th><th>Output tokens</th>{{if .HasRates}}<th>Estimated cost</th>{{end}}</tr></thead>
-      <tbody>{{range .Chart.Cols}}{{if not .Future}}<tr><td>{{.Name}}</td><td>{{.Turns}}</td><td>{{.InText}}</td><td>{{.OutText}}</td>{{if $.HasRates}}<td>{{.Cost}}</td>{{end}}</tr>{{end}}{{end}}</tbody>
-    </table></div>
-  </details>
-  {{end}}
-</div>
-{{end}}
+{{template "range-chart" .}}
 
 <div class="ov-row">
-  {{if and .HasUsage (not .LoadErr)}}
-  <div class="card ov-feed">
-    <div class="card-head">{{.FeedHead}}</div>
-    {{range .Feed}}<a class="ov-ev" href="{{.Href}}"><span class="ov-when">{{.When}}</span><span class="ov-tag"><span class="pill{{if eq .Tone "err"}} err{{else if eq .Tone "warn"}} run{{end}}">{{.Tag}}</span></span><span class="ov-what">{{.Text}}</span><span class="ov-meta dim">{{.Meta}}</span></a>
-    {{else}}{{template "ui-empty" "Nothing yet."}}{{end}}
-    <a class="linkbtn" href="/logs">Open Logs</a>
-  </div>
-  {{end}}
+  {{template "range-feed" .}}
   <div class="ov-side">
-    {{if and .HasUsage (not .LoadErr) (or .In .Out)}}
-    <div class="card">
-      <div class="card-head">Tokens in and out</div>
-      <div class="ov-split" role="img" aria-label="{{.InText}} input tokens and {{.OutText}} output tokens"><span style="flex-grow:{{.In}}"></span><span class="out" style="flex-grow:{{.Out}}"></span></div>
-      <div class="ov-legend"><span class="ov-key"><i></i>{{.InText}} in</span><span class="ov-key"><i class="out"></i>{{.OutText}} out</span></div>
-    </div>
-    {{end}}
+    {{template "range-split" .}}
     {{with .Fleet}}
     <a href="/fleet" class="card linkcard">
       <div class="card-head">Fleet</div>
@@ -125,4 +88,73 @@
   <div class="ov-tile"><div><div class="stat-value">{{.Value}}</div><div class="dim ov-sub">{{.Sub}}</div></div>
     {{if .Spark}}<div class="ov-spark" aria-hidden="true" title="The last 7 days">{{range .Spark}}<span{{if .Today}} class="on"{{end}} style="height:{{.H}}px"></span>{{end}}</div>{{end}}
   </div>
+</div>{{end}}
+
+{{/* The regions that read the range. Each is always on the page, empty when it
+     has nothing to show, and is no box of its own (display:contents). */}}
+{{define "range-all"}}{{template "range-tiles" .}}{{template "range-chart" .}}{{template "range-feed" .}}{{template "range-split" .}}{{end}}
+
+{{define "range-tiles"}}<div id="range-tiles" class="ov-part" data-range="{{.Days}}d">
+{{if and .HasUsage (not .LoadErr)}}
+{{template "ov-tile" .Tokens}}
+{{if .HasRates}}{{template "ov-tile" .Cost}}{{else}}
+<div class="card stat">
+  <div class="stat-label">{{.Cost.Label}}</div>
+  <div class="stat-value small"><span class="dim">No rates set</span></div>
+  <div class="dim ov-sub">Say what a million tokens cost to see an estimate. <a href="/agents#limits">Where to set it</a></div>
+</div>
+{{end}}
+{{template "ov-tile" .Turns}}
+{{end}}
+</div>{{end}}
+
+{{define "range-chart"}}<div id="range-chart" class="ov-part">
+{{with .LoadErr}}<div class="banner err" role="alert">{{.}}</div>{{end}}
+{{if and .HasUsage (not .LoadErr)}}
+<div class="card">
+  <div class="card-head">{{.Chart.Title}}</div>
+  {{if .Chart.Empty}}{{template "ui-empty" "No tasks in this range yet."}}{{else}}
+  <div class="ov-legend">
+    <span class="ov-key"><i></i>Input tokens</span><span class="ov-key"><i class="out"></i>Output tokens</span>
+    <span class="dim ov-note">{{.Chart.Note}}{{if .HasRates}} Cost uses your rates. <a href="/agents#limits">See them</a>{{end}}</span>
+  </div>
+  <div class="ov-chart">
+    <div class="ov-y" aria-hidden="true">{{range .Chart.Ticks}}<span style="top:{{.Top}}px">{{.Label}}</span>{{end}}</div>
+    <div class="ov-main">
+      <div class="ov-plot">{{range .Chart.Ticks}}<i style="top:{{.Top}}px"></i>{{end}}
+        <div class="ov-cols">{{range .Chart.Cols}}<div class="ov-col" title="{{.Tip}}">{{if .Label}}<span class="{{.Side}}">{{.Label}}</span>{{end}}{{if .Out}}<b class="out" style="height:{{.Out}}px"></b>{{end}}{{if .In}}<b style="height:{{.In}}px"></b>{{end}}</div>{{end}}</div>
+      </div>
+      <div class="ov-x" aria-hidden="true">{{range .Chart.Cols}}<span>{{.X}}</span>{{end}}</div>
+    </div>
+  </div>
+  <details class="advanced ov-table" data-preserve-attr="open"><summary>Show the numbers</summary>
+    <div class="table-wrap"><table>
+      <thead><tr><th>When</th><th>Tasks</th><th>Input tokens</th><th>Output tokens</th>{{if .HasRates}}<th>Estimated cost</th>{{end}}</tr></thead>
+      <tbody>{{range .Chart.Cols}}{{if not .Future}}<tr><td>{{.Name}}</td><td>{{.Turns}}</td><td>{{.InText}}</td><td>{{.OutText}}</td>{{if $.HasRates}}<td>{{.Cost}}</td>{{end}}</tr>{{end}}{{end}}</tbody>
+    </table></div>
+  </details>
+  {{end}}
+</div>
+{{end}}
+</div>{{end}}
+
+{{define "range-feed"}}<div id="range-feed" class="ov-part">
+{{if and .HasUsage (not .LoadErr)}}
+<div class="card ov-feed">
+  <div class="card-head">{{.FeedHead}}</div>
+  {{range .Feed}}<a class="ov-ev" href="{{.Href}}"><span class="ov-when">{{.When}}</span><span class="ov-tag"><span class="pill{{if eq .Tone "err"}} err{{else if eq .Tone "warn"}} run{{end}}">{{.Tag}}</span></span><span class="ov-what">{{.Text}}</span><span class="ov-meta dim">{{.Meta}}</span></a>
+  {{else}}{{template "ui-empty" "Nothing yet."}}{{end}}
+  <a class="linkbtn" href="/logs">Open Logs</a>
+</div>
+{{end}}
+</div>{{end}}
+
+{{define "range-split"}}<div id="range-split" class="ov-part">
+{{if and .HasUsage (not .LoadErr) (or .In .Out)}}
+<div class="card">
+  <div class="card-head">Tokens in and out</div>
+  <div class="ov-split" role="img" aria-label="{{.InText}} input tokens and {{.OutText}} output tokens"><span style="flex-grow:{{.In}}"></span><span class="out" style="flex-grow:{{.Out}}"></span></div>
+  <div class="ov-legend"><span class="ov-key"><i></i>{{.InText}} in</span><span class="ov-key"><i class="out"></i>{{.OutText}} out</span></div>
+</div>
+{{end}}
 </div>{{end}}

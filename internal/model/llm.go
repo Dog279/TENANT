@@ -40,6 +40,8 @@ type GenerateResponse struct {
 	ToolCalls    []ToolCall `json:"tool_calls,omitempty"`
 	FinishReason string     `json:"finish_reason,omitempty"`
 	Usage        Usage      `json:"usage,omitempty"`
+
+	ThinkingInText bool `json:"-"`
 }
 
 type StreamChunk struct {
@@ -116,6 +118,20 @@ type Usage struct {
 	CachedTokens     int  `json:"cached_tokens,omitempty"`
 	CacheReported    bool `json:"cache_reported,omitempty"`
 	Summed           bool `json:"summed,omitempty"`
+}
+
+type AnsweredFunc func(llm LLM, p Profile)
+
+type answeredKey struct{}
+
+func WithAnswered(ctx context.Context, f AnsweredFunc) context.Context {
+	return context.WithValue(ctx, answeredKey{}, f)
+}
+
+func noteAnswered(ctx context.Context, llm LLM, p Profile) {
+	if f, _ := ctx.Value(answeredKey{}).(AnsweredFunc); f != nil {
+		f(llm, p)
+	}
 }
 
 type InnerToolFunc func(id, name, args string, done bool, result string, isErr bool)

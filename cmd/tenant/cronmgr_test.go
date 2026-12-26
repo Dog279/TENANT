@@ -617,6 +617,21 @@ func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 			t.Fatalf("caller A's payload is still there in caller B's run: %q", m.Content)
 		}
 	}
+	held := croneng.Job{JobDef: croneng.JobDef{Prompt: "tidy up", Exec: true, Outside: true}}
+	ag, _, err := ags.forRun(context.Background(), held)
+	if err != nil || ag != ags.heldExec {
+		t.Fatalf("a job with a power did not get its own agent: %v", err)
+	}
+	refused, during = 0, func() {
+		if ag, _, err := ags.forRun(context.Background(), held); ag != nil || !errors.Is(err, errRunNotCleared) {
+			t.Errorf("a run with a power while the last one is still going: agent %v, err %v", ag != nil, err)
+		}
+		refused++
+	}
+	if _, err := ag.Turn(context.Background(), agent.TurnRequest{UserQuery: held.Prompt, RouteSurface: agent.RouteSurfaceCron}); err != nil || refused == 0 {
+		t.Errorf("the run with a power: %v, %d tries during it", err, refused)
+	}
+	during = func() {}
 	if ag, _, _ := ags.forRun(context.Background(), job); ag != ags.safe {
 		t.Error("a run with no payload did not get the safe agent")
 	}
@@ -625,12 +640,14 @@ func TestCronPayloadRunUsesTheHookAgentAfresh(t *testing.T) {
 	}
 }
 
-func newCleanRunLab(t *testing.T, exec bool) *cronRunLab {
+var cleanRunKinds = map[string]croneng.JobDef{"safe": {}, "exec": {Exec: true}, "safe with a power": {Outside: true}, "exec with a power": {Exec: true, Outside: true}}
+
+func newCleanRunLab(t *testing.T, kind croneng.JobDef) *cronRunLab {
 	t.Helper()
-	l := newCronRunLab(t,
-		croneng.JobDef{ID: "a", Exec: exec, Prompt: "the code word is HERON-7741"},
-		croneng.JobDef{ID: "b", Exec: exec, Prompt: "were you told a code word?"},
-	)
+	a, b := kind, kind
+	a.ID, a.Prompt = "a", "the code word is HERON-7741"
+	b.ID, b.Prompt = "b", "were you told a code word?"
+	l := newCronRunLab(t, a, b)
 	l.planner.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
 		return &model.GenerateResponse{Text: fmt.Sprintf("ANSWER-%d", len(l.planner.Generated)), FinishReason: "stop"}, nil
 	}
@@ -657,9 +674,9 @@ func (l *cronRunLab) wantCleanStart(run int, prompt string) {
 }
 
 func TestCronEveryRunStartsClean(t *testing.T) {
-	for name, exec := range map[string]bool{"safe": false, "exec": true} {
+	for name, kind := range cleanRunKinds {
 		t.Run(name, func(t *testing.T) {
-			l := newCleanRunLab(t, exec)
+			l := newCleanRunLab(t, kind)
 			for i, id := range []string{"a", "b", "a", "a"} {
 				if rec, err := l.engine.RunNow(context.Background(), id); err != nil || !rec.OK {
 					t.Fatalf("run %d: %+v %v", i+1, rec, err)
@@ -671,9 +688,9 @@ func TestCronEveryRunStartsClean(t *testing.T) {
 }
 
 func TestCronRunsAtTheSameTimeStartClean(t *testing.T) {
-	for name, exec := range map[string]bool{"safe": false, "exec": true} {
+	for name, kind := range cleanRunKinds {
 		t.Run(name, func(t *testing.T) {
-			l := newCleanRunLab(t, exec)
+			l := newCleanRunLab(t, kind)
 			started, release := make(chan struct{}, 8), make(chan struct{})
 			l.planner.GenerateFn = func(ctx context.Context, _ model.GenerateRequest) (*model.GenerateResponse, error) {
 				started <- struct{}{}
@@ -693,7 +710,7 @@ func TestCronRunsAtTheSameTimeStartClean(t *testing.T) {
 			go run("b")
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_, _, err := l.runner(ctx, croneng.Job{JobDef: croneng.JobDef{ID: "c", Exec: exec, Prompt: "p"}})
+			_, _, err := l.runner(ctx, croneng.Job{JobDef: croneng.JobDef{ID: "c", Exec: kind.Exec, Outside: kind.Outside, Prompt: "p"}})
 			if !errors.Is(err, errRunNotCleared) {
 				t.Errorf("a run past the engine's queue, on top of a run still going: %v", err)
 			}

@@ -58,6 +58,15 @@ func (l *cronSetLab) set(id, setting string, values ...string) {
 	}
 }
 
+func (l *cronSetLab) shown(id string) string {
+	for _, j := range (dashCron{l.m}).Jobs() {
+		if j.ID == id {
+			return j.Seen
+		}
+	}
+	return ""
+}
+
 func (l *cronSetLab) refused(id, setting, want string, values ...string) {
 	l.t.Helper()
 	if err := l.m.setPerm(id, setting, values, surfaceTUI); err == nil || err.Error() != want {
@@ -132,6 +141,14 @@ func TestCronSettingsAreAudited(t *testing.T) {
 		{"j1", "category.write", "default", "security/4702 job=nightly id=j1 state=write follows the default" + by},
 		{"j1", "fleet", "default", "security/4702 job=nightly id=j1 state=fleet machines follow the default" + by},
 		{"s1", "category.exec", "deny", "security/4702 job=s1 id=s1 state=exec deny" + by},
+		{"s1", "category.sandbox", "allow", "security/4702 job=s1 id=s1 state=sandbox allow" + by},
+		{"j1", "category.computer", "Allow", "security/4702 job=nightly id=j1 state=computer allow" + by},
+		{"j1", "category.computer", "deny", "security/4702 job=nightly id=j1 state=computer deny" + by},
+		{"j1", "category.sandbox", "allow", "security/4702 job=nightly id=j1 state=sandbox allow" + by},
+		{"s1", "starts", "outside", "security/4702 job=s1 id=s1 state=starts outside" + by},
+		{"j1", "starts", "outside", "security/4702 job=nightly id=j1 state=starts outside" + by},
+		{"j1", "starts", "default", "security/4702 job=nightly id=j1 state=starts inside" + by},
+		{"j1", "category.sandbox", "default", "security/4702 job=nightly id=j1 state=sandbox deny" + by},
 	} {
 		l.set(c.id, c.setting, c.value)
 		l.records(c.want)
@@ -158,8 +175,9 @@ func TestCronSettingsAreAudited(t *testing.T) {
 	if err := l.m.resetPerms("s1", surfaceTUI); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := l.m.perms("s1"); err != nil || !v.Shell || len(v.Rows) != 1 || !stdreflect.DeepEqual(v.Rows[0], cronPermRow{Setting: "category.exec", Value: "allow"}) {
-		t.Errorf("a shell job on the defaults shows as %+v (%v), want its exec setting alone", v, err)
+	if v, err := l.m.perms("s1"); err != nil || !v.Shell || !stdreflect.DeepEqual(v.Rows, []cronPermRow{{Setting: "category.exec", Value: "allow"},
+		{Setting: "category.sandbox", Value: "deny"}, {Setting: "category.computer", Value: "deny", Fixed: true}, {Setting: "starts", Value: "inside"}}) {
+		t.Errorf("a shell job on the defaults shows as %+v (%v), want exec, sandbox, a fixed computer and a start inside", v, err)
 	}
 	l.records("security/4702 job=s1 id=s1 state=back on the defaults" + by)
 }
@@ -189,12 +207,16 @@ func TestCronSettingsRefuseWhatTheyCannotRead(t *testing.T) {
 		{"j1", "category.write", []string{"perhaps"}, "write is allow, deny or default"},
 		{"", "category.write", []string{"ask"}, ask},
 		{"j1", "category.write", []string{"Ask"}, ask},
+		{"", "starts", []string{"outside"}, `unknown setting "starts"`},
 		{"", "agent.moon", []string{"allow"}, cells},
 		{"", "agent.host-exec", []string{"default"}, "host-exec is allow, ask or deny"},
 		{"j1", "agent.host", []string{"allow"}, "what your agent may schedule is one setting for every job: /cron defaults agent"},
 		{"s1", "execute", []string{"on"}, shell},
 		{"s1", "fleet", []string{"none"}, shell},
 		{"s1", "category.write", []string{"allow"}, shell},
+		{"s1", "category.computer", []string{"allow"}, "a job that runs a command never uses the screen: only a job for your agent can use the computer"},
+		{"j1", "category.sandbox", []string{"ask"}, ask},
+		{"j1", "category.computer", []string{"perhaps"}, "computer is allow or deny"},
 		{"", "fleet", slices.Repeat([]string{"web1"}, 65), "at most 64 machines and groups"},
 		{"", "fleet", []string{strings.Repeat("w", 129)}, "that value is too long"},
 		{"", "fleet", []string{"web1"}, "this Tenant has no fleet: tenant fleet init"},

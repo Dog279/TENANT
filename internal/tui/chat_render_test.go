@@ -140,7 +140,7 @@ func TestApplyEvent_ContextBudgetIsOneLine(t *testing.T) {
 		t.Fatalf("context budget took %d lines, want 1", n)
 	}
 	got := stripANSI(lastFeed(m))
-	for _, want := range []string{"ctx 12.3k tok (41%)", "soul 1.2k", "sys 2.0k", "tools 4.9k", "working 3.9k"} {
+	for _, want := range []string{"ctx 12K tok (41%)", "soul 1.2K", "sys 2K", "tools 4.9K", "working 3.9K"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}

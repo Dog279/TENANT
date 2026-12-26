@@ -485,7 +485,7 @@ func TestCronDataSettingFromBothEditPaths(t *testing.T) {
 			t.Errorf("%s: %q %v, saved %q", word, said, err, l.file().Jobs[0].Data)
 		}
 	}
-	if err := dash.SetPermission("j1", dashboard.CronKeyData, "external"); err != nil || l.file().Jobs[0].Data != "external" {
+	if err := dash.SetPermission("j1", dashboard.CronKeyData, "external", l.shown("j1")); err != nil || l.file().Jobs[0].Data != "external" {
 		t.Errorf("from the page: %v, %+v", err, l.file().Jobs[0])
 	}
 	again := cronManagerOn(t, l.dir, &launchConfig{Cron: l.file()})

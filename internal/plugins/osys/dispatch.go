@@ -24,6 +24,7 @@ type Policy struct {
 	Confirm    func(ctx context.Context, action, detail string) bool
 	Roots      Roots
 	OnSecret   func(ctx context.Context, r SecretRefusal)
+	OnProcess  func(ctx context.Context, asked string, r *ForeignProcess)
 	Before     func(ctx context.Context, command string) error
 }
 
@@ -113,6 +114,10 @@ func (d *Dispatcher) WithSkillScripts(s SkillScripts) *Dispatcher {
 }
 
 func (d *Dispatcher) refusal(ctx context.Context, tool, asked string, err error) string {
+	var far *ForeignProcess
+	if errors.As(err, &far) && d.policy.OnProcess != nil {
+		d.policy.OnProcess(ctx, tool+" "+asked, far)
+	}
 	var s *SecretError
 	if !errors.As(err, &s) || d.policy.OnSecret == nil {
 		return err.Error()
@@ -290,6 +295,9 @@ func (d *Dispatcher) readFile(ctx context.Context, args json.RawMessage) (string
 	if err != nil {
 		return d.refusal(ctx, "os_read_file", a.Path, err), true, nil
 	}
+	if err := d.svc.mayReadLog(ctx, target); err != nil {
+		return d.refusal(ctx, "os_read_file", a.Path, err), true, nil
+	}
 	out, err := d.svc.ReadFile(target, a.Offset, a.Limit, !plainPages(ctx), d.policy.Roots.CheckOpenedRead)
 	if err != nil {
 		return d.refusal(ctx, "os_read_file", a.Path, err), true, nil
@@ -309,6 +317,9 @@ func (d *Dispatcher) readImage(ctx context.Context, args json.RawMessage) (strin
 	}
 	target, err := d.policy.Roots.Resolve(a.Path, false)
 	if err != nil {
+		return d.refusal(ctx, "os_read_image", a.Path, err), true, nil
+	}
+	if err := d.svc.mayReadLog(ctx, target); err != nil {
 		return d.refusal(ctx, "os_read_image", a.Path, err), true, nil
 	}
 	out, data, err := d.svc.ReadImageBytes(target, d.policy.Roots.CheckOpenedRead)
@@ -556,7 +567,7 @@ const (
 
 func (d *Dispatcher) withProcessNote(ctx context.Context, action, id, input string) context.Context {
 	what := "a process that is not known here"
-	if pr, err := d.svc.find(id); err == nil {
+	if pr, err := d.svc.find(ctx, id); err == nil {
 		head, tail, _ := quoteEnds(pr.Command, processCommandMax)
 		if what = head; tail != "" {
 			what += "…" + tail
@@ -627,13 +638,18 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 	if a.Action != "list" && strings.TrimSpace(a.ID) == "" {
 		return "id is required", true, nil
 	}
+	asked := a.Action + " " + a.ID
+	var far *ForeignProcess
+	if _, err := d.svc.find(ctx, a.ID); a.Action != "list" && errors.As(err, &far) {
+		return d.refusal(ctx, "os_process", asked, err), true, nil
+	}
 	var out string
 	var err error
 	switch a.Action {
 	case "list":
-		return d.svc.ProcessList(), false, nil
+		return d.svc.ProcessList(ctx), false, nil
 	case "log":
-		out, err = d.svc.ProcessLog(a.ID, a.Offset, a.Limit)
+		out, err = d.svc.ProcessLog(ctx, a.ID, a.Offset, a.Limit)
 	case "wait":
 		out, err = d.svc.ProcessWait(ctx, a.ID, time.Duration(a.Timeout)*time.Second)
 	case "kill", "write":
@@ -644,20 +660,20 @@ func (d *Dispatcher) process(ctx context.Context, args json.RawMessage) (string,
 		}
 		if !d.policy.AllowExec {
 			ctx = d.withProcessNote(ctx, a.Action, a.ID, a.Input)
-			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+a.Action+" "+a.ID) {
+			if d.policy.Confirm == nil || !d.policy.Confirm(ctx, "os_exec", "os_process "+asked) {
 				return errNotApproved("command").Error(), true, nil
 			}
 		}
 		if a.Action == "kill" {
-			out, err = d.svc.ProcessKill(a.ID)
+			out, err = d.svc.ProcessKill(ctx, a.ID)
 		} else {
-			out, err = d.svc.ProcessWrite(a.ID, a.Input)
+			out, err = d.svc.ProcessWrite(ctx, a.ID, a.Input)
 		}
 	default:
 		return "action must be list, log, wait, kill or write", true, nil
 	}
 	if err != nil {
-		return err.Error(), true, nil
+		return d.refusal(ctx, "os_process", asked, err), true, nil
 	}
 	return out, false, nil
 }

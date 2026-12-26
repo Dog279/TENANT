@@ -727,6 +727,7 @@ what you let it schedule: `docs/changes/cron-permissions.md`):
 /cron add on=web1 @daily | df -h /
 /cron                       # where each job runs, how it stands there, its next run
 /cron run <job-id>          # now, on the machine; refused when it is offline
+/cron job <job-id> prompt <command>   # change its command; schedule, tz and name the same way
 /cron rm <job-id>
 ```
 
