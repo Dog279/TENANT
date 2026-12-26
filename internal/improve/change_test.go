@@ -61,3 +61,30 @@ func TestProposeChange(t *testing.T) {
 		}
 	}
 }
+
+func TestProposeChange_IsToldWhatWasTried(t *testing.T) {
+	in := ChangeInput{Tried: []TriedChange{
+		{Why: "Newest\n why.", Skills: []string{"rank-it", "sum-it"}, Instructions: 2, Verdict: "no clear gain", Gain: 0.4, GainHidden: -0.3},
+		{Why: "It was refused.", Skills: []string{"old-it"}, Verdict: "refused"},
+	}}
+	for i := range 8 {
+		in.Tried = append(in.Tried, TriedChange{Why: fmt.Sprintf("reason %d", i), Verdict: "worse"})
+	}
+	llm := replying(changeReply(""), "stop")
+	if _, err := ProposeChange(context.Background(), llm, in); err != nil {
+		t.Fatal(err)
+	}
+	system, shown := llm.Generated[0].Messages[0].Content, llm.Generated[0].Messages[1].Content
+	first := strings.Index(shown, "no clear gain (+0.4 shown, -0.3 held back): skills rank-it, sum-it; 2 standing instructions: Newest why.")
+	second := strings.Index(shown, "refused: skills old-it: It was refused.")
+	if first < 0 || second < first || !strings.Contains(shown, "reason 5") || strings.Contains(shown, "reason 6") {
+		t.Errorf("want the 8 newest, newest first:\n%s", shown)
+	}
+	if !strings.Contains(system, "already_tried") {
+		t.Error("the system text does not say what the list is")
+	}
+	llm = replying(changeReply(""), "stop")
+	if _, err := ProposeChange(context.Background(), llm, ChangeInput{}); err != nil || strings.Contains(llm.Generated[0].Messages[1].Content, "already_tried") {
+		t.Errorf("a first loop shows an empty list: %v", err)
+	}
+}

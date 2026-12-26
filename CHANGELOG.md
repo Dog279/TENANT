@@ -372,6 +372,11 @@ Releases page.
   runs one loop a pass in the background. A work check's run now has its skills as files in
   `skills/`, `tenant orchestrate` takes `--soul-instructions <file>`, and a check run that could
   not be graded is run once more and never stored as finished.
+- **Improvement loops on the Quality page, and a loop knows what was tried.** The card
+  "Improvement loops" lists the newest 20 loops with what each changed, its gains and its
+  counts. Apply and Dismiss are in the row of a change that waits, and "Run a loop" starts one on
+  all your live checks. The model that writes a change is now told what earlier loops on the same
+  checks changed and what was measured, so it does not propose the same change again.
 - **Some points of your own checks are held back, and a measured skill shows two gains.** A
   check can name points to hold back (`expected.hidden`); without a list, about half of the
   checks are held back whole, by id. `tenant improve effect`, the Quality page and the

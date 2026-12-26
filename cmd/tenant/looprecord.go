@@ -31,6 +31,7 @@ const (
 	loopWorse     = "worse"
 	loopNoGain    = "no clear gain"
 	loopDropped   = "dropped after one run"
+	loopRefused   = "refused"
 	loopNothing   = "nothing to try"
 	loopStale     = "stopped: the checks, the skills, the standing instructions or the model changed since it began"
 	loopWaiting   = "waiting for you"
@@ -168,12 +169,38 @@ func (r *loopRecord) changedNames() string {
 	return strings.Join(names, ", ")
 }
 
+func (r *loopRecord) measured() bool {
+	return len(r.After) > 0 && slices.Contains([]string{loopKept, loopNoGain, loopWorse, loopDropped}, r.Verdict)
+}
+
+func triedChanges(loops []*loopRecord, agentID string, checks []string) []improve.TriedChange {
+	var out []improve.TriedChange
+	for _, r := range loops {
+		refused := strings.HasPrefix(r.Verdict, loopRefused)
+		if r.Agent != agentID || r.Change == nil || !slices.Equal(r.Checks, checks) || !refused && !r.measured() {
+			continue
+		}
+		t := improve.TriedChange{Why: r.Change.Why, Instructions: len(r.Change.Instructions), Verdict: loopRefused, Gain: r.Gain, GainHidden: r.GainHidden}
+		if !refused {
+			t.Verdict = r.Verdict
+			if r.Outcome != "" {
+				t.Verdict += ", " + r.Outcome
+			}
+		}
+		for _, sk := range r.Change.Skills {
+			t.Skills = append(t.Skills, sk.Name)
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 func (r *loopRecord) line() string {
 	parts := []string{r.Time, cmp.Or(r.Verdict, "unfinished: "+r.State)}
 	if r.Outcome != "" {
 		parts[1] += ", " + r.Outcome
 	}
-	if len(r.After) > 0 {
+	if r.measured() {
 		parts = append(parts, fmt.Sprintf("%+.1f shown, %+.1f held back", r.Gain, r.GainHidden))
 	}
 	if names := r.changedNames(); names != "" {

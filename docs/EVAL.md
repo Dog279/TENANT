@@ -386,6 +386,9 @@ instructions in the agent's soul.
 - **Nothing held back is shown.** The model that writes the change sees only points that are not
   [held back](#points-held-back). A check whose points are all held back is run and counted, but neither its
   request nor its work is shown. At least one check needs a shown point, or the loop does not start.
+- **It is told what was tried.** The model that writes the change also gets the newest 8 earlier loops on the
+  same checks that were measured or refused: the skills each one changed, how many instructions it set, why,
+  the verdict and the two gains. It is told not to propose the same change again.
 - **The verdict** follows the rule for a [proposed skill](#checking-a-proposed-skill-before-it-goes-live):
   `kept` when at least two more shown checks pass in an average run and the held-back ones do not fall by
   more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
@@ -403,6 +406,10 @@ instructions in the agent's soul.
 - **The record** of each loop is `<data>/eval-artifacts/loops/<UTC time>.json`, the newest 200:
   the pass counts of each run, the notes, the change and why, the two gains, the verdict and how long
   each stage took. `tenant improve loop list` and `show <time>` print them.
+- **On the Quality page** the card "Improvement loops" lists the newest 20 with their state, the change and the
+  counts of each run. A waiting change has Apply and Dismiss there, and "Run a loop" starts one on all your live
+  checks; what it keeps waits for you. A change applied there is in use at once. An unfinished loop that no
+  process is working on shows as stopped; "Run a loop" goes on with it when it was on the same checks.
 - **It can be stopped.** Run it again with the same checks and it goes on where it was. Finished runs
   are in `skill-effect-runs.jsonl`, found by a digest of the checks, the skills, the instructions, the agent's
   model and the quality model, so the next loop on the same setup starts from the same baseline and a change

@@ -52,8 +52,18 @@ func (l *improveLoop) say(format string, a ...any) {
 	fmt.Fprintf(l.out, time.Now().Format("15:04:05")+"  "+format+"\n", a...)
 }
 
+func (l *improveLoop) lockFile() string { return filepath.Join(l.dir(), "loop.lock") }
+
+func (l *improveLoop) busy() bool {
+	lock, err := datalock.ExclusiveFileIfThere(l.lockFile())
+	if err == nil {
+		_ = lock.Release()
+	}
+	return errors.Is(err, datalock.ErrBusy)
+}
+
 func (l *improveLoop) once(ctx context.Context) (*loopRecord, error) {
-	lock, err := datalock.ExclusiveFile(filepath.Join(l.dir(), "loop.lock"))
+	lock, err := datalock.ExclusiveFile(l.lockFile())
 	if errors.Is(err, datalock.ErrBusy) {
 		return nil, errors.New("another improvement loop is running in this data folder")
 	}
@@ -489,6 +499,11 @@ func (l *improveLoop) propose(ctx context.Context, rec *loopRecord, tasks []*eva
 	for _, sk := range now.skills {
 		in.Skills = append(in.Skills, improve.ChangedSkill{Name: sk.Name, Description: sk.Description, Recipe: sk.Recipe})
 	}
+	loops, bad := readLoops(l.dir())
+	if bad != nil {
+		l.say("%v", bad)
+	}
+	in.Tried = triedChanges(loops, l.agentID, rec.Checks)
 	llm, err := l.llm(ctx)
 	if err != nil {
 		return err
@@ -552,11 +567,11 @@ func (l *improveLoop) refuse(ctx context.Context, rec *loopRecord) string {
 	}
 	for _, text := range texts {
 		if id := namesACheck(l.dataDir, text...); id != "" {
-			return "refused: it repeats the check " + id
+			return loopRefused + ": it repeats the check " + id
 		}
 	}
 	if err := l.conflict(ctx, rec); err != nil {
-		return "refused: " + err.Error()
+		return loopRefused + ": " + err.Error()
 	}
 	return ""
 }
@@ -596,6 +611,9 @@ func (l *improveLoop) apply(ctx context.Context, rec *loopRecord) error {
 }
 
 func (l *improveLoop) write(ctx context.Context, rec *loopRecord) error {
+	if rec.Agent != l.agentID {
+		return fmt.Errorf("the loop %s was run for the agent %q, not %q", rec.Time, rec.Agent, l.agentID)
+	}
 	if err := l.conflict(ctx, rec); err != nil {
 		return err
 	}

@@ -71,23 +71,40 @@ func loopRecords(w io.Writer, dir, verb, when string) error {
 		}
 		return err
 	}
-	r, err := findLoop(dir, when)
-	if err != nil {
-		return err
-	}
 	if verb == "show" {
+		r, err := findLoop(dir, when)
+		if err != nil {
+			return err
+		}
 		r.show(w)
 		return nil
 	}
-	if r.Outcome != loopWaiting {
-		return fmt.Errorf("the loop %s is not waiting for you: %s", when, r.line())
-	}
-	r.Outcome = loopDismissed
-	if err := r.save(dir); err != nil {
+	r, err := dismissLoop(dir, when)
+	if err != nil {
 		return err
 	}
 	fmt.Fprintln(w, r.line())
 	return nil
+}
+
+func waitingLoop(dir, when string) (*loopRecord, error) {
+	r, err := findLoop(dir, when)
+	if err != nil {
+		return nil, err
+	}
+	if r.Outcome != loopWaiting || r.Change == nil {
+		return nil, fmt.Errorf("the loop %s is not waiting for you: %s", when, r.line())
+	}
+	return r, nil
+}
+
+func dismissLoop(dir, when string) (*loopRecord, error) {
+	r, err := waitingLoop(dir, when)
+	if err != nil {
+		return nil, err
+	}
+	r.Outcome, r.Error = loopDismissed, ""
+	return r, r.save(dir)
 }
 
 func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, applyTime string, only []string, runs, atOnce int, yes bool) error {
@@ -123,15 +140,9 @@ func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, applyT
 const loopNoChecks = "there are no live checks of your own, so there is nothing to work on: tenant improve check draft or import makes one"
 
 func (l *improveLoop) applyWaiting(ctx context.Context, when string) error {
-	rec, err := findLoop(l.dir(), when)
+	rec, err := waitingLoop(l.dir(), when)
 	if err != nil {
 		return err
-	}
-	if rec.Outcome != loopWaiting || rec.Change == nil {
-		return fmt.Errorf("the loop %s is not waiting for you: %s", when, rec.line())
-	}
-	if rec.Agent != l.agentID {
-		return fmt.Errorf("the loop %s was run for the agent %q, not %q", when, rec.Agent, l.agentID)
 	}
 	return l.apply(ctx, rec)
 }

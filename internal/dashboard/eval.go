@@ -186,6 +186,9 @@ func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /eval/check/accept", s.handleEvalCheckAcceptForm)
 	mux.HandleFunc("POST /eval/check/dismiss", needConfirm(nil, s.handleEvalCheckDismissForm))
 	mux.HandleFunc("POST /eval/check/draft", s.handleEvalCheckDraftForm)
+	mux.HandleFunc("POST /eval/loop/run", s.handleEvalLoopRunForm)
+	mux.HandleFunc("POST /eval/loop/apply", s.handleEvalLoopApplyForm)
+	mux.HandleFunc("POST /eval/loop/dismiss", needConfirm(nil, s.handleEvalLoopDismissForm))
 	mux.HandleFunc("POST /eval/quality-model", s.handleEvalQualityModelForm)
 	mux.HandleFunc("POST /eval/quality-model/clear", s.handleEvalQualityModelClearForm)
 }
@@ -204,6 +207,7 @@ type evalPageData struct {
 	CanMeasure    bool
 	Measuring     bool
 	Checks        *OwnChecksView
+	Loops         *LoopsView
 	Err           string
 	Msg           string
 }
@@ -260,6 +264,9 @@ func (s *Server) evalData() evalPageData {
 	d.Skills, d.SkillsWaiting, d.CanMeasure, d.Measuring = s.evalSkillRows()
 	if c, ok := s.eval.(OwnCheckControl); ok {
 		d.Checks = c.OwnChecks()
+	}
+	if c, ok := s.eval.(LoopControl); ok {
+		d.Loops = c.Loops()
 	}
 	return d
 }
@@ -325,10 +332,10 @@ func (s *Server) handleEvalPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) evalDone(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
-	s.formDone(w, r, "/eval", msg, errMsg, func() (string, error) {
-		return part(s.tmpl.eval, "eval-body", s.evalData())
-	})
+	s.formDone(w, r, "/eval", msg, errMsg, s.evalBody)
 }
+
+func (s *Server) evalBody() (string, error) { return part(s.tmpl.eval, "eval-body", s.evalData()) }
 
 func (s *Server) handleEvalScheduleForm(w http.ResponseWriter, r *http.Request) {
 	if s.eval == nil {
