@@ -1,6 +1,7 @@
 package improve
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -44,6 +45,7 @@ type Comparison struct {
 
 type PairResult struct {
 	Outcome     string
+	Leaned      string
 	Reasons     []string
 	BeforeLacks []string
 	AfterLacks  []string
@@ -110,11 +112,14 @@ func CompareBothWays(ctx context.Context, llm model.LLM, brief string, before, a
 		BeforeLacks: mergeLacks(compareMaxMerged, first.XLacks, second.YLacks),
 		AfterLacks:  mergeLacks(compareMaxMerged, first.YLacks, second.XLacks),
 	}
-	switch clear := first.Margin == MarginClear || second.Margin == MarginClear; {
-	case clear && first.Better == BetterY && second.Better == BetterX:
-		res.Outcome = PairAfter
-	case clear && first.Better == BetterX && second.Better == BetterY:
-		res.Outcome = PairBefore
+	switch {
+	case first.Better == BetterY && second.Better == BetterX:
+		res.Leaned = PairAfter
+	case first.Better == BetterX && second.Better == BetterY:
+		res.Leaned = PairBefore
+	}
+	if first.Margin == MarginClear || second.Margin == MarginClear {
+		res.Outcome = cmp.Or(res.Leaned, PairTie)
 	}
 	return res, nil
 }

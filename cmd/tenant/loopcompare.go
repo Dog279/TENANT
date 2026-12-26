@@ -25,6 +25,7 @@ type loopPair struct {
 	Check    string   `json:"check"`
 	Run      int      `json:"run"`
 	Outcome  string   `json:"outcome"`
+	Leaned   string   `json:"leaned,omitempty"`
 	Reasons  []string `json:"reasons"`
 	Lacks    []string `json:"lacks,omitempty"`
 	HeldBack bool     `json:"held_back"`
@@ -37,7 +38,7 @@ func (p loopPair) result() string {
 	case improve.PairBefore:
 		return "lost"
 	}
-	return "tied"
+	return "tied" + map[string]string{improve.PairAfter: ", leaning to the change", improve.PairBefore: ", leaning against it"}[p.Leaned]
 }
 
 func (p loopPair) said() []string {
@@ -234,7 +235,7 @@ func (l *improveLoop) comparePairs(ctx context.Context, rec *loopRecord, tasks [
 			if err != nil {
 				return fmt.Errorf("%s, pair %d: %w", t.ID, n+1, err)
 			}
-			p := loopPair{Check: t.ID, Run: n + 1, Outcome: res.Outcome, Reasons: res.Reasons, Lacks: res.AfterLacks, HeldBack: t.WholeHeldBack()}
+			p := loopPair{Check: t.ID, Run: n + 1, Outcome: res.Outcome, Leaned: res.Leaned, Reasons: res.Reasons, Lacks: res.AfterLacks, HeldBack: t.WholeHeldBack()}
 			rec.Pairs = append(rec.Pairs, p)
 			l.say("%s, pair %d of %d: %s", t.ID, p.Run, rec.Runs, p.result())
 			if err := rec.save(l.dir()); err != nil {

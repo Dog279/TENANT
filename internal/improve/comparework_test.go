@@ -52,13 +52,13 @@ func TestCompareWork(t *testing.T) {
 }
 
 func TestCompareBothWays(t *testing.T) {
-	for _, tc := range []struct{ name, first, firstMargin, second, secondMargin, want string }{
-		{"both after, one clear", "Y", "slight", "X", "clear", PairAfter},
-		{"both after, both slight", "Y", "slight", "X", "slight", PairTie},
-		{"the orders disagree", "Y", "clear", "Y", "clear", PairTie},
-		{"one tie", "Y", "clear", "tie", "none", PairTie},
-		{"both before, clear", "X", "clear", "Y", "clear", PairBefore},
-		{"both before, both slight", "X", "slight", "Y", "slight", PairTie},
+	for _, tc := range []struct{ name, first, firstMargin, second, secondMargin, want, leaned string }{
+		{"both after, one clear", "Y", "slight", "X", "clear", PairAfter, PairAfter},
+		{"both after, both slight", "Y", "slight", "X", "slight", PairTie, PairAfter},
+		{"the orders disagree", "Y", "clear", "Y", "clear", PairTie, ""},
+		{"one tie", "Y", "clear", "tie", "none", PairTie, ""},
+		{"both before, clear", "X", "clear", "Y", "clear", PairBefore, PairBefore},
+		{"both before, both slight", "X", "slight", "Y", "slight", PairTie, PairBefore},
 	} {
 		llm := testllm.New()
 		llm.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
@@ -69,7 +69,7 @@ func TestCompareBothWays(t *testing.T) {
 			return &model.GenerateResponse{Text: comparisonReply(tc.second, tc.secondMargin, "new lack two", "old lack")}, nil
 		}
 		res, err := CompareBothWays(context.Background(), llm, "b", []ReaderFile{{"m", "OLD"}}, []ReaderFile{{"m", "NEW"}})
-		if err != nil || res.Outcome != tc.want || len(res.Reasons) != 2 || len(llm.Generated) != 2 ||
+		if err != nil || res.Outcome != tc.want || res.Leaned != tc.leaned || len(res.Reasons) != 2 || len(llm.Generated) != 2 ||
 			fmt.Sprint(res.BeforeLacks) != "[old lack]" || strings.Join(res.AfterLacks, "|") != "new lack|new lack two" {
 			t.Errorf("%s: %+v, %v", tc.name, res, err)
 		}

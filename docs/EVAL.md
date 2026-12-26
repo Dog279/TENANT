@@ -456,8 +456,9 @@ instructions in the agent's soul.
   run 2 with run 2, and so on. The judge gets the request and both deliveries as text, without being told
   which is which, and says which one a demanding client would rather receive and whether that is clear or
   slight. It is asked twice, with the two swapped. A pair is won, or lost, only when both answers pick the
-  same work and at least one calls it clear; everything else is a tie. A run that failed counts as having
-  delivered nothing.
+  same work and at least one calls it clear; everything else is a tie. A tie where both answers picked the
+  same work, each time by a slight margin, is recorded and shown with the way it leaned; that does not change
+  the verdict. A run that failed counts as having delivered nothing.
 - **The rule for comparisons:** `kept` when at least two pairs on shown checks are won and none is lost;
   `worse` when at least two are lost and none is won; otherwise `no clear gain`. Pairs on held-back checks are
   counted apart, and a change that loses more of them than it wins is not kept.
