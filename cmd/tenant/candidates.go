@@ -55,12 +55,12 @@ func candidateBetter(e skillEffect) bool {
 	return e.Gain >= candidateGainMin && (e.ComparedHidden == 0 || e.GainHidden >= -candidateHiddenSlack)
 }
 
-func namesACheck(dataDir string, sk *skills.Skill) string {
+func namesACheck(dataDir string, texts ...string) string {
 	pool, err := skillCheckPool(dataDir)
 	if err != nil {
 		return ""
 	}
-	text := strings.ToLower(sk.Name + "\n" + sk.Description + "\n" + sk.Recipe)
+	text := strings.ToLower(strings.Join(texts, "\n"))
 	for _, t := range pool {
 		if strings.Contains(text, strings.ToLower(t.ID)) {
 			return t.ID
@@ -79,7 +79,7 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 	if err != nil || sk == nil {
 		return improve.JobResult{Summary: "no proposed skill is waiting to be checked"}, err
 	}
-	if id := namesACheck(j.dataDir, sk); id != "" {
+	if id := namesACheck(j.dataDir, sk.Name, sk.Description, sk.Recipe); id != "" {
 		e := skillEffect{Skill: sk.Name, Digest: skillDigest(sk), TS: time.Now().UTC().Format(time.RFC3339), Refused: "it names the quality check " + id}
 		return improve.JobResult{Summary: e.Line(), Changed: true}, appendSkillEffect(j.dir, e)
 	}
@@ -115,7 +115,7 @@ func candidatesOn(cfg improveConfig) bool {
 	return resolveEvalCadence(false, 0, cfg.CandidateEvery, nil) > 0
 }
 
-func (e evidenceJobs) candidates() *candidateJob {
+func (e evidenceJobs) autoAccept(ctx context.Context) bool {
 	policy := &improve.SkillInductionJob{
 		Episodic: e.stores.episodic, AgentID: e.c.agent,
 		AutoAccept: func() string {
@@ -126,10 +126,14 @@ func (e evidenceJobs) candidates() *candidateJob {
 		},
 		TrustMinAcks: e.cfg.TrustMinAcks, TrustWindow: e.cfg.TrustWindow,
 	}
+	return policy.AutoAcceptOK(ctx)
+}
+
+func (e evidenceJobs) candidates() *candidateJob {
 	return &candidateJob{
 		st: e.skills, agentID: e.c.agent, dir: filepath.Join(e.c.dataDir, "eval-artifacts"), dataDir: e.c.dataDir, runs: skillEffectRuns,
 		pick:   skillEffectPicker(context.Background(), e.c, skillEffectChecks),
-		run:    skillEffectRunner(e.c, e.pf, nil),
-		accept: policy.AutoAcceptOK,
+		run:    skillEffectRunner(e.c, e.pf, nil, nil),
+		accept: e.autoAccept,
 	}
 }

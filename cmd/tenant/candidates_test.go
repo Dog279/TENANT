@@ -208,3 +208,50 @@ func TestCandidateJob_AGainOnlyOnWhatWasShownWaits(t *testing.T) {
 		t.Errorf("status=%s details=%+v", sk.Status, res.Details)
 	}
 }
+
+func TestRunEffectOnce_AnUngradedCheckIsRunAgainAndNeverStored(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	for name, second := range map[string]eval.TaskResult{
+		"graded the second time": {TaskID: "b", Passed: true, Score: 100},
+		"ungraded twice":         {TaskID: "b", Ungraded: true},
+	} {
+		var asked []string
+		run := func(_ context.Context, _ *skills.Store, only map[string]bool) (*eval.Report, error) {
+			asked = append(asked, fmt.Sprint(only))
+			if len(asked) == 1 {
+				return effectReport(eval.TaskResult{TaskID: "a", Passed: true}, eval.TaskResult{TaskID: "b", Ungraded: true}), nil
+			}
+			return effectReport(second), nil
+		}
+		rep, err := runEffectOnce(ctx, run, nil, map[string]bool{"a": true, "b": true})
+		if err != nil || fmt.Sprint(asked) != "[map[a:true b:true] map[b:true]]" || len(rep.Results) != 2 || rep.Results[1].Ungraded != second.Ungraded {
+			t.Fatalf("%s: asked %v, results %+v, %v", name, asked, rep, err)
+		}
+		if err := saveEffectRun(dir, effectRunLine{Skill: name, Digest: "d"}, rep); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(readEffectRuns(dir, name, "d")); (got == 1) == second.Ungraded {
+			t.Errorf("%s: %d runs stored", name, got)
+		}
+	}
+	old := effectRunLine{Skill: "old", Digest: "d", Checks: []eval.TaskResult{{TaskID: "a", Ungraded: true}}}
+	if err := appendArtifactLine(dir, skillEffectRunsFile, old); err != nil {
+		t.Fatal(err)
+	}
+	if got := readEffectRuns(dir, "old", "d"); len(got) != 0 {
+		t.Errorf("an ungraded run stored by an earlier version is read as finished: %v", got)
+	}
+}
+
+func TestSaveEffectRun_KeepsReasonsForShownFailuresOnly(t *testing.T) {
+	dir := t.TempDir()
+	points := []eval.PointResult{{Point: "p1", Why: "no total"}, {Point: "p2", Why: "SECRET", Hidden: true}, {Point: "p3", Passed: true, Why: "there"}}
+	rep := effectReport(eval.TaskResult{TaskID: "own-a", Points: points, Failures: []string{"SECRET"}, Kept: "/kept"})
+	if err := saveEffectRun(dir, effectRunLine{Skill: "s", Digest: "d"}, rep); err != nil {
+		t.Fatal(err)
+	}
+	r := readEffectRuns(dir, "s", "d")[effectRunKey("", 0)].Results[0]
+	if r.Kept != "/kept" || r.Failures != nil || fmt.Sprint(r.Points) != "[{ false no total false} { false  true} { true  false}]" {
+		t.Errorf("stored %+v", r)
+	}
+}

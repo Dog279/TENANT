@@ -21,6 +21,7 @@ import (
 	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
 	"tenant/internal/sandbox"
+	"tenant/internal/skillpkg"
 )
 
 const (
@@ -31,22 +32,24 @@ const (
 	workErrorLines  = 20
 	workRunsKept    = 20
 	workStopGrace   = 10 * time.Second
+	workSkillsDir   = "skills"
 	finalAnswerLine = "\n=== FINAL ANSWER ===\n"
 )
 
 var workModelFlags = []string{"backend", "vllm-endpoint", "vllm-model", "vllm-tool-format", "embed-endpoint", "embed-model", "embed-dim", "api-key", "plan-loop-ceiling"}
 
 type workRuns struct {
-	exe string
-	c   *commonFlags
-	set *skills.Store
+	exe  string
+	c    *commonFlags
+	set  *skills.Store
+	soul *soul.Soul
 }
 
 func workRunnerFor(c *commonFlags, lc *launchConfig, jOpts qualityOpts, soulOverride *soul.Soul) eval.WorkRunner {
-	if lc == nil || !lc.Improve.WorkChecks || soulOverride != nil || jOpts.gateOnly {
+	if lc == nil || !lc.Improve.WorkChecks || jOpts.gateOnly {
 		return nil
 	}
-	return workRuns{exe: exePath(), c: c, set: jOpts.skills}.run
+	return workRuns{exe: exePath(), c: c, set: jOpts.skills, soul: soulOverride}.run
 }
 
 type workBench struct{ root, work, data, stdout, stderr string }
@@ -67,12 +70,16 @@ func (r workRuns) run(ctx context.Context, t *eval.Task) (eval.WorkOutcome, erro
 	if err != nil {
 		return out, fmt.Errorf("copy the source files: %w", err)
 	}
-	if err := r.seedSkills(ctx, b.data); err != nil {
+	copied, err := r.seedSkills(ctx, b.data)
+	if err == nil {
+		err = writeSkillFiles(b.work, copied, seeded)
+	}
+	if err != nil {
 		return out, fmt.Errorf("copy the skills: %w", err)
 	}
 	runErr := r.orchestrate(ctx, b, t)
 	files, left, err := deliveredFiles(b.work, t.Work.Deliver, seeded)
-	r.keep(ctx, b, t.ID, files)
+	out.Kept = r.keep(ctx, b, t.ID, files)
 	if err := cmp.Or(runErr, err); err != nil {
 		return out, err
 	}
@@ -92,7 +99,7 @@ func seedWork(t *eval.Task, work string) (map[string]fileMark, error) {
 	if err := fsperm.MkdirAll(work); err != nil {
 		return nil, err
 	}
-	var seeded map[string]fileMark
+	seeded := map[string]fileMark{}
 	if src := t.WorkDir(); src != "" {
 		var err error
 		if seeded, err = copyRegularTree(src, work, workCopyMax); err != nil {
@@ -152,36 +159,79 @@ func copyFile(from, to string, left int64) (fileMark, error) {
 	return fileMark{size: n, sum: [sha256.Size]byte(h.Sum(nil))}, err
 }
 
-func (r workRuns) seedSkills(ctx context.Context, data string) error {
+func (r workRuns) seedSkills(ctx context.Context, data string) ([]*skills.Skill, error) {
 	if err := fsperm.MkdirAll(data); err != nil {
-		return err
+		return nil, err
 	}
 	from, agentID := r.set, evalSkillAgent
 	if from == nil {
 		st, err := skills.OpenExisting(filepath.Join(r.c.dataDir, "skills.db"))
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer st.Close()
 		from, agentID = st, r.c.agent
 	}
-	live, err := from.List(ctx, skills.ListFilter{AgentID: agentID, Status: skills.StatusLive})
+	live, err := trustedSkills(ctx, from, agentID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	into, err := skills.Open(filepath.Join(data, "skills.db"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, sk := range live {
-		if err == nil && sk.Trust == skills.TrustTrusted {
+		if err == nil {
 			err = copySkill(ctx, sk, r.c.agent, into)
 		}
 	}
-	return errors.Join(err, into.Close())
+	return live, errors.Join(err, into.Close())
+}
+
+func trustedSkills(ctx context.Context, st *skills.Store, agentID string) ([]*skills.Skill, error) {
+	live, err := st.List(ctx, skills.ListFilter{AgentID: agentID, Status: skills.StatusLive})
+	live = slices.DeleteFunc(live, func(sk *skills.Skill) bool { return sk.Trust != skills.TrustTrusted })
+	slices.SortFunc(live, func(a, b *skills.Skill) int { return strings.Compare(a.Name, b.Name) })
+	return live, err
+}
+
+func writeSkillFiles(work string, list []*skills.Skill, seeded map[string]fileMark) error {
+	if len(list) == 0 {
+		return nil
+	}
+	root := filepath.Join(work, workSkillsDir)
+	if _, err := os.Lstat(root); err == nil {
+		return fmt.Errorf("the source files already hold %q, the folder the skills are written to", workSkillsDir)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	index := "# Skills\n\n"
+	files := map[string][]byte{}
+	for _, sk := range list {
+		base := cmp.Or(skillpkg.Slug(sk.Name), "skill")
+		name := base
+		for n := 2; files[name+"/"+skillpkg.FileName] != nil; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		text, err := (&skillpkg.Package{Name: name, Description: sk.Description, Body: sk.Recipe}).Render()
+		if err != nil {
+			return err
+		}
+		files[name+"/"+skillpkg.FileName] = text
+		index += "- " + name + ": " + oneLineStr(sk.Description) + "\n"
+	}
+	files["README.md"] = []byte(index)
+	for name, text := range files {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := errors.Join(fsperm.MkdirAll(filepath.Dir(path)), fsperm.WriteFile(path, text)); err != nil {
+			return err
+		}
+		seeded[workSkillsDir+"/"+name] = fileMark{size: int64(len(text)), sum: sha256.Sum256(text)}
+	}
+	return nil
 }
 
 func (r workRuns) argv(b workBench, t *eval.Task) ([]string, error) {
@@ -200,6 +250,13 @@ func (r workRuns) argv(b workBench, t *eval.Task) ([]string, error) {
 				argv = append(argv, "--"+f.Name+"="+f.Value.String())
 			}
 		})
+	}
+	if r.soul != nil {
+		file := filepath.Join(b.root, "instructions.txt")
+		if err := fsperm.WriteFile(file, []byte(instructionLines(r.soul))); err != nil {
+			return nil, err
+		}
+		argv = append(argv, "--soul-instructions", file)
 	}
 	closed := filepath.Join(dataDir, ownChecksRoot) + "," + filepath.Join(dataDir, "eval-artifacts")
 	return append(argv, "--os", "--os-allow-exec", "--os-allow-write", "--os-write-roots", b.work, "--os-deny-roots", closed,
@@ -354,13 +411,18 @@ func renderDelivered(work string, files []deliveredFile, left int) ([]eval.Rende
 	return out, nil
 }
 
-func (r workRuns) keep(ctx context.Context, b workBench, id string, files []deliveredFile) {
+func (r workRuns) keep(ctx context.Context, b workBench, id string, files []deliveredFile) string {
 	runs := filepath.Join(r.c.dataDir, "eval-artifacts", "work", id)
 	dir := filepath.Join(runs, time.Now().UTC().Format("20060102T150405.000Z"))
-	err := keepWorkFiles(b, dir, files)
+	kept, err := filepath.Abs(dir)
+	if err == nil {
+		err = keepWorkFiles(b, dir, files)
+	}
 	if err := errors.Join(err, pruneWorkRuns(runs)); err != nil {
 		eval.NotSaved.Log(ctx, "record", "work run", "path", dir, "err", err)
+		return ""
 	}
+	return kept
 }
 
 func keepWorkFiles(b workBench, dir string, files []deliveredFile) error {

@@ -191,7 +191,8 @@ approval is measured as if it were accepted.
 - **It survives a crash:** each finished run is written to
   `<data>/eval-artifacts/skill-effect-runs.jsonl` as it ends. Measuring the same version of
   the skill again repeats only the runs that are missing. A run that fails is tried once
-  more before the measurement stops.
+  more before the measurement stops. When some checks of a run could not be graded, those are run
+  once more; a run that still has one is compared without it and is not stored as finished.
 
 ### Checking a proposed skill before it goes live
 
@@ -268,8 +269,8 @@ ungraded; a verdict is never guessed.
 
 A gain on points that the author of a change has seen says nothing about work it has not seen. So
 some points are held back: a **shown** point may be given to whatever proposes changes (its text,
-its verdict, the reason), a **held-back** one never. No job reads points yet; one that does must
-leave out every point marked `hidden` in the results. Every point is graded and counts in the
+its verdict, the reason), a **held-back** one never. [The improvement loop](#the-improvement-loop)
+is what reads the shown ones. Every point is graded and counts in the
 check's score either way.
 
 ```yaml
@@ -329,8 +330,9 @@ expected:
   with `work`.
 
 **The switch.** `improve.work_checks` in `config.json` (`true` or `false`; off by default). While it
-is off, work checks are skipped. They are also skipped with `--gate-only`, and when a candidate soul
-is measured: this version does not run them under a soul other than the saved one.
+is off, work checks are skipped. They are also skipped with `--gate-only`. When a candidate soul is
+measured, its standing instructions replace the saved ones for the run (`tenant orchestrate
+--soul-instructions <file>`, one a line); the rest of the soul is the saved one.
 
 **How a run happens.** Each run is a `tenant orchestrate` process of its own, the team path, with
 the agent's id, the saved config, and the model flags given to `tenant eval`:
@@ -339,6 +341,10 @@ the agent's id, the saved config, and the model flags given to `tenant eval`:
   files (regular files and folders only, 2 GiB at most; a link is refused) and is the working folder.
   `data/` is a fresh data dir: no memory, no history, only the skills. Those are the agent's live,
   switched-on, trusted ones, or, when a skill is measured, the ones of that side.
+- An agent is offered only the three skills closest to its task, so the skills are also laid out as
+  files: `work/skills/<name>/SKILL.md`, and `work/skills/README.md` with a line for each. They do not
+  count as delivered. Without skills there is no such folder. The source files may not hold a
+  `skills` folder of their own then: the run is refused.
 - The file tools write only in `work/`, and never open `<data>/eval-checks` or
   `<data>/eval-artifacts` of the real data dir, where the points are. Commands are allowed and follow
   the same exec rules as `tenant orchestrate` run by you with `--os-allow-exec`: on the `host`
@@ -362,6 +368,56 @@ point, then the totals; `--json` prints the graded points instead.
 if the work has source files, `files/`. Nothing in the YAML is rewritten: `work.files` must be
 `<id>.files`, the name `files/` gets in `<data>/eval-checks/proposed/`. It never overwrites a check.
 Then `accept` it like a drafted one; accepting and dismissing move the source folder with the file.
+
+## The improvement loop
+
+`tenant improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply]` runs one loop on your live checks
+(`<data>/eval-checks/own`), or on the ones named. It may change two things: skills, and the standing
+instructions in the agent's soul.
+
+| Stage | What happens |
+|---|---|
+| `baseline` | The checks run three times (`--runs`) with the agent's trusted, switched-on skills and its standing instructions. |
+| `reading` | For each work check, a model reads the request, the start of each source file and what the newest run delivered, and lists the 12 most important things that are missing or weak. |
+| `proposing` | A model gets those notes, the failed points with how often they failed and why, the skills and the instructions, and writes one change: at most three skills added or rewritten, and a new list of standing instructions if needed. |
+| `measuring` | The checks run with the change. If the first run passes no more shown checks than an average baseline run, the change is dropped at once. Otherwise the rest of the runs follow. |
+| `done` | The verdict. |
+
+- **Nothing held back is shown.** The model that writes the change sees only points that are not
+  [held back](#points-held-back). A check whose points are all held back is run and counted, but neither its
+  request nor its work is shown. At least one check needs a shown point, or the loop does not start.
+- **The verdict** follows the rule for a [proposed skill](#checking-a-proposed-skill-before-it-goes-live):
+  `kept` when at least two more shown checks pass in an average run and the held-back ones do not fall by
+  more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
+  `refused`, when the change repeats a check's id, request or point, or takes the name of a skill that is
+  not in use.
+- **Runs of one side can go at the same time.** `--at-once N` (1 to 4, default 1) runs that many
+  runs of the baseline, or of the change, side by side, when the model server can take it. The
+  first run with the change always goes alone, so a change that is no better is dropped after
+  one run.
+- **A kept change waits for you**, unless `--yes-apply` was given. `tenant improve loop apply <time>`
+  makes it live, `dismiss <time>` turns it down. The old text of a skill stays in its history; the old
+  instructions are in the record. It is not applied over a skill or instructions that were edited after
+  the loop began. A running `tenant serve` reads instructions applied from the command line when it
+  starts again.
+- **The record** of each loop is `<data>/eval-artifacts/loops/<UTC time>.json`, the newest 200:
+  the pass counts of each run, the notes, the change and why, the two gains, the verdict and how long
+  each stage took. `tenant improve loop list` and `show <time>` print them.
+- **It can be stopped.** Run it again with the same checks and it goes on where it was. Finished runs
+  are in `skill-effect-runs.jsonl`, found by a digest of the checks, the skills, the instructions, the agent's
+  model and the quality model, so the next loop on the same setup starts from the same baseline and a change
+  that was applied brings its runs along. An edit to a check's source files is not noticed. When the setup
+  changed in between, the unfinished loop is closed and a new one starts.
+- **An outage is not a result.** A check that could not be graded is run once more; the second time the loop
+  stops with the error and can be run again later. A check that was skipped (`improve.work_checks` is off, say)
+  stops it too.
+- One loop at a time in a data folder. A lock file, `eval-artifacts/loop.lock`, holds the others off; the
+  system lets go of it when the process ends, however it ends.
+- **In the background:** `improve.loop_every` (for example `"24h"`; off by default) runs one loop a pass
+  on all your live checks, as the job `improve-loop`. A kept change goes live by itself only when
+  `improve.auto_accept` allows it. The other self-improvement jobs wait while it runs.
+- The reader and the writer of the change are the model that grades turns: the agent's own, or the quality
+  model when the saved `egress` permission is allow.
 
 ## Interpreting baseline.json
 

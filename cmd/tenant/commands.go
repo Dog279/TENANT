@@ -1407,6 +1407,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	c := bindCommon(fs)
 	pf := bindPluginFlags(fs)
 	awaitTimeout := fs.Duration("await-timeout", awaitCeiling, "the most team_await waits without news from a sub-agent before reporting current state")
+	soulFile := fs.String("soul-instructions", "", "a text file with one standing instruction a line; for this run they replace the ones in the agent's soul")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1429,6 +1430,9 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		return err
 	}
 	defer closeStores()
+	if st.soul, err = withSoulInstructions(st.soul, *soulFile); err != nil {
+		return err
+	}
 
 	teamWeb := webFlagsOf(pf).on
 	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
@@ -1464,26 +1468,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		outMu.Unlock()
 	}
 
-	observe := func(id string, e agent.Event) {
-		switch e.Kind {
-		case agent.EventToolCall:
-			say("  [%s] → %s %s", id, e.Tool, clip(e.Args, 80))
-		case agent.EventToolResult:
-			mark := "✓"
-			if e.IsErr {
-				mark = "✗"
-			}
-			say("  [%s] %s %s: %s", id, mark, e.Tool, clip(oneLineStr(e.Result), 100))
-		case agent.EventFinal:
-			say("  [%s] ✦ done", id)
-		case agent.EventError:
-			say("  [%s] ✗ error: %s", id, clip(e.Text, 120))
-		case agent.EventTruncated:
-			say("  [%s] ! loop ceiling — synthesized", id)
-		case agent.EventStuck:
-			say("  [%s] ! stuck repeating — synthesized", id)
-		}
-	}
+	observe := func(id string, e agent.Event) { sayTeamEvent(say, id, e) }
 
 	_, embProf, _ := router.EmbedderForRole(ctx, model.RoleEmbedder)
 	var orcAgents map[string]*agentProfile
@@ -1574,6 +1559,27 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	}
 	say("\n=== FINAL ANSWER ===\n%s", res.Response)
 	return nil
+}
+
+func sayTeamEvent(say func(string, ...any), id string, e agent.Event) {
+	switch e.Kind {
+	case agent.EventToolCall:
+		say("  [%s] → %s %s", id, e.Tool, clip(e.Args, 80))
+	case agent.EventToolResult:
+		mark := "✓"
+		if e.IsErr {
+			mark = "✗"
+		}
+		say("  [%s] %s %s: %s", id, mark, e.Tool, clip(oneLineStr(e.Result), 100))
+	case agent.EventFinal:
+		say("  [%s] ✦ done", id)
+	case agent.EventError:
+		say("  [%s] ✗ error: %s", id, clip(e.Text, 120))
+	case agent.EventTruncated:
+		say("  [%s] ! loop ceiling — synthesized", id)
+	case agent.EventStuck:
+		say("  [%s] ! stuck repeating — synthesized", id)
+	}
 }
 
 func oneLineStr(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -2392,7 +2398,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		if evalDue != nil {
 			log.Info("nightly eval armed", "schedule", evalDesc, "clock_seed", seed.Format(time.RFC3339))
 		}
-		soulCadence := evidenceJobs{c: c, pf: pf, stores: st, skills: skillStore, meta: meta, router: router, proposer: proposerRouter, cfg: improveCfg, log: log}.register(sched)
+		soulCadence := evidenceJobs{c: c, pf: pf, stores: st, skills: skillStore, meta: meta, router: router, soulLive: soulLive, proposer: proposerRouter, cfg: improveCfg, log: log}.register(sched)
 		reflectCadence := resolveEvalCadence(false, 0, improveCfg.ReflectEvery, log)
 		if reflectCadence > 0 && smeStore != nil {
 			sched.Register(&improve.ReflectionJob{

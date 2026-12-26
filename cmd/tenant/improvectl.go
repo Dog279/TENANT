@@ -13,6 +13,7 @@ import (
 
 	"tenant/internal/improve"
 	"tenant/internal/memory/skills"
+	"tenant/internal/memory/soul"
 	"tenant/internal/model"
 	"tenant/internal/runtrace"
 )
@@ -21,8 +22,11 @@ func cmdImprove(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "check" {
 		return cmdImproveCheck(ctx, args[1:])
 	}
+	if len(args) > 0 && args[0] == "loop" {
+		return cmdImproveLoop(ctx, args[1:])
+	}
 	if len(args) == 0 || !slices.Contains([]string{"evidence", "grade", "effect"}, args[0]) {
-		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N] | tenant improve check draft|import|list|show|accept|dismiss|grade")
+		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N] | tenant improve check draft|import|list|show|accept|dismiss|grade | tenant improve loop [list|show|apply|dismiss]")
 	}
 	rest, skill := args[1:], ""
 	if args[0] == "effect" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -64,7 +68,7 @@ func improveEffect(ctx context.Context, c *commonFlags, pf *pluginFlags, name st
 	}
 	defer st.Close()
 	dir := filepath.Join(c.dataDir, "eval-artifacts")
-	e, err := measureSkillEffect(ctx, dir, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil))
+	e, err := measureSkillEffect(ctx, dir, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil, nil))
 	if err != nil {
 		return err
 	}
@@ -131,6 +135,7 @@ type evidenceJobs struct {
 	skills   *skills.Store
 	meta     *improve.Meta
 	router   *model.Router
+	soulLive *soul.Live
 	proposer *model.Router
 	cfg      improveConfig
 	log      *slog.Logger
@@ -147,18 +152,21 @@ func (e evidenceJobs) register(sched *improve.Scheduler) time.Duration {
 	if every := resolveEvalCadence(false, 0, e.cfg.CandidateEvery, e.log); every > 0 && e.skills != nil {
 		sched.Register(e.candidates(), every)
 	}
-	soul := resolveEvalCadence(false, 0, e.cfg.SoulNudgeEvery, e.log)
-	if soul > 0 {
+	if every := resolveEvalCadence(false, 0, e.cfg.LoopEvery, e.log); every > 0 && e.skills != nil {
+		sched.Register(loopJob{e.loop()}, every)
+	}
+	nudge := resolveEvalCadence(false, 0, e.cfg.SoulNudgeEvery, e.log)
+	if nudge > 0 {
 		sched.Register(&improve.SoulNudgeJob{
 			Episodic: e.stores.episodic, Runs: e.stores.runs, Bodies: e.proposer == e.router, AgentID: e.c.agent, BaseDir: e.c.cfgDir,
 			Proposer: improve.NewLLMSoulProposer(e.proposer),
 			Scorer:   evalSoulScorer{c: e.c, pf: e.pf, baselinePath: resolveBaselinePath(filepath.Join(e.c.dataDir, "eval-artifacts"), "fitness"), log: e.log},
-		}, soul)
+		}, nudge)
 	}
-	if soul == 0 || (grade > 0 && grade < soul) {
+	if nudge == 0 || (grade > 0 && grade < nudge) {
 		return grade
 	}
-	return soul
+	return nudge
 }
 
 func gradeModel(c *commonFlags, own *model.Router, log *slog.Logger) (*model.Router, model.Role, string) {

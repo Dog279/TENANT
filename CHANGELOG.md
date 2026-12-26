@@ -361,6 +361,17 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **The improvement loop.** `tenant improve loop` works on your own live checks: it runs them
+  three times, has a demanding reader list what the delivered work lacks, has a model write one
+  change to the skills and the standing instructions from that and from the points that failed,
+  and runs the checks three times with it. Points that are held back are never shown to it. A
+  change is kept only when at least two more shown checks pass in an average run and the
+  held-back ones do not fall by more than one; it then waits for `tenant improve loop apply`,
+  or goes live at once with `--yes-apply`. `list` and `show` print the record of each loop, and a
+  loop that was stopped goes on where it was. New setting `improve.loop_every` (off by default)
+  runs one loop a pass in the background. A work check's run now has its skills as files in
+  `skills/`, `tenant orchestrate` takes `--soul-instructions <file>`, and a check run that could
+  not be graded is run once more and never stored as finished.
 - **Some points of your own checks are held back, and a measured skill shows two gains.** A
   check can name points to hold back (`expected.hidden`); without a list, about half of the
   checks are held back whole, by id. `tenant improve effect`, the Quality page and the

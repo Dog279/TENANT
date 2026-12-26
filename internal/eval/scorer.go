@@ -33,6 +33,7 @@ type TaskResult struct {
 	JudgeReasoning string                  `json:"judge_reasoning,omitempty"`
 	Points         []PointResult           `json:"points,omitempty"`
 	Delivered      []string                `json:"delivered,omitempty"`
+	Kept           string                  `json:"kept,omitempty"`
 	RouteMetrics   *RouteClassifierMetrics `json:"route_metrics,omitempty"`
 	Stats          *TurnStats              `json:"stats,omitempty"`
 	Response       string                  `json:"response,omitempty"`

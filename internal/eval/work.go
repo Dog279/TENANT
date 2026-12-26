@@ -39,6 +39,7 @@ type WorkOutcome struct {
 	Response string
 	Files    []RenderedFile
 	Stats    *TurnStats
+	Kept     string
 }
 
 type WorkRunner func(ctx context.Context, t *Task) (WorkOutcome, error)
@@ -112,7 +113,7 @@ func (h *Harness) runWork(ctx context.Context, t *Task) TaskResult {
 	wctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	out, err := h.WorkRunner(wctx, t)
-	res.Stats = out.Stats
+	res.Stats, res.Kept = out.Stats, out.Kept
 	for _, f := range out.Files {
 		res.Delivered = append(res.Delivered, f.Name)
 	}

@@ -655,7 +655,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 
 	evalProg := &evalProgress{}
 	sched, evalSched := buildServeImprove(ctx, serveImproveDeps{
-		c: c, pf: pf, on: *selfImprove, router: router, distiller: distiller, distillJob: distillJob,
+		c: c, pf: pf, on: *selfImprove, router: router, soulLive: soulLive, distiller: distiller, distillJob: distillJob,
 		skills: skillStore, embedder: skEmb, stores: st, sme: smeStore, smeLive: smeLive, refreshProfile: refreshProfile,
 		degraded: degraded, feed: sysCh, distillEvery: *distillEvery, profileEvery: *profileEvery,
 		evalEvery: *evalEvery, evalEverySet: fsVisited(fs, "eval-every"), log: log.With("source", "improve"),

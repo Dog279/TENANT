@@ -1,0 +1,185 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"tenant/internal/improve"
+	"tenant/internal/memory/skills"
+	"tenant/internal/memory/soul"
+	"tenant/internal/model"
+)
+
+const (
+	loopRunsMax      = 20
+	improveLoopUsage = "usage: tenant improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply] | tenant improve loop list | tenant improve loop show|apply|dismiss <time>"
+)
+
+func cmdImproveLoop(ctx context.Context, args []string) error {
+	verb, when := "", ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		verb, args = args[0], args[1:]
+	}
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		when, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet("improve loop", flag.ContinueOnError)
+	c := bindCommon(fs)
+	pf := bindPluginFlags(fs)
+	var only []string
+	fs.Func("check", "work on this live check only; give it again for more (default: all of them)", func(id string) error {
+		only = append(only, id)
+		return nil
+	})
+	runs := fs.Int("runs", skillEffectRuns, "how many times the checks run before the change and with it")
+	yes := fs.Bool("yes-apply", false, "make a kept change live at once instead of waiting for you")
+	atOnce := fs.Int("at-once", 1, "how many runs of a side go at the same time (1 to 4)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	when = cmp.Or(when, fs.Arg(0))
+	named := slices.Contains([]string{"show", "apply", "dismiss"}, verb)
+	if !named && verb != "" && verb != "list" || named != (when != "") || *runs < 1 || *runs > loopRunsMax || *atOnce < 1 || *atOnce > 4 {
+		return errors.New(improveLoopUsage)
+	}
+	if verb == "" || verb == "apply" {
+		return runImproveLoop(ctx, c, pf, when, only, *runs, *atOnce, *yes)
+	}
+	if err := c.resolveDirs(); err != nil {
+		return err
+	}
+	return loopRecords(os.Stdout, filepath.Join(c.dataDir, "eval-artifacts"), verb, when)
+}
+
+func loopRecords(w io.Writer, dir, verb, when string) error {
+	if verb == "list" {
+		loops, err := readLoops(dir)
+		for _, r := range loops {
+			fmt.Fprintln(w, r.line())
+		}
+		if len(loops) == 0 && err == nil {
+			fmt.Fprintln(w, "no improvement loop has run yet: tenant improve loop runs one")
+		}
+		return err
+	}
+	r, err := findLoop(dir, when)
+	if err != nil {
+		return err
+	}
+	if verb == "show" {
+		r.show(w)
+		return nil
+	}
+	if r.Outcome != loopWaiting {
+		return fmt.Errorf("the loop %s is not waiting for you: %s", when, r.line())
+	}
+	r.Outcome = loopDismissed
+	if err := r.save(dir); err != nil {
+		return err
+	}
+	fmt.Fprintln(w, r.line())
+	return nil
+}
+
+func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, applyTime string, only []string, runs, atOnce int, yes bool) error {
+	if err := c.resolve(); err != nil {
+		return err
+	}
+	log := newLogger()
+	router, err := buildRouter(c, log)
+	if err != nil {
+		return err
+	}
+	st, err := skills.Open(filepath.Join(c.dataDir, "skills.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	l := newImproveLoop(ctx, c, pf, st, router, log)
+	l.out, l.only, l.runs, l.atOnce = os.Stdout, only, runs, atOnce
+	l.accept = func(context.Context) bool { return yes }
+	if applyTime != "" {
+		return l.applyWaiting(ctx, applyTime)
+	}
+	rec, err := l.once(ctx)
+	if err == nil && rec == nil {
+		fmt.Println(loopNoChecks)
+	}
+	if rec != nil && rec.Outcome == loopWaiting {
+		fmt.Printf("the change waits for you: tenant improve loop show %s, then tenant improve loop apply|dismiss %s\n", rec.Time, rec.Time)
+	}
+	return err
+}
+
+const loopNoChecks = "there are no live checks of your own, so there is nothing to work on: tenant improve check draft or import makes one"
+
+func (l *improveLoop) applyWaiting(ctx context.Context, when string) error {
+	rec, err := findLoop(l.dir(), when)
+	if err != nil {
+		return err
+	}
+	if rec.Outcome != loopWaiting || rec.Change == nil {
+		return fmt.Errorf("the loop %s is not waiting for you: %s", when, rec.line())
+	}
+	if rec.Agent != l.agentID {
+		return fmt.Errorf("the loop %s was run for the agent %q, not %q", when, rec.Agent, l.agentID)
+	}
+	return l.apply(ctx, rec)
+}
+
+func newImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, st *skills.Store, router *model.Router, log *slog.Logger) *improveLoop {
+	l := &improveLoop{
+		dataDir: c.dataDir, cfgDir: c.cfgDir, agentID: c.agent, st: st, runs: skillEffectRuns, out: io.Discard,
+		run: func(sl *soul.Soul) skillEffectRun { return skillEffectRunner(c, pf, sl, nil) },
+	}
+	l.emb, _, _ = router.EmbedderForRole(ctx, model.RoleEmbedder)
+	l.models = func() string {
+		planner, _ := router.ForRole(model.RolePlanner)
+		if lc, err := loadLaunchConfig(c.cfgDir); err == nil {
+			return planner.Model + "\n" + lc.Improve.QualityModel
+		}
+		return planner.Model
+	}
+	l.llm = func(ctx context.Context) (model.LLM, error) {
+		r, role, note := gradeModel(c, router, log)
+		if note != "" {
+			l.say("%s", strings.Replace(note, "graded", "reads the work and writes the change", 1))
+		}
+		llm, _, err := r.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
+		return llm, err
+	}
+	return l
+}
+
+type loopJob struct{ *improveLoop }
+
+func (loopJob) Name() string { return "improve-loop" }
+
+func (j loopJob) Run(ctx context.Context) (improve.JobResult, error) {
+	rec, err := j.once(ctx)
+	if err != nil {
+		return improve.JobResult{}, err
+	}
+	if rec == nil {
+		return improve.JobResult{Summary: loopNoChecks}, nil
+	}
+	return improve.JobResult{
+		Summary: "loop " + rec.line(), Changed: rec.Outcome != "",
+		Details: map[string]any{"loop": rec.Time, "verdict": rec.Verdict, "outcome": rec.Outcome, "gain": rec.Gain, "gain_held_back": rec.GainHidden},
+	}, nil
+}
+
+func (e evidenceJobs) loop() *improveLoop {
+	l := newImproveLoop(context.Background(), e.c, e.pf, e.skills, e.router, e.log)
+	l.live, l.accept = e.soulLive, e.autoAccept
+	return l
+}

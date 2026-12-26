@@ -335,7 +335,7 @@ func TestWorkRunnerFor_OnlyWhenSwitchedOn(t *testing.T) {
 		"on":               {lc: on, want: true},
 		"off":              {lc: &launchConfig{}},
 		"no config":        {},
-		"a candidate soul": {lc: on, soul: &soul.Soul{}},
+		"a candidate soul": {lc: on, soul: &soul.Soul{}, want: true},
 		"no grader":        {lc: on, opts: qualityOpts{gateOnly: true}},
 	} {
 		if got := workRunnerFor(&commonFlags{}, tc.lc, tc.opts, tc.soul) != nil; got != tc.want {
@@ -472,5 +472,69 @@ func TestWorkRun_AChildThatFailsIsLeftOutOfTheTally(t *testing.T) {
 		if got := tallyChecks([]*eval.Report{rep}); len(got) != 0 {
 			t.Errorf("%s: tallied %+v", name, got)
 		}
+	}
+}
+
+func TestWorkRun_StandingInstructionsAndSkillFiles(t *testing.T) {
+	r := newWorkRig(t, `cp -R skills "$SEEN"/ 2>/dev/null
+while [ $# -gt 0 ]; do if [ "$1" = --soul-instructions ]; then cp "$2" "$SEEN/soul"; dirname "$2" > "$SEEN/soul-dir"; fi; shift; done
+echo x > outputs/memo.md
+`)
+	if out, err := r.run(context.Background(), r.task); err != nil || strings.Contains(r.read("argv"), "--soul-instructions") || out.Kept != r.kept() {
+		t.Fatalf("without a soul: %v, kept %q", err, out.Kept)
+	}
+	if _, err := os.Stat(filepath.Join(r.seen, "skills")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("no skills, yet there is a folder: %v", err)
+	}
+	set := memSkills(t)
+	putSkill(t, set, evalSkillAgent, "read-first", skills.StatusLive, skills.TrustTrusted, true)
+	putSkill(t, set, evalSkillAgent, "Read First!", skills.StatusLive, skills.TrustTrusted, true)
+	r.set, r.soul = set, &soul.Soul{Instructions: soul.Instructions{Items: []string{"State the\nfinding.", "Check the sums."}}}
+	out, err := r.run(context.Background(), r.task)
+	if err != nil || deliveredNames(out) != "outputs/memo.md" {
+		t.Fatalf("delivered %q, %v", deliveredNames(out), err)
+	}
+	if got := r.read("soul"); got != "State the finding.\nCheck the sums." {
+		t.Errorf("instructions = %q", got)
+	}
+	if dir := r.read("soul-dir"); dir != filepath.Dir(r.read("pwd")) {
+		t.Errorf("the instructions are in %s, want the private folder beside work", dir)
+	}
+	if got := r.read("skills/README.md"); got != "# Skills\n\n- read-first: when Read First! fits\n- read-first-2: when read-first fits" {
+		t.Errorf("index = %q", got)
+	}
+	if got := r.read("skills/read-first-2/SKILL.md"); got != "---\nname: read-first-2\ndescription: when read-first fits\n---\n\n1. Do read-first." {
+		t.Errorf("SKILL.md = %q", got)
+	}
+	writeTestFile(t, filepath.Join(r.task.WorkDir(), "skills", "notes.md"), "mine")
+	if _, err := r.run(context.Background(), r.task); err == nil || !strings.Contains(err.Error(), "already hold") {
+		t.Errorf("a source folder named skills: %v", err)
+	}
+}
+
+func TestSoulInstructions_ReplaceTheOnesInTheSoul(t *testing.T) {
+	base := soul.NewDefault("main")
+	path := filepath.Join(t.TempDir(), "i.txt")
+	writeTestFile(t, path, "One.\r\n\n  Two.  \n")
+	got, err := withSoulInstructions(base, path)
+	if err != nil || !slices.Equal(got.Instructions.Items, []string{"One.", "Two."}) || got.Agent != base.Agent || len(base.Instructions.Items) != 5 {
+		t.Fatalf("%+v, %v; the base has %d", got, err, len(base.Instructions.Items))
+	}
+	if same, err := withSoulInstructions(base, ""); err != nil || same != base {
+		t.Errorf("without a file: %v, %v", same, err)
+	}
+	writeTestFile(t, path, "\xff")
+	if _, err := withSoulInstructions(base, path); err == nil {
+		t.Error("a file that is not UTF-8 was taken")
+	}
+	if _, err := withSoulInstructions(base, path+".gone"); err == nil {
+		t.Error("a missing file was taken")
+	}
+	writeTestFile(t, path, "One standing rule.\n")
+	out, err := captureTenantStdout(t, func() error {
+		return cmdOrchestrate(context.Background(), []string{"--backend", "echo", "--config", t.TempDir(), "--data", t.TempDir(), "--soul-instructions", path, "hello"})
+	})
+	if err != nil {
+		t.Errorf("orchestrate with the flag: %v\n%s", err, out)
 	}
 }

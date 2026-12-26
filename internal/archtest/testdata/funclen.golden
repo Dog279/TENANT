@@ -19,7 +19,7 @@ cmd/tenant/commands.go:cmdMCPMemory 180
 cmd/tenant/commands.go:cmdMCPSelftest 95
 cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
-cmd/tenant/commands.go:cmdOrchestrate 131
+cmd/tenant/commands.go:cmdOrchestrate 116
 cmd/tenant/commands.go:cmdSQL 66
 cmd/tenant/commands.go:cmdTUI 769
 cmd/tenant/commands.go:cmdToolTest 70

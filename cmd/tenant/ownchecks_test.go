@@ -11,7 +11,6 @@ import (
 
 	"tenant/internal/eval"
 	"tenant/internal/memory/episodic"
-	"tenant/internal/memory/skills"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
 	"tenant/internal/plugins/osys"
@@ -225,7 +224,7 @@ func TestNamesACheck_CoversYourOwnChecks(t *testing.T) {
 		"Say: the answer names the worn seal on the inlet valve as the cause.":    "own-a",
 		"Always check that the answer is complete. It gives the pressure in bar.": "",
 	} {
-		if got := namesACheck(dataDir, &skills.Skill{Name: "s", Recipe: recipe}); got != want {
+		if got := namesACheck(dataDir, "s", recipe); got != want {
 			t.Errorf("%q names %q, want %q", recipe, got, want)
 		}
 	}

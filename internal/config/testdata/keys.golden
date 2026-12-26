@@ -123,6 +123,7 @@ config.json: improve.judge
 config.json: improve.judge_endpoint
 config.json: improve.judge_key_env
 config.json: improve.judge_kind
+config.json: improve.loop_every
 config.json: improve.profile
 config.json: improve.quality_model
 config.json: improve.quality_model_endpoint
