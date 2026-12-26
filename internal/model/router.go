@@ -172,6 +172,19 @@ func (r *Router) ProfileByID(profileID string) (Profile, bool) {
 	return r.reg.ByID(profileID)
 }
 
+func (r *Router) Profiles() []Profile {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ids := r.reg.IDs()
+	out := make([]Profile, 0, len(ids))
+	for _, id := range ids {
+		if p, ok := r.reg.ByID(id); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (r *Router) ProfilesForRole(role Role) ([]Profile, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,10 +23,16 @@ import (
 func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 	const secret = "TEN336_TEAM_SENTINEL_0b5e27"
 
-	run := func(t *testing.T, approve bool) (*agent.TurnResult, *TeamRuntime, []string) {
+	run := func(t *testing.T, approve bool, scope string) (*agent.TurnResult, *TeamRuntime, []string) {
 		t.Helper()
 		log := slog.New(slog.NewTextHandler(io.Discard, nil))
 		c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
+		if scope == "external" {
+			marked := `{"providers":{"dev":{"kind":"echo","scope":"external"}}}`
+			if err := os.WriteFile(filepath.Join(c.cfgDir, "config.json"), []byte(marked), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
 		childRouter, err := buildRouter(c, log)
 		if err != nil {
 			t.Fatal(err)
@@ -47,8 +55,12 @@ func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 		bus.Register("main")
 		rt := newTeamRuntime(TeamConfig{
 			Bus: bus, Router: childRouter, Stores: st, Shared: newToolMux(), OrchID: "main", Log: log,
-			ConfirmSensitiveEgress: confirm,
+			ConfirmSensitiveEgress: confirm, CfgDir: c.cfgDir,
 		})
+		var stays func(model.ToolCall) bool
+		if scope != "" {
+			stays = rt.spawnStaysInternal
+		}
 		team := spawnTool{rt: rt, timeout: 30 * time.Second}
 
 		var osRead model.ToolSpec
@@ -98,7 +110,7 @@ func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 
 		orch, err := agent.New(agent.Config{
 			AgentID: "main", SessionID: "team-flow", Router: router, Working: working.New(),
-			Tools: registry, Dispatcher: disp, ConfirmSensitiveEgress: confirm,
+			Tools: registry, Dispatcher: disp, ConfirmSensitiveEgress: confirm, StaysInternal: stays,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -113,7 +125,7 @@ func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 	}
 
 	t.Run("approved spawn carries the flow out and back", func(t *testing.T) {
-		res, rt, approvals := run(t, true)
+		res, rt, approvals := run(t, true, "")
 		if len(approvals) != 1 || !strings.Contains(approvals[0], "spawn_agent") {
 			t.Fatalf("approvals = %q; the spawn quoting the secret must ask exactly once", approvals)
 		}
@@ -139,7 +151,7 @@ func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 	})
 
 	t.Run("denied spawn starts no sub-agent", func(t *testing.T) {
-		_, rt, approvals := run(t, false)
+		_, rt, approvals := run(t, false, "")
 		if len(approvals) != 1 {
 			t.Fatalf("approvals = %q, want the one denied spawn", approvals)
 		}
@@ -147,6 +159,69 @@ func TestTeamSpawnAndAwaitCarryTheSensitiveFlow(t *testing.T) {
 			t.Fatalf("a denied spawn still started %d sub-agent(s)", len(rt.order))
 		}
 	})
+
+	t.Run("a sub-agent on internal models is handed the flow without asking", func(t *testing.T) {
+		res, _, approvals := run(t, false, "internal")
+		if len(approvals) != 0 {
+			t.Fatalf("approvals = %q; a spawn that stays on internal models must not ask", approvals)
+		}
+		var labelled bool
+		for _, tr := range res.ToolTrace {
+			if tr.Call.Name != "team_await" {
+				continue
+			}
+			if !strings.Contains(tr.Result, secret) {
+				t.Fatalf("team_await result = %q, want the child's answer quoting the task", tr.Result)
+			}
+			for _, l := range tr.Labels {
+				labelled = labelled || (l.Sensitivity == model.SensitivitySensitive && l.Provenance == model.ProvenanceLocalFile)
+			}
+		}
+		if !labelled {
+			t.Fatal("the unasked spawn dropped the local_file label: the child's own sends would go unchecked")
+		}
+	})
+
+	t.Run("a provider marked external still asks", func(t *testing.T) {
+		_, rt, approvals := run(t, false, "external")
+		if len(approvals) != 1 || !strings.Contains(approvals[0], "spawn_agent") {
+			t.Fatalf("approvals = %q; a spawn onto an external model must ask", approvals)
+		}
+		if len(rt.order) != 0 {
+			t.Fatalf("a denied spawn still started %d sub-agent(s)", len(rt.order))
+		}
+	})
+}
+
+func TestSpawnStaysInternalRefusesWhatItCannotRead(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	c := &commonFlags{backend: "echo", agent: "main", dataDir: t.TempDir(), cfgDir: t.TempDir()}
+	router, err := buildRouter(c, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := newTeamRuntime(TeamConfig{Router: router, OrchID: "main", Log: log, CfgDir: c.cfgDir})
+	if !rt.spawnStaysInternal(teamCall("ok", "spawn_agent", map[string]any{"role": "checker", "task": "x"})) {
+		t.Fatal("an echo router with no marks is internal")
+	}
+	for name, call := range map[string]model.ToolCall{
+		"another tool":     teamCall("a", "team_send", map[string]any{"role": "checker"}),
+		"broken arguments": {ID: "b", Name: "spawn_agent", Arguments: json.RawMessage(`{"role":`)},
+	} {
+		if rt.spawnStaysInternal(call) {
+			t.Errorf("%s: must not count as staying internal", name)
+		}
+	}
+	noDir := newTeamRuntime(TeamConfig{Router: router, OrchID: "main", Log: log})
+	if noDir.spawnStaysInternal(teamCall("c", "spawn_agent", map[string]any{"role": "checker", "task": "x"})) {
+		t.Error("with no config folder the scope cannot be read: must not count as internal")
+	}
+	if err := os.WriteFile(filepath.Join(c.cfgDir, "config.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rt.spawnStaysInternal(teamCall("d", "spawn_agent", map[string]any{"role": "checker", "task": "x"})) {
+		t.Error("an unreadable config must not count as internal")
+	}
 }
 
 func teamCall(id, name string, args map[string]any) model.ToolCall {

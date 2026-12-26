@@ -96,6 +96,22 @@ not remove or relabel the source result.
     the tool through `agent.DispatchFlow`, and the team runtime seeds it into
     the child's tracker (`Config.InboundFlow`), so the child's own egress of
     that data is checked too.
+  - A spawn whose sub-agent can only reach internal models does not ask: the
+    text goes to no model its parent was not already using. Every provider is
+    internal or external (`config.Launch.ScopeOf`): the self-hosted kinds
+    (`ProviderKind.Local`) are internal, every other kind and an unknown one
+    are external, and `"scope": "internal"` or `"external"` on a provider in
+    `config.json` (or on `embed`) overrides the kind for that endpoint. Two
+    entries that disagree about one endpoint make it external, and so does a
+    value that is neither word. The team runtime answers for one call
+    (`TeamRuntime.spawnStaysInternal`, wired as `agent.Config.StaysInternal`):
+    it takes the router the role would run on and requires every profile in it
+    to be internal, the fallbacks and routed models included. When it says yes
+    the flow is carried exactly as after an approval, so the child's own
+    outbound calls are still checked. No hook, no config folder, a config that
+    does not load, arguments that do not parse or any other tool mean no, and
+    the spawn asks as before. The exec cron agent has the hook too; an ordinary
+    cron job is not offered `spawn_agent`.
   - When a sub-agent finishes, `Agent.FlowFor` records which of its sensitive
     results its answer quotes. `team_await` hands those back with
     `agent.ReportFlow`; the parent tracks them and labels the awaited result
@@ -114,6 +130,12 @@ not remove or relabel the source result.
   iMessage deny-all or operator `Y <nonce>` handshake), so a sensitive flow from
   those surfaces routes like any other gated action instead of always failing
   closed (TEN-336).
+- `tenant orchestrate` has nobody to ask, so it answers from the saved
+  permission (`savedEgressConfirm`): the `egress` mode in the agent's settings
+  file decides, `allow` passing and `ask` or `deny` refusing, with the exec cron
+  job's vault rule (`unattendedEgress`) on top. It never prompts, and each
+  answer is recorded with `approval.Verdict`. Its sub-agents use the same
+  callback.
 - Parallel calls in one batch cannot consume each other's results: a result is
   labelled only after that batch finishes. A later iteration is checked.
 
