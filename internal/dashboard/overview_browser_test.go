@@ -95,7 +95,7 @@ func TestOverviewRangeSwitchInChrome(t *testing.T) {
 	var slides []int
 	var ring string
 
-	step("the page", chromedp.Navigate(srv.URL+"/"), untilJS(datastarUpJS), untilJS(`document.querySelector('#range-tiles .stat-value').textContent === '335K'`),
+	step("the page", emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-reduced-motion", Value: "no-preference"}}), chromedp.Navigate(srv.URL+"/"), untilJS(datastarUpJS), untilJS(`document.querySelector('#range-tiles .stat-value').textContent === '335K'`),
 		chromedp.Evaluate(ovSlidesJS, nil), chromedp.Evaluate(`history.length`, &entries),
 		chromedp.Click(`.ov-table > summary`, chromedp.ByQuery), markPlace(`.ov-pick`, `.ov-pick`, &at))
 	step("7 days", chromedp.Click(ovOption("7d"), chromedp.ByQuery), untilJS(`window.slides.length === 1 && `+ovShows("7d", "387K")), stayed(t, "7 days", `.ov-pick`, &at))
