@@ -118,22 +118,17 @@ func candidatesOn(cfg improveConfig) bool {
 func (e evidenceJobs) autoAccept(ctx context.Context) bool {
 	policy := &improve.SkillInductionJob{
 		Episodic: e.stores.episodic, AgentID: e.c.agent,
-		AutoAccept: func() string {
-			if x, err := loadLaunchConfig(e.c.cfgDir); err == nil {
-				return x.Improve.AutoAccept
-			}
-			return ""
-		},
+		AutoAccept:   savedAutoAccept(e.c.cfgDir),
 		TrustMinAcks: e.cfg.TrustMinAcks, TrustWindow: e.cfg.TrustWindow,
 	}
 	return policy.AutoAcceptOK(ctx)
 }
 
-func (e evidenceJobs) candidates() *candidateJob {
+func (e evidenceJobs) candidates(b *improveBudget) *candidateJob {
 	return &candidateJob{
 		st: e.skills, agentID: e.c.agent, dir: filepath.Join(e.c.dataDir, "eval-artifacts"), dataDir: e.c.dataDir, runs: skillEffectRuns,
 		pick:   skillEffectPicker(context.Background(), e.c, skillEffectChecks),
-		run:    skillEffectRunner(e.c, e.pf, nil, nil),
+		run:    b.bound(skillEffectRunner(e.c, e.pf, nil, nil)),
 		accept: e.autoAccept,
 	}
 }

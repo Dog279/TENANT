@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"tenant/internal/config"
 	"tenant/internal/improve"
 	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
@@ -42,13 +43,13 @@ func cmdImproveLoop(ctx context.Context, args []string) error {
 	})
 	runs := fs.Int("runs", skillEffectRuns, "how many times the checks run before the change and with it")
 	yes := fs.Bool("yes-apply", false, "make a kept change live at once instead of waiting for you")
-	atOnce := fs.Int("at-once", 1, "how many runs of a side go at the same time (1 to 4)")
+	atOnce := fs.Int("at-once", 0, "how many runs of a side go at the same time, 1 to 4 (default: improve.at_once, or 4)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	when = cmp.Or(when, fs.Arg(0))
 	named := slices.Contains([]string{"show", "apply", "dismiss"}, verb)
-	if !named && verb != "" && verb != "list" || named != (when != "") || *runs < 1 || *runs > loopRunsMax || *atOnce < 1 || *atOnce > 4 {
+	if !named && verb != "" && verb != "list" || named != (when != "") || *runs < 1 || *runs > loopRunsMax || *atOnce < 0 || *atOnce > config.ImproveAtOnceMax {
 		return errors.New(improveLoopUsage)
 	}
 	if verb == "" || verb == "apply" {
@@ -189,8 +190,8 @@ func (j loopJob) Run(ctx context.Context) (improve.JobResult, error) {
 	}, nil
 }
 
-func (e evidenceJobs) loop() *improveLoop {
+func (e evidenceJobs) loop(b *improveBudget) *improveLoop {
 	l := newImproveLoop(context.Background(), e.c, e.pf, e.skills, e.router, e.log)
-	l.live, l.accept = e.soulLive, e.autoAccept
+	l.live, l.accept, l.stop = e.soulLive, keptGoesLive(e.c.cfgDir), b.stop
 	return l
 }

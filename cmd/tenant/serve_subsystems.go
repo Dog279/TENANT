@@ -333,7 +333,7 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 		}
 	}
 	sched := improve.NewScheduler()
-	sched.Paused = d.degraded.Degraded
+	sched.Paused, sched.Off = d.degraded.Degraded, improveJobOff(c.cfgDir)
 	sched.OnRun = func(rec improve.JobRunRecord) {
 		if line, ok := formatSelfImproveFeedLine(rec); ok {
 			feed(line)
@@ -362,12 +362,7 @@ func buildServeImprove(ctx context.Context, d serveImproveDeps) (*improve.Schedu
 
 	sched.Register(&improve.SkillInductionJob{
 		Episodic: d.stores.episodic, Skills: d.skills, Embedder: d.embedder, AgentID: c.agent,
-		AutoAccept: func() string {
-			if x, err := loadLaunchConfig(c.cfgDir); err == nil {
-				return x.Improve.AutoAccept
-			}
-			return ""
-		},
+		AutoAccept:   savedAutoAccept(c.cfgDir),
 		TrustMinAcks: improveCfg.TrustMinAcks,
 		TrustWindow:  improveCfg.TrustWindow,
 		HoldForCheck: candidatesOn(improveCfg),

@@ -48,7 +48,7 @@ func newLoopRig(t *testing.T) *loopRig {
 	}
 	st := effectStore(t)
 	r.improveLoop = &improveLoop{
-		dataDir: t.TempDir(), cfgDir: t.TempDir(), agentID: "main", runs: 3, st: st, out: &r.log,
+		dataDir: t.TempDir(), cfgDir: t.TempDir(), agentID: "main", runs: 3, atOnce: 1, st: st, out: &r.log,
 		models: func() string { return "m" },
 		accept: func(context.Context) bool { return false },
 		run:    r.fakeRun,
@@ -423,7 +423,7 @@ func TestPruneLoops_KeepsTheNewest(t *testing.T) {
 
 func TestCmdImproveLoop_Arguments(t *testing.T) {
 	dirs := []string{"--data", t.TempDir(), "--config", t.TempDir(), "--backend", "echo"}
-	for _, args := range [][]string{{"other"}, {"show"}, {"list", "x"}, {"--runs", "0"}, {"--runs", "21"}} {
+	for _, args := range [][]string{{"other"}, {"show"}, {"list", "x"}, {"--runs", "0"}, {"--runs", "21"}, {"--at-once", "5"}, {"--at-once", "-1"}} {
 		if err := cmdImprove(context.Background(), append(append([]string{"loop"}, args...), dirs...)); err == nil || err.Error() != improveLoopUsage {
 			t.Errorf("%v: %v", args, err)
 		}
@@ -438,7 +438,7 @@ func TestCmdImproveLoop_Arguments(t *testing.T) {
 	}
 }
 
-func TestLoopJob_FollowsAutoAccept(t *testing.T) {
+func TestLoopJob_AnAppliedChangeReachesTheRunningAgent(t *testing.T) {
 	r := newLoopRig(t)
 	r.accept = func(context.Context) bool { return true }
 	r.improveLoop.live = soul.NewLive(soul.NewDefault("main"))

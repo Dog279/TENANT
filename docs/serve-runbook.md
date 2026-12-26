@@ -23,13 +23,18 @@ tenant serve --self-improve=false # disable background distill/consolidate/profi
 | Cron jobs | on | recurring agent prompts; honors `cron.allow_exec` + timezone |
 | Federation peer listener | if `peer.listen` set | paired peers reach this instance |
 | Discord relay | if a token is configured **and** `relay.enabled` | drive the hub from your phone |
+| Quality jobs | on | `improve.quality` (`false`): the check run, the grading of turns and taking in the day's work stop. Also on the Quality page, no restart needed |
+| Improvement jobs | on | `improve.improvement` (`false`): proposing and checking skills, reflection, the soul nudge and the improvement loop stop. Also on the Quality page, no restart needed |
+| Runs of a loop at once | 4 | `improve.at_once` (1 to 4) |
+| Time for improvement in a night | no limit | `improve.time_limit` (for example `"6h"`): the improvement loop and the check of proposed skills start no new run after it, and go on the next night |
+| A change the loop kept goes live by itself | on | `improve.approval` (`"ask"`): it waits for Apply on the Quality page |
 | Nightly eval / soul-nudge | config-gated, off by default | `improve.eval_every` / `improve.soul_nudge_every` |
 | Grading of the day's turns | config-gated, off by default | `improve.grade_every` (for example `"24h"`): was each task done; the verdict is kept with the turn's run record |
 | Checking proposed skills | config-gated, off by default | `improve.candidate_every` (for example `"24h"`): one proposed skill a pass is measured with and without it; a new skill is never switched on before its check, goes live by itself only when at least two more checks pass in an average run with it, and stays off when it makes the checks worse |
 | Taking in the day's work | config-gated, off by default | `improve.intake_every` (for example `"24h"`): the day's own jobs that can be done again become quality checks without points, for the improvement loop |
 | Taken-in checks go live at once | off | `improve.intake_accept` (`true`): off, they wait for your OK on the Quality page. At most 40 are live; the oldest are retired |
 | Turns taken in a run | 6 | `improve.intake_max` |
-| The improvement loop | config-gated, off by default | `improve.loop_every` (for example `"24h"`): one loop a pass on your own live checks. It runs them, proposes one change to the skills and standing instructions and runs them with it. A clear gain goes live by itself only when `improve.auto_accept` allows it, otherwise it waits (`tenant improve loop list`). A pass can take hours on work checks, and the other self-improvement jobs wait for it |
+| The improvement loop | config-gated, off by default | `improve.loop_every` (for example `"24h"`): one loop a pass on your own live checks. It runs them, proposes one change to the skills and standing instructions and runs them with it. A clear gain goes live by itself unless `improve.approval` is `"ask"`; then it waits (`tenant improve loop list`). A pass can take hours on work checks, and the other self-improvement jobs wait for it |
 | Checks that do real work | config-gated, off by default | `improve.work_checks` (`true`): checks of your own with a `work` block run, each as a `tenant orchestrate` process with commands allowed, when a skill is measured and with `tenant eval --subset own`; off, they are skipped |
 
 While the model is **degraded to echo** (endpoint unreachable / misconfigured), all

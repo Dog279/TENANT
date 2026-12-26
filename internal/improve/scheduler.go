@@ -56,9 +56,13 @@ type Scheduler struct {
 	OnStart func(jobName string)
 
 	Paused func() bool
+
+	Off func(jobName string) bool
 }
 
 func (s *Scheduler) paused() bool { return s.Paused != nil && s.Paused() }
+
+func (s *Scheduler) off(job Job) bool { return s.Off != nil && s.Off(job.Name()) }
 
 func NewScheduler() *Scheduler { return &Scheduler{} }
 
@@ -102,6 +106,9 @@ func (s *Scheduler) RunDue(ctx context.Context) []JobRunRecord {
 		if ctx.Err() != nil {
 			break
 		}
+		if s.off(sj.job) {
+			continue
+		}
 		rec := s.runOne(ctx, sj.job)
 		s.mu.Lock()
 		sj.lastRun = time.Now()
@@ -124,6 +131,9 @@ func (s *Scheduler) RunAll(ctx context.Context) []JobRunRecord {
 	for _, sj := range jobs {
 		if ctx.Err() != nil {
 			break
+		}
+		if s.off(sj.job) {
+			continue
 		}
 		rec := s.runOne(ctx, sj.job)
 		s.mu.Lock()

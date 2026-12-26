@@ -1,6 +1,10 @@
 package config
 
 import (
+	"fmt"
+	"strings"
+	"time"
+
 	"tenant/internal/orchestra"
 	"tenant/internal/route"
 )
@@ -300,7 +304,14 @@ type IMessage struct {
 	AllowFleet      bool              `json:"allow_fleet,omitempty"`
 }
 
+const ImproveAtOnceMax = 4
+
 type Improve struct {
+	Quality              *bool  `json:"quality,omitempty"`
+	Improvement          *bool  `json:"improvement,omitempty"`
+	AtOnce               int    `json:"at_once,omitempty"`
+	TimeLimit            string `json:"time_limit,omitempty"`
+	Approval             string `json:"approval,omitempty"`
 	AutoAccept           string `json:"auto_accept,omitempty"`
 	TrustMinAcks         int    `json:"trust_min_acks,omitempty"`
 	TrustWindow          int    `json:"trust_window,omitempty"`
@@ -325,6 +336,31 @@ type Improve struct {
 	LegacyJudgeEndpoint  string `json:"judge_endpoint,omitempty"`
 	LegacyJudgeKeyEnv    string `json:"judge_key_env,omitempty"`
 }
+
+func (i Improve) QualityOn() bool { return i.Quality == nil || *i.Quality }
+
+func (i Improve) ImprovementOn() bool { return i.Improvement == nil || *i.Improvement }
+
+func (i Improve) RunsAtOnce() int {
+	if i.AtOnce < 1 || i.AtOnce > ImproveAtOnceMax {
+		return ImproveAtOnceMax
+	}
+	return i.AtOnce
+}
+
+func (i Improve) NightLimit() (time.Duration, error) {
+	s := strings.TrimSpace(i.TimeLimit)
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("improve.time_limit %q is not a length like 6h or 90m", s)
+	}
+	return d, nil
+}
+
+func (i Improve) KeptGoesLive() bool { return i.Approval == "" || i.Approval == "allow" }
 
 func ValidAutoAccept(m string) bool {
 	switch m {

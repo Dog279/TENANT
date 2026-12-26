@@ -2339,7 +2339,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	if *selfImprove {
 		sched = improve.NewScheduler()
 		life.StartFunc(lifecycle.Drain, "improve scheduler", lifecycle.Subsystem, "improve", sched.Stop)
-		sched.Paused = degraded.Degraded
+		sched.Paused, sched.Off = degraded.Degraded, improveJobOff(c.cfgDir)
 		sched.OnRun = func(rec improve.JobRunRecord) {
 			if line, ok := formatSelfImproveFeedLine(rec); ok {
 				pushTo("improve", line)
@@ -2366,12 +2366,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		distiller.SummarizerRouter = proposerRouter
 		sched.Register(&improve.SkillInductionJob{
 			Episodic: st.episodic, Skills: skillStore, Embedder: skEmb, AgentID: c.agent,
-			AutoAccept: func() string {
-				if x, err := loadLaunchConfig(c.cfgDir); err == nil {
-					return x.Improve.AutoAccept
-				}
-				return ""
-			},
+			AutoAccept:   savedAutoAccept(c.cfgDir),
 			TrustMinAcks: improveCfg.TrustMinAcks,
 			TrustWindow:  improveCfg.TrustWindow,
 			HoldForCheck: candidatesOn(improveCfg),

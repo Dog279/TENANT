@@ -361,6 +361,16 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **Quality and improvement are two switches.** `improve.quality` stops the scheduled check run, the
+  grading of turns and taking in the day's work; `improve.improvement` stops everything that writes
+  or tests changes: proposing and checking skills, reflection, the soul nudge and the improvement
+  loop. Both are on unless set to `false`, both are at the top of the Quality page, and neither
+  needs a restart. Next to them: how many runs go at once (`improve.at_once`, 4 unless set, now also
+  the default of `tenant improve loop --at-once`), a time limit for a night's improvement work
+  (`improve.time_limit`, none unless set; what was cut goes on the next night), and whether a
+  change the loop kept goes live by itself or asks first (`improve.approval`).
+  **Changed:** the background loop and "Run a loop" no longer look at `improve.auto_accept`, which is
+  for proposed skills only: a kept change goes live by itself unless `improve.approval` is `"ask"`.
 - **The day's work becomes checks by itself.** `tenant improve intake` looks at the jobs you gave the
   agent in the last 24 hours and makes checks without points of the ones that can be done again: the
   request stands on its own and the run used only tools a check run has. Turns in trouble go first,

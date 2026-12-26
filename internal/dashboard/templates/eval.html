@@ -13,6 +13,19 @@
 {{template "ui-off" "Quality checks aren't available on this Tenant."}}
 {{else}}
 
+{{with .Settings}}
+<div class="card">
+  {{template "eval-switch" (.Switch "quality")}}
+  {{template "eval-switch" (.Switch "improvement")}}
+  <form method="POST" action="/eval/limits" class="cronactions fl-updbar mt" data-on:submit__prevent__throttle.1s="@post('/eval/limits', {contentType:'form', retryMaxCount:0})">
+    <label>At once <input type="number" name="at_once" min="1" max="{{.AtOnceMax}}" value="{{.AtOnce}}" class="cinput short" required></label>
+    <label>Time limit <input type="text" name="time_limit" value="{{.TimeLimit}}" class="cinput short" placeholder="none"></label>
+    <label>Kept changes <select name="approval"><option value="allow">Apply</option><option value="ask"{{if .Ask}} selected{{end}}>Ask first</option></select></label>
+    <button type="submit" class="btn sm">Save</button>
+  </form>
+</div>
+{{end}}
+
 <div class="cards">
   <div class="card stat">
     <div class="stat-label">Quality score</div>
@@ -29,7 +42,7 @@
   </div>
   <div class="card stat">
     <div class="stat-label">Schedule</div>
-    <div class="stat-value small">{{.Sched.Desc}}</div>
+    <div class="stat-value small">{{if .Off "quality"}}off{{else}}{{.Sched.Desc}}{{end}}</div>
   </div>
 </div>
 
@@ -68,7 +81,7 @@
     <div class="cronactions">
       <form method="POST" action="/eval/skill/measure" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/skill/measure', {contentType:'form', retryMaxCount:0})">
         <input type="hidden" name="name" value="{{.Name}}">
-        <button type="submit" class="btn sm"{{if or (not $.CanMeasure) $.Measuring $.Sched.Running}} disabled{{end}}>Measure</button>
+        <button type="submit" class="btn sm"{{if or ($.Off "improvement") (not $.CanMeasure) $.Measuring $.Sched.Running}} disabled{{end}}>Measure</button>
       </form>
       {{if .Proposed}}
       <form method="POST" action="/skills/accept" class="inline" data-on:submit__prevent__throttle.1s="@post('/skills/accept', {contentType:'form', retryMaxCount:0})">
@@ -93,10 +106,10 @@
   <div class="card-head">Checks from your work{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
   <div class="cronactions">
     <form method="POST" action="/eval/check/draft" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/draft', {contentType:'form', retryMaxCount:0})">
-      <button type="submit" class="btn sm"{{if .Busy}} disabled{{end}}>Draft from good answers</button>
+      <button type="submit" class="btn sm"{{if or .Busy ($.Off "quality")}} disabled{{end}}>Draft from good answers</button>
     </form>
     <form method="POST" action="/eval/check/intake" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/intake', {contentType:'form', retryMaxCount:0})">
-      <button type="submit" class="btn sm"{{if .Busy}} disabled{{end}}>Take in today's work</button>
+      <button type="submit" class="btn sm"{{if or .Busy ($.Off "quality")}} disabled{{end}}>Take in today's work</button>
     </form>
     {{if .Drafting}}<span class="loading">Drafting</span>{{end}}
     {{if .TakingIn}}<span class="loading">Taking in</span>{{end}}
@@ -140,7 +153,7 @@
   <div class="card-head">Improvement loops{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
   <div class="cronactions">
     <form method="POST" action="/eval/loop/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/loop/run', {contentType:'form', retryMaxCount:0})">
-      <button type="submit" class="btn sm"{{if or .Running .NoChecks}} disabled{{end}}>Run a loop</button>
+      <button type="submit" class="btn sm"{{if or .Running .NoChecks ($.Off "improvement")}} disabled{{end}}>Run a loop</button>
     </form>
     {{if .Running}}<span class="loading">Running</span>{{end}}
     {{if .Failed}}<span class="risk">{{visibleText .Failed}}</span>{{end}}
@@ -181,7 +194,7 @@
 
 <div class="card">
   <div class="card-head">Run a check</div>
-  {{if .Sched.Live}}
+  {{if and .Sched.Live (not (.Off "quality"))}}
   <form method="POST" action="/eval/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/run', {contentType:'form', retryMaxCount:0})">
     <button type="submit" class="btn on">Run a quality check now</button>
   </form>
@@ -193,14 +206,14 @@
 
 <div class="card">
   <div class="card-head">Automatic checks</div>
-  <div class="dim mb">Now: <strong>{{.Sched.Desc}}</strong>{{if not .Sched.Live}} <span class="dim">(applies when Tenant next starts)</span>{{end}}</div>
+  <div class="dim mb">Now: <strong>{{if .Off "quality"}}off{{else}}{{.Sched.Desc}}{{end}}</strong>{{if not .Sched.Live}} <span class="dim">(applies when Tenant next starts)</span>{{end}}</div>
   <form method="POST" action="/eval/schedule" class="evalsched" data-on:submit__prevent__throttle.1s="@post('/eval/schedule', {contentType:'form', retryMaxCount:0})">
     <label><input type="radio" name="mode" value="every"{{if eq .Sched.Mode "every"}} checked{{end}}> Every
       <input type="text" name="spec_every" value="{{if eq .Sched.Mode "every"}}{{.Sched.Spec}}{{else}}24h{{end}}" class="cinput short" placeholder="24h"> (for example 24h, 12h)</label>
     <label><input type="radio" name="mode" value="at"{{if eq .Sched.Mode "at"}} checked{{end}}> Daily at
       <input type="text" name="spec_at" value="{{if eq .Sched.Mode "at"}}{{.Sched.Spec}}{{end}}" class="cinput short" placeholder="03:15"> (24-hour clock)</label>
     <label><input type="radio" name="mode" value="off"{{if eq .Sched.Mode "off"}} checked{{end}}> Off: only run checks by hand</label>
-    <button type="submit" class="btn">Save schedule</button>
+    <button type="submit" class="btn"{{if .Off "quality"}} disabled{{end}}>Save schedule</button>
   </form>
 </div>
 
@@ -229,3 +242,12 @@
 
 {{end}}
 </div>{{end}}
+
+{{define "eval-switch"}}<div class="soul-row">
+    <div class="nm">{{.Name}} <span class="dim">({{if .On}}On{{else}}Off{{end}}{{if not .Live}} · no background jobs{{end}})</span></div>
+    <form method="POST" action="/eval/switch" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/switch', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="group" value="{{.Group}}">
+      <input type="hidden" name="on" value="{{not .On}}">
+      <button type="submit" class="btn sm" aria-label="{{if .On}}Turn off{{else}}Turn on{{end}} {{.Name}}">{{if .On}}Turn off{{else}}Turn on{{end}}</button>
+    </form>
+  </div>{{end}}

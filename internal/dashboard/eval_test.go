@@ -91,6 +91,8 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 	forms := map[string]url.Values{
 		"/eval/schedule":            {"mode": {"every"}, "spec_every": {"12h"}},
 		"/eval/run":                 {},
+		"/eval/switch":              {"group": {"quality"}, "on": {"false"}},
+		"/eval/limits":              {"at_once": {"4"}, "approval": {"allow"}},
 		"/eval/quality-model":       {"kind": {"zai"}, "model": {"glm"}},
 		"/eval/quality-model/clear": {},
 		"/eval/check/accept":        {"id": {"own-a"}},

@@ -184,14 +184,16 @@ func (s *Server) SetEval(c EvalControl) { s.eval = c }
 
 func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /eval", s.handleEvalPage)
-	mux.HandleFunc("POST /eval/schedule", s.handleEvalScheduleForm)
-	mux.HandleFunc("POST /eval/run", s.handleEvalRunForm)
-	mux.HandleFunc("POST /eval/skill/measure", s.handleEvalSkillMeasureForm)
+	mux.HandleFunc("POST /eval/switch", s.handleEvalSwitchForm)
+	mux.HandleFunc("POST /eval/limits", s.handleEvalLimitsForm)
+	mux.HandleFunc("POST /eval/schedule", s.whenOn(QualityGroup, s.handleEvalScheduleForm))
+	mux.HandleFunc("POST /eval/run", s.whenOn(QualityGroup, s.handleEvalRunForm))
+	mux.HandleFunc("POST /eval/skill/measure", s.whenOn(ImprovementGroup, s.handleEvalSkillMeasureForm))
 	mux.HandleFunc("POST /eval/check/accept", s.handleEvalCheckAcceptForm)
 	mux.HandleFunc("POST /eval/check/dismiss", needConfirm(nil, s.handleEvalCheckDismissForm))
-	mux.HandleFunc("POST /eval/check/draft", s.handleEvalCheckDraftForm)
-	mux.HandleFunc("POST /eval/check/intake", s.handleEvalCheckIntakeForm)
-	mux.HandleFunc("POST /eval/loop/run", s.handleEvalLoopRunForm)
+	mux.HandleFunc("POST /eval/check/draft", s.whenOn(QualityGroup, s.handleEvalCheckDraftForm))
+	mux.HandleFunc("POST /eval/check/intake", s.whenOn(QualityGroup, s.handleEvalCheckIntakeForm))
+	mux.HandleFunc("POST /eval/loop/run", s.whenOn(ImprovementGroup, s.handleEvalLoopRunForm))
 	mux.HandleFunc("POST /eval/loop/apply", s.handleEvalLoopApplyForm)
 	mux.HandleFunc("POST /eval/loop/dismiss", needConfirm(nil, s.handleEvalLoopDismissForm))
 	mux.HandleFunc("POST /eval/quality-model", s.handleEvalQualityModelForm)
@@ -201,6 +203,7 @@ func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 type evalPageData struct {
 	layoutData
 	Configured    bool
+	Settings      *ImproveSettingsView
 	Sched         EvalScheduleView
 	Points        []EvalTrendPoint
 	Chart         template.HTML
@@ -215,6 +218,10 @@ type evalPageData struct {
 	Loops         *LoopsView
 	Err           string
 	Msg           string
+}
+
+func (d evalPageData) Off(group string) bool {
+	return d.Settings != nil && !d.Settings.Switch(group).On
 }
 
 func (s *Server) evalSkillRows() (rows []evalSkillRow, waiting int, canMeasure, measuring bool) {
@@ -258,6 +265,10 @@ func (s *Server) evalData() evalPageData {
 		return d
 	}
 	d.Configured = true
+	if c, ok := s.eval.(ImproveSettingsControl); ok {
+		v := c.ImproveSettings()
+		d.Settings = &v
+	}
 	d.QualityModel = s.eval.QualityModel()
 	d.Sched = s.eval.Schedule()
 	d.Points = s.eval.Trend()

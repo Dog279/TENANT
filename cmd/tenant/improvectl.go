@@ -155,11 +155,12 @@ func (e evidenceJobs) register(sched *improve.Scheduler) time.Duration {
 	if every := resolveEvalCadence(false, 0, e.cfg.IntakeEvery, e.log); every > 0 {
 		sched.Register(e.intake(every), every)
 	}
+	budget := &improveBudget{cfgDir: e.c.cfgDir}
 	if every := resolveEvalCadence(false, 0, e.cfg.CandidateEvery, e.log); every > 0 && e.skills != nil {
-		sched.Register(e.candidates(), every)
+		sched.Register(budgetedJob{e.candidates(budget), budget}, every)
 	}
 	if every := resolveEvalCadence(false, 0, e.cfg.LoopEvery, e.log); every > 0 && e.skills != nil {
-		sched.Register(loopJob{e.loop()}, every)
+		sched.Register(budgetedJob{loopJob{e.loop(budget)}, budget}, every)
 	}
 	nudge := resolveEvalCadence(false, 0, e.cfg.SoulNudgeEvery, e.log)
 	if nudge > 0 {

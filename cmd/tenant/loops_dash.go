@@ -36,7 +36,11 @@ func newDashLoops(ctx context.Context, c *commonFlags, pf *pluginFlags, st *skil
 		return nil
 	}
 	l := newImproveLoop(ctx, c, pf, st, router, log)
-	l.live, l.accept = live, func(context.Context) bool { return false }
+	l.live, l.accept = live, keptGoesLive(c.cfgDir)
+	l.stop = func() error {
+		_, err := mayImprove(c.cfgDir)
+		return err
+	}
 	return &dashLoops{l: l, base: ctx}
 }
 

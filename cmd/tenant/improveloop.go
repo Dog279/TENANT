@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -37,6 +38,7 @@ type improveLoop struct {
 	llm     func(context.Context) (model.LLM, string, error)
 	emb     model.Embedder
 	accept  func(context.Context) bool
+	stop    func() error
 	out     io.Writer
 }
 
@@ -84,10 +86,27 @@ func (l *improveLoop) once(ctx context.Context) (*loopRecord, error) {
 		return nil, err
 	}
 	if err := l.steps(ctx, rec, tasks, now); err != nil {
-		rec.Error = err.Error()
+		if !errors.Is(err, errImproveStopped) {
+			rec.Error = err.Error()
+		}
 		return rec, errors.Join(err, rec.save(l.dir()))
 	}
 	return rec, nil
+}
+
+func (l *improveLoop) mayGoOn() error {
+	if l.stop == nil {
+		return nil
+	}
+	return l.stop()
+}
+
+func (l *improveLoop) agents() int {
+	if l.atOnce > 0 {
+		return l.atOnce
+	}
+	ic, _ := savedImprove(l.cfgDir)
+	return ic.RunsAtOnce()
 }
 
 func (l *improveLoop) checks() ([]*eval.Task, error) {
@@ -214,6 +233,9 @@ func (l *improveLoop) stage(rec *loopRecord, state string, do func() error) erro
 	if slices.Index(loopStates, rec.State) > slices.Index(loopStates, state) {
 		return do()
 	}
+	if err := l.mayGoOn(); err != nil {
+		return err
+	}
 	rec.State = state
 	if err := rec.save(l.dir()); err != nil {
 		return err
@@ -313,7 +335,7 @@ func (l *improveLoop) side(ctx context.Context, name string, tasks []*eval.Task,
 			return sr.out[:1], err
 		}
 	}
-	gate := make(chan struct{}, max(l.atOnce, 1))
+	gate := make(chan struct{}, l.agents())
 	errs := make([]error, runs)
 	var wg sync.WaitGroup
 	var stop atomic.Bool
@@ -333,10 +355,15 @@ func (l *improveLoop) side(ctx context.Context, name string, tasks []*eval.Task,
 		}()
 	}
 	wg.Wait()
-	if err := errors.Join(errs...); err != nil {
+	if err := failedRuns(errs); err != nil {
 		return slices.DeleteFunc(sr.out, func(r *eval.Report) bool { return r == nil }), err
 	}
 	return sr.out, nil
+}
+
+func failedRuns(errs []error) error {
+	failed := slices.DeleteFunc(slices.Clone(errs), func(err error) bool { return errors.Is(err, errImproveStopped) })
+	return cmp.Or(errors.Join(failed...), errors.Join(errs...))
 }
 
 type sideRuns struct {
@@ -363,8 +390,11 @@ func (sr *sideRuns) one(ctx context.Context, n int) error {
 		}
 	}
 	if rep == nil {
+		err := sr.l.mayGoOn()
+		if err != nil {
+			return err
+		}
 		began := time.Now()
-		var err error
 		if rep, err = runEffectOnce(ctx, sr.l.run(sr.s.soul), sr.set, sr.only); err == nil {
 			err = everyCheckGraded(rep, sr.tasks)
 		}

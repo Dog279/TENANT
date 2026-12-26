@@ -21,7 +21,7 @@ cmd/tenant/commands.go:cmdMemory 71
 cmd/tenant/commands.go:cmdOS 65
 cmd/tenant/commands.go:cmdOrchestrate 116
 cmd/tenant/commands.go:cmdSQL 66
-cmd/tenant/commands.go:cmdTUI 769
+cmd/tenant/commands.go:cmdTUI 763
 cmd/tenant/commands.go:cmdToolTest 70
 cmd/tenant/commands.go:cmdWeb 74
 cmd/tenant/commands.go:cmdWiki 95
@@ -78,7 +78,7 @@ cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
 cmd/tenant/serve.go:serveOnce 516
 cmd/tenant/serve_subsystems.go:buildServeIMessage 85
-cmd/tenant/serve_subsystems.go:buildServeImprove 80
+cmd/tenant/serve_subsystems.go:buildServeImprove 74
 cmd/tenant/serve_subsystems.go:buildServeRelay 68
 cmd/tenant/service.go:cmdService 65
 cmd/tenant/sessionend_windows.go:watchSessionEnd 64

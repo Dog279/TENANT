@@ -431,6 +431,38 @@ if the work has source files, `files/`. Nothing in the YAML is rewritten: `work.
 `<id>.files`, the name `files/` gets in `<data>/eval-checks/proposed/`. It never overwrites a check.
 Then `accept` it like a drafted one; accepting and dismissing move the source folder with the file.
 
+## Quality and improvement: two switches
+
+The background jobs are in two groups, each with its own switch under `improve` in `config.json`
+and on the Quality page. A switch that is not set is on.
+
+| Switch | Jobs it stops when `false` |
+|---|---|
+| `improve.quality` | The scheduled check run (`eval-nightly`), the grading of turns (`grade`), taking in the day's work (`improve-intake`) |
+| `improve.improvement` | Proposing skills (`skill-induction`), reflection (`reflect`), the soul nudge (`soul-nudge`), the check of proposed skills (`candidate-check`), the improvement loop (`improve-loop`) |
+
+- **A switch works without a restart.** The saved setting is read before each job starts. A job that is
+  already running finishes, except `candidate-check` and an improvement loop started by the job or the
+  Quality page: those stop before their next run. While `config.json` cannot be read, neither group runs.
+- **Memory upkeep belongs to neither**: distilling, consolidating, the user profile and the protection of
+  facts behind good answers go on.
+- **Improvement measures for itself.** The loop and the skill check run their own checks before and after,
+  so they work with quality off. No new checks are taken in from the day's work then, and turns get no new
+  grades for the soul nudge to read.
+- On the Quality page the controls of a group that is off are greyed out, and their forms are refused. Accept,
+  Apply and Dismiss still work. Commands typed in a terminal (`tenant improve ...`, `tenant eval`) do not ask the switches.
+
+The improvement side has three more settings, on the same card:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `improve.at_once` | 4 | How many runs of a loop go at the same time, 1 to 4 |
+| `improve.time_limit` | none | A length such as `"6h"`: how long `candidate-check` and `improve-loop` may work, together, in the 24 hours from the first of them starting. Once it is used up no new run starts; a run already going finishes. The next night goes on where they stopped. The count starts again when Tenant restarts. A loop started by hand has no limit |
+| `improve.approval` | `"allow"` | `"allow"`: a change the loop kept goes live by itself. `"ask"`: it waits for Apply on the Quality page or `tenant improve loop apply`. `improve.auto_accept` is a separate setting, for proposed skills |
+
+A loop goes on only while the live checks, skills, instructions and models are the ones it began with; with
+`improve.intake_accept` on, new checks each night start a new loop instead.
+
 ## The improvement loop
 
 `tenant improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply]` runs one loop on your live checks
@@ -473,11 +505,12 @@ instructions in the agent's soul.
   kind falls by more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
   `refused`, when the change repeats a check's id, request or point, or takes the name of a skill that is
   not in use.
-- **Runs of one side can go at the same time.** `--at-once N` (1 to 4, default 1) runs that many
+- **Runs of one side can go at the same time.** `--at-once N` (1 to 4; without it `improve.at_once`, 4 unless set) runs that many
   runs of the baseline, or of the change, side by side, when the model server can take it. The
   first run with the change always goes alone, so a change that is no better is dropped after
   one run.
-- **A kept change waits for you**, unless `--yes-apply` was given. `tenant improve loop apply <time>`
+- **A change kept by a loop from the command line waits for you**, unless `--yes-apply` was given. One kept by the
+  background job or by "Run a loop" goes live by itself unless `improve.approval` is `"ask"`. `tenant improve loop apply <time>`
   makes it live, `dismiss <time>` turns it down. The old text of a skill stays in its history; the old
   instructions are in the record. It is not applied over a skill or instructions that were edited after
   the loop began. A running `tenant serve` reads instructions applied from the command line when it
@@ -488,7 +521,7 @@ instructions in the agent's soul.
   each stage took. `tenant improve loop list` and `show <time>` print them.
 - **On the Quality page** the card "Improvement loops" lists the newest 20 with their state, the change and the
   counts of each run. A waiting change has Apply and Dismiss there, and "Run a loop" starts one on all your live
-  checks; what it keeps waits for you. A change applied there is in use at once. An unfinished loop that no
+  checks. A change applied there is in use at once. An unfinished loop that no
   process is working on shows as stopped; "Run a loop" goes on with it when it was on the same checks.
 - **It can be stopped.** Run it again with the same checks and it goes on where it was. Finished runs
   and comparisons are not done again. The runs are in `skill-effect-runs.jsonl`, found by a digest of the checks, the skills, the instructions, the agent's
@@ -502,8 +535,8 @@ instructions in the agent's soul.
 - One loop at a time in a data folder. A lock file, `eval-artifacts/loop.lock`, holds the others off; the
   system lets go of it when the process ends, however it ends.
 - **In the background:** `improve.loop_every` (for example `"24h"`; off by default) runs one loop a pass
-  on all your live checks, as the job `improve-loop`. A kept change goes live by itself only when
-  `improve.auto_accept` allows it. The other self-improvement jobs wait while it runs.
+  on all your live checks, as the job `improve-loop`. A kept change goes live by itself
+  unless `improve.approval` is `"ask"`, and `improve.time_limit` bounds a night. The other self-improvement jobs wait while it runs.
 - The reader, the writer of the change and the judge of the comparisons are the model that grades turns: the agent's own, or the quality
   model when the saved `egress` permission is allow.
 

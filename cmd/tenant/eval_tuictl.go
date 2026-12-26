@@ -31,6 +31,9 @@ func (e evalTUIControl) Status() string {
 		_, _, desc = resolveEvalDue(false, 0, lc.Improve.EvalEvery, lc.Improve.EvalAt, nil)
 		note = " — self-improve loop off this session; schedule applies next launch"
 	}
+	if switchedOff(e.cfgDir, improveConfig.QualityOn) {
+		note += " — quality is switched off, so nothing runs"
+	}
 
 	last := "never"
 	dir := filepath.Join(e.dataDir, "eval-artifacts")
@@ -100,6 +103,9 @@ func (e evalTUIControl) Off() (string, error) {
 func (e evalTUIControl) RunNow() (string, error) {
 	if e.sched == nil {
 		return "", fmt.Errorf("the improve scheduler is off this session (--self-improve)")
+	}
+	if switchedOff(e.cfgDir, improveConfig.QualityOn) {
+		return "", fmt.Errorf("quality is switched off (improve.quality)")
 	}
 	if e.sched.Pending() {
 		return "eval already queued — it fires at the next scheduler tick (a start line will appear in the feed)", nil
