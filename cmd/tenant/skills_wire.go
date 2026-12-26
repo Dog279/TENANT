@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -51,6 +52,7 @@ type skillTool struct {
 	st      *skills.Store
 	emb     model.Embedder
 	agentID string
+	readAs  string
 	tools   toolLister
 }
 
@@ -92,7 +94,7 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 	if err != nil {
 		return "invalid arguments: " + err.Error(), true, nil
 	}
-	sk, err := t.st.GetByName(ctx, t.agentID, name)
+	sk, err := t.st.GetByName(ctx, cmp.Or(t.readAs, t.agentID), name)
 	switch {
 	case err != nil:
 		return "skill read failed: " + err.Error(), true, nil

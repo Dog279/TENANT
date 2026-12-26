@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -651,7 +652,7 @@ func (r *TeamRuntime) agentTools(id string, own ...*toolMux) (composite, func())
 	local.Add("team", orchestra.CommsTool{Bus: r.cfg.Bus, Self: id})
 	local.Add("memory", memoryTool{sem: r.cfg.Stores.semantic, emb: r.cfg.Embedder, embedderID: r.cfg.EmbedderID, agentID: id})
 	if r.cfg.Skills != nil {
-		local.Add("skills", skillTool{st: r.cfg.Skills, emb: r.cfg.Embedder, agentID: id})
+		local.Add("skills", skillTool{st: r.cfg.Skills, emb: r.cfg.Embedder, agentID: id, readAs: r.cfg.OrchID})
 	}
 	closeTools := func() {}
 	if r.cfg.Web {
@@ -694,7 +695,7 @@ func (r *TeamRuntime) skillRetriever(id string) agent.SkillRetriever {
 	if r.cfg.Skills == nil {
 		return nil
 	}
-	return skillRetriever{st: r.cfg.Skills, agentID: id}
+	return skillRetriever{st: r.cfg.Skills, agentID: cmp.Or(r.cfg.OrchID, id)}
 }
 
 func (r *TeamRuntime) finish(m *member, status, result string, flow agent.Flow) {
