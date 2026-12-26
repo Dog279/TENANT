@@ -121,15 +121,12 @@ func (h *Harness) runWork(ctx context.Context, t *Task) TaskResult {
 		return res
 	}
 	if err != nil {
-		res.runFailed(err)
+		res.runUngraded(cmp.Or(classifyRunError(err), "run"), err)
 		return res
 	}
 	if len(out.Files) == 0 {
 		const why = "the run delivered no files"
-		res.Failures = []string{why}
-		for _, p := range t.Expected.Points {
-			res.Points = append(res.Points, PointResult{Point: p, Why: why})
-		}
+		res.Failures, res.Points = []string{why}, t.failedPoints(why)
 		return res
 	}
 	wg, ok := h.Grader.(WorkGrader)
@@ -138,7 +135,7 @@ func (h *Harness) runWork(ctx context.Context, t *Task) TaskResult {
 		return res
 	}
 	points, err := wg.GradeWork(ctx, t, out.Response, out.Files)
-	res.scorePoints(points, err)
+	res.scorePoints(t, points, err)
 	return res
 }
 

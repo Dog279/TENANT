@@ -361,6 +361,14 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **Some points of your own checks are held back, and a measured skill shows two gains.** A
+  check can name points to hold back (`expected.hidden`); without a list, about half of the
+  checks are held back whole, by id. `tenant improve effect`, the Quality page and the
+  `candidate-check` job give the checks gained on the shown points and on the held-back ones,
+  and a proposed skill goes live by itself only when the held-back ones did not fall by more
+  than one check. `tenant improve check grade <id> --files <folder>` grades delivered files
+  against a work check without running it. A work check whose run ends with an error is now
+  ungraded, not failed.
 - **A quality check can be graded on the files a run delivers.** A check of your own can have a
   `work` block: a folder of source files beside it and a time limit of its own (four hours
   unless set). Its points, up to 60, are graded against the delivered files, read as text

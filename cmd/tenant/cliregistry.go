@@ -167,7 +167,7 @@ func cliCommands() []*cliCommand {
 			Summary: "mark the last turn good (the self-improvement success signal)"},
 		{Names: []string{"undo"}, Section: "memory", Run: func(ctx context.Context, args []string) error { return cmdFeedback(ctx, args, "undo") },
 			Summary: "mark the last turn bad (suspends trusted skill auto-accept)"},
-		{Names: []string{"improve"}, Section: "memory", Run: cmdImprove, Sub: []string{"evidence", "grade", "effect", "check"}, Flags: []string{"--cases", "--max", "--runs", "--run", "--marked"},
+		{Names: []string{"improve"}, Section: "memory", Run: cmdImprove, Sub: []string{"evidence", "grade", "effect", "check"}, Flags: []string{"--cases", "--max", "--runs", "--run", "--marked", "--files", "--quality-model", "--json"},
 			Summary: "grade recent turns, show what the self-improvement jobs see, measure what a skill is worth, make checks from your own work",
 			Rows: []cmdreg.Row{
 				{Syntax: "improve evidence [--cases N]", Desc: "recent turns as the self-improvement jobs see them, the most troubled first"},
@@ -178,6 +178,7 @@ func cliCommands() []*cliCommand {
 				{Syntax: "improve check import <folder>", Desc: "bring in a check from a folder with check.yaml and its source files in files/; it waits for your OK"},
 				{Syntax: "improve check list", Desc: "the checks made from your own work: the proposed ones and the live ones"},
 				{Syntax: "improve check show|accept|dismiss <id>", Desc: "read a check's prompt and points, make a proposed one live, or set one aside"},
+				{Syntax: "improve check grade <id> --files <folder> [--quality-model M] [--json]", Desc: "grade a folder of delivered files against a work check, point by point, without running it"},
 			}},
 		{Names: []string{"skills"}, Section: "memory", Run: cmdSkills,
 			Sub:     []string{"list", "show", "import", "export", "trust", "untrust", "seed", "auto"},

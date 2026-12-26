@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"tenant/internal/model"
@@ -124,7 +125,7 @@ func TestRunWork_WithoutAVerdict(t *testing.T) {
 	}{
 		{"no runner", nil, fakeWorkGrader{}, true, false, 0, "work checks are switched off"},
 		{"no files", delivering(WorkOutcome{Response: "done"}, nil), fakeWorkGrader{}, false, false, 3, "the run delivered no files"},
-		{"a broken run", delivering(oneFile, errors.New("boom")), fakeWorkGrader{}, false, false, 3, "agent run error: boom"},
+		{"a broken run", delivering(oneFile, errors.New("boom")), fakeWorkGrader{}, false, true, 0, "UNGRADED (run) - boom"},
 		{"a model that is down", delivering(WorkOutcome{}, model.ErrEndpointDown), fakeWorkGrader{}, false, true, 0, "UNGRADED (endpoint)"},
 		{"a grader that fails", good, fakeWorkGrader{err: errors.New("down")}, false, true, 0, "down"},
 		{"a grader for answers only", good, fakePointGrader{passed: 3}, false, true, 0, "cannot grade delivered files"},
@@ -228,4 +229,17 @@ func TestRenderFiles_NamesNotesAndCuts(t *testing.T) {
 	if strings.Count(got, "é") != maxWorkTotalChars || strings.Count(got, "[… 5 more characters not shown]") != 3 || !strings.HasSuffix(got, "## 4\n[… 4 more characters not shown]") {
 		t.Fatalf("%d characters kept, ends %q", strings.Count(got, "é"), got[len(got)-80:])
 	}
+}
+
+func TestRunWork_PastItsTimeLimitFailsEveryPoint(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := &Harness{Grader: fakeWorkGrader{}, WorkRunner: func(ctx context.Context, _ *Task) (WorkOutcome, error) {
+			<-ctx.Done()
+			return oneFile, ctx.Err()
+		}}
+		res := h.runOne(context.Background(), workTask(3))
+		if res.Ungraded || res.Passed || res.ErrorClass != "" || len(res.Points) != 3 || passedPoints(res.Points) != 0 || !strings.Contains(fmt.Sprint(res.Failures), "timed out after 4h") {
+			t.Fatalf("past the limit = %+v", res)
+		}
+	})
 }

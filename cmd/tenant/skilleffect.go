@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -64,18 +65,20 @@ func openEvalTaskWith(ctx context.Context, set *skills.Store, agentID string, t 
 }
 
 type skillEffect struct {
-	Skill    string   `json:"skill"`
-	Digest   string   `json:"digest"`
-	TS       string   `json:"ts"`
-	Without  float64  `json:"without"`
-	With     float64  `json:"with"`
-	Delta    float64  `json:"delta"`
-	Gain     float64  `json:"gain,omitempty"`
-	Compared int      `json:"compared"`
-	Runs     int      `json:"runs,omitempty"`
-	Better   []string `json:"better,omitempty"`
-	Worse    []string `json:"worse,omitempty"`
-	Refused  string   `json:"refused,omitempty"`
+	Skill          string   `json:"skill"`
+	Digest         string   `json:"digest"`
+	TS             string   `json:"ts"`
+	Without        float64  `json:"without"`
+	With           float64  `json:"with"`
+	Delta          float64  `json:"delta"`
+	Gain           float64  `json:"gain,omitempty"`
+	GainHidden     float64  `json:"gain_held_back,omitempty"`
+	Compared       int      `json:"compared"`
+	ComparedHidden int      `json:"compared_held_back,omitempty"`
+	Runs           int      `json:"runs,omitempty"`
+	Better         []string `json:"better,omitempty"`
+	Worse          []string `json:"worse,omitempty"`
+	Refused        string   `json:"refused,omitempty"`
 }
 
 type effectRunLine struct {
@@ -116,7 +119,7 @@ func saveEffectRun(artifactDir string, l effectRunLine, rep *eval.Report) error 
 	for _, r := range rep.Results {
 		points := make([]eval.PointResult, len(r.Points))
 		for i, p := range r.Points {
-			points[i].Passed = p.Passed
+			points[i].Passed, points[i].Hidden = p.Passed, p.Hidden
 		}
 		l.Checks = append(l.Checks, eval.TaskResult{TaskID: r.TaskID, Passed: r.Passed, Score: r.Score, Ungraded: r.Ungraded, Skipped: r.Skipped, Points: points})
 	}
@@ -148,13 +151,18 @@ func (e skillEffect) Line() string {
 	if e.Runs > 1 {
 		times = fmt.Sprintf("%d times", e.Runs)
 	}
-	return fmt.Sprintf("%s: %+.1f points and %+.1f checks passed a run over %d checks, each side run %s (with it %.1f, without it %.1f); better: %s; worse: %s",
-		e.Skill, e.Delta, e.Gain, e.Compared, times, e.With, e.Without, list(e.Better), list(e.Worse))
+	gains := fmt.Sprintf("%+.1f checks passed a run over %d checks", e.Gain, e.Compared)
+	if e.ComparedHidden > 0 {
+		gains = fmt.Sprintf("%+.1f checks a run on %d shown, %+.1f on %d held back", e.Gain, e.Compared, e.GainHidden, e.ComparedHidden)
+	}
+	return fmt.Sprintf("%s: %+.1f points and %s, each side run %s (with it %.1f, without it %.1f); better: %s; worse: %s",
+		e.Skill, e.Delta, gains, times, e.With, e.Without, list(e.Better), list(e.Worse))
 }
 
 type checkTally struct {
 	runs, passed int
 	score        float64
+	hidden       bool
 }
 
 func tallyChecks(reports []*eval.Report) map[string]checkTally {
@@ -165,24 +173,25 @@ func tallyChecks(reports []*eval.Report) map[string]checkTally {
 				continue
 			}
 			if len(r.Points) == 0 {
-				addTally(out, r.TaskID, r.Passed, r.Score)
+				addTally(out, r.TaskID, r.Passed, false, r.Score)
 			}
 			for i, p := range r.Points {
 				score := 0.0
 				if p.Passed {
 					score = 100
 				}
-				addTally(out, fmt.Sprintf("%s#%d", r.TaskID, i+1), p.Passed, score)
+				addTally(out, fmt.Sprintf("%s#%d", r.TaskID, i+1), p.Passed, p.Hidden, score)
 			}
 		}
 	}
 	return out
 }
 
-func addTally(tallies map[string]checkTally, id string, passed bool, score float64) {
+func addTally(tallies map[string]checkTally, id string, passed, hidden bool, score float64) {
 	t := tallies[id]
 	t.runs++
 	t.score += score
+	t.hidden = t.hidden || hidden
 	if passed {
 		t.passed++
 	}
@@ -203,13 +212,19 @@ func compareSkillRuns(without, with []*eval.Report) skillEffect {
 		}
 	}
 	slices.Sort(ids)
-	e := skillEffect{Compared: len(ids), Runs: len(with)}
+	e := skillEffect{Runs: len(with)}
 	for _, id := range ids {
 		ta, tb := a[id], b[id]
 		e.Without += ta.score / float64(ta.runs)
 		e.With += tb.score / float64(tb.runs)
 		moved := float64(tb.passed)/float64(tb.runs) - float64(ta.passed)/float64(ta.runs)
-		e.Gain += moved
+		if ta.hidden || tb.hidden {
+			e.GainHidden += moved
+			e.ComparedHidden++
+		} else {
+			e.Gain += moved
+			e.Compared++
+		}
 		switch {
 		case moved > 0.5:
 			e.Better = append(e.Better, id)
@@ -217,13 +232,16 @@ func compareSkillRuns(without, with []*eval.Report) skillEffect {
 			e.Worse = append(e.Worse, id)
 		}
 	}
-	if e.Compared > 0 {
-		e.Without /= float64(e.Compared)
-		e.With /= float64(e.Compared)
+	e.Gain, e.GainHidden = roundGain(e.Gain), roundGain(e.GainHidden)
+	if len(ids) > 0 {
+		e.Without /= float64(len(ids))
+		e.With /= float64(len(ids))
 		e.Delta = e.With - e.Without
 	}
 	return e
 }
+
+func roundGain(sum float64) float64 { return math.Round(sum*1e6) / 1e6 }
 
 func skillSets(ctx context.Context, st *skills.Store, agentID, name string) (without, with *skills.Store, target *skills.Skill, err error) {
 	all, err := st.List(ctx, skills.ListFilter{AgentID: agentID, IncludeDisabled: true})
@@ -348,7 +366,7 @@ func measureSkillEffect(ctx context.Context, artifactDir string, st *skills.Stor
 	}
 	e := compareSkillRuns(reports["without"], reports["with"])
 	e.Skill, e.Digest, e.TS = target.Name, digest, time.Now().UTC().Format(time.RFC3339)
-	if e.Compared == 0 {
+	if e.Compared+e.ComparedHidden == 0 {
 		return e, fmt.Errorf("no check was graded in both runs, so there is nothing to compare")
 	}
 	return e, nil
@@ -442,7 +460,8 @@ func (m *skillEffects) views() map[string]dashboard.SkillEffectView {
 			out[name] = dashboard.SkillEffectView{Failed: "Not checked: " + e.Refused + "."}
 			continue
 		}
-		v := dashboard.SkillEffectView{Measured: true, Delta: e.Delta, Compared: e.Compared, Runs: max(e.Runs, 1), Better: e.Better, Worse: e.Worse, When: e.TS}
+		v := dashboard.SkillEffectView{Measured: true, Delta: e.Delta, Gain: e.Gain, GainHeldBack: e.GainHidden, Compared: e.Compared + e.ComparedHidden, HeldBack: e.ComparedHidden,
+			Runs: max(e.Runs, 1), Better: e.Better, Worse: e.Worse, When: e.TS}
 		if ts, err := time.Parse(time.RFC3339, e.TS); err == nil {
 			v.When = ts.Local().Format("2006-01-02 15:04")
 		}

@@ -201,3 +201,94 @@ func TestRunLive_ARunThatFailsBeforeGradingFailsEveryPoint(t *testing.T) {
 		t.Fatalf("a missed gate = %+v", res)
 	}
 }
+
+func TestLoadTask_Hidden(t *testing.T) {
+	good := "expected:\n  points: [a, b, c]\n"
+	for _, tc := range []struct{ name, extra, wantErr string }{
+		{"two of three", good + "  hidden: [3, 1]\n", ""},
+		{"an empty list", good + "  hidden: []\n", ""},
+		{"no points", "expected:\n  rubric: {criterion: good}\n  rubric_min_score: 3\n  hidden: [1]\n", "requires expected.points"},
+		{"zero", good + "  hidden: [0]\n", "holds 0, but the points are 1 to 3"},
+		{"past the end", good + "  hidden: [4]\n", "holds 4, but the points are 1 to 3"},
+		{"twice", good + "  hidden: [2, 2]\n", "holds 2 twice"},
+		{"all of them", good + "  hidden: [1, 2, 3]\n", "at least one must stay shown"},
+	} {
+		_, err := LoadTask([]byte(pointsYAML("own-x", tc.extra)), "x.yaml")
+		if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+			t.Errorf("%s: err = %v, want %q", tc.name, err, tc.wantErr)
+		}
+	}
+}
+
+func hiddenOf(task *Task) string {
+	var out []int
+	for n := range len(task.Expected.Points) + 2 {
+		if task.PointHidden(n) {
+			out = append(out, n)
+		}
+	}
+	return fmt.Sprint(out)
+}
+
+func TestPointHidden(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		points   int
+		hidden   []int
+		want     string
+	}{
+		{"a list", "own-b", 4, []int{4, 2}, "[2 4]"},
+		{"a list beats the id", "own-a", 4, []int{1}, "[1]"},
+		{"an empty list beats the id", "own-a", 4, []int{}, "[]"},
+		{"an id with an odd hash", "own-a", 3, nil, "[1 2 3]"},
+		{"an id with an even hash", "own-b", 3, nil, "[]"},
+		{"no points", "own-a", 0, nil, "[]"},
+	} {
+		task := pointsTask(tc.points)
+		task.ID, task.Expected.Hidden = tc.id, tc.hidden
+		if got := hiddenOf(task); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+func hiddenResults(points []PointResult) string {
+	var out []int
+	for i, p := range points {
+		if p.Hidden {
+			out = append(out, i+1)
+		}
+	}
+	return fmt.Sprint(out)
+}
+
+func TestHiddenPoints_AreMarkedAndStillCount(t *testing.T) {
+	ctx := context.Background()
+	task := pointsTask(8)
+	task.Expected.Hidden = []int{4, 6, 8}
+	res := pointsHarness(fakePointGrader{passed: 5}).runOne(ctx, task)
+	if hiddenResults(res.Points) != "[4 6 8]" || res.Score != 62.5 {
+		t.Fatalf("graded = %+v", res)
+	}
+	var out strings.Builder
+	WriteTerminal(&out, &Report{Subset: SubsetOwn, Results: []TaskResult{res}})
+	if want := "points 5/8 (shown 4/5, held back 1/3)\n"; !strings.Contains(out.String(), want) {
+		t.Errorf("the report lacks %q:\n%s", want, out.String())
+	}
+	if got := PointsSummary([]PointResult{{Passed: true}, {}}); got != "points 1/2" {
+		t.Errorf("with nothing held back: %q", got)
+	}
+	task.Expected.MustCall = []ExpectedToolCall{{Tool: "os_exec"}}
+	if res := pointsHarness(fakePointGrader{passed: 8}).runOne(ctx, task); len(res.Points) != 8 || hiddenResults(res.Points) != "[4 6 8]" {
+		t.Errorf("a missed gate = %+v", res)
+	}
+
+	work := workTask(4)
+	work.Expected.Hidden = []int{2}
+	for name, delivered := range map[string]WorkOutcome{"files": oneFile, "no files": {Response: "done"}} {
+		res := (&Harness{Grader: fakeWorkGrader{}, WorkRunner: delivering(delivered, nil)}).runOne(ctx, work)
+		if len(res.Points) != 4 || hiddenResults(res.Points) != "[2]" {
+			t.Errorf("work, %s = %+v", name, res)
+		}
+	}
+}

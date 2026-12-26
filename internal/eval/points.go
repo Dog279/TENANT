@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"slices"
 	"strings"
 
 	"tenant/internal/model"
@@ -14,6 +16,47 @@ type PointResult struct {
 	Point  string `json:"point"`
 	Passed bool   `json:"passed"`
 	Why    string `json:"why,omitempty"`
+	Hidden bool   `json:"hidden,omitempty"`
+}
+
+func (t *Task) validateHidden() error {
+	hidden, points := t.Expected.Hidden, len(t.Expected.Points)
+	if hidden == nil {
+		return nil
+	}
+	if points == 0 {
+		return errors.New("task: expected.hidden requires expected.points")
+	}
+	for i, n := range hidden {
+		if n < 1 || n > points {
+			return fmt.Errorf("task: expected.hidden holds %d, but the points are 1 to %d", n, points)
+		}
+		if slices.Contains(hidden[:i], n) {
+			return fmt.Errorf("task: expected.hidden holds %d twice", n)
+		}
+	}
+	if len(hidden) == points {
+		return errors.New("task: expected.hidden holds every point, at least one must stay shown")
+	}
+	return nil
+}
+
+func (t *Task) PointHidden(n int) bool {
+	if n < 1 || n > len(t.Expected.Points) {
+		return false
+	}
+	if t.Expected.Hidden != nil {
+		return slices.Contains(t.Expected.Hidden, n)
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(t.ID))
+	return h.Sum32()%2 == 1
+}
+
+func (t *Task) MarkHidden(points []PointResult) {
+	for i := range points {
+		points[i].Hidden = t.PointHidden(i + 1)
+	}
 }
 
 type PointGrader interface {
@@ -119,14 +162,15 @@ func (h *Harness) gradePoints(ctx context.Context, t *Task, response string, cal
 		return
 	}
 	points, err := pg.GradePoints(ctx, t, response, calls)
-	res.scorePoints(points, err)
+	res.scorePoints(t, points, err)
 }
 
-func (r *TaskResult) scorePoints(points []PointResult, err error) {
+func (r *TaskResult) scorePoints(t *Task, points []PointResult, err error) {
 	if err != nil {
 		r.judgeUnusable(err)
 		return
 	}
+	t.MarkHidden(points)
 	r.Points = points
 	r.Passed = passedPoints(points) == len(points)
 	r.Score = 100 * float64(passedPoints(points)) / float64(len(points))
@@ -149,11 +193,28 @@ func passedPoints(points []PointResult) int {
 	return n
 }
 
+func PointsSummary(points []PointResult) string {
+	shown := slices.DeleteFunc(slices.Clone(points), func(p PointResult) bool { return p.Hidden })
+	passed, passedShown := passedPoints(points), passedPoints(shown)
+	line := fmt.Sprintf("points %d/%d", passed, len(points))
+	if held := len(points) - len(shown); held > 0 {
+		line += fmt.Sprintf(" (shown %d/%d, held back %d/%d)", passedShown, len(shown), passed-passedShown, held)
+	}
+	return line
+}
+
+func (t *Task) failedPoints(why string) []PointResult {
+	var out []PointResult
+	for _, p := range t.Expected.Points {
+		out = append(out, PointResult{Point: p, Why: why})
+	}
+	t.MarkHidden(out)
+	return out
+}
+
 func (r *TaskResult) failAllPoints(t *Task) {
 	if r.Passed || r.Ungraded || r.Skipped || len(r.Points) > 0 {
 		return
 	}
-	for _, p := range t.Expected.Points {
-		r.Points = append(r.Points, PointResult{Point: p, Why: "the run failed before the points were graded"})
-	}
+	r.Points = t.failedPoints("the run failed before the points were graded")
 }

@@ -172,3 +172,39 @@ func TestCandidateJob_RefusesASkillThatNamesAQualityCheck(t *testing.T) {
 		t.Errorf("the refusal was not recorded: %+v", e)
 	}
 }
+
+func TestCandidateBetter_HeldBackPointsMayNotFall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		e    skillEffect
+		want bool
+	}{
+		{"a clear gain, nothing held back", skillEffect{Gain: 2, Compared: 9}, true},
+		{"held back fell by half a check", skillEffect{Gain: 3, GainHidden: -0.5, ComparedHidden: 9}, true},
+		{"held back fell by one", skillEffect{Gain: 3, GainHidden: -1, ComparedHidden: 9}, true},
+		{"held back fell by two", skillEffect{Gain: 3, GainHidden: -2, ComparedHidden: 9}, false},
+		{"no gain", skillEffect{Gain: 1.7, GainHidden: 4, ComparedHidden: 9}, false},
+	} {
+		if got := candidateBetter(tc.e); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestCandidateJob_AGainOnlyOnWhatWasShownWaits(t *testing.T) {
+	ctx, st, calls := context.Background(), effectStore(t), 0
+	job := candidateJobFor(t, st, t.TempDir(), &calls, 0, true)
+	job.run = func(ctx context.Context, set *skills.Store, _ map[string]bool) (*eval.Report, error) {
+		has, _ := set.GetByName(ctx, evalSkillAgent, "candidate")
+		return effectReport(splitPoints(4, 2, func(n int) bool { return (n < 4) == (has != nil) })), nil
+	}
+	res, err := job.Run(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sk, _ := st.GetByName(ctx, "main", "candidate")
+	const want = "it gained on the checks it could be taught from and lost on the ones held back, so it waits for you"
+	if sk.Status != skills.StatusProposed || res.Details["outcome"] != want || res.Details["gain"] != 4.0 || res.Details["gain_held_back"] != -2.0 {
+		t.Errorf("status=%s details=%+v", sk.Status, res.Details)
+	}
+}

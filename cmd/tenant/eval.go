@@ -63,10 +63,7 @@ func cmdEval(ctx context.Context, args []string) error {
 	fs.BoolVar(&listOnly, "list", false, "list tasks in the subset and exit (no run)")
 	fs.BoolVar(&compactionMode, "compaction", false, "score the context-compaction compressor's fidelity (needle/continuation/drift) vs the configured model — TEN-99 baseline; ignores --subset")
 	fs.BoolVar(&jOpts.gateOnly, "gate-only", false, "live mode: skip the Quality model, score on the deterministic gate only (answer QUALITY is not graded)")
-	fs.StringVar(&jOpts.model, "quality-model", "", "the Quality model for this run: which model grades eval answers (default: the planner / main-agent model, or the saved /eval model choice). A cloud model here needs the key env var below.")
-	fs.StringVar(&jOpts.kind, "quality-kind", "", "the Quality model's provider kind: anthropic|openai|zai|grok|… (default anthropic). Selects the backend + default endpoint/key-env. (TEN-91)")
-	fs.StringVar(&jOpts.endpoint, "quality-endpoint", "", "the Quality model's API endpoint (default: the provider's, e.g. https://api.anthropic.com)")
-	fs.StringVar(&jOpts.keyEnv, "quality-key-env", "ANTHROPIC_API_KEY", "env var holding the Quality model's API key (never stored or printed)")
+	bindQualityModel(fs, &jOpts)
 	fs.StringVar(&baselineWrite, "baseline-write", "", "after the run, write a baseline snapshot (per-task scores) to this path")
 	fs.StringVar(&baselineFrom, "baseline-from", "", "build the regression baseline from an EXISTING run artifact (eval-*.json) - no run needed; writes <data>/eval-artifacts/baseline.<subset>.json and arms the nightly gate without a fresh 3h eval")
 	fs.StringVar(&baselineCheck, "baseline-check", "", "after the run, compare to the baseline at this path (paired-bootstrap 95% CI; non-zero exit on regression)")
@@ -170,6 +167,13 @@ func cmdEval(ctx context.Context, args []string) error {
 			rep.Aggregates.PassCount+rep.Aggregates.FailCount)
 	}
 	return nil
+}
+
+func bindQualityModel(fs *flag.FlagSet, jOpts *qualityOpts) {
+	fs.StringVar(&jOpts.model, "quality-model", "", "the Quality model for this run: which model grades eval answers (default: the planner / main-agent model, or the saved /eval model choice). A cloud model here needs the key env var below.")
+	fs.StringVar(&jOpts.kind, "quality-kind", "", "the Quality model's provider kind: anthropic|openai|zai|grok|… (default anthropic). Selects the backend + default endpoint/key-env. (TEN-91)")
+	fs.StringVar(&jOpts.endpoint, "quality-endpoint", "", "the Quality model's API endpoint (default: the provider's, e.g. https://api.anthropic.com)")
+	fs.StringVar(&jOpts.keyEnv, "quality-key-env", "ANTHROPIC_API_KEY", "env var holding the Quality model's API key (never stored or printed)")
 }
 
 func handleBaseline(rep *eval.Report, writePath, checkPath, judgeProfile string) error {
@@ -526,12 +530,9 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		h.RouteClassifier = route.NewSupra(cfg.Endpoint, cfg.Model, time.Duration(cfg.TimeoutMS)*time.Millisecond)
 	}
 	log := newLogger().With("source", "eval")
-	router, err := buildRouter(c, log)
+	router, err := evalRouter(c, log)
 	if err != nil {
-		return nil, fmt.Errorf("eval: build router: %w", err)
-	}
-	if c.lc != nil {
-		installFallbackChain(router, c.cfgDir, c.lc, c.planCeiling, log)
+		return nil, err
 	}
 	if sub == eval.SubsetVision {
 		pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -632,31 +633,45 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		return cleanup, nil
 	}
 
-	if jOpts.model == "" {
-		plannerLLM, plannerProf, perr := router.LLMForRole(ctx, model.RolePlanner)
-		if perr != nil {
-			cleanup()
-			return nil, fmt.Errorf("eval: resolve planner as default judge: %w", perr)
-		}
-		evalNote("Quality model = the planner model %q (grades its own answers; pass --quality-model <id> for a separate grader).", plannerProf.Model)
-		h.Grader = &eval.LLMJudge{LLM: plannerLLM, Profile: plannerProf}
-		return cleanup, nil
-	}
-
-	if err := attachQualityModel(router, jOpts); err != nil {
+	h.Grader, err = qualityGrader(ctx, router, jOpts)
+	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	judgeLLM, judgeProf, jerr := router.LLMForRole(ctx, model.RoleJudge)
-	if jerr != nil {
-		cleanup()
-		return nil, fmt.Errorf("eval: resolve override judge: %w", jerr)
+	return cleanup, nil
+}
+
+func evalRouter(c *commonFlags, log *slog.Logger) (*model.Router, error) {
+	router, err := buildRouter(c, log)
+	if err != nil {
+		return nil, fmt.Errorf("eval: build router: %w", err)
+	}
+	if c.lc != nil {
+		installFallbackChain(router, c.cfgDir, c.lc, c.planCeiling, log)
+	}
+	return router, nil
+}
+
+func qualityGrader(ctx context.Context, router *model.Router, jOpts qualityOpts) (*eval.LLMJudge, error) {
+	if jOpts.model == "" {
+		plannerLLM, plannerProf, err := router.LLMForRole(ctx, model.RolePlanner)
+		if err != nil {
+			return nil, fmt.Errorf("eval: resolve planner as default judge: %w", err)
+		}
+		evalNote("Quality model = the planner model %q (grades its own answers; pass --quality-model <id> for a separate grader).", plannerProf.Model)
+		return &eval.LLMJudge{LLM: plannerLLM, Profile: plannerProf}, nil
+	}
+	if err := attachQualityModel(router, jOpts); err != nil {
+		return nil, err
+	}
+	judgeLLM, judgeProf, err := router.LLMForRole(ctx, model.RoleJudge)
+	if err != nil {
+		return nil, fmt.Errorf("eval: resolve override judge: %w", err)
 	}
 	if _, plannerProf, perr := router.LLMForRole(ctx, model.RolePlanner); perr == nil && plannerProf.Model == judgeProf.Model {
 		evalNote("note — override judge %q matches the planner; that's the same as the default (self-judging).", judgeProf.Model)
 	}
-	h.Grader = &eval.LLMJudge{LLM: judgeLLM, Profile: judgeProf}
-	return cleanup, nil
+	return &eval.LLMJudge{LLM: judgeLLM, Profile: judgeProf}, nil
 }
 
 func attachQualityModel(router *model.Router, jOpts qualityOpts) error {

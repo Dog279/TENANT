@@ -81,18 +81,28 @@ type SkillEffectControl interface {
 }
 
 type SkillEffectView struct {
-	Measured bool
-	Running  bool
-	Failed   string
-	Delta    float64
-	Compared int
-	Runs     int
-	Better   []string
-	Worse    []string
-	When     string
+	Measured     bool
+	Running      bool
+	Failed       string
+	Delta        float64
+	Gain         float64
+	GainHeldBack float64
+	Compared     int
+	HeldBack     int
+	Runs         int
+	Better       []string
+	Worse        []string
+	When         string
 }
 
 func (v SkillEffectView) Points() string { return fmt.Sprintf("%+.1f", v.Delta) }
+
+func (v SkillEffectView) Gains() string {
+	if v.HeldBack == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%+.1f shown · %+.1f held back", v.Gain, v.GainHeldBack)
+}
 
 func (v SkillEffectView) Direction() string {
 	switch {

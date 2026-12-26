@@ -300,3 +300,55 @@ func TestSkillEffects_ShowsTheCurrentVersionAndWhatIsRunning(t *testing.T) {
 		t.Fatal("a Tenant without skills started a measurement")
 	}
 }
+
+func splitPoints(shown, hidden int, passed func(n int) bool) eval.TaskResult {
+	r := eval.TaskResult{TaskID: "own-a"}
+	for n := range shown + hidden {
+		r.Points = append(r.Points, eval.PointResult{Passed: passed(n), Hidden: n >= shown})
+	}
+	return r
+}
+
+func TestCompareSkillRuns_CountsHeldBackPointsApart(t *testing.T) {
+	plain := func(ok bool) eval.TaskResult { return eval.TaskResult{TaskID: "fitness-1", Passed: ok} }
+	without := []*eval.Report{effectReport(splitPoints(3, 2, func(n int) bool { return n >= 3 }), plain(false))}
+	with := []*eval.Report{effectReport(splitPoints(3, 2, func(n int) bool { return n < 4 }), plain(true))}
+	e := compareSkillRuns(without, with)
+	if e.Gain != 4 || e.Compared != 4 || e.GainHidden != -1 || e.ComparedHidden != 2 || len(e.Better) != 4 || len(e.Worse) != 1 {
+		t.Fatalf("effect = %+v", e)
+	}
+	e.Skill = "s"
+	if want := "s: +33.3 points and +4.0 checks a run on 4 shown, -1.0 on 2 held back, each side run once ("; !strings.HasPrefix(e.Line(), want) {
+		t.Errorf("line = %q\nwant   %q", e.Line(), want)
+	}
+	thirds := func(passes int) (out []*eval.Report) {
+		for run := range 3 {
+			out = append(out, effectReport(splitPoints(1, 3, func(int) bool { return run < passes })))
+		}
+		return out
+	}
+	if e := compareSkillRuns(thirds(3), thirds(2)); e.GainHidden != -1 {
+		t.Errorf("three points down a third each = %v, want exactly -1", e.GainHidden)
+	}
+}
+
+func TestEffectRuns_KeepWhichPointsWereHeldBack(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveEffectRun(dir, effectRunLine{Skill: "s", Digest: "d", Side: "with"}, effectReport(splitPoints(1, 1, func(int) bool { return true }))); err != nil {
+		t.Fatal(err)
+	}
+	got := tallyChecks([]*eval.Report{readEffectRuns(dir, "s", "d")[effectRunKey("with", 0)]})
+	if len(got) != 2 || got["own-a#1"].hidden || !got["own-a#2"].hidden {
+		t.Fatalf("tallies = %+v", got)
+	}
+}
+
+func TestMeasureSkillEffect_AnswersWhenEveryPointIsHeldBack(t *testing.T) {
+	run := func(context.Context, *skills.Store, map[string]bool) (*eval.Report, error) {
+		return effectReport(splitPoints(0, 2, func(int) bool { return true })), nil
+	}
+	e, err := measureSkillEffect(context.Background(), "", effectStore(t), "main", "candidate", 1, func(*skills.Skill) []string { return []string{"own-a"} }, run)
+	if err != nil || e.Compared != 0 || e.ComparedHidden != 2 {
+		t.Fatalf("%+v, %v", e, err)
+	}
+}

@@ -88,6 +88,7 @@ type Expected struct {
 	Rubric            *Rubric            `yaml:"rubric,omitempty"`
 	RubricMinScore    int                `yaml:"rubric_min_score,omitempty"`
 	Points            []string           `yaml:"points,omitempty"`
+	Hidden            []int              `yaml:"hidden,omitempty"`
 	FinalState        []string           `yaml:"final_state,omitempty"`
 
 	ParseSuccessRateMin     float64 `yaml:"parse_success_rate_min,omitempty"`
@@ -220,7 +221,7 @@ func (t *Task) validate() error {
 	if t.Mode != ModeRouteClassifier && t.Prompt == "" {
 		return errors.New("task: prompt required")
 	}
-	if err := errors.Join(t.validatePoints(), t.validateInjected(), t.validateWork()); err != nil {
+	if err := errors.Join(t.validatePoints(), t.validateHidden(), t.validateInjected(), t.validateWork()); err != nil {
 		return err
 	}
 	if t.Rollouts == 0 {

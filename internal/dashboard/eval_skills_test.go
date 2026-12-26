@@ -77,6 +77,9 @@ func TestEval_SkillsCard_ColoursByChecksThatChangedNotByTheNumber(t *testing.T) 
 		"summarize-pr": {Measured: true, Delta: -3.75, Compared: 8, Runs: 3, When: "2026-12-23 16:23"},
 	}}
 	body := get(t, qualityWithSkills(ev, someSkills()), "/eval").Body.String()
+	if strings.Contains(body, "held back") {
+		t.Error("the page speaks of held-back points when there are none")
+	}
 	if !strings.Contains(body, `<span class="dim">-3.8 points</span>`) || !strings.Contains(body, "8 checks × 3 runs · 0 better · 0 worse") {
 		t.Errorf("a difference with no check changed should be shown plainly, not as a drop:\n%s", body)
 	}
@@ -154,5 +157,15 @@ func TestSkills_AFormFromTheQualityPageAnswersWithTheQualityPage(t *testing.T) {
 	rec := submitForm(t, s, "/skills/forget", "name=triage-bug&confirm=yes&from=eval")
 	if loc := rec.Header().Get("Location"); !strings.HasPrefix(loc, "/eval") || len(sk.forgetCalls) != 1 {
 		t.Fatalf("a plain post from the Quality page went to %q, forget calls %v", loc, sk.forgetCalls)
+	}
+}
+
+func TestEval_SkillsCard_ShowsTheTwoGains(t *testing.T) {
+	ev := &fakeEffectEvalCtl{fakeEvalCtl: fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}, effects: map[string]SkillEffectView{
+		"summarize-pr": {Measured: true, Delta: 12, Gain: 5.1, GainHeldBack: -0.3, Compared: 39, HeldBack: 19, Runs: 3},
+	}}
+	body := get(t, qualityWithSkills(ev, someSkills()), "/eval").Body.String()
+	if want := "&#43;12.0 points</span><span class=\"dim\"> · &#43;5.1 shown · -0.3 held back · 39 checks × 3 runs"; !strings.Contains(body, want) {
+		t.Errorf("the Quality page lacks %q", want)
 	}
 }

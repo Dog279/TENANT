@@ -31,7 +31,7 @@ const (
 	checksDismissed = "dismissed"
 	checkDraftMax   = 5
 
-	improveCheckUsage = "usage: tenant improve check draft --run <id> | tenant improve check draft --marked [--max N] | tenant improve check import <folder> | tenant improve check list | tenant improve check show|accept|dismiss <id>"
+	improveCheckUsage = "usage: tenant improve check draft --run <id> | tenant improve check draft --marked [--max N] | tenant improve check import <folder> | tenant improve check list | tenant improve check show|accept|dismiss <id> | tenant improve check grade <id> --files <folder> [--quality-model M] [--json]"
 )
 
 func checksDir(dataDir, folder string) string {
@@ -79,6 +79,9 @@ func skillCheckPool(dataDir string) ([]*eval.Task, error) {
 }
 
 func cmdImproveCheck(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "grade" {
+		return improveCheckGrade(ctx, args[1:])
+	}
 	if len(args) == 0 || !slices.Contains([]string{"draft", "import", "list", "show", "accept", "dismiss"}, args[0]) {
 		return errors.New(improveCheckUsage)
 	}

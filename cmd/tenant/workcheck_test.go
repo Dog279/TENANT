@@ -454,3 +454,23 @@ func TestCheckDraft_NeverMakesAWorkCheck(t *testing.T) {
 		t.Fatalf("tasks = %+v, %v", tasks, bad)
 	}
 }
+
+func TestWorkRun_AChildThatFailsIsLeftOutOfTheTally(t *testing.T) {
+	r := newWorkRig(t, "echo half > outputs/memo.md\nexit 3\n")
+	r.task.Mode, r.task.Subset, r.task.Expected.Points = eval.ModeLive, eval.SubsetOwn, []string{"a", "b"}
+	h := &eval.Harness{Tasks: []*eval.Task{r.task}, WorkRunner: r.run}
+	for name, exe := range map[string]string{"exits 3": r.exe, "cannot start": filepath.Join(t.TempDir(), "gone")} {
+		r.exe = exe
+		h.WorkRunner = r.run
+		rep, err := h.Run(context.Background(), eval.SubsetOwn)
+		if err != nil || len(rep.Results) != 1 {
+			t.Fatalf("%s: %+v, %v", name, rep, err)
+		}
+		if res := rep.Results[0]; !res.Ungraded || res.ErrorClass != "run" || len(res.Points) != 0 {
+			t.Errorf("%s = %+v", name, res)
+		}
+		if got := tallyChecks([]*eval.Report{rep}); len(got) != 0 {
+			t.Errorf("%s: tallied %+v", name, got)
+		}
+	}
+}

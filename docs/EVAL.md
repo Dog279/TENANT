@@ -184,6 +184,9 @@ approval is measured as if it were accepted.
   checks that got better or worse. A check counts as changed only when it passes in more than half
   of the runs on one side than on the other, so one that fails now and then on both sides is not
   a change. A check that was skipped or could not be graded on a side is left out.
+- **Two gains:** when some of the points are held back (see [Points held back](#points-held-back)),
+  the checks gained are given twice: on the shown points and every check without points, and on
+  the held-back points. The averages and the lists of better and worse checks cover both.
 - **Where it is kept:** one line per measurement in `<data>/eval-artifacts/skill-effects.jsonl`.
 - **It survives a crash:** each finished run is written to
   `<data>/eval-artifacts/skill-effect-runs.jsonl` as it ends. Measuring the same version of
@@ -200,7 +203,9 @@ With `improve.candidate_every` set (for example `"24h"`; off by default), a job 
 - **After the check:** a skill that made the checks worse (a lower score, and more checks
   worse than better) stays off, with its measurement on the Quality page. A skill goes live
   by itself only on a clear gain: with it, at least two more checks pass in an average run
-  than without it, over three runs a side, and `auto_accept` allows it. Anything in between
+  than without it, over three runs a side, and `auto_accept` allows it. Held-back points do not
+  count towards the two, and when there are any, they may not fall by more than one check in an
+  average run: a skill that gained on the shown ones and lost on those waits for you. Anything in between
   waits for you with its measurement shown. One run a side is too noisy to tell a skill that
   helps from one that does nothing, and most proposed changes do nothing.
 - **A skill that names a quality check is not measured or accepted.** A proposed skill
@@ -259,6 +264,28 @@ ungraded; a verdict is never guessed.
 - The agent's file tools cannot read `<data>/eval-checks`, in a check run or at any other
   time, so a check cannot be passed by reading its own points.
 
+### Points held back
+
+A gain on points that the author of a change has seen says nothing about work it has not seen. So
+some points are held back: a **shown** point may be given to whatever proposes changes (its text,
+its verdict, the reason), a **held-back** one never. No job reads points yet; one that does must
+leave out every point marked `hidden` in the results. Every point is graded and counts in the
+check's score either way.
+
+```yaml
+expected:
+  points: ["The memo gives the total.", "Every unmatched entry is listed.", "The cause is named."]
+  hidden: [2]   # the numbers of the points held back, from 1; at least one point must stay shown
+```
+
+Without a `hidden` list a check is held back or shown as a whole, by its id (an odd FNV-1a hash
+holds it back), so about half of several checks are held back with no file edited. `hidden: []`
+shows all of a check's points. Give a single big check a list.
+
+- A report prints `points 5/8 (shown 4/5, held back 1/3)`.
+- Measuring a skill gives two gains, and the shown one alone does not make a proposed skill go live:
+  see [Checking a proposed skill](#checking-a-proposed-skill-before-it-goes-live).
+
 ### Checks that do real work
 
 Some work ends in files (a workbook, a memo, a CSV) and not in an answer. A check with a `work`
@@ -295,7 +322,9 @@ expected:
   600,000 in all, in name order, and is told where a file was cut.
 - It takes 1 to 60 points, graded twelve at a time against the same files. If one of those calls
   gives no usable verdict, the whole check is ungraded.
-- A run that delivers no files fails every point.
+- A run that delivers no files, or goes past its time limit, fails every point. A run that ends with
+  an error or cannot start (the model endpoint went down, say) leaves the check ungraded, class
+  `run` or the kind of outage, and out of every comparison.
 - `must_call`, `must_not_call`, `response_substring_any`, `final_state` and `rubric` cannot be used
   with `work`.
 
@@ -322,6 +351,12 @@ the agent's id, the saved config, and the model flags given to `tenant eval`:
 
 **What is kept.** The delivered files, `stdout.txt` and `stderr.txt` of each run are in
 `<data>/eval-artifacts/work/<check id>/<UTC time>/`, the newest 20 runs of a check.
+
+**Grading files again.** `tenant improve check grade <id> --files <folder>` grades a folder of
+delivered files, such as `files/` of a kept run, against a live or proposed work check without
+running it. It uses the grader a run would use (`--quality-model` and its flags work as in
+`tenant eval`), without the final answer as context, and prints PASS or FAIL with the reason for each
+point, then the totals; `--json` prints the graded points instead.
 
 **Bringing one in.** `tenant improve check import <folder>` takes a folder with `check.yaml` and,
 if the work has source files, `files/`. Nothing in the YAML is rewritten: `work.files` must be

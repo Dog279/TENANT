@@ -24,7 +24,7 @@ func WriteTerminal(w io.Writer, rep *Report) {
 				r.Rollouts, PassFraction(r.RolloutsPassed, r.Rollouts), r.RolloutsPassed, r.Rollouts)
 		}
 		if len(r.Points) > 0 {
-			fmt.Fprintf(w, "    └─ points %d/%d\n", passedPoints(r.Points), len(r.Points))
+			fmt.Fprintf(w, "    └─ %s\n", PointsSummary(r.Points))
 		}
 		if len(r.Delivered) > 0 {
 			fmt.Fprintf(w, "    └─ delivered %d files\n", len(r.Delivered))
