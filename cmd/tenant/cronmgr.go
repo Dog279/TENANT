@@ -107,19 +107,20 @@ type cronAgents struct {
 }
 
 func (ags cronAgents) forRun(ctx context.Context, job croneng.Job) (*agent.Agent, agent.ToolRegistry, error) {
+	ag, reg := ags.safe, ags.safeReg
 	switch {
 	case job.Exec:
-		return ags.exec, ags.execReg, nil
+		ag, reg = ags.exec, ags.execReg
 	case croneng.PayloadOf(ctx) != "":
-		if _, cleared := ags.hook.ClearContext(); !cleared {
-			return nil, nil, errPayloadNotCleared
-		}
-		return ags.hook, ags.hookReg, nil
+		ag, reg = ags.hook, ags.hookReg
 	}
-	return ags.safe, ags.safeReg, nil
+	if !ag.ClearIdle() {
+		return nil, nil, errRunNotCleared
+	}
+	return ag, reg, nil
 }
 
-var errPayloadNotCleared = errors.New("not run: the last webhook call's conversation could not be cleared, because a run with it is still going")
+var errRunNotCleared = errors.New("not run: the last run's conversation could not be cleared, because that run is still going")
 
 func (d cronAgentDeps) newCronAgents() (ags cronAgents, err error) {
 	safeReg, safeDisp := restrictReadComms(d.fullReg, d.fullDisp, "scheduled cron jobs", notCron)

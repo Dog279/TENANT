@@ -5,6 +5,11 @@ Releases page.
 
 ## Unreleased
 
+- **Every run of a scheduled job starts with a clean conversation.** Prompt jobs shared one
+  conversation (those that may make changes shared a second one), so what one job was asked and
+  answered was still in view when the next one ran; only a run with a webhook's payload started
+  clean. Now no run sees an earlier one, of the same job or another. What a job should have
+  next time still goes in memory, a file or its own prompt.
 - **On macOS, `git` and `gh` use your logins in the sandbox without asking.** A command made
   only of `git` and `gh` calls (`cd <folder>` may stand between them) can use the ssh agent
   and read `~/.ssh/config`, `config.d`, `known_hosts`, `known_hosts2` and `*.pub`,

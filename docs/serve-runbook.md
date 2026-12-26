@@ -20,7 +20,7 @@ tenant serve --self-improve=false # disable background distill/consolidate/profi
 | Web dashboard | **on** | the only control surface — chat, tools, approvals, models, memory |
 | Headless approval drain | on | gated "ask" actions wait on the dashboard's Approvals & safety page and at `/api/approvals` (no TUI to prompt) |
 | Self-improvement scheduler | on | distill / skill-induction / consolidate / profile; `--self-improve=false` to disable |
-| Cron jobs | on | recurring agent prompts; honors `cron.allow_exec` + timezone |
+| Cron jobs | on | recurring agent prompts; honors `cron.allow_exec` + timezone. Jobs run one at a time, and every run starts with a clean conversation: it sees nothing an earlier run, of the same job or another, was asked or answered |
 | Federation peer listener | if `peer.listen` set | paired peers reach this instance |
 | Discord relay | if a token is configured **and** `relay.enabled` | drive the hub from your phone |
 | Quality jobs | on | `improve.quality` (`false`): the check run, the grading of turns and taking in the day's work stop. Also on the Quality page, no restart needed |

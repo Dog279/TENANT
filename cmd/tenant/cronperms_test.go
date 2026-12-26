@@ -449,6 +449,8 @@ type cronRunLab struct {
 	answers []bool
 	reach   []string
 	prompt  string
+	planner *testllm.Fake
+	runner  croneng.Runner
 }
 
 func (l *cronRunLab) Tools() []model.ToolSpec {
@@ -476,8 +478,8 @@ func newCronRunLab(t *testing.T, jobs ...croneng.JobDef) *cronRunLab {
 	t.Helper()
 	l := &cronRunLab{t: t, target: filepath.Join(t.TempDir(), "report.md"), gate: &execGate{}}
 	l.gate.set(true)
-	planner := testllm.New()
-	planner.GenerateFn = l.generate
+	l.planner = testllm.New()
+	l.planner.GenerateFn = l.generate
 	live := &soul.Live{}
 	live.Store(soul.NewDefault("main"))
 	runs, err := runtrace.Open(":memory:", runtrace.Config{})
@@ -487,7 +489,7 @@ func newCronRunLab(t *testing.T, jobs ...croneng.JobDef) *cronRunLab {
 	t.Cleanup(func() { _ = runs.Close() })
 	mux := newToolMux()
 	mux.Add("probe", l)
-	runner, err := buildCronRunner(cronAgentDeps{router: fleetTestRouter(t, planner), soulLive: live, runs: runs,
+	l.runner, err = buildCronRunner(cronAgentDeps{router: fleetTestRouter(t, l.planner), soulLive: live, runs: runs,
 		fullReg: mux, fullDisp: mux, log: quietLog, cfgDir: t.TempDir(), dataDir: t.TempDir(), allowExec: l.gate})
 	if err != nil {
 		t.Fatal(err)
@@ -498,7 +500,7 @@ func newCronRunLab(t *testing.T, jobs ...croneng.JobDef) *cronRunLab {
 			jobs[i].Prompt = "write the report"
 		}
 	}
-	l.engine = croneng.NewEngine(jobs, runner, nil)
+	l.engine = croneng.NewEngine(jobs, l.runner, nil)
 	l.engine.SetDefaults(cronDefaultsFrom(nil))
 	return l
 }
