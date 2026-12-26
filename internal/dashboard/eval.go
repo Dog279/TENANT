@@ -133,6 +133,7 @@ type OwnCheckView struct {
 	Title   string
 	Request string
 	Points  []string
+	Work    bool
 	Live    bool
 	Broken  string
 }

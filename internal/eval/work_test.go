@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,9 @@ func TestLoadTask_Work(t *testing.T) {
 	points := func(n int) string { return "expected:\n  points: [" + strings.Repeat("a,", n-1) + "a]\n" }
 	for _, tc := range []struct{ name, extra, wantErr string }{
 		{"a folder and a limit", "work: {files: q3.data_1-a, timeout_minutes: 1440}\n" + points(60), ""},
+		{"a deliver folder", "work: {deliver: outputs}\n" + points(1), ""},
+		{"a deliver path", "work: {deliver: a/b}\n" + points(1), "work.deliver"},
+		{"the parent to deliver", "work: {deliver: ..}\n" + points(1), "work.deliver"},
 		{"no folder", "work: {}\n" + points(1), ""},
 		{"too many points", "work: {}\n" + points(61), "at most 60"},
 		{"a path", "work: {files: a/b}\n" + points(1), "plain name"},
@@ -147,6 +151,25 @@ func TestRunWork_HasItsOwnTimeLimit(t *testing.T) {
 		if res := h.runOne(context.Background(), task); len(res.Points) != 2 || left > want || left < want-time.Minute {
 			t.Errorf("%d minutes: %s left, %+v", minutes, left, res)
 		}
+	}
+}
+
+func TestRunWork_OneAtATime(t *testing.T) {
+	var running, most atomic.Int32
+	h := &Harness{Concurrency: 3, Grader: fakeWorkGrader{}, WorkRunner: func(context.Context, *Task) (WorkOutcome, error) {
+		if n := running.Add(1); n > most.Load() {
+			most.Store(n)
+		}
+		time.Sleep(10 * time.Millisecond)
+		running.Add(-1)
+		return oneFile, nil
+	}}
+	for range 3 {
+		h.Tasks = append(h.Tasks, workTask(1))
+	}
+	rep, err := h.Run(context.Background(), h.Tasks[0].Subset)
+	if err != nil || len(rep.Results) != 3 || most.Load() != 1 {
+		t.Fatalf("%d ran at once, %+v, %v", most.Load(), rep, err)
 	}
 }
 

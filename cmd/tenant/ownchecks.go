@@ -31,7 +31,7 @@ const (
 	checksDismissed = "dismissed"
 	checkDraftMax   = 5
 
-	improveCheckUsage = "usage: tenant improve check draft --run <id> | tenant improve check draft --marked [--max N] | tenant improve check list | tenant improve check show|accept|dismiss <id>"
+	improveCheckUsage = "usage: tenant improve check draft --run <id> | tenant improve check draft --marked [--max N] | tenant improve check import <folder> | tenant improve check list | tenant improve check show|accept|dismiss <id>"
 )
 
 func checksDir(dataDir, folder string) string {
@@ -79,7 +79,7 @@ func skillCheckPool(dataDir string) ([]*eval.Task, error) {
 }
 
 func cmdImproveCheck(ctx context.Context, args []string) error {
-	if len(args) == 0 || !slices.Contains([]string{"draft", "list", "show", "accept", "dismiss"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"draft", "import", "list", "show", "accept", "dismiss"}, args[0]) {
 		return errors.New(improveCheckUsage)
 	}
 	verb, rest, id := args[0], args[1:], ""
@@ -108,6 +108,8 @@ func cmdImproveCheck(ctx context.Context, args []string) error {
 		return err
 	}
 	switch verb {
+	case "import":
+		return importCheck(os.Stdout, c.dataDir, id)
 	case "show":
 		return showCheck(os.Stdout, c.dataDir, id)
 	case "accept":
@@ -330,7 +332,7 @@ func moveCheck(w io.Writer, dataDir, id, to string, from ...string) error {
 	if err := fsperm.MkdirAll(filepath.Dir(dst)); err != nil {
 		return err
 	}
-	if err := os.Rename(t.FilePath, dst); err != nil {
+	if err := moveCheckFiles(t, dst); err != nil {
 		return err
 	}
 	if to == checksOwn {
@@ -341,12 +343,36 @@ func moveCheck(w io.Writer, dataDir, id, to string, from ...string) error {
 	return nil
 }
 
+func moveCheckFiles(t *eval.Task, dst string) error {
+	from := t.WorkDir()
+	if from == "" {
+		return os.Rename(t.FilePath, dst)
+	}
+	to := filepath.Join(filepath.Dir(dst), t.Work.Files)
+	if _, err := os.Lstat(to); err == nil {
+		return fmt.Errorf("%s is already there", to)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Rename(from, to); err != nil {
+		return err
+	}
+	if err := os.Rename(t.FilePath, dst); err != nil {
+		return errors.Join(err, os.Rename(to, from))
+	}
+	return nil
+}
+
 func showCheck(w io.Writer, dataDir, id string) error {
 	t, folder, err := findCheck(dataDir, id, checksProposed, checksOwn)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "%s (%s)\n\n%s\n\n", t.ID, checkState(folder), t.Prompt)
+	fmt.Fprintf(w, "%s (%s)\n", t.ID, checkState(folder))
+	if t.Work != nil {
+		fmt.Fprintf(w, "work, source files: %s\n", cmp.Or(t.WorkDir(), "none"))
+	}
+	fmt.Fprintf(w, "\n%s\n\n", t.Prompt)
 	for i, p := range t.Expected.Points {
 		fmt.Fprintf(w, "%2d. %s\n", i+1, p)
 	}
@@ -365,7 +391,11 @@ func listChecks(w io.Writer, dataDir string) {
 	for _, folder := range []string{checksProposed, checksOwn} {
 		tasks, bad := eval.LoadOwnTasks(checksDir(dataDir, folder))
 		for _, t := range tasks {
-			fmt.Fprintf(w, "%-8s  %-24s  %2d points  %s\n", checkState(folder), t.ID, len(t.Expected.Points), checkLine(t.Prompt, 70))
+			kind := ""
+			if t.Work != nil {
+				kind = "work, source files: " + cmp.Or(t.WorkDir(), "none") + "  "
+			}
+			fmt.Fprintf(w, "%-8s  %-24s  %2d points  %s%s\n", checkState(folder), t.ID, len(t.Expected.Points), kind, checkLine(t.Prompt, 70))
 		}
 		for _, b := range bad {
 			fmt.Fprintf(w, "%-8s  cannot be used: %v\n", checkState(folder), b)

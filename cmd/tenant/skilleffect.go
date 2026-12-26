@@ -241,9 +241,9 @@ func skillSets(ctx context.Context, st *skills.Store, agentID, name string) (wit
 		switch {
 		case sk.Name == name && sk.Status != skills.StatusTombstoned:
 			target = sk
-			err = copySkill(ctx, sk, with)
+			err = copySkill(ctx, sk, evalSkillAgent, with)
 		case sk.Status == skills.StatusLive && sk.Enabled && sk.Trust == skills.TrustTrusted:
-			err = copySkill(ctx, sk, without, with)
+			err = copySkill(ctx, sk, evalSkillAgent, without, with)
 		}
 		if err != nil {
 			break
@@ -260,10 +260,10 @@ func skillSets(ctx context.Context, st *skills.Store, agentID, name string) (wit
 	return without, with, target, nil
 }
 
-func copySkill(ctx context.Context, sk *skills.Skill, into ...*skills.Store) error {
+func copySkill(ctx context.Context, sk *skills.Skill, agentID string, into ...*skills.Store) error {
 	for _, st := range into {
 		if _, err := st.UpsertWithSource(ctx, &skills.Skill{
-			AgentID: evalSkillAgent, Name: sk.Name, Description: sk.Description, Recipe: sk.Recipe,
+			AgentID: agentID, Name: sk.Name, Description: sk.Description, Recipe: sk.Recipe,
 			Status: skills.StatusLive, Enabled: true, Trust: skills.TrustTrusted,
 			EmbedderID: sk.EmbedderID, Embedding: sk.Embedding,
 		}, "effect"); err != nil {

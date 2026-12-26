@@ -38,6 +38,7 @@ type Harness struct {
 	TaskTimeout time.Duration
 
 	runMu    sync.Mutex
+	workMu   sync.Mutex
 	Progress func(done, total int, taskID string)
 
 	Partial func(*Report)

@@ -365,8 +365,13 @@ Releases page.
   `work` block: a folder of source files beside it and a time limit of its own (four hours
   unless set). Its points, up to 60, are graded against the delivered files, read as text
   (workbooks, Word documents, CSV and other plain text), and the report says how many files
-  there were. The runner that does the work is not in yet, so for now such a check is
-  skipped, and the report gives the reason for every skipped check.
+  there were, and why a check was skipped.
+- **Checks that do real work can run.** With `improve.work_checks` on (off by default), each such
+  check is done by a `tenant orchestrate` process in a private folder with a fresh data dir, the
+  agent's skills and commands allowed, when a skill is measured and with
+  `tenant eval --subset own`. What it delivered is kept in `<data>/eval-artifacts/work`.
+  `tenant improve check import <folder>` brings such a check in with its source files;
+  accepting or dismissing it moves them along.
 - **Checks from your own work on the Quality page.** A new card under Skills lists the
   proposed and live checks with their points and full requests, with Accept and Dismiss in
   the row. "Draft from good answers" does what `tenant improve check draft --marked` does, in

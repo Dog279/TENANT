@@ -49,7 +49,7 @@ func someChecks() *fakeCheckEvalCtl {
 	return checksCtl(
 		OwnCheckView{ID: "own-b", Title: "Why does the pump leak?", Request: "Why does the pump leak?\nLook at <the> inlet.", Points: []string{"It names the seal", "It gives the pressure"}},
 		OwnCheckView{Broken: "proposed/broken.yaml: not a check"},
-		OwnCheckView{ID: "own-a", Title: "List the open orders", Request: "List the open orders", Points: []string{"It lists four orders"}, Live: true},
+		OwnCheckView{ID: "own-a", Title: "List the open orders", Request: "List the open orders", Points: []string{"It lists four orders"}, Work: true, Live: true},
 	)
 }
 
@@ -67,7 +67,7 @@ func TestEval_ChecksCard_ShowsChecksWithTheirPoints(t *testing.T) {
 	wantAll(t, body,
 		"Checks from your work: 1 waiting",
 		`Why does the pump leak? <span class="dim">(Waiting for your OK)</span>`, "2 points</summary>", "<li>It names the seal</li>", "Look at &lt;the&gt; inlet.",
-		`List the open orders <span class="dim">(Live)</span>`, "1 point</summary>",
+		`List the open orders <span class="dim">(Live · work)</span>`, "1 point</summary>",
 		"proposed/broken.yaml: not a check", `class="btn sm">Draft from good answers</button>`,
 	)
 	if a, d := strings.Count(body, `action="/eval/check/accept"`), strings.Count(body, `action="/eval/check/dismiss"`); a != 1 || d != 2 {

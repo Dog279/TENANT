@@ -132,6 +132,7 @@ config.json: improve.reflect_every
 config.json: improve.soul_nudge_every
 config.json: improve.trust_min_acks
 config.json: improve.trust_window
+config.json: improve.work_checks
 config.json: instance_id
 config.json: judge
 config.json: judge.enabled

@@ -175,6 +175,7 @@ func cliCommands() []*cliCommand {
 				{Syntax: "improve effect <skill> [--max N] [--runs N]", Desc: "run quality checks with the skill and without it, three times each, and say how many points it adds or costs"},
 				{Syntax: "improve check draft --run <id>", Desc: "draft a quality check from one stored turn; it waits for your OK"},
 				{Syntax: "improve check draft --marked [--max N]", Desc: "the same for the turns you marked good that have no check yet, five at most"},
+				{Syntax: "improve check import <folder>", Desc: "bring in a check from a folder with check.yaml and its source files in files/; it waits for your OK"},
 				{Syntax: "improve check list", Desc: "the checks made from your own work: the proposed ones and the live ones"},
 				{Syntax: "improve check show|accept|dismiss <id>", Desc: "read a check's prompt and points, make a proposed one live, or set one aside"},
 			}},

@@ -26,6 +26,7 @@ tenant serve --self-improve=false # disable background distill/consolidate/profi
 | Nightly eval / soul-nudge | config-gated, off by default | `improve.eval_every` / `improve.soul_nudge_every` |
 | Grading of the day's turns | config-gated, off by default | `improve.grade_every` (for example `"24h"`): was each task done; the verdict is kept with the turn's run record |
 | Checking proposed skills | config-gated, off by default | `improve.candidate_every` (for example `"24h"`): one proposed skill a pass is measured with and without it; a new skill is never switched on before its check, goes live by itself only when at least two more checks pass in an average run with it, and stays off when it makes the checks worse |
+| Checks that do real work | config-gated, off by default | `improve.work_checks` (`true`): checks of your own with a `work` block run, each as a `tenant orchestrate` process with commands allowed, when a skill is measured and with `tenant eval --subset own`; off, they are skipped |
 
 While the model is **degraded to echo** (endpoint unreachable / misconfigured), all
 autonomous work (cron, self-improve, relay turns) is suspended automatically — exactly

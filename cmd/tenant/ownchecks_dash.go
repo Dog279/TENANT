@@ -67,7 +67,7 @@ func ownCheckRows(dataDir, folder string) []dashboard.OwnCheckView {
 	var rows []dashboard.OwnCheckView
 	for _, t := range tasks {
 		rows = append(rows, dashboard.OwnCheckView{
-			ID: t.ID, Title: checkLine(t.Prompt, 100), Request: t.Prompt, Points: t.Expected.Points, Live: folder == checksOwn,
+			ID: t.ID, Title: checkLine(t.Prompt, 100), Request: t.Prompt, Points: t.Expected.Points, Work: t.Work != nil, Live: folder == checksOwn,
 		})
 	}
 	root := filepath.Join(dataDir, ownChecksRoot) + string(filepath.Separator)

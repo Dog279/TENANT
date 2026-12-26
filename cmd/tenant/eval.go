@@ -259,6 +259,7 @@ func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlag
 	if sub != eval.SubsetSmoke {
 		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
 			jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)
+			h.WorkRunner = workRunnerFor(c, lc, jOpts, soulOverride)
 		}
 		if progress != nil {
 			progress.begin()
@@ -904,7 +905,11 @@ func listTasks(w io.Writer, h *eval.Harness, sub eval.Subset) {
 	tasks := h.FilterSubset(sub)
 	fmt.Fprintf(w, "%d task(s) in subset %s:\n", len(tasks), sub)
 	for _, t := range tasks {
-		fmt.Fprintf(w, "  %-40s %s\n", t.ID, t.Category)
+		kind := ""
+		if t.Work != nil {
+			kind = "  work"
+		}
+		fmt.Fprintf(w, "  %-40s %s%s\n", t.ID, t.Category, kind)
 	}
 }
 

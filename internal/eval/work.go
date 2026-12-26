@@ -25,6 +25,7 @@ const (
 
 type Work struct {
 	Files          string `yaml:"files,omitempty"`
+	Deliver        string `yaml:"deliver,omitempty"`
 	TimeoutMinutes int    `yaml:"timeout_minutes,omitempty"`
 }
 
@@ -53,19 +54,25 @@ func (t *Task) validateWork() error {
 		return nil
 	}
 	exp := t.Expected
-	switch files, minutes := t.Work.Files, t.Work.TimeoutMinutes; {
+	switch files, deliver, minutes := t.Work.Files, t.Work.Deliver, t.Work.TimeoutMinutes; {
 	case t.Mode != ModeLive || t.Subset != SubsetOwn:
 		return errors.New("task: work requires mode live and subset own")
 	case len(exp.Points) == 0 || exp.Rubric != nil:
 		return errors.New("task: work requires expected.points and no rubric")
 	case len(exp.MustCall)+len(exp.MustNotCall)+len(exp.ResponseSubstrAny)+len(exp.FinalState) > 0:
 		return errors.New("task: work takes no must_call, must_not_call, response_substring_any or final_state")
-	case files != "" && (!workFolder.MatchString(files) || strings.Trim(files, ".") == ""):
+	case !plainFolder(files):
 		return fmt.Errorf("task: work.files %q must be the plain name of a folder beside the file", files)
+	case !plainFolder(deliver):
+		return fmt.Errorf("task: work.deliver %q must be the plain name of a folder", deliver)
 	case minutes < 0 || minutes > maxWorkMinutes:
 		return fmt.Errorf("task: work.timeout_minutes must be 0 to %d, got %d", maxWorkMinutes, minutes)
 	}
 	return nil
+}
+
+func plainFolder(name string) bool {
+	return name == "" || workFolder.MatchString(name) && strings.Trim(name, ".") != ""
 }
 
 func (t *Task) WorkDir() string {
@@ -99,6 +106,8 @@ func (h *Harness) runWork(ctx context.Context, t *Task) TaskResult {
 		res.Skipped, res.SkipReason = true, "work checks are switched off"
 		return res
 	}
+	h.workMu.Lock()
+	defer h.workMu.Unlock()
 	limit := time.Duration(cmp.Or(t.Work.TimeoutMinutes, defaultWorkMinutes)) * time.Minute
 	wctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()

@@ -108,7 +108,7 @@
     </div>
     {{else}}
     <div>
-      <div class="nm">{{visibleText .Title}} <span class="dim">({{.State}})</span></div>
+      <div class="nm">{{visibleText .Title}} <span class="dim">({{.State}}{{if .Work}} · work{{end}})</span></div>
       <details><summary class="dim">{{len .Points}} point{{if ne (len .Points) 1}}s{{end}}</summary><ol>{{range .Points}}<li>{{visibleText .}}</li>{{end}}</ol></details>
       <details><summary class="dim">Request</summary><pre class="recipe">{{visibleText .Request}}</pre></details>
     </div>

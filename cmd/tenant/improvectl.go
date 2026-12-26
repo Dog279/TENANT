@@ -22,7 +22,7 @@ func cmdImprove(ctx context.Context, args []string) error {
 		return cmdImproveCheck(ctx, args[1:])
 	}
 	if len(args) == 0 || !slices.Contains([]string{"evidence", "grade", "effect"}, args[0]) {
-		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N] | tenant improve check draft|list|show|accept|dismiss")
+		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N] | tenant improve check draft|import|list|show|accept|dismiss")
 	}
 	rest, skill := args[1:], ""
 	if args[0] == "effect" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {

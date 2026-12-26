@@ -240,6 +240,7 @@ ungraded; a verdict is never guessed.
   of a long one left out). The model is the one that grades turns, under the same rule: a quality
   model only when the saved `egress` permission is allow. A request that makes no sense without
   the conversation before it is not drafted, and the command says why.
+- `tenant improve check import <folder>` brings in a check that does real work, see below.
 - `tenant improve check list` and `show <id>` print the checks; `accept <id>` makes a proposed
   one live, `dismiss <id>` sets a proposed or live one aside. The files are plain task files, so
   you can edit the points before you accept.
@@ -268,9 +269,10 @@ id: own-close-march
 category: own
 subset: own
 mode: live
-prompt: "Reconcile the March ledger and write the memo."
+prompt: "The source files are in {work}. Reconcile the March ledger and write the memo. Save the finished files to {work}/outputs."
 work:
-  files: close-march       # a folder beside this file with the source files; optional
+  files: own-close-march.files  # a folder beside this file with the source files; optional
+  deliver: outputs         # only files in this folder of the working folder are graded; optional
   timeout_minutes: 120     # default 240, at most 1440
 expected:
   points:
@@ -279,7 +281,12 @@ expected:
 ```
 
 - `files` is a plain folder name, never a path. A check whose folder is missing is reported as a
-  file that cannot be used.
+  file that cannot be used. Give each check a folder of its own: it moves with the check.
+- `{work}` in the prompt becomes the absolute path of the run's working folder. The grader sees
+  the prompt as it is written.
+- `deliver` is a plain folder name too. The runner makes `{work}/<deliver>` before the run, and
+  only what is in it is graded, so helper scripts and notes beside it do not count. Without it,
+  every file in the working folder that is new or changed counts.
 - The time limit is for the work, not the grading, and `--task-timeout` does not change it.
 - The files are read as text: `.xlsx`, `.xlsm`, `.docx`, `.csv`, `.tsv`, `.md`, `.txt`, `.json`,
   `.yaml`, `.yml`, `.py`, `.html`, `.xml` and `.log`. Any other kind (a PDF, slides, a picture) is
@@ -291,8 +298,35 @@ expected:
 - A run that delivers no files fails every point.
 - `must_call`, `must_not_call`, `response_substring_any`, `final_state` and `rubric` cannot be used
   with `work`.
-- It runs only when a runner for such work is switched on, and is skipped otherwise. This version
-  has no switch yet: it arrives with the runner.
+
+**The switch.** `improve.work_checks` in `config.json` (`true` or `false`; off by default). While it
+is off, work checks are skipped. They are also skipped with `--gate-only`, and when a candidate soul
+is measured: this version does not run them under a soul other than the saved one.
+
+**How a run happens.** Each run is a `tenant orchestrate` process of its own, the team path, with
+the agent's id, the saved config, and the model flags given to `tenant eval`:
+
+- It starts in a private temp folder that is removed afterwards. `work/` holds a copy of the source
+  files (regular files and folders only, 2 GiB at most; a link is refused) and is the working folder.
+  `data/` is a fresh data dir: no memory, no history, only the skills. Those are the agent's live,
+  switched-on, trusted ones, or, when a skill is measured, the ones of that side.
+- The file tools write only in `work/`, and never open `<data>/eval-checks` or
+  `<data>/eval-artifacts` of the real data dir, where the points are. Commands are allowed and follow
+  the same exec rules as `tenant orchestrate` run by you with `--os-allow-exec`: on the `host`
+  sandbox nothing confines them, so accept a check only when you would run its request yourself.
+- Work checks run one at a time, whatever `--concurrency` says.
+- When the time limit passes or the run is cancelled, the process is asked to stop and then killed
+  with its process group.
+- Delivered files are regular files; links, hidden folders and `__pycache__` are left out. Of more
+  than 60, the 60 largest are graded, and the grader is told how many were not listed.
+
+**What is kept.** The delivered files, `stdout.txt` and `stderr.txt` of each run are in
+`<data>/eval-artifacts/work/<check id>/<UTC time>/`, the newest 20 runs of a check.
+
+**Bringing one in.** `tenant improve check import <folder>` takes a folder with `check.yaml` and,
+if the work has source files, `files/`. Nothing in the YAML is rewritten: `work.files` must be
+`<id>.files`, the name `files/` gets in `<data>/eval-checks/proposed/`. It never overwrites a check.
+Then `accept` it like a drafted one; accepting and dismissing move the source folder with the file.
 
 ## Interpreting baseline.json
 
