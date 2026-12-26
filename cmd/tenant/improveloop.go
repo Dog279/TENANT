@@ -543,7 +543,7 @@ func (l *improveLoop) propose(ctx context.Context, rec *loopRecord, tasks []*eva
 	if bad != nil {
 		l.say("%v", bad)
 	}
-	in.Tried = triedChanges(loops, l.agentID, rec.Checks)
+	in.Tried = triedChanges(loops, l.agentID, "", rec.Checks)
 	llm, _, err := l.llm(ctx)
 	if err != nil {
 		return err
@@ -616,9 +616,25 @@ func (l *improveLoop) refuse(ctx context.Context, rec *loopRecord) string {
 	return ""
 }
 
+func (l *improveLoop) setups() cronSetups {
+	return cronSetups{cfgDir: l.cfgDir, dataDir: l.dataDir, agentID: l.agentID, st: l.st}
+}
+
+func (l *improveLoop) skillsFor(rec *loopRecord) (skillRetriever, error) {
+	if rec.Job == "" {
+		return skillRetriever{st: l.st, agentID: l.agentID}, nil
+	}
+	set, err := l.setups().load(rec.Job)
+	return l.setups().skillsOf(rec.Job, set), err
+}
+
 func (l *improveLoop) conflict(ctx context.Context, rec *loopRecord) error {
+	from, err := l.skillsFor(rec)
+	if err != nil {
+		return err
+	}
 	for _, ch := range rec.Change.Skills {
-		cur, err := l.st.GetByName(ctx, l.agentID, ch.Name)
+		cur, err := from.byName(ctx, ch.Name)
 		if err != nil {
 			return err
 		}
@@ -630,16 +646,20 @@ func (l *improveLoop) conflict(ctx context.Context, rec *loopRecord) error {
 		switch {
 		case inUse && skillDigest(cur) == skillDigest(&skills.Skill{Name: ch.Name, Description: ch.Description, Recipe: ch.Recipe}):
 		case known && (!inUse || skillDigest(cur) != was):
-			return fmt.Errorf("the skill %q has changed since it was measured", ch.Name)
+			return fmt.Errorf("the skill %q has changed since this change was written", ch.Name)
 		case !known && cur != nil && cur.Status != skills.StatusTombstoned:
-			return fmt.Errorf("there is already a skill %q that the loop did not measure", ch.Name)
+			return fmt.Errorf("there is already another skill %q", ch.Name)
 		}
 	}
 	return nil
 }
 
 func (l *improveLoop) apply(ctx context.Context, rec *loopRecord) error {
-	err := l.write(ctx, rec)
+	write := l.write
+	if rec.Job != "" {
+		write = l.writeJob
+	}
+	err := write(ctx, rec)
 	if err != nil {
 		rec.Error = "not applied: " + err.Error()
 		l.say("%s", rec.Error)
@@ -665,18 +685,40 @@ func (l *improveLoop) write(ctx context.Context, rec *loopRecord) error {
 	if now := sl.Instructions.Items; want != nil && !slices.Equal(now, rec.Instructions) && !slices.Equal(now, want) {
 		return errors.New("the standing instructions have changed since the loop measured them")
 	}
+	list, err := l.changedSkills(ctx, rec)
+	if err != nil {
+		return err
+	}
+	if err := l.setups().freeze(ctx, want); err != nil {
+		return err
+	}
+	if err := l.putSkills(ctx, list); err != nil {
+		return err
+	}
+	if want == nil || slices.Equal(sl.Instructions.Items, want) {
+		return nil
+	}
+	next := soulWith(sl, want)
+	if err := next.Save(l.cfgDir); err != nil {
+		return err
+	}
+	l.live.Store(next)
+	return nil
+}
+
+func (l *improveLoop) changedSkills(ctx context.Context, rec *loopRecord) ([]*skills.Skill, error) {
 	var list []*skills.Skill
 	for _, ch := range rec.Change.Skills {
 		sk, err := l.skill(ctx, ch)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		list = append(list, sk)
 	}
-	setups := cronSetups{cfgDir: l.cfgDir, dataDir: l.dataDir, agentID: l.agentID, st: l.st}
-	if err := setups.freeze(ctx, want); err != nil {
-		return err
-	}
+	return list, nil
+}
+
+func (l *improveLoop) putSkills(ctx context.Context, list []*skills.Skill) error {
 	for _, sk := range list {
 		id, err := l.st.UpsertWithSource(ctx, sk, skills.OriginInduction)
 		if err != nil {
@@ -691,13 +733,5 @@ func (l *improveLoop) write(ctx context.Context, rec *loopRecord) error {
 			return err
 		}
 	}
-	if want == nil || slices.Equal(sl.Instructions.Items, want) {
-		return nil
-	}
-	next := soulWith(sl, want)
-	if err := next.Save(l.cfgDir); err != nil {
-		return err
-	}
-	l.live.Store(next)
 	return nil
 }

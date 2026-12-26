@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"tenant/internal/agent"
@@ -17,13 +18,32 @@ import (
 type skillRetriever struct {
 	st      *skills.Store
 	agentID string
+	base    string
 	tools   toolLister
+}
+
+func (r skillRetriever) byName(ctx context.Context, name string) (*skills.Skill, error) {
+	sk, err := r.st.GetByName(ctx, r.agentID, name)
+	if err != nil || sk != nil || r.base == "" {
+		return sk, err
+	}
+	return r.st.GetByName(ctx, r.base, name)
+}
+
+func (r skillRetriever) live(ctx context.Context) ([]*skills.Skill, error) {
+	list, err := r.st.LiveOver(ctx, r.agentID, r.base)
+	list = slices.DeleteFunc(list, func(sk *skills.Skill) bool {
+		ok, _ := sk.Eligible(nil)
+		return !ok
+	})
+	slices.SortFunc(list, func(a, b *skills.Skill) int { return strings.Compare(a.Name, b.Name) })
+	return list, err
 }
 
 type toolLister interface{ ToolList() []tui.ToolInfo }
 
 func (r skillRetriever) RetrieveSkills(ctx context.Context, emb []float32, k int) ([]agent.SkillCard, error) {
-	q := skills.Query{AgentID: r.agentID, Embedding: emb, K: k, Available: skillToolsAvailable(r.tools)}
+	q := skills.Query{AgentID: r.agentID, Base: r.base, Embedding: emb, K: k, Available: skillToolsAvailable(r.tools)}
 	hits, err := r.st.Search(ctx, q)
 	if err != nil {
 		return nil, err
@@ -94,15 +114,15 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 	if err != nil {
 		return "invalid arguments: " + err.Error(), true, nil
 	}
-	from, tools := t.readFrom(ctx)
-	sk, err := t.st.GetByName(ctx, from, name)
+	from := t.readFrom(ctx)
+	sk, err := from.byName(ctx, name)
 	switch {
 	case err != nil:
 		return "skill read failed: " + err.Error(), true, nil
 	case sk == nil:
 		return fmt.Sprintf("There is no skill named %q.", name), true, nil
 	}
-	ok, why := sk.Eligible(skillToolsAvailable(tools))
+	ok, why := sk.Eligible(skillToolsAvailable(from.tools))
 	if !ok {
 		if strings.HasPrefix(why, "untrusted") {
 			why = "it is not trusted yet; the operator reviews a skill before it is used"
@@ -112,11 +132,11 @@ func (t skillTool) readSkill(ctx context.Context, call model.ToolCall) (string, 
 	return skillReadText(sk.Name, sk.Description, sk.Recipe), false, nil
 }
 
-func (t skillTool) readFrom(ctx context.Context) (agentID string, tools toolLister) {
+func (t skillTool) readFrom(ctx context.Context) skillRetriever {
 	if r, ok := agent.SkillSource(ctx).(skillRetriever); ok {
-		return r.agentID, r.tools
+		return r
 	}
-	return cmp.Or(t.readAs, t.agentID), t.tools
+	return skillRetriever{st: t.st, agentID: cmp.Or(t.readAs, t.agentID), tools: t.tools}
 }
 
 func (t skillTool) Dispatch(ctx context.Context, call model.ToolCall) (string, bool, error) {
@@ -158,7 +178,12 @@ func (c skillControl) setups() cronSetups {
 }
 
 func (c skillControl) toJobs(name string) error {
-	return c.setups().each(func(own string) error { return c.st.CopyAgent(context.Background(), c.agentID, own, name) })
+	return c.setups().each(func(own string, replaces bool) error {
+		if !replaces {
+			return c.st.DropAgent(context.Background(), own, name)
+		}
+		return c.st.CopyAgent(context.Background(), c.agentID, own, name)
+	})
 }
 
 func (c skillControl) AutoAcceptMode() string {
@@ -253,7 +278,7 @@ func (c skillControl) SetSkillTrust(name string, trusted bool) (bool, error) {
 	if agentWrote {
 		return true, c.toJobs(name)
 	}
-	return true, c.setups().each(func(own string) error {
+	return true, c.setups().each(func(own string, _ bool) error {
 		_, err := c.st.SetTrust(context.Background(), own, name, trust)
 		return err
 	})
@@ -287,7 +312,7 @@ func (c skillControl) SetSkillEnabled(name string, on bool) (bool, error) {
 	if err != nil || !ok {
 		return ok, err
 	}
-	return true, c.setups().each(func(own string) error {
+	return true, c.setups().each(func(own string, _ bool) error {
 		_, err := c.st.SetEnabledByName(context.Background(), own, name, on)
 		return err
 	})

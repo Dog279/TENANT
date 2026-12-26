@@ -304,7 +304,7 @@ func TestCronHistoryAppendsSurviveCompaction(t *testing.T) {
 	}
 }
 
-func TestCronHistoryCompactionKeepsEachJobsLastRun(t *testing.T) {
+func TestCronHistoryCompactionKeepsEachJobsLastRuns(t *testing.T) {
 	dir := t.TempDir()
 	add := func(job, summary string) {
 		t.Helper()
@@ -319,7 +319,9 @@ func TestCronHistoryCompactionKeepsEachJobsLastRun(t *testing.T) {
 		}
 		return loadCronHistory(dir)
 	}
+	add("rare", "dropped")
 	add("rare", "first")
+	add("rare", "second")
 	add("weekly", "only")
 	add("rare", "last")
 	add("often", "old")
@@ -328,16 +330,16 @@ func TestCronHistoryCompactionKeepsEachJobsLastRun(t *testing.T) {
 	}
 	for range 2 {
 		h := compacted()
-		if len(h) != cronHistoryKeep+2 || h[0].JobID != "weekly" || h[1].JobID != "rare" || h[1].Summary != "last" || h[2].Summary != "new" {
-			t.Fatalf("%d records are kept, from %+v; want the last run of weekly and of rare, then the newest %d", len(h), h[:min(3, len(h))], cronHistoryKeep)
+		if len(h) != cronHistoryKeep+4 || h[0].Summary != "first" || h[2].JobID != "weekly" || h[3].Summary != "last" || h[4].Summary != "new" {
+			t.Fatalf("%d records are kept, from %+v; want the only run of weekly, the last three of rare, then the newest %d", len(h), h[:min(5, len(h))], cronHistoryKeep)
 		}
 	}
-	for i := range 3 * cronHistoryKeep {
+	for i := range 5 * cronHistoryKeep {
 		add(fmt.Sprintf("job-%d", i), "")
 	}
 	h := compacted()
-	if first := fmt.Sprintf("job-%d", cronHistoryKeep); len(h) != 2*cronHistoryKeep || h[0].JobID != first {
-		t.Errorf("%d records are kept from %s, want %d from %s", len(h), h[0].JobID, 2*cronHistoryKeep, first)
+	if first := fmt.Sprintf("job-%d", cronHistoryKeep); len(h) != 4*cronHistoryKeep || h[0].JobID != first {
+		t.Errorf("%d records are kept from %s, want %d from %s", len(h), h[0].JobID, 4*cronHistoryKeep, first)
 	}
 }
 

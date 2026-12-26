@@ -37,6 +37,9 @@ const (
 	loopWaiting   = "waiting for you"
 	loopApplied   = "applied"
 	loopDismissed = "dismissed"
+
+	jobSuggested = "suggested, not tested"
+	jobNothing   = "nothing to suggest"
 )
 
 var loopStates = []string{loopBaseline, loopReading, loopProposing, loopMeasuring, loopDone}
@@ -65,6 +68,10 @@ type loopRecord struct {
 	Agent        string             `json:"agent"`
 	State        string             `json:"state"`
 	Checks       []string           `json:"checks"`
+	Job          string             `json:"job,omitempty"`
+	JobName      string             `json:"job_name,omitempty"`
+	Read         []jobRun           `json:"read,omitempty"`
+	Undo         *jobUndo           `json:"undo,omitempty"`
 	Runs         int                `json:"runs"`
 	Baseline     string             `json:"baseline"`
 	Skills       map[string]string  `json:"baseline_skills"`
@@ -174,20 +181,26 @@ func (r *loopRecord) changedNames() string {
 	return strings.Join(names, ", ")
 }
 
+func (r *loopRecord) jobLabel() string { return cmp.Or(r.JobName, r.Job) }
+
 func (r *loopRecord) measured() bool {
 	return len(r.After) > 0 && slices.Contains([]string{loopKept, loopNoGain, loopWorse, loopDropped}, r.Verdict)
 }
 
-func triedChanges(loops []*loopRecord, agentID string, checks []string) []improve.TriedChange {
+func triedChanges(loops []*loopRecord, agentID, job string, checks []string) []improve.TriedChange {
 	var out []improve.TriedChange
 	for _, r := range loops {
-		refused := strings.HasPrefix(r.Verdict, loopRefused)
-		if r.Agent != agentID || r.Change == nil || !slices.Equal(r.Checks, checks) || !refused && !r.measured() {
+		refused := strings.HasPrefix(r.Verdict, loopRefused) || r.Verdict == jobNothing
+		if r.Agent != agentID || r.Job != job || r.Change == nil || !slices.Equal(r.Checks, checks) ||
+			r.Verdict == jobNothing && r.Change.Empty() || !refused && !r.measured() && r.Verdict != jobSuggested {
 			continue
 		}
 		t := improve.TriedChange{Why: r.Change.Why, Instructions: len(r.Change.Instructions), Verdict: loopRefused}
 		if !refused {
-			t.Verdict, t.Result, t.Lacked = r.Verdict, r.results(false), r.lostLacks()
+			t.Verdict, t.Lacked = r.Verdict, r.lostLacks()
+			if r.measured() {
+				t.Result = r.results(false)
+			}
 			if r.Outcome != "" {
 				t.Verdict += ", " + r.Outcome
 			}
@@ -222,9 +235,13 @@ func (r *loopRecord) results(heldBackPairs bool) string {
 }
 
 func (r *loopRecord) line() string {
-	parts := []string{r.Time, cmp.Or(r.Verdict, "unfinished: "+r.State)}
+	verdict := cmp.Or(r.Verdict, "unfinished: "+r.State)
 	if r.Outcome != "" {
-		parts[1] += ", " + r.Outcome
+		verdict += ", " + r.Outcome
+	}
+	parts := []string{r.Time, verdict}
+	if r.Job != "" {
+		parts = []string{r.Time, "job " + r.jobLabel(), verdict}
 	}
 	if r.measured() {
 		parts = append(parts, r.results(true))
@@ -236,7 +253,15 @@ func (r *loopRecord) line() string {
 }
 
 func (r *loopRecord) show(w io.Writer) {
-	fmt.Fprintf(w, "%s\nagent: %s\nchecks: %s\nbaseline setup: %s\n", r.line(), r.Agent, strings.Join(r.Checks, ", "), r.Baseline)
+	fmt.Fprintf(w, "%s\nagent: %s\n", r.line(), r.Agent)
+	if r.Job != "" {
+		fmt.Fprintf(w, "job: %s\n", r.Job)
+	} else {
+		fmt.Fprintf(w, "checks: %s\nbaseline setup: %s\n", strings.Join(r.Checks, ", "), r.Baseline)
+	}
+	for _, run := range r.Read {
+		fmt.Fprintf(w, "read the run of %s\n", run.facts())
+	}
 	for _, side := range []struct {
 		name string
 		runs []loopCount

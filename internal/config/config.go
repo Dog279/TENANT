@@ -326,6 +326,7 @@ type Improve struct {
 	IntakeAccept         bool   `json:"intake_accept,omitempty"`
 	IntakeMax            int    `json:"intake_max,omitempty"`
 	LoopEvery            string `json:"loop_every,omitempty"`
+	JobsEvery            string `json:"jobs_every,omitempty"`
 	WorkChecks           bool   `json:"work_checks,omitempty"`
 	QualityModel         string `json:"quality_model,omitempty"`
 	QualityModelKind     string `json:"quality_model_kind,omitempty"`
@@ -401,6 +402,7 @@ type CronJob struct {
 	Permissions map[string]string `json:"permissions,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
 	Improve     string            `json:"improve,omitempty"`
+	Data        string            `json:"data,omitempty"`
 }
 
 type Skill struct {

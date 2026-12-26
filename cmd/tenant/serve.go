@@ -559,7 +559,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		})
 		cronEngine.SetNotify(deliver.cronRun)
 		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, cronSaveExec(c.cfgDir, c.lc))
-		cronMgr.setups = newCronSetups(c, skillStore)
+		cronMgr.useImprove(c, skillStore, router)
 		cronMgr.usePerms(c.cfgDir, c.lc)
 		cronMgr.named = cronSecretNames(c, pf)
 		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),

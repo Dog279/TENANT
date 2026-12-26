@@ -63,9 +63,6 @@ func (s cronSetups) load(job string) (*cronSetup, error) {
 	if err == nil {
 		err = json.Unmarshal(data, set)
 	}
-	if err == nil && !set.Replaces {
-		err = errors.New("it does not replace the agent's setup, and this version knows no other kind")
-	}
 	if err != nil {
 		return nil, fmt.Errorf("the job's own setup cannot be used: %w", err)
 	}
@@ -111,6 +108,23 @@ func (c cronSetup) with(agent []string) []string {
 	return out
 }
 
+func (c *cronSetup) list(agent []string) []string {
+	if c == nil {
+		return agent
+	}
+	return c.with(agent)
+}
+
+func (s cronSetups) skillsOf(job string, set *cronSetup) skillRetriever {
+	switch {
+	case set == nil:
+		return skillRetriever{st: s.st, agentID: s.agentID}
+	case set.Replaces:
+		return skillRetriever{st: s.st, agentID: cronSetupAgent + job}
+	}
+	return skillRetriever{st: s.st, agentID: cronSetupAgent + job, base: s.agentID}
+}
+
 func agentSoul(cfgDir, agentID string) (*soul.Soul, error) {
 	sl, err := soul.Load(cfgDir, agentID)
 	if errors.Is(err, soul.ErrNotFound) {
@@ -128,7 +142,14 @@ func (s cronSetups) toFreeze() (have, fresh []string, err error) {
 		return nil, nil, fmt.Errorf("the scheduled jobs could not be frozen: %w", err)
 	}
 	for _, j := range lc.Cron.Jobs {
-		if croneng.JobDef(j).Frozen() && !slices.Contains(have, j.ID) {
+		if !croneng.JobDef(j).Frozen() {
+			continue
+		}
+		set, err := s.load(j.ID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("the scheduled job %s could not be frozen: %w", j.ID, err)
+		}
+		if set == nil || !set.Replaces {
 			fresh = append(fresh, j.ID)
 		}
 	}
@@ -159,14 +180,27 @@ func (s cronSetups) freeze(ctx context.Context, next []string) error {
 		return err
 	}
 	for _, job := range fresh {
-		if err := s.st.CopyAgent(ctx, s.agentID, cronSetupAgent+job, ""); err != nil {
-			return err
-		}
-		if err := s.save(job, cronSetup{Replaces: true, Instructions: now, Agent: next, Since: time.Now().UTC()}); err != nil {
+		if err := s.freezeJob(ctx, job, now, next); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func (s cronSetups) freezeJob(ctx context.Context, job string, now, next []string) error {
+	set, err := s.load(job)
+	if err != nil {
+		return err
+	}
+	if set == nil {
+		err = s.st.CopyAgent(ctx, s.agentID, cronSetupAgent+job, "")
+	} else {
+		err = s.st.FillAgent(ctx, s.agentID, cronSetupAgent+job)
+	}
+	if err != nil {
+		return err
+	}
+	return s.save(job, cronSetup{Replaces: true, Instructions: set.list(now), Agent: next, Since: time.Now().UTC()})
 }
 
 func (s cronSetups) beforeSkill(ctx context.Context) error { return s.freeze(ctx, nil) }
@@ -177,7 +211,7 @@ func (s cronSetups) follow(jobs, now, next []string) error {
 		if err != nil {
 			return fmt.Errorf("job %s: %w", job, err)
 		}
-		if set == nil {
+		if set == nil || !set.Replaces {
 			continue
 		}
 		set.Instructions, set.Agent = set.with(now), next
@@ -188,17 +222,22 @@ func (s cronSetups) follow(jobs, now, next []string) error {
 	return nil
 }
 
-func (s cronSetups) each(do func(agentID string) error) error {
+func (s cronSetups) each(do func(agentID string, replaces bool) error) error {
 	jobs, err := s.jobs()
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, job := range jobs {
-		if err := do(cronSetupAgent + job); err != nil {
-			return fmt.Errorf("job %s keeps its own skills, and this did not reach them: %w", job, err)
+		set, err := s.load(job)
+		if err == nil && set != nil {
+			err = do(cronSetupAgent+job, set.Replaces)
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("job %s keeps its own skills, and this did not reach them: %w", job, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (s cronSetups) drop(ctx context.Context, job string) error {
@@ -213,7 +252,7 @@ func (s cronSetups) drop(ctx context.Context, job string) error {
 	if err := os.Remove(s.path(job)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	return s.st.DropAgent(ctx, cronSetupAgent+job)
+	return s.st.DropAgent(ctx, cronSetupAgent+job, "")
 }
 
 func (d cronAgentDeps) ownSetup(job croneng.Job) (*soul.Soul, agent.SkillRetriever, error) {
@@ -229,7 +268,7 @@ func (d cronAgentDeps) ownSetup(job croneng.Job) (*soul.Soul, agent.SkillRetriev
 	case !errors.Is(err, soul.ErrNotFound):
 		return nil, nil, err
 	}
-	return soulWith(d.soulLive.Load(), items), skillRetriever{st: d.setups.st, agentID: cronSetupAgent + job.ID}, nil
+	return soulWith(d.soulLive.Load(), items), d.setups.skillsOf(job.ID, set), nil
 }
 
 func (m *cronManager) resetSetup(id, surface string) error {

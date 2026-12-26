@@ -170,7 +170,7 @@ func TestImproveLoop_Outcomes(t *testing.T) {
 		{name: "nothing to try", yes: true, reply: `{"instructions":[],"skills":[],"why":"It is chance."}`, verdict: loopNothing, runs: 3, live: liveBefore},
 		{name: "refused", yes: true, reply: `{"instructions":["Pass own-w."],"skills":[],"why":"x"}`, verdict: "refused: it repeats the check own-w", runs: 3, live: liveBefore},
 		{name: "refused, the name is taken", yes: true, reply: `{"instructions":[],"skills":[{"name":"candidate","description":"d","recipe":"r"}],"why":"x"}`,
-			verdict: `refused: there is already a skill "candidate" that the loop did not measure`, runs: 3, live: liveBefore},
+			verdict: `refused: there is already another skill "candidate"`, runs: 3, live: liveBefore},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newLoopRig(t)

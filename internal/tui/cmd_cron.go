@@ -343,7 +343,7 @@ func cronCommands() []*slashCommand {
 				{Syntax: "/cron defaults execute on|off | fleet <machine|group>...|none", Desc: "the default for execute, and for the fleet machines and groups a job may reach"},
 				{Syntax: "/cron defaults set <category> allow|deny", Desc: "the default for one kind of action, e.g. /cron defaults set send deny"},
 				{Syntax: "/cron defaults agent <host|host-exec|fleet|fleet-exec> allow|ask|deny", Desc: "what your agent may schedule: a job on this computer only, or one that runs on or reaches a fleet machine, with execute off or on"},
-				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | improve off|ask|allow | reset]", Desc: "one job's settings, each its own value or default; improve off keeps the job's instructions and skills as they are; reset puts it back on the defaults"},
+				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | improve off|ask|allow | data internal|external | reset]", Desc: "one job's settings, each its own value or default; improve off keeps the job's instructions and skills as they are, ask suggests a change from its runs, allow applies it; data internal keeps its runs from a model outside; reset puts it back on the defaults"},
 			}},
 		{Names: []string{"/deliver"}, Section: "automation", Run: slashDeliver,
 			Summary: "where cron and /goal results go besides the activity feed",

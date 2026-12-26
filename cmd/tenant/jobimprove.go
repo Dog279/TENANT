@@ -1,0 +1,421 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"tenant/internal/config"
+	croneng "tenant/internal/cron"
+	"tenant/internal/datalock"
+	"tenant/internal/improve"
+	"tenant/internal/memory/skills"
+	"tenant/internal/model"
+	"tenant/internal/runtrace"
+)
+
+const (
+	jobRunsNeeded = 3
+	jobRunsRead   = 10
+)
+
+var errModelOutside = errors.New("skipped, its data is internal and the model is external")
+
+type jobRun struct {
+	Trace      string    `json:"trace,omitempty"`
+	Started    time.Time `json:"started"`
+	Seconds    float64   `json:"seconds"`
+	Failed     string    `json:"failed,omitempty"`
+	Traced     bool      `json:"traced"`
+	Tokens     int       `json:"tokens"`
+	ToolCalls  int       `json:"tool_calls"`
+	ToolErrors int       `json:"tool_errors"`
+	Asked      string    `json:"-"`
+	Answer     string    `json:"-"`
+}
+
+func (r jobRun) facts() string {
+	parts := []string{r.Started.Local().Format("2006-01-02 15:04"), "ok", fmt.Sprintf("%.0f s", r.Seconds)}
+	if r.Failed != "" {
+		parts[1] = "failed: " + r.Failed
+	}
+	if r.Traced {
+		parts = append(parts, fmt.Sprintf("%d tokens", r.Tokens), fmt.Sprintf("%d tool calls", r.ToolCalls), fmt.Sprintf("%d tool errors", r.ToolErrors))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func jobRuns(ctx context.Context, hist []croneng.RunRecord, traces *runtrace.Store, job croneng.JobDef) ([]jobRun, error) {
+	var out []jobRun
+	for _, rec := range slices.Backward(hist) {
+		if len(out) == jobRunsRead {
+			break
+		}
+		if rec.JobID != job.ID || rec.Missed > 0 {
+			continue
+		}
+		run := jobRun{Trace: rec.TraceID, Started: rec.StartedAt, Seconds: float64(rec.Duration) / 1000, Asked: job.Prompt, Answer: rec.Summary}
+		if !rec.OK {
+			run.Failed = cmp.Or(rec.Err, "no reason was kept")
+		}
+		t, err := traces.Get(ctx, rec.TraceID)
+		if err != nil && !errors.Is(err, runtrace.ErrNotFound) {
+			return nil, err
+		}
+		if err != nil && run.Answer == "" {
+			continue
+		}
+		run.Traced, run.Tokens, run.ToolCalls = err == nil, t.PromptTokens+t.CompletionTokens, len(t.ToolCalls)
+		for _, call := range t.ToolCalls {
+			if call.Outcome != "success" {
+				run.ToolErrors++
+			}
+		}
+		out = append(out, run)
+	}
+	return out, nil
+}
+
+func internalModel(lc *launchConfig) model.ProfileFilter {
+	return func(p model.Profile) bool { return lc.ScopeOf(p.ProviderKind, p.Endpoint) == config.ScopeInternal }
+}
+
+func improvesOutside(c *commonFlags, own *model.Router) bool {
+	lc, err := loadLaunchConfig(c.cfgDir)
+	if err != nil {
+		return true
+	}
+	if q := applyQualityConfig(qualityOpts{}, lc); q.model != "" && savedEgressAllowed(c.cfgDir, c.agent) {
+		kind := cmp.Or(strings.TrimSpace(q.kind), "anthropic")
+		if _, err := resolveJudgeKey(kind, q.keyEnv); err == nil {
+			return lc.ScopeOf(kind, cmp.Or(q.endpoint, providerKinds[kind].DefaultEndpoint)) != config.ScopeInternal
+		}
+	}
+	p, err := own.ForRole(model.RolePlanner)
+	return err != nil || !internalModel(lc)(p)
+}
+
+func (e evidenceJobs) jobs(b *improveBudget) jobsPass {
+	return jobsPass{improveLoop: e.loop(b), traces: e.stores.runs, model: e.jobModel}
+}
+
+func (e evidenceJobs) jobModel(ctx context.Context, internal bool) (model.LLM, error) {
+	router, role, _ := gradeModel(e.c, e.router, e.log)
+	role = cmp.Or(role, model.RolePlanner)
+	if !internal {
+		llm, _, err := router.LLMForRole(ctx, role)
+		return llm, err
+	}
+	lc, err := loadLaunchConfig(e.c.cfgDir)
+	if err != nil {
+		return nil, err
+	}
+	p, err := router.ForRole(role)
+	if err != nil {
+		return nil, err
+	}
+	if !internalModel(lc)(p) {
+		return nil, errModelOutside
+	}
+	llm, _, err := router.LLMForRoleFiltered(ctx, role, internalModel(lc))
+	return llm, err
+}
+
+type jobsPass struct {
+	*improveLoop
+	traces *runtrace.Store
+	model  func(ctx context.Context, internal bool) (model.LLM, error)
+}
+
+func (jobsPass) Name() string { return "improve-jobs" }
+
+func (p jobsPass) Run(ctx context.Context) (improve.JobResult, error) {
+	lock, err := datalock.ExclusiveFile(filepath.Join(p.dir(), "jobs.lock"))
+	if errors.Is(err, datalock.ErrBusy) {
+		return improve.JobResult{Summary: "another Tenant is working on the scheduled jobs of this data folder"}, nil
+	}
+	if err != nil {
+		return improve.JobResult{}, err
+	}
+	defer func() { _ = lock.Release() }()
+	lc, err := loadLaunchConfig(p.cfgDir)
+	if err != nil {
+		return improve.JobResult{}, err
+	}
+	loops, bad := readLoops(p.dir())
+	if bad != nil {
+		p.say("%v", bad)
+	}
+	var res improve.JobResult
+	var said []string
+	var stopped error
+	var errs []error
+	for _, j := range lc.Cron.Jobs {
+		job := croneng.JobDef(j)
+		if !job.Improves() {
+			continue
+		}
+		if stopped = cmp.Or(ctx.Err(), p.mayGoOn()); stopped != nil {
+			break
+		}
+		rec, err := p.suggest(ctx, job, loops)
+		if rec != nil {
+			said, res.Changed = append(said, rec.line()), res.Changed || rec.Outcome != ""
+		}
+		if errors.Is(err, errModelOutside) {
+			said = append(said, "job "+job.Label()+": "+err.Error())
+		} else if err != nil {
+			errs = append(errs, fmt.Errorf("job %s: %w", job.Label(), err))
+		}
+	}
+	if stopped != nil && len(said)+len(errs) == 0 {
+		return res, stopped
+	}
+	if stopped != nil {
+		said = append(said, stopped.Error())
+	}
+	res.Summary = cmp.Or(strings.Join(said, "; "), fmt.Sprintf("no scheduled job has %d new runs to read", jobRunsNeeded))
+	return res, errors.Join(errs...)
+}
+
+func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loopRecord) (*loopRecord, error) {
+	time.Sleep(time.Millisecond)
+	rec := &loopRecord{Time: time.Now().UTC().Format(loopTimeFormat), Agent: p.agentID, Job: job.ID, JobName: job.Name, State: loopDone, Skills: map[string]string{}}
+	set, err := p.setups().load(job.ID)
+	if err != nil {
+		return nil, err
+	}
+	since, waiting := lastLook(loops, p.agentID, job.ID, set)
+	if waiting {
+		return nil, nil
+	}
+	runs, err := jobRuns(ctx, loadCronHistory(p.dataDir), p.traces, job)
+	rec.Read = slices.DeleteFunc(runs, func(r jobRun) bool { return !r.Started.After(since) })
+	rec.Runs = len(rec.Read)
+	if err != nil || rec.Runs < jobRunsNeeded {
+		return nil, err
+	}
+	llm, err := p.model(ctx, job.Internal())
+	if err != nil {
+		return nil, err
+	}
+	why, err := p.compose(ctx, llm, rec, set, triedChanges(loops, p.agentID, job.ID, nil))
+	if err != nil {
+		return nil, err
+	}
+	rec.Verdict, rec.Outcome = jobSuggested, loopWaiting
+	if why != "" {
+		rec.Verdict, rec.Outcome, rec.Error = jobNothing, "", strings.TrimPrefix(why, loopNothing)
+	}
+	if err := errors.Join(rec.save(p.dir()), pruneLoops(p.dir())); err != nil || why != "" {
+		return rec, err
+	}
+	now, err := p.setups().improving(job.ID)
+	if err != nil || now.Improve != croneng.ImproveAllow || !p.accept(ctx) {
+		return rec, err
+	}
+	return rec, p.apply(ctx, rec)
+}
+
+func lastLook(loops []*loopRecord, agentID, job string, set *cronSetup) (since time.Time, waiting bool) {
+	if set != nil {
+		since = set.Since
+	}
+	for _, r := range loops {
+		if r.Agent != agentID || r.Job != job {
+			continue
+		}
+		if at, err := time.Parse(loopTimeFormat, r.Time); err == nil && at.After(since) {
+			since = at
+		}
+		waiting = waiting || r.Outcome == loopWaiting
+	}
+	return since, waiting
+}
+
+func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, set *cronSetup, tried []improve.TriedChange) (refused string, err error) {
+	sl, err := agentSoul(p.cfgDir, p.agentID)
+	if err != nil {
+		return "", err
+	}
+	live, err := p.setups().skillsOf(rec.Job, set).live(ctx)
+	if err != nil {
+		return "", err
+	}
+	rec.Instructions = set.list(sl.Instructions.Items)
+	in := improve.ChangeInput{Instructions: rec.Instructions, Tried: tried}
+	for _, sk := range live {
+		rec.Skills[sk.Name] = skillDigest(sk)
+		in.Skills = append(in.Skills, improve.ChangedSkill{Name: sk.Name, Description: sk.Description, Recipe: sk.Recipe})
+	}
+	var delivered []improve.ReaderFile
+	var facts []string
+	for i, run := range rec.Read {
+		facts = append(facts, run.facts())
+		delivered = append(delivered, improve.ReaderFile{Name: fmt.Sprintf("run %d of %d, newest first", i+1, rec.Runs), Text: run.facts() + "\n\n" + cmp.Or(run.Answer, "(no answer)")})
+	}
+	asked := rec.Read[0].Asked
+	notes, err := improve.ReadWork(ctx, llm, asked, nil, delivered)
+	if errors.Is(err, improve.ErrNotesUnreadable) {
+		return err.Error(), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	rec.Notes = []loopNote{{Check: rec.jobLabel(), Text: notes}}
+	in.Work = []improve.CheckEvidence{{Brief: asked, Notes: "The runs read:\n" + strings.Join(facts, "\n") + "\n\n" + notes}}
+	change, err := improve.ProposeChange(ctx, llm, in)
+	if errors.Is(err, improve.ErrChangeUnreadable) {
+		return err.Error(), nil
+	}
+	if err != nil {
+		return "", err
+	}
+	rec.Change = &change
+	return p.refuse(ctx, rec), nil
+}
+
+func (s cronSetups) improving(id string) (croneng.JobDef, error) {
+	lc, err := loadLaunchConfig(s.cfgDir)
+	if err != nil {
+		return croneng.JobDef{}, err
+	}
+	for _, j := range lc.Cron.Jobs {
+		if job := croneng.JobDef(j); job.ID != id {
+			continue
+		} else if job.Improves() {
+			return job, nil
+		}
+		return croneng.JobDef{}, errors.New("improvement is off for this scheduled job")
+	}
+	return croneng.JobDef{}, errors.New("the scheduled job is not there any more")
+}
+
+type jobUndo struct {
+	Setup  *cronSetup               `json:"setup"`
+	Skills map[string]*skills.Skill `json:"skills"`
+}
+
+func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
+	if rec.Agent != l.agentID {
+		return fmt.Errorf("the suggestion %s was made for the agent %q, not %q", rec.Time, rec.Agent, l.agentID)
+	}
+	setups := l.setups()
+	if _, err := setups.improving(rec.Job); err != nil {
+		return err
+	}
+	list, err := l.changedSkills(ctx, rec)
+	if err != nil {
+		return err
+	}
+	lock, err := datalock.File(setups.dir(), true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	if err := l.conflict(ctx, rec); err != nil {
+		return err
+	}
+	set, err := setups.load(rec.Job)
+	if err != nil {
+		return err
+	}
+	sl, err := agentSoul(l.cfgDir, l.agentID)
+	if err != nil {
+		return err
+	}
+	now := sl.Instructions.Items
+	next := cronSetup{Replaces: set != nil && set.Replaces, Instructions: set.list(now), Agent: now, Since: time.Now().UTC()}
+	if want := rec.Change.Instructions; want != nil {
+		next.Instructions = cronSetup{Instructions: want, Agent: rec.Instructions}.with(next.Instructions)
+	}
+	if err := l.jobSkills(ctx, rec, set, list); err != nil {
+		return err
+	}
+	return setups.save(rec.Job, next)
+}
+
+func (l *improveLoop) jobSkills(ctx context.Context, rec *loopRecord, set *cronSetup, list []*skills.Skill) error {
+	own := cronSetupAgent + rec.Job
+	if set == nil {
+		if err := l.st.DropAgent(ctx, own, ""); err != nil {
+			return err
+		}
+	}
+	undo := &jobUndo{Setup: set, Skills: map[string]*skills.Skill{}}
+	for _, sk := range list {
+		sk.AgentID = own
+		was, err := l.st.GetByName(ctx, own, sk.Name)
+		if err != nil {
+			return err
+		}
+		undo.Skills[sk.Name] = was
+	}
+	if rec.Undo == nil {
+		rec.Undo = undo
+		if err := rec.save(l.dir()); err != nil {
+			return err
+		}
+	}
+	for name, was := range undo.Skills {
+		if was != nil || set != nil && set.Replaces {
+			continue
+		}
+		if err := l.st.CopyAgent(ctx, l.agentID, own, name); err != nil {
+			return err
+		}
+	}
+	return l.putSkills(ctx, list)
+}
+
+type cronImproveState struct {
+	waiting map[string]bool
+	outside bool
+}
+
+func (m *cronManager) useImprove(c *commonFlags, st *skills.Store, router *model.Router) {
+	m.setups = newCronSetups(c, st)
+	m.outside = func() bool { return improvesOutside(c, router) }
+}
+
+func (m *cronManager) improveState(jobs []croneng.Job) cronImproveState {
+	s := cronImproveState{waiting: map[string]bool{}}
+	if !slices.ContainsFunc(jobs, func(j croneng.Job) bool { return j.Improves() }) {
+		return s
+	}
+	loops, _ := readLoops(filepath.Join(m.setups.dataDir, "eval-artifacts"))
+	for _, r := range loops {
+		if r.Job != "" && r.Agent == m.setups.agentID && r.Outcome == loopWaiting {
+			s.waiting[r.Job] = true
+		}
+	}
+	s.outside = m.outside != nil && m.outside()
+	return s
+}
+
+func (s cronImproveState) skipped(j croneng.Job) string {
+	if s.outside && j.Improves() && j.Internal() {
+		return "Skipped: the model is external"
+	}
+	return ""
+}
+
+func (m *cronManager) improveNote(j croneng.Job) string {
+	var notes []string
+	if m.setups.has(j.ID) {
+		notes = append(notes, "own setup")
+	}
+	s := m.improveState([]croneng.Job{j})
+	if s.waiting[j.ID] {
+		notes = append(notes, "suggestion waiting")
+	}
+	if why := s.skipped(j); why != "" {
+		notes = append(notes, strings.ToLower(why))
+	}
+	return strings.Join(notes, ", ")
+}

@@ -27,6 +27,7 @@ type setupLab struct {
 	m      *cronManager
 	skills skillControl
 	mem    dashMemory
+	traces *runtrace.Store
 	read   string
 	system string
 	steps  string
@@ -56,6 +57,7 @@ func newSetupLab(t *testing.T, jobs ...croneng.JobDef) *setupLab {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = runs.Close() })
+	l.traces = runs
 	planner := testllm.New()
 	planner.GenerateFn = l.generate
 	mux := newToolMux()
@@ -373,7 +375,7 @@ func TestAJobsOwnSetupIsResetAndGoesWithTheJob(t *testing.T) {
 
 func TestAJobWhoseSetupCannotBeReadDoesNotRun(t *testing.T) {
 	l := newSetupLab(t, croneng.JobDef{ID: "off"})
-	for _, text := range []string{"{", `{"replaces":false,"instructions":["x"]}`} {
+	for _, text := range []string{"{", `{"replaces":1}`} {
 		writeTestFile(t, l.m.setups.path("off"), text)
 		rec, err := l.m.engine.RunNow(context.Background(), "off")
 		if err != nil || rec.OK || !strings.Contains(rec.Err, "own setup cannot be used") || l.system != "" {

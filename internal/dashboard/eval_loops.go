@@ -33,6 +33,7 @@ type LoopView struct {
 	ID           string
 	When         string
 	Checks       string
+	Job          string
 	State        string
 	Gains        string
 	Waiting      bool

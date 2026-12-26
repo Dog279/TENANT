@@ -123,3 +123,9 @@ func TestEval_LoopRun_ShowsTheRunAndAFailedStart(t *testing.T) {
 	body = get(t, s, "/eval").Body.String()
 	wantAll(t, body, `<span class="risk">the lock cannot be made</span>`, `class="btn sm">Run a loop</button>`)
 }
+
+func TestEval_LoopsCard_NamesTheJobOfASuggestion(t *testing.T) {
+	ev := loopsCtl(LoopView{ID: "j", When: "2026-12-26 02:00", Job: "<nightly>", State: "suggested, not tested · Waiting for your OK", Waiting: true, Instructions: []string{"Cite."}})
+	wantAll(t, get(t, qualityWithSkills(ev, nil), "/eval").Body.String(), "Improvement loops: 1 waiting",
+		`2026-12-26 02:00 · job &lt;nightly&gt; · instructions <span class="dim">(suggested, not tested · Waiting for your OK)</span>`)
+}

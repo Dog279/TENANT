@@ -221,11 +221,13 @@ func (s *Store) SetVerdict(ctx context.Context, traceID string, v Verdict) error
 	return nil
 }
 
+var ErrNotFound = errors.New("not found")
+
 func (s *Store) Get(ctx context.Context, traceID string) (Run, error) {
 	row := s.db.QueryRowContext(ctx, selectRuns+` WHERE trace_id=?`, traceID)
 	r, err := scanRun(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Run{}, fmt.Errorf("runtrace: trace %s not found", traceID)
+		return Run{}, fmt.Errorf("runtrace: trace %s %w", traceID, ErrNotFound)
 	}
 	return r, err
 }

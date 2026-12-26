@@ -28,6 +28,7 @@ var improveJobSwitch = map[string]func(improveConfig) bool{
 	"soul-nudge":      improveConfig.ImprovementOn,
 	"candidate-check": improveConfig.ImprovementOn,
 	"improve-loop":    improveConfig.ImprovementOn,
+	"improve-jobs":    improveConfig.ImprovementOn,
 }
 
 func savedImprove(cfgDir string) (improveConfig, error) {

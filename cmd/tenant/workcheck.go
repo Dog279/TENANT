@@ -192,10 +192,7 @@ func (r workRuns) seedSkills(ctx context.Context, data string) ([]*skills.Skill,
 }
 
 func trustedSkills(ctx context.Context, st *skills.Store, agentID string) ([]*skills.Skill, error) {
-	live, err := st.List(ctx, skills.ListFilter{AgentID: agentID, Status: skills.StatusLive})
-	live = slices.DeleteFunc(live, func(sk *skills.Skill) bool { return sk.Trust != skills.TrustTrusted })
-	slices.SortFunc(live, func(a, b *skills.Skill) int { return strings.Compare(a.Name, b.Name) })
-	return live, err
+	return skillRetriever{st: st, agentID: agentID}.live(ctx)
 }
 
 func writeSkillFiles(work string, list []*skills.Skill, seeded map[string]fileMark) error {

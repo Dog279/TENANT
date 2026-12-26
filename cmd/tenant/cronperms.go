@@ -24,6 +24,7 @@ const (
 	cronPermExecute  = "execute"
 	cronPermFleet    = "fleet"
 	cronPermImprove  = "improve"
+	cronPermData     = "data"
 	cronPermCategory = "category."
 	cronPermMay      = "agent."
 	cronPermDefault  = "default"
@@ -502,7 +503,8 @@ type cronPermsView struct {
 	ID, Label string
 	Shell     bool
 	Improve   string
-	OwnSetup  bool
+	Data      string
+	Note      string
 	Rows      []cronPermRow
 	May       []cronPermRow
 }
@@ -533,12 +535,12 @@ func (m *cronManager) perms(id string) (cronPermsView, error) {
 		return cronPermsView{}, err
 	}
 	v := cronJobPerms(j)
-	v.OwnSetup = m.setups.has(id)
+	v.Note = m.improveNote(j)
 	return v, nil
 }
 
 func cronJobPerms(j croneng.Job) cronPermsView {
-	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Improve: cmp.Or(j.Improve, croneng.ImproveOff), Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
+	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Improve: cmp.Or(j.Improve, croneng.ImproveOff), Data: cmp.Or(j.Data, croneng.DataInternal), Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
 	for i := range v.Rows {
 		r := &v.Rows[i]
 		switch r.Setting {

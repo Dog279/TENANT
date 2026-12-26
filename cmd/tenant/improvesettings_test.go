@@ -29,7 +29,7 @@ func saveImprove(t *testing.T, cfgDir string, set func(*improveConfig)) {
 
 func everyImproveJob(ic *improveConfig) {
 	ic.EvalEvery, ic.GradeEvery, ic.IntakeEvery = "24h", "24h", "24h"
-	ic.CandidateEvery, ic.LoopEvery, ic.SoulNudgeEvery, ic.ReflectEvery = "24h", "24h", "24h", "24h"
+	ic.CandidateEvery, ic.LoopEvery, ic.JobsEvery, ic.SoulNudgeEvery, ic.ReflectEvery = "24h", "24h", "24h", "24h", "24h"
 }
 
 func TestServeImprove_EachSwitchStopsItsOwnGroupOnly(t *testing.T) {
@@ -59,7 +59,7 @@ func TestServeImprove_EachSwitchStopsItsOwnGroupOnly(t *testing.T) {
 	}
 	memory := []string{"distill", "fleet-distill", "consolidate", "feedback-protect", "user-profile"}
 	quality := []string{"eval-nightly", "grade", "improve-intake"}
-	improvement := []string{"skill-induction", "candidate-check", "improve-loop", "soul-nudge", "reflect"}
+	improvement := []string{"skill-induction", "candidate-check", "improve-loop", "improve-jobs", "soul-nudge", "reflect"}
 	no := false
 	for name, tc := range map[string]struct {
 		set func(*improveConfig)

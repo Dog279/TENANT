@@ -391,6 +391,7 @@ type Hit struct {
 
 type Query struct {
 	AgentID   string
+	Base      string
 	Embedding []float32
 	Keywords  []string
 	K         int
@@ -401,7 +402,7 @@ func (s *Store) Search(ctx context.Context, q Query) ([]Hit, error) {
 	if q.K <= 0 {
 		q.K = 3
 	}
-	all, err := s.List(ctx, ListFilter{AgentID: q.AgentID, Status: StatusLive})
+	all, err := s.LiveOver(ctx, q.AgentID, q.Base)
 	if err != nil {
 		return nil, err
 	}

@@ -904,7 +904,7 @@ func TestCronWiringIsWhole(t *testing.T) {
 			"cronEngine.SetDefaults(cronDefaultsFrom(c.lc))",
 			"cronEngine.Prime(",
 			"newCronManager(",
-			"cronMgr.setups = newCronSetups(c, skillStore)",
+			"cronMgr.useImprove(c, skillStore, router)",
 			"cronMgr.usePerms(c.cfgDir, c.lc)",
 			"cronMgr.named = cronSecretNames(c, pf)",
 			"cronMgr.trackFleet(",

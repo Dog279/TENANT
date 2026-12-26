@@ -161,7 +161,7 @@
   {{range .Loops}}
   <div class="soul-row">
     <div>
-      <div class="nm">{{.When}} · {{visibleText .Checks}}{{with .Changed}} · {{visibleText .}}{{end}}{{with .Gains}} · {{.}}{{end}} <span class="dim">({{visibleText .State}})</span></div>
+      <div class="nm">{{.When}} · {{with .Job}}job {{visibleText .}}{{else}}{{visibleText .Checks}}{{end}}{{with .Changed}} · {{visibleText .}}{{end}}{{with .Gains}} · {{.}}{{end}} <span class="dim">({{visibleText .State}})</span></div>
       {{if .Failed}}<div class="risk">{{visibleText .Failed}}</div>{{end}}
       {{if .Why}}<details><summary class="dim">Why</summary><div>{{visibleText .Why}}</div></details>{{end}}
       {{range .Skills}}<details><summary class="dim">Skill: {{visibleText .Name}}</summary><div class="dim">{{visibleText .Description}}</div><pre class="recipe">{{visibleText .Recipe}}</pre></details>{{end}}

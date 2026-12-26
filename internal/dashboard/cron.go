@@ -63,6 +63,9 @@ type CronJobView struct {
 	Fleet      *CronFleetView
 	Improve    string
 	OwnSetup   bool
+	Data       string
+	Suggested  bool
+	Skipped    string
 }
 
 func (s *Server) SetCron(c CronControl) { s.cron = c }
@@ -76,7 +79,8 @@ func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
 	mux.HandleFunc("POST /cron/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleCronPermission))
 	mux.HandleFunc("POST /cron/fleet", needConfirm(confirmUnless("action", "remove"), s.handleCronFleet))
-	mux.HandleFunc("POST /cron/improve", s.handleCronImprove)
+	mux.HandleFunc("POST /cron/improve", s.handleCronPick(cronImprovePicks))
+	mux.HandleFunc("POST /cron/data", s.handleCronPick(cronDataPicks))
 	mux.HandleFunc("POST /cron/setup/reset", needConfirm(nil, s.handleCronSetupReset))
 	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
 }

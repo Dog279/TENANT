@@ -489,6 +489,7 @@ func cronHistoryPath(dataDir string) string {
 
 const (
 	cronHistoryKeep      = 64
+	cronHistoryKeepJob   = jobRunsNeeded
 	cronHistoryCompactAt = 1 << 20
 )
 
@@ -593,17 +594,17 @@ func compactCronHistory(path string) error {
 
 func keptCronHistory(h []croneng.RunRecord) []croneng.RunRecord {
 	cut := max(0, len(h)-cronHistoryKeep)
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for _, r := range h[cut:] {
-		seen[r.JobID] = true
+		seen[r.JobID]++
 	}
 	var last []croneng.RunRecord
 	for _, r := range slices.Backward(h[:cut]) {
-		if len(last) == cronHistoryKeep {
+		if len(last) == cronHistoryKeep*cronHistoryKeepJob {
 			break
 		}
-		if !seen[r.JobID] {
-			seen[r.JobID] = true
+		if seen[r.JobID] < cronHistoryKeepJob {
+			seen[r.JobID]++
 			last = append(last, r)
 		}
 	}
@@ -630,6 +631,7 @@ type cronManager struct {
 	agentMay  map[string]string
 	savePerms func(edit func(*config.Cron)) error
 	setups    cronSetups
+	outside   func() bool
 	loop      func() bool
 }
 
@@ -1010,6 +1012,7 @@ type dashCron struct{ m *cronManager }
 
 func (a dashCron) Jobs() []dashboard.CronJobView {
 	jobs := a.m.engine.List()
+	state := a.m.improveState(jobs)
 	out := make([]dashboard.CronJobView, 0, len(jobs))
 	for _, j := range jobs {
 		settings, reach := dashCronSettings(cronJobPerms(j).Rows)
@@ -1018,6 +1021,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
 			Settings: settings, Fleet: reach, Improve: j.Improve, OwnSetup: a.m.setups.has(j.ID),
+			Data: j.Data, Suggested: state.waiting[j.ID], Skipped: state.skipped(j),
 		}
 		if j.Machine != "" {
 			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)

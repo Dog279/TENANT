@@ -5,12 +5,23 @@ Releases page.
 
 ## Unreleased
 
+- **Improvement suggests changes for one scheduled job.** With `improve.jobs_every` set (for example
+  `"24h"`; off by default), a model reads the last runs of each job whose Improvement is Ask or Allow,
+  once it has three new ones, and suggests a change to that job's standing instructions and skills. No
+  job is run for it. In Ask the suggestion waits for you: the job's row says so, and Apply and Dismiss
+  are on the Quality page and in `tenant improve loop`. In Allow it goes live by itself, unless
+  `improve.approval` is `"ask"`. It applies to that job only, which keeps following your agent in
+  everything else.
+- **A scheduled job's data is Internal or External.** Internal is the default: improvement never gives
+  the job's runs to an external model, and the job's row says when it is skipped for that. Set it in the
+  job's row or with `/cron job <id> data internal|external`.
+- **The cron history keeps the last three runs of every job** when it is shortened, not only the last one.
 - **Improvement is set for each scheduled job: Off, Ask or Allow.** Off is the default and freezes
   the job: when improvement changes your agent's standing instructions or skills, the job keeps the
   ones it had. The job's row on the Scheduled jobs page then shows "Own setup", with Reset to make it
   follow the agent again. What you change by hand (standing instructions, also in the soul file, and
-  skills) still reaches every job. A job in Ask or Allow follows the agent, as every job did before;
-  the two do the same for now. Set it in the job's row or with `/cron job <id> improve off|ask|allow`.
+  skills) still reaches every job. A job in Ask or Allow follows the agent, as every job did before.
+  Set it in the job's row or with `/cron job <id> improve off|ask|allow`.
   A job that runs a command has no such setting. **On upgrade every existing job is Off.**
 - **Every run of a scheduled job starts with a clean conversation.** Prompt jobs shared one
   conversation (those that may make changes shared a second one), so what one job was asked and

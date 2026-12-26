@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -54,7 +55,11 @@ func (m *dashLoops) view() *dashboard.LoopsView {
 		return nil
 	}
 	loops, bad := readLoops(m.l.dir())
-	loops = loops[:min(len(loops), loopsShown)]
+	seen := 0
+	loops = slices.DeleteFunc(loops, func(r *loopRecord) bool {
+		seen++
+		return seen > loopsShown && r.Outcome != loopWaiting
+	})
 	live, _ := eval.LoadOwnTasks(checksDir(m.l.dataDir, checksOwn))
 	v := &dashboard.LoopsView{NoChecks: len(live) == 0}
 	m.mu.Lock()
@@ -123,7 +128,10 @@ func (m *dashLoops) dismiss(when string) error {
 func (r *loopRecord) dashView(active bool) dashboard.LoopView {
 	v := dashboard.LoopView{
 		ID: r.Time, When: r.Time, Checks: strings.Join(r.Checks, ", "), State: r.dashState(active), Waiting: r.Outcome == loopWaiting,
-		Runs: loopRunCounts(r.Before, r.After),
+		Runs: loopRunCounts(r.Before, r.After), Job: r.jobLabel(),
+	}
+	for _, run := range r.Read {
+		v.Runs = append(v.Runs, run.facts())
 	}
 	if at, err := time.Parse(loopTimeFormat, r.Time); err == nil {
 		v.When = at.Local().Format("2006-01-02 15:04")

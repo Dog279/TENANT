@@ -439,11 +439,11 @@ and on the Quality page. A switch that is not set is on.
 | Switch | Jobs it stops when `false` |
 |---|---|
 | `improve.quality` | The scheduled check run (`eval-nightly`), the grading of turns (`grade`), taking in the day's work (`improve-intake`) |
-| `improve.improvement` | Proposing skills (`skill-induction`), reflection (`reflect`), the soul nudge (`soul-nudge`), the check of proposed skills (`candidate-check`), the improvement loop (`improve-loop`) |
+| `improve.improvement` | Proposing skills (`skill-induction`), reflection (`reflect`), the soul nudge (`soul-nudge`), the check of proposed skills (`candidate-check`), the improvement loop (`improve-loop`), suggestions for scheduled jobs (`improve-jobs`) |
 
 - **A switch works without a restart.** The saved setting is read before each job starts. A job that is
-  already running finishes, except `candidate-check` and an improvement loop started by the job or the
-  Quality page: those stop before their next run. While `config.json` cannot be read, neither group runs.
+  already running finishes, except `candidate-check`, `improve-jobs` and an improvement loop started by the job or the
+  Quality page: those stop before their next run, or their next scheduled job. While `config.json` cannot be read, neither group runs.
 - **Memory upkeep belongs to neither**: distilling, consolidating, the user profile and the protection of
   facts behind good answers go on.
 - **Improvement measures for itself.** The loop and the skill check run their own checks before and after,
@@ -457,8 +457,8 @@ The improvement side has three more settings, on the same card:
 | Setting | Default | What it does |
 |---|---|---|
 | `improve.at_once` | 4 | How many runs of a loop go at the same time, 1 to 4 |
-| `improve.time_limit` | none | A length such as `"6h"`: how long `candidate-check` and `improve-loop` may work, together, in the 24 hours from the first of them starting. Once it is used up no new run starts; a run already going finishes. The next night goes on where they stopped. The count starts again when Tenant restarts. A loop started by hand has no limit |
-| `improve.approval` | `"allow"` | `"allow"`: a change the loop kept goes live by itself. `"ask"`: it waits for Apply on the Quality page or `tenant improve loop apply`. `improve.auto_accept` is a separate setting, for proposed skills |
+| `improve.time_limit` | none | A length such as `"6h"`: how long `candidate-check`, `improve-loop` and `improve-jobs` may work, together, in the 24 hours from the first of them starting. Once it is used up no new run starts; a run already going finishes. The next night goes on where they stopped. The count starts again when Tenant restarts. A loop started by hand has no limit |
+| `improve.approval` | `"allow"` | `"allow"`: a change the loop kept goes live by itself, and so does a suggestion for a scheduled job that is set to Allow. `"ask"`: both wait for Apply on the Quality page or `tenant improve loop apply`. `improve.auto_accept` is a separate setting, for proposed skills |
 
 ### Improvement and scheduled jobs
 
@@ -468,7 +468,18 @@ Scheduled jobs page, or `/cron job <id> improve off|ask|allow`):
 | Setting | What it means |
 |---|---|
 | Off (not set, the default) | The job is frozen: a change made by improvement does not reach it |
-| `"ask"`, `"allow"` | The job follows the agent. The two do the same for now |
+| `"ask"` | The job follows the agent. Improvement reads its past runs and suggests a change for this job, which waits for you |
+| `"allow"` | The same, and the change goes live for this job by itself, unless `improve.approval` is `"ask"` |
+
+Each also has a `data` setting (`cron.jobs[].data`; the same row, or `/cron job <id> data internal|external`):
+
+| Setting | What it means |
+|---|---|
+| Internal (not set, the default) | The job's runs are never given to an external model by improvement. When the model that would read them is external, the job is skipped and its row says so; an external fallback of an internal model is not used |
+| `"external"` | The job's runs may be read by an external model |
+
+A model is internal when its provider runs on your own machines (`ollama`, `vllm`) or is marked
+`"scope": "internal"`. The setting covers improvement only: the job itself runs on the agent's model.
 
 - **When a job is frozen.** Just before a change made by improvement goes live, every job that is Off and has
   no setup of its own gets a copy of the agent's standing instructions and skills. That is before the loop
@@ -482,9 +493,34 @@ Scheduled jobs page, or `/cron job <id> improve off|ask|allow`):
   Memory page, with an import or in the file itself: the job gets the same lines added and removed. An edited line
   moves to the end of the job's list. Skills you add, import, seed, revert, trust, switch or forget are changed for the
   frozen jobs in the same step. A skill that improvement wrote does not reach them that way.
-- **Reset** on the job's row removes the copy, and the job follows the agent until the next change. Setting a job
-  to Ask or Allow does not remove a copy it already has. Deleting the job does.
-- The setting is refused for a job that runs a command, and while `improve.improvement` is off.
+- **Reset** on the job's row removes the job's own setup, a copy or an applied suggestion, and the job follows the
+  agent until the next change. Setting a job to Ask or Allow does not remove a copy it already has: suggestions are
+  then written for the copy and applied to it. Deleting the job does.
+- Both settings are refused for a job that runs a command, and while `improve.improvement` is off.
+
+### Suggestions for a scheduled job
+
+`improve.jobs_every` (for example `"24h"`; off by default) runs the job `improve-jobs`. It looks at each scheduled job
+in Ask or Allow that has at least three runs since its last suggestion or change, and no suggestion waiting:
+
+- **It reads runs that already happened and never runs a job.** It takes the newest ten at most, from
+  `cron-history.json` and their run records: the job's prompt, each answer, and whether the run failed, its seconds, tokens, tool
+  calls and tool errors. The same reader and writer as in [the loop](#the-improvement-loop) then make one change:
+  skills, standing instructions, or both. The writer is told what earlier suggestions for this job were and what became of them.
+- **A suggestion is not tested.** Its verdict is `suggested, not tested`. When there is nothing to change, or the change is
+  refused, the verdict is `nothing to suggest`, and those runs are not read again. When the model cannot be reached
+  nothing is recorded, and the next pass reads the same runs.
+- **It is a loop record** with the job's name in it, so `tenant improve loop list|show|apply|dismiss` and the card
+  "Improvement loops" work on it. The job's row on the Scheduled jobs page shows "Suggestion waiting".
+- **Applied, it is for that job only.** The job gets a setup of its own on top of the agent's (`"replaces": false` in its
+  `cron-setup` file): the suggested list of instructions, and the suggested skills beside the agent's, in place of one with the same
+  name. Every later change to the agent's instructions, yours or improvement's, still reaches the job, and so does every
+  change to a skill the suggestion did not touch. When you change a skill by hand that the suggestion rewrote, yours replaces it.
+  The job's next run uses it, without a restart.
+- **It is not applied** when the job is Off or gone, or when a skill it rewrites was changed since. Instructions changed
+  in between are kept and merged in.
+- Switching such a job to Off freezes it at the next change made by improvement, with what it has then.
+- The record keeps the setup and the skills the job had before the change (`undo`), and the figures of the runs that were read.
 
 A loop goes on only while the live checks, skills, instructions and models are the ones it began with; with
 `improve.intake_accept` on, new checks each night start a new loop instead.
@@ -545,7 +581,7 @@ instructions in the agent's soul.
   the pass counts of each run, the notes, the change and why, the two gains, each pair with its outcome and the
   judge's reasons, the tallies, the verdict and how long
   each stage took. `tenant improve loop list` and `show <time>` print them.
-- **On the Quality page** the card "Improvement loops" lists the newest 20 with their state, the change and the
+- **On the Quality page** the card "Improvement loops" lists the newest 20, and any older one that waits, with their state, the change and the
   counts of each run. A waiting change has Apply and Dismiss there, and "Run a loop" starts one on all your live
   checks. A change applied there is in use at once. An unfinished loop that no
   process is working on shows as stopped; "Run a loop" goes on with it when it was on the same checks.

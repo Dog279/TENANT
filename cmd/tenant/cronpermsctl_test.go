@@ -44,7 +44,8 @@ const cronJobText = `Job nightly (id j1), a prompt job
   sandbox      deny    fixed
   computer     deny    fixed
   improve      off
-/cron job j1 execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · improve off|ask|allow · reset`
+  data         internal
+/cron job j1 execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · improve off|ask|allow · data internal|external · reset`
 
 const cronShellJobText = `Job backup (id s1), a shell job: it runs one command and has no execute or fleet setting
   exec         allow   default
@@ -115,7 +116,7 @@ func TestCronPermsCommand(t *testing.T) {
 
 func cronPermsRefusals(t *testing.T, l *cronSetLab) {
 	t.Helper()
-	const usage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | improve off|ask|allow | reset]"
+	const usage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | improve off|ask|allow | data internal|external | reset]"
 	before := l.file()
 	l.ev.clear()
 	for _, c := range [][2]string{
@@ -186,7 +187,7 @@ func TestCronAddedInTheTerminalStartsOnTheDefaults(t *testing.T) {
 func TestCronJobViewKeepsANameOnOneLine(t *testing.T) {
 	l := newCronSetLab(t, croneng.JobDef{ID: "j1", Name: "nightly\n  sandbox      allow"})
 	got, err := (tuiCron{l.m}).CronPerms([]string{"job", "j1"})
-	if err != nil || strings.Count(got, "\n") != 13 {
+	if err != nil || strings.Count(got, "\n") != 14 {
 		t.Errorf("%v\n%s", err, got)
 	}
 }

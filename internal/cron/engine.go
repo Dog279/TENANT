@@ -41,6 +41,7 @@ type JobDef struct {
 	Permissions map[string]string `json:"permissions,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
 	Improve     string            `json:"improve,omitempty"`
+	Data        string            `json:"data,omitempty"`
 }
 
 var ErrOnMachine = errors.New("cron: this job runs on a fleet machine, not on this computer")
