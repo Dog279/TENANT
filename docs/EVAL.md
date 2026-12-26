@@ -458,7 +458,7 @@ The improvement side has three more settings, on the same card:
 |---|---|---|
 | `improve.at_once` | 4 | How many runs of a loop go at the same time, 1 to 4 |
 | `improve.time_limit` | none | A length such as `"6h"`: how long `candidate-check`, `improve-loop` and `improve-jobs` may work, together, in the 24 hours from the first of them starting. Once it is used up no new run starts; a run already going finishes. The next night goes on where they stopped. The count starts again when Tenant restarts. A loop started by hand has no limit |
-| `improve.approval` | `"allow"` | `"allow"`: a change the loop kept goes live by itself, and so does a suggestion for a scheduled job that is set to Allow. `"ask"`: both wait for Apply on the Quality page or `tenant improve loop apply`. `improve.auto_accept` is a separate setting, for proposed skills |
+| `improve.approval` | `"allow"` | `"allow"`: a change the loop kept goes live by itself, and so does a suggestion for a scheduled job that is set to Allow. `"ask"`: both wait for Apply on the Quality page or `tenant improve loop apply`. It also decides whether a change to a job that did not prove itself is [taken back](#watching-a-change-to-a-job) by itself. `improve.auto_accept` is a separate setting, for proposed skills |
 
 ### Improvement and scheduled jobs
 
@@ -501,16 +501,18 @@ A model is internal when its provider runs on your own machines (`ollama`, `vllm
 ### Suggestions for a scheduled job
 
 `improve.jobs_every` (for example `"24h"`; off by default) runs the job `improve-jobs`. It looks at each scheduled job
-in Ask or Allow that has at least three runs since its last suggestion or change, and no suggestion waiting:
+in Ask or Allow that has at least three runs since its last suggestion or change, and no suggestion waiting, no change being
+watched and no revert waiting:
 
 - **It reads runs that already happened and never runs a job.** It takes the newest ten at most, from
   `cron-history.json` and their run records: the job's prompt, each answer, and whether the run failed, its seconds, tokens, tool
-  calls and tool errors. The same reader and writer as in [the loop](#the-improvement-loop) then make one change:
-  skills, standing instructions, or both. The writer is told what earlier suggestions for this job were and what became of them.
-- **A suggestion is not tested.** Its verdict is `suggested, not tested`. When there is nothing to change, or the change is
+  calls and tool errors. A reader lists the real weaknesses the job's owner would see across these runs, twelve at most and
+  often fewer, or says that the runs did what was asked; then nothing is proposed. Otherwise the same writer as in
+  [the loop](#the-improvement-loop) makes one change: skills, standing instructions, or both. The writer is told what earlier suggestions for this job were and what became of them.
+- **A suggestion is not tested.** Its verdict is `suggested, not tested`. When the runs did what was asked, there is nothing to change, or the change is
   refused, the verdict is `nothing to suggest`, and those runs are not read again. When the model cannot be reached
   nothing is recorded, and the next pass reads the same runs.
-- **It is a loop record** with the job's name in it, so `tenant improve loop list|show|apply|dismiss` and the card
+- **It is a loop record** with the job's name in it, so `tenant improve loop list|show|apply|dismiss|revert|keep|widen` and the card
   "Improvement loops" work on it. The job's row on the Scheduled jobs page shows "Suggestion waiting".
 - **Applied, it is for that job only.** The job gets a setup of its own on top of the agent's (`"replaces": false` in its
   `cron-setup` file): the suggested list of instructions, and the suggested skills beside the agent's, in place of one with the same
@@ -520,7 +522,45 @@ in Ask or Allow that has at least three runs since its last suggestion or change
 - **It is not applied** when the job is Off or gone, or when a skill it rewrites was changed since. Instructions changed
   in between are kept and merged in.
 - Switching such a job to Off freezes it at the next change made by improvement, with what it has then.
-- The record keeps the setup and the skills the job had before the change (`undo`), and the figures of the runs that were read.
+- The record keeps the setup and the skills the job had before the change (`undo`), the figures of the runs that were read,
+  and the answers of the newest three.
+
+### Watching a change to a job
+
+A suggestion that was applied, by Allow or by you, is `being watched`. Once the job has three runs after the change, the next
+pass of `improve-jobs` judges it on them. The job is never run for it. The row on the Scheduled jobs page says how many of the
+three are in, and the job gets no new suggestion until the change is decided.
+
+- **What is compared.** The three newest runs that were read before the change, with the first three after it, one pair each.
+  The judge of [the loop's comparisons](#the-improvement-loop) gets the job's prompt and both answers, blind and in both orders.
+  A run that failed loses its pair when the other did not, without asking the judge; two failed runs are a tie.
+- **Time and tokens** are the medians of each three. A run with no figure is left out, and when a side has none at all,
+  that figure has no say.
+- **An internal job is never compared by an external model.** Failures, time and tokens then decide alone, and the record says so.
+
+| Verdict | When |
+|---|---|
+| `kept` | At least two pairs won, none lost, and neither the median time nor the median tokens over 1.5 times what it was. Or: no pair lost, the median time or tokens at most 0.8 times what it was, and neither over 1.2 times |
+| `worse` | More pairs lost than won |
+| `no clear gain` | Anything else |
+
+Why these limits (`cmd/tenant/jobwatch.go`): a better answer is worth some more time or money, but not double, so 1.5 lies between
+(`jobWinCostMax`). Three runs vary by chance, so a saving counts from a fifth on (`jobSavingMax`), and only while the other figure
+grows by no more than that (`jobSavingAllows`): a job that got faster by spending far more tokens saved nothing. Two pairs won and
+none lost is the loop's own rule.
+
+- **`worse` and `no clear gain` are taken back.** With `improve.approval` at `"allow"` that happens in the same pass (`reverted`).
+  With `"ask"` it waits for Revert or Keep, on the Quality page or with `tenant improve loop revert|keep <time>`.
+- **A revert** gives the job the instructions and skills from before the change. What you changed by hand in between stays: lines
+  added to or removed from the instructions, and a skill you rewrote. A job that had no setup of its own follows the agent again.
+  Runs made with the change are not read for the next suggestion.
+- **Offered wider.** A change that was `kept` has "Apply to the agent" on the Quality page (`tenant improve loop widen <time>`),
+  once. It makes the same change to the agent's own instructions and skills, so every job that is not frozen gets it; jobs that
+  are Off are frozen first, as before any change by improvement. It is refused when the agent's version of a skill
+  is not the one the change was written for.
+- **Closed without a verdict**: when the job was deleted, its setup was reset or replaced (Off and frozen in between), or, while
+  the change is being watched, Improvement was set to Off or the job switched off. A change closed because of Off stays in the job's setup.
+- When the model cannot be reached or the time limit is used up, the pairs already judged are kept and the next pass goes on.
 
 A loop goes on only while the live checks, skills, instructions and models are the ones it began with; with
 `improve.intake_accept` on, new checks each night start a new loop instead.
@@ -580,7 +620,8 @@ instructions in the agent's soul.
 - **The record** of each loop is `<data>/eval-artifacts/loops/<UTC time>.json`, the newest 200:
   the pass counts of each run, the notes, the change and why, the two gains, each pair with its outcome and the
   judge's reasons, the tallies, the verdict and how long
-  each stage took. `tenant improve loop list` and `show <time>` print them.
+  each stage took. `tenant improve loop list` and `show <time>` print them. A record of a job's change that is still being
+  watched, or whose revert waits, is not counted out.
 - **On the Quality page** the card "Improvement loops" lists the newest 20, and any older one that waits, with their state, the change and the
   counts of each run. A waiting change has Apply and Dismiss there, and "Run a loop" starts one on all your live
   checks. A change applied there is in use at once. An unfinished loop that no

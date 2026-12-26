@@ -153,7 +153,7 @@ func TestJobsPass_SuggestsOnceForAJobThatAsks(t *testing.T) {
 		t.Errorf("%s\n%+v", said, rec)
 	}
 	reader, improver := l.setupLab.llm.Generated[0].Messages[1].Content, l.setupLab.llm.Generated[1].Messages[1].Content
-	l.wants("the reader's text", reader, []string{"THE BRIEF:\nwrite the report", "## run 1 of 3, newest first", "## run 3 of 3", " · ok · ", "1 tool calls · 0 tool errors\n\ndone"})
+	l.wants("the reader's text", reader, []string{"THE JOB:\nwrite the report", "## run 1 of 3, newest first", "## run 3 of 3", " · ok · ", "1 tool calls · 0 tool errors\n\ndone"})
 	l.wants("the improver's text", improver, []string{"write the report", "1. No ranking.", "0 tool errors", `"current_instructions":["Be brief."]`, "1. Do base."})
 	if l.live() != liveBefore || l.m.setups.has("ask") {
 		t.Error("a suggestion that waits changed something")
@@ -245,7 +245,7 @@ func TestJobsPass_AllowAppliesByItselfUnlessEverythingWaits(t *testing.T) {
 	l.runs("allow", 3)
 	l.night()
 	rec := l.records()[0]
-	if rec.Outcome != loopApplied || !l.m.setups.has("allow") || rec.Undo == nil || rec.Undo.Setup != nil || len(rec.Undo.Skills) != 2 || rec.Undo.Skills["base"] != nil {
+	if rec.Outcome != jobWatched || !l.m.setups.has("allow") || rec.Undo == nil || rec.Undo.Setup != nil || len(rec.Undo.Skills) != 2 || rec.Undo.Skills["base"] != nil {
 		t.Fatalf("%+v", rec)
 	}
 	if l.runs("allow", 2); len(l.records()) != 2 {
@@ -333,6 +333,9 @@ func TestSwitchingImprovementOffOnFreezesWhatTheJobHas(t *testing.T) {
 	l.wants("the frozen job reads", base+plain+cite, []string{newBase, "Do plain.", "There is no skill named"})
 
 	l.mode("job", "improve", "ask")
+	if l.night(); l.records()[0].Outcome != jobClosed+"the job's own setup was reset or replaced" {
+		t.Errorf("%+v", l.records()[0])
+	}
 	l.reply = `{"instructions":["Be brief.","` + loopRule + `","Say it first."],"skills":[],"why":"x"}`
 	l.runs("job", 3)
 	l.night()
@@ -351,7 +354,7 @@ func TestASuggestionIsRefusedOnceTheJobIsOffGoneOrItsSkillChanged(t *testing.T) 
 	l.night()
 	d := dashEval{loops: &dashLoops{l: l.improveLoop, base: ctx}}
 	row := d.Loops().Loops[0]
-	if row.Job != "nightly" || !row.Waiting || row.State != "suggested, not tested · Waiting for your OK" || len(row.Runs) != 3 || !l.row("ask").Suggested {
+	if row.Job != "nightly" || !row.Waiting || row.State != "suggested, not tested · Waiting for your OK" || len(row.Runs) != 3 || l.row("ask").Improving != "Suggestion waiting" {
 		t.Errorf("row = %+v", row)
 	}
 	if text, err := (tuiCron{l.m}).CronPerms([]string{"job", "ask"}); err != nil || !strings.Contains(text, "improve      ask     suggestion waiting\n  data         internal\n") {

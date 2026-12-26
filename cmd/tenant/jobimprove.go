@@ -36,7 +36,7 @@ type jobRun struct {
 	ToolCalls  int       `json:"tool_calls"`
 	ToolErrors int       `json:"tool_errors"`
 	Asked      string    `json:"-"`
-	Answer     string    `json:"-"`
+	Answer     string    `json:"answer,omitempty"`
 }
 
 func (r jobRun) facts() string {
@@ -155,22 +155,22 @@ func (p jobsPass) Run(ctx context.Context) (improve.JobResult, error) {
 	var said []string
 	var stopped error
 	var errs []error
-	for _, j := range lc.Cron.Jobs {
-		job := croneng.JobDef(j)
-		if !job.Improves() {
-			continue
-		}
+	for _, step := range p.steps(ctx, lc, loops) {
 		if stopped = cmp.Or(ctx.Err(), p.mayGoOn()); stopped != nil {
 			break
 		}
-		rec, err := p.suggest(ctx, job, loops)
+		rec, err := step.do()
 		if rec != nil {
 			said, res.Changed = append(said, rec.line()), res.Changed || rec.Outcome != ""
 		}
+		if errors.Is(err, errImproveStopped) {
+			stopped = err
+			break
+		}
 		if errors.Is(err, errModelOutside) {
-			said = append(said, "job "+job.Label()+": "+err.Error())
+			said = append(said, "job "+step.job+": "+err.Error())
 		} else if err != nil {
-			errs = append(errs, fmt.Errorf("job %s: %w", job.Label(), err))
+			errs = append(errs, fmt.Errorf("job %s: %w", step.job, err))
 		}
 	}
 	if stopped != nil && len(said)+len(errs) == 0 {
@@ -183,7 +183,28 @@ func (p jobsPass) Run(ctx context.Context) (improve.JobResult, error) {
 	return res, errors.Join(errs...)
 }
 
-func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loopRecord) (*loopRecord, error) {
+type jobStep struct {
+	job string
+	do  func() (*loopRecord, error)
+}
+
+func (p jobsPass) steps(ctx context.Context, lc *launchConfig, loops []*loopRecord) []jobStep {
+	var out []jobStep
+	hist := loadCronHistory(p.dataDir)
+	for _, rec := range loops {
+		if rec.Agent == p.agentID && rec.underWatch() {
+			out = append(out, jobStep{rec.jobLabel(), func() (*loopRecord, error) { return p.watch(ctx, rec, hist) }})
+		}
+	}
+	for _, j := range lc.Cron.Jobs {
+		if job := croneng.JobDef(j); job.Improves() {
+			out = append(out, jobStep{job.Label(), func() (*loopRecord, error) { return p.suggest(ctx, job, loops, hist) }})
+		}
+	}
+	return out
+}
+
+func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loopRecord, hist []croneng.RunRecord) (*loopRecord, error) {
 	time.Sleep(time.Millisecond)
 	rec := &loopRecord{Time: time.Now().UTC().Format(loopTimeFormat), Agent: p.agentID, Job: job.ID, JobName: job.Name, State: loopDone, Skills: map[string]string{}}
 	set, err := p.setups().load(job.ID)
@@ -194,8 +215,7 @@ func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loop
 	if waiting {
 		return nil, nil
 	}
-	runs, err := jobRuns(ctx, loadCronHistory(p.dataDir), p.traces, job)
-	rec.Read = slices.DeleteFunc(runs, func(r jobRun) bool { return !r.Started.After(since) })
+	rec.Read, err = runsSince(ctx, hist, p.traces, job, since)
 	rec.Runs = len(rec.Read)
 	if err != nil || rec.Runs < jobRunsNeeded {
 		return nil, err
@@ -209,8 +229,12 @@ func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loop
 		return nil, err
 	}
 	rec.Verdict, rec.Outcome = jobSuggested, loopWaiting
+	keep := jobRunsNeeded
 	if why != "" {
-		rec.Verdict, rec.Outcome, rec.Error = jobNothing, "", strings.TrimPrefix(why, loopNothing)
+		rec.Verdict, rec.Outcome, rec.Error, keep = jobNothing, "", strings.TrimPrefix(why, loopNothing), 0
+	}
+	for i := range rec.Read[keep:] {
+		rec.Read[keep+i].Answer = ""
 	}
 	if err := errors.Join(rec.save(p.dir()), pruneLoops(p.dir())); err != nil || why != "" {
 		return rec, err
@@ -233,7 +257,10 @@ func lastLook(loops []*loopRecord, agentID, job string, set *cronSetup) (since t
 		if at, err := time.Parse(loopTimeFormat, r.Time); err == nil && at.After(since) {
 			since = at
 		}
-		waiting = waiting || r.Outcome == loopWaiting
+		if r.Ended.After(since) {
+			since = r.Ended
+		}
+		waiting = waiting || r.open()
 	}
 	return since, waiting
 }
@@ -260,7 +287,7 @@ func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, s
 		delivered = append(delivered, improve.ReaderFile{Name: fmt.Sprintf("run %d of %d, newest first", i+1, rec.Runs), Text: run.facts() + "\n\n" + cmp.Or(run.Answer, "(no answer)")})
 	}
 	asked := rec.Read[0].Asked
-	notes, err := improve.ReadWork(ctx, llm, asked, nil, delivered)
+	notes, fine, err := improve.ReadRuns(ctx, llm, asked, delivered)
 	if errors.Is(err, improve.ErrNotesUnreadable) {
 		return err.Error(), nil
 	}
@@ -268,6 +295,9 @@ func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, s
 		return "", err
 	}
 	rec.Notes = []loopNote{{Check: rec.jobLabel(), Text: notes}}
+	if fine {
+		return loopNothing, nil
+	}
 	in.Work = []improve.CheckEvidence{{Brief: asked, Notes: "The runs read:\n" + strings.Join(facts, "\n") + "\n\n" + notes}}
 	change, err := improve.ProposeChange(ctx, llm, in)
 	if errors.Is(err, improve.ErrChangeUnreadable) {
@@ -280,30 +310,16 @@ func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, s
 	return p.refuse(ctx, rec), nil
 }
 
-func (s cronSetups) improving(id string) (croneng.JobDef, error) {
-	lc, err := loadLaunchConfig(s.cfgDir)
-	if err != nil {
-		return croneng.JobDef{}, err
-	}
-	for _, j := range lc.Cron.Jobs {
-		if job := croneng.JobDef(j); job.ID != id {
-			continue
-		} else if job.Improves() {
-			return job, nil
-		}
-		return croneng.JobDef{}, errors.New("improvement is off for this scheduled job")
-	}
-	return croneng.JobDef{}, errors.New("the scheduled job is not there any more")
-}
-
 type jobUndo struct {
-	Setup  *cronSetup               `json:"setup"`
-	Skills map[string]*skills.Skill `json:"skills"`
+	Setup        *cronSetup               `json:"setup"`
+	Skills       map[string]*skills.Skill `json:"skills"`
+	Instructions []string                 `json:"instructions"`
+	Written      []string                 `json:"written_instructions"`
 }
 
 func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
-	if rec.Agent != l.agentID {
-		return fmt.Errorf("the suggestion %s was made for the agent %q, not %q", rec.Time, rec.Agent, l.agentID)
+	if err := rec.madeFor(l.agentID); err != nil {
+		return err
 	}
 	setups := l.setups()
 	if _, err := setups.improving(rec.Job); err != nil {
@@ -334,20 +350,20 @@ func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
 	if want := rec.Change.Instructions; want != nil {
 		next.Instructions = cronSetup{Instructions: want, Agent: rec.Instructions}.with(next.Instructions)
 	}
-	if err := l.jobSkills(ctx, rec, set, list); err != nil {
+	if err := l.jobSkills(ctx, rec, set, next, list); err != nil {
 		return err
 	}
 	return setups.save(rec.Job, next)
 }
 
-func (l *improveLoop) jobSkills(ctx context.Context, rec *loopRecord, set *cronSetup, list []*skills.Skill) error {
+func (l *improveLoop) jobSkills(ctx context.Context, rec *loopRecord, set *cronSetup, next cronSetup, list []*skills.Skill) error {
 	own := cronSetupAgent + rec.Job
 	if set == nil {
 		if err := l.st.DropAgent(ctx, own, ""); err != nil {
 			return err
 		}
 	}
-	undo := &jobUndo{Setup: set, Skills: map[string]*skills.Skill{}}
+	undo := &jobUndo{Setup: set, Skills: map[string]*skills.Skill{}, Instructions: set.list(next.Agent)}
 	for _, sk := range list {
 		sk.AgentID = own
 		was, err := l.st.GetByName(ctx, own, sk.Name)
@@ -358,9 +374,10 @@ func (l *improveLoop) jobSkills(ctx context.Context, rec *loopRecord, set *cronS
 	}
 	if rec.Undo == nil {
 		rec.Undo = undo
-		if err := rec.save(l.dir()); err != nil {
-			return err
-		}
+	}
+	rec.Undo.Written, rec.Live = next.Instructions, next.Since
+	if err := rec.save(l.dir()); err != nil {
+		return err
 	}
 	for name, was := range undo.Skills {
 		if was != nil || set != nil && set.Replaces {
@@ -374,24 +391,24 @@ func (l *improveLoop) jobSkills(ctx context.Context, rec *loopRecord, set *cronS
 }
 
 type cronImproveState struct {
-	waiting map[string]bool
+	said    map[string]string
 	outside bool
 }
 
-func (m *cronManager) useImprove(c *commonFlags, st *skills.Store, router *model.Router) {
-	m.setups = newCronSetups(c, st)
+func (m *cronManager) useImprove(c *commonFlags, st *skills.Store, traces *runtrace.Store, router *model.Router) {
+	m.setups, m.traces = newCronSetups(c, st), traces
 	m.outside = func() bool { return improvesOutside(c, router) }
 }
 
 func (m *cronManager) improveState(jobs []croneng.Job) cronImproveState {
-	s := cronImproveState{waiting: map[string]bool{}}
-	if !slices.ContainsFunc(jobs, func(j croneng.Job) bool { return j.Improves() }) {
+	s := cronImproveState{said: map[string]string{}}
+	if !slices.ContainsFunc(jobs, func(j croneng.Job) bool { return j.Improves() || m.setups.has(j.ID) }) {
 		return s
 	}
 	loops, _ := readLoops(filepath.Join(m.setups.dataDir, "eval-artifacts"))
 	for _, r := range loops {
-		if r.Job != "" && r.Agent == m.setups.agentID && r.Outcome == loopWaiting {
-			s.waiting[r.Job] = true
+		if r.Agent == m.setups.agentID && r.open() && slices.ContainsFunc(jobs, func(j croneng.Job) bool { return j.ID == r.Job }) {
+			s.said[r.Job] = m.improveSaid(context.Background(), r)
 		}
 	}
 	s.outside = m.outside != nil && m.outside()
@@ -411,8 +428,8 @@ func (m *cronManager) improveNote(j croneng.Job) string {
 		notes = append(notes, "own setup")
 	}
 	s := m.improveState([]croneng.Job{j})
-	if s.waiting[j.ID] {
-		notes = append(notes, "suggestion waiting")
+	if said := s.said[j.ID]; said != "" {
+		notes = append(notes, strings.ToLower(said))
 	}
 	if why := s.skipped(j); why != "" {
 		notes = append(notes, strings.ToLower(why))

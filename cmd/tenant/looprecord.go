@@ -72,6 +72,10 @@ type loopRecord struct {
 	JobName      string             `json:"job_name,omitempty"`
 	Read         []jobRun           `json:"read,omitempty"`
 	Undo         *jobUndo           `json:"undo,omitempty"`
+	Live         time.Time          `json:"live,omitzero"`
+	Later        []jobRun           `json:"later,omitempty"`
+	Unjudged     bool               `json:"answers_not_compared,omitempty"`
+	Ended        time.Time          `json:"ended,omitzero"`
 	Runs         int                `json:"runs"`
 	Baseline     string             `json:"baseline"`
 	Skills       map[string]string  `json:"baseline_skills"`
@@ -130,19 +134,27 @@ func readLoops(artifactDir string) ([]*loopRecord, error) {
 	var out []*loopRecord
 	var bad []error
 	for _, name := range names {
-		var r loopRecord
-		data, err := os.ReadFile(filepath.Join(loopsDir(artifactDir), name+".json"))
-		if err == nil {
-			err = json.Unmarshal(data, &r)
-		}
+		r, err := readLoop(artifactDir, name)
 		if err != nil {
-			bad = append(bad, fmt.Errorf("the loop record %s cannot be read: %w", name, err))
+			bad = append(bad, err)
 			continue
 		}
-		r.Time = name
-		out = append(out, &r)
+		out = append(out, r)
 	}
 	return out, errors.Join(bad...)
+}
+
+func readLoop(artifactDir, name string) (*loopRecord, error) {
+	r := &loopRecord{}
+	data, err := os.ReadFile(filepath.Join(loopsDir(artifactDir), name+".json"))
+	if err == nil {
+		err = json.Unmarshal(data, r)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the loop record %s cannot be read: %w", name, err)
+	}
+	r.Time = name
+	return r, nil
 }
 
 func findLoop(artifactDir, when string) (*loopRecord, error) {
@@ -162,6 +174,9 @@ func pruneLoops(artifactDir string) error {
 	}
 	var errs []error
 	for _, name := range names[min(len(names), loopsKept):] {
+		if r, err := readLoop(artifactDir, name); err == nil && r.underWatch() {
+			continue
+		}
 		errs = append(errs, os.Remove(filepath.Join(loopsDir(artifactDir), name+".json")))
 	}
 	return errors.Join(errs...)
@@ -184,7 +199,7 @@ func (r *loopRecord) changedNames() string {
 func (r *loopRecord) jobLabel() string { return cmp.Or(r.JobName, r.Job) }
 
 func (r *loopRecord) measured() bool {
-	return len(r.After) > 0 && slices.Contains([]string{loopKept, loopNoGain, loopWorse, loopDropped}, r.Verdict)
+	return len(r.After)+len(r.Later) > 0 && slices.Contains([]string{loopKept, loopNoGain, loopWorse, loopDropped}, r.Verdict)
 }
 
 func triedChanges(loops []*loopRecord, agentID, job string, checks []string) []improve.TriedChange {
@@ -218,6 +233,9 @@ func (r *loopRecord) onPoints() bool {
 }
 
 func (r *loopRecord) results(heldBackPairs bool) string {
+	if r.Job != "" {
+		return r.figures(", ")
+	}
 	var parts []string
 	if r.onPoints() {
 		parts = append(parts, fmt.Sprintf("%+.1f shown, %+.1f held back", r.Gain, r.GainHidden))
@@ -261,6 +279,9 @@ func (r *loopRecord) show(w io.Writer) {
 	}
 	for _, run := range r.Read {
 		fmt.Fprintf(w, "read the run of %s\n", run.facts())
+	}
+	for _, run := range r.Later {
+		fmt.Fprintf(w, "with the change, the run of %s\n", run.facts())
 	}
 	for _, side := range []struct {
 		name string

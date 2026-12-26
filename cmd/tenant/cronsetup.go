@@ -249,6 +249,10 @@ func (s cronSetups) drop(ctx context.Context, job string) error {
 		return err
 	}
 	defer func() { _ = lock.Release() }()
+	return s.remove(ctx, job)
+}
+
+func (s cronSetups) remove(ctx context.Context, job string) error {
 	if err := os.Remove(s.path(job)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}

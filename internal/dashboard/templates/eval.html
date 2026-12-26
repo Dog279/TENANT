@@ -179,6 +179,15 @@
       {{template "ui-confirm" (inline (confirm "/eval/loop/dismiss" "Dismiss" "This change can't be applied afterwards." "when" .ID))}}
     </div>
     {{end}}
+    {{$id := .ID}}{{with .Steps}}
+    <div class="cronactions">
+      {{range .}}<form method="POST" action="{{.Path}}" class="inline" data-on:submit__prevent__throttle.1s="@post('{{.Path}}', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="when" value="{{$id}}">
+        <button type="submit" class="btn sm">{{.Label}}</button>
+      </form>
+      {{end}}
+    </div>
+    {{end}}
   </div>
   {{else}}
   {{template "ui-empty" "No loops yet."}}

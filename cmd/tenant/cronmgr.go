@@ -631,6 +631,7 @@ type cronManager struct {
 	agentMay  map[string]string
 	savePerms func(edit func(*config.Cron)) error
 	setups    cronSetups
+	traces    *runtrace.Store
 	outside   func() bool
 	loop      func() bool
 }
@@ -1021,7 +1022,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
 			Settings: settings, Fleet: reach, Improve: j.Improve, OwnSetup: a.m.setups.has(j.ID),
-			Data: j.Data, Suggested: state.waiting[j.ID], Skipped: state.skipped(j),
+			Data: j.Data, Improving: state.said[j.ID], Skipped: state.skipped(j),
 		}
 		if j.Machine != "" {
 			v.Machine, v.State, v.Note, v.NextRun = a.m.jobs.where(j)

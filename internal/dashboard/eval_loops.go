@@ -10,6 +10,9 @@ type LoopControl interface {
 	RunLoop() (string, error)
 	ApplyLoop(when string) error
 	DismissLoop(when string) error
+	RevertLoop(when string) error
+	KeepLoop(when string) error
+	WidenLoop(when string) error
 }
 
 type LoopsView struct {
@@ -22,7 +25,7 @@ type LoopsView struct {
 func (v LoopsView) Waiting() int {
 	n := 0
 	for _, l := range v.Loops {
-		if l.Waiting {
+		if l.Waiting || l.Revert {
 			n++
 		}
 	}
@@ -37,6 +40,8 @@ type LoopView struct {
 	State        string
 	Gains        string
 	Waiting      bool
+	Revert       bool
+	Widen        bool
 	Failed       string
 	Why          string
 	Skills       []LoopSkillView
@@ -62,6 +67,18 @@ type LoopPairView struct {
 	Run     int
 	Result  string
 	Reasons []string
+}
+
+type loopStep struct{ Path, Label string }
+
+func (l LoopView) Steps() []loopStep {
+	switch {
+	case l.Revert:
+		return []loopStep{{"/eval/loop/revert", "Revert"}, {"/eval/loop/keep", "Keep"}}
+	case l.Widen:
+		return []loopStep{{"/eval/loop/widen", "Apply to the agent"}}
+	}
+	return nil
 }
 
 func (l LoopView) Changed() string {
@@ -92,17 +109,19 @@ func (s *Server) handleEvalLoopRunForm(w http.ResponseWriter, r *http.Request) {
 	s.evalDone(w, r, msg, "")
 }
 
-func (s *Server) handleEvalLoopApplyForm(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.eval.(LoopControl)
-	if !ok {
-		s.evalDone(w, r, "", "")
-		return
+func (s *Server) handleEvalLoopDecide(name, done, failed string, act func(LoopControl, string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, ok := s.eval.(LoopControl)
+		if !ok {
+			s.evalDone(w, r, "", "")
+			return
+		}
+		if err := act(c, strings.TrimSpace(r.FormValue("when"))); err != nil {
+			s.formWarn(w, r, "/eval", s.flashFor(r.Context(), name, err, failed), s.evalBody)
+			return
+		}
+		s.evalDone(w, r, done, "")
 	}
-	if err := c.ApplyLoop(strings.TrimSpace(r.FormValue("when"))); err != nil {
-		s.formWarn(w, r, "/eval", s.flashFor(r.Context(), "loop apply", err, "Couldn't apply that change."), s.evalBody)
-		return
-	}
-	s.evalDone(w, r, "Change applied.", "")
 }
 
 func (s *Server) handleEvalLoopDismissForm(w http.ResponseWriter, r *http.Request) {

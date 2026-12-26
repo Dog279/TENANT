@@ -18,12 +18,12 @@ func (f *fakeLoopEvalCtl) Loops() *LoopsView { return f.view }
 func (f *fakeLoopEvalCtl) act(verb, when, state string) error {
 	f.calls = append(f.calls, verb+" "+when)
 	for i := range f.view.Loops {
-		if l := &f.view.Loops[i]; l.ID == when && l.Waiting {
+		if l := &f.view.Loops[i]; l.ID == when && (l.Waiting || l.Revert || l.Widen) {
 			if l.Why == "stale" {
 				l.Failed = "not applied: the skill was edited"
 				return errors.New(l.Failed)
 			}
-			l.Waiting, l.State = false, state
+			l.Waiting, l.Revert, l.Widen, l.State = false, false, false, state
 			return nil
 		}
 	}
@@ -36,6 +36,18 @@ func (f *fakeLoopEvalCtl) ApplyLoop(when string) error {
 
 func (f *fakeLoopEvalCtl) DismissLoop(when string) error {
 	return f.act("dismiss", when, "kept · Dismissed")
+}
+
+func (f *fakeLoopEvalCtl) RevertLoop(when string) error {
+	return f.act("revert", when, "worse · Reverted")
+}
+
+func (f *fakeLoopEvalCtl) KeepLoop(when string) error {
+	return f.act("keep", when, "worse · Kept by you")
+}
+
+func (f *fakeLoopEvalCtl) WidenLoop(when string) error {
+	return f.act("widen", when, "kept · Live for the agent too")
 }
 
 func (f *fakeLoopEvalCtl) RunLoop() (string, error) {
@@ -128,4 +140,32 @@ func TestEval_LoopsCard_NamesTheJobOfASuggestion(t *testing.T) {
 	ev := loopsCtl(LoopView{ID: "j", When: "2026-12-26 02:00", Job: "<nightly>", State: "suggested, not tested · Waiting for your OK", Waiting: true, Instructions: []string{"Cite."}})
 	wantAll(t, get(t, qualityWithSkills(ev, nil), "/eval").Body.String(), "Improvement loops: 1 waiting",
 		`2026-12-26 02:00 · job &lt;nightly&gt; · instructions <span class="dim">(suggested, not tested · Waiting for your OK)</span>`)
+}
+
+func TestEval_LoopForms_RevertKeepAndWiden(t *testing.T) {
+	ev := loopsCtl(
+		LoopView{ID: "bad", Job: "nightly", State: "worse · Revert waiting for your OK", Revert: true},
+		LoopView{ID: "meh", Job: "nightly", State: "worse · Revert waiting for your OK", Revert: true},
+		LoopView{ID: "good", Job: "nightly", State: "kept · Live", Widen: true},
+		LoopView{ID: "seen", Job: "nightly", State: "suggested, not tested · Being watched"},
+	)
+	s := qualityWithSkills(ev, nil)
+	body := get(t, s, "/eval").Body.String()
+	wantAll(t, body, "Improvement loops: 2 waiting", `class="btn sm">Revert</button>`, `class="btn sm">Keep</button>`, `class="btn sm">Apply to the agent</button>`)
+	for path, want := range map[string]int{"revert": 2, "keep": 2, "widen": 1, "apply": 0} {
+		if n := strings.Count(body, `action="/eval/loop/`+path+`"`); n != want {
+			t.Errorf("%d %s buttons, want %d", n, path, want)
+		}
+	}
+	wantAll(t, inlineAnswer(t, s, "/eval/loop/revert", url.Values{"when": {"bad"}}, "eval-body"), "Change reverted.", "(worse · Reverted)", "Improvement loops: 1 waiting")
+	wantAll(t, inlineAnswer(t, s, "/eval/loop/keep", url.Values{"when": {"meh"}}, "eval-body"), "Change kept.", "(worse · Kept by you)")
+	body = inlineAnswer(t, s, "/eval/loop/widen", url.Values{"when": {"good"}}, "eval-body")
+	wantAll(t, body, "Change applied to your agent.", "(kept · Live for the agent too)")
+	if strings.Contains(body, `action="/eval/loop/widen"`) {
+		t.Error("the change is offered again")
+	}
+	wantAll(t, sendForm(s.Handler(), "POST", "/eval/loop/revert", url.Values{"when": {"bad"}}, datastar).Body.String(), `class="toast err"`, "Couldn&#39;t revert that change.")
+	if got := strings.Join(ev.calls, ","); got != "revert bad,keep meh,widen good,revert bad" {
+		t.Errorf("calls = %q", got)
+	}
 }

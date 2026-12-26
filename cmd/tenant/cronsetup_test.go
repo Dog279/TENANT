@@ -67,7 +67,7 @@ func newSetupLab(t *testing.T, jobs ...croneng.JobDef) *setupLab {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.m = &cronManager{base: context.Background(), engine: croneng.NewEngine(cronJobDefs(lc), runner, cronSaveJobs(l.cfgDir, lc)), setups: l.skills.setups()}
+	l.m = &cronManager{base: context.Background(), engine: croneng.NewEngine(cronJobDefs(lc), runner, cronSaveJobs(l.cfgDir, lc)), setups: l.skills.setups(), traces: runs}
 	l.m.usePerms(l.cfgDir, lc)
 	return l
 }

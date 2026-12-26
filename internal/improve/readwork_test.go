@@ -58,3 +58,32 @@ func TestReadWork(t *testing.T) {
 		t.Errorf("another way of numbering: %v", err)
 	}
 }
+
+func TestReadRuns(t *testing.T) {
+	read := func(text, finish string) (string, bool, error) {
+		return ReadRuns(context.Background(), replying(text, finish), "Restart it.", []ReaderFile{{"run 1 of 1", "Restarted."}})
+	}
+	for text, fine := range map[string]bool{
+		"The runs did what was asked.":                      true,
+		"**The runs did what was asked.**\n\n1. Nothing.":   true,
+		"1. In two of three runs no time is given.":         false,
+		"1. The runs did what was asked, but run 2 failed.": false,
+	} {
+		if notes, got, err := read(text, "stop"); err != nil || got != fine || notes != text {
+			t.Errorf("%q: %q, fine %v, %v", text, notes, got, err)
+		}
+	}
+	for text, finish := range map[string]string{"Looks good.": "stop", "1. a": "length", "1. " + strings.Repeat("x", readNotesMax): "stop"} {
+		if notes, _, err := read(text, finish); !errors.Is(err, ErrNotesUnreadable) || notes != "" {
+			t.Errorf("%.20q: %q, %v", text, notes, err)
+		}
+	}
+	llm := replying("1. a", "stop")
+	if _, _, err := ReadRuns(context.Background(), llm, "Restart it.", []ReaderFile{{"run 1 of 1", "Restarted."}}); err != nil {
+		t.Fatal(err)
+	}
+	system, user := llm.Generated[0].Messages[0].Content, llm.Generated[0].Messages[1].Content
+	if !strings.Contains(system, "\n"+runsFine+".\n") || user != "THE JOB:\nRestart it.\n\nITS RUNS:\n\n## run 1 of 1\nRestarted." {
+		t.Errorf("%s\n%s", system, user)
+	}
+}

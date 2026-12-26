@@ -5,6 +5,16 @@ Releases page.
 
 ## Unreleased
 
+- **A change to a scheduled job is watched, and taken back when it does not prove itself.** Once the job
+  has three runs after the change, they are compared with three from before it: the answers, blind, and
+  failures, time and tokens. Better answers at no more than 1.5 times the time and tokens are kept, and so is
+  the same quality at a fifth less. Anything else is reverted by itself, or waits for Revert or Keep when
+  `improve.approval` is `"ask"`. The job's row shows how far it is. An internal job's answers never go to an
+  external model; time, tokens and failures then decide.
+- **A change that was kept for one job can be applied to your agent as a whole**, from the Quality page or
+  with `tenant improve loop widen`. Jobs that are Off stay as they are.
+- **A scheduled job that does what was asked is left alone.** Its runs are read for real weaknesses only,
+  and when there are none nothing is suggested.
 - **Improvement suggests changes for one scheduled job.** With `improve.jobs_every` set (for example
   `"24h"`; off by default), a model reads the last runs of each job whose Improvement is Ask or Allow,
   once it has three new ones, and suggests a change to that job's standing instructions and skills. No

@@ -666,6 +666,9 @@ func (l *improveLoop) apply(ctx context.Context, rec *loopRecord) error {
 		return errors.Join(err, rec.save(l.dir()))
 	}
 	rec.Outcome, rec.Error = loopApplied, ""
+	if rec.Job != "" {
+		rec.Outcome = jobWatched
+	}
 	l.say("applied: %s", rec.changedNames())
 	return rec.save(l.dir())
 }

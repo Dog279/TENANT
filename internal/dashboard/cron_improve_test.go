@@ -71,7 +71,7 @@ func TestCronImprove_TheRowSaysASuggestionWaitsOrWhyItIsSkipped(t *testing.T) {
 	if card := cronCard(get(t, s, "/cron").Body.String(), "j1"); strings.Contains(card, "Suggestion waiting") {
 		t.Errorf("nothing waits:\n%s", card)
 	}
-	f.jobs[0].Suggested, f.jobs[0].Skipped, f.jobs[0].Data = true, "Skipped: the model is external", "external"
+	f.jobs[0].Improving, f.jobs[0].Skipped, f.jobs[0].Data = "Suggestion waiting", "Skipped: the model is external", "external"
 	wantAll(t, cronCard(get(t, s, "/cron").Body.String(), "j1"), `<a class="tag" href="/eval">Suggestion waiting</a>`, `<span class="risk">Skipped: the model is external</span>`,
 		`disabled aria-pressed="true">External</button>`)
 }

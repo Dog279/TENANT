@@ -230,7 +230,7 @@
   {{if and $.Perms (not $.PermsErr)}}
   <div class="cronfact">
     {{template "cron-picks" ($.ImproveSeg .)}}
-    {{if .Suggested}}<a class="tag" href="/eval">Suggestion waiting</a>{{end}}
+    {{with .Improving}}<a class="tag" href="/eval">{{.}}</a>{{end}}
     {{with .Skipped}}<span class="risk">{{.}}</span>{{end}}
     {{if .OwnSetup}}<span class="tag">Own setup</span>
     {{template "ui-confirm" (inline (confirm "/cron/setup/reset" "Reset" "This job then follows your agent's instructions and skills as they are now. The ones it kept are deleted." "job" .ID))}}{{end}}

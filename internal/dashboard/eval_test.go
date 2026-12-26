@@ -101,6 +101,9 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 		"/eval/check/intake":        {},
 		"/eval/loop/run":            {},
 		"/eval/loop/apply":          {"when": {"x"}},
+		"/eval/loop/revert":         {"when": {"x"}},
+		"/eval/loop/keep":           {"when": {"x"}},
+		"/eval/loop/widen":          {"when": {"x"}},
 		"/eval/loop/dismiss":        {"when": {"x"}, "confirm": {"yes"}},
 	}
 	for path, f := range forms {

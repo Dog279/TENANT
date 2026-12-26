@@ -22,7 +22,7 @@ import (
 
 const (
 	loopRunsMax      = 20
-	improveLoopUsage = "usage: tenant improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply] | tenant improve loop list | tenant improve loop show|apply|dismiss <time>"
+	improveLoopUsage = "usage: tenant improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply] | tenant improve loop list | tenant improve loop show|apply|dismiss|revert|keep|widen <time>"
 )
 
 func cmdImproveLoop(ctx context.Context, args []string) error {
@@ -48,12 +48,15 @@ func cmdImproveLoop(ctx context.Context, args []string) error {
 		return err
 	}
 	when = cmp.Or(when, fs.Arg(0))
-	named := slices.Contains([]string{"show", "apply", "dismiss"}, verb)
+	named := slices.Contains([]string{"show", "apply", "dismiss", "revert", "keep", "widen"}, verb)
 	if !named && verb != "" && verb != "list" || named != (when != "") || *runs < 1 || *runs > loopRunsMax || *atOnce < 0 || *atOnce > config.ImproveAtOnceMax {
 		return errors.New(improveLoopUsage)
 	}
-	if verb == "" || verb == "apply" {
-		return runImproveLoop(ctx, c, pf, when, only, *runs, *atOnce, *yes)
+	decide := map[string]func(*improveLoop, context.Context, string) error{
+		"apply": (*improveLoop).applyWaiting, "revert": (*improveLoop).revertWaiting, "widen": (*improveLoop).widen,
+	}[verb]
+	if verb == "" || decide != nil {
+		return runImproveLoop(ctx, c, pf, when, decide, only, *runs, *atOnce, *yes)
 	}
 	if err := c.resolveDirs(); err != nil {
 		return err
@@ -80,7 +83,11 @@ func loopRecords(w io.Writer, dir, verb, when string) error {
 		r.show(w)
 		return nil
 	}
-	r, err := dismissLoop(dir, when)
+	end := dismissLoop
+	if verb == "keep" {
+		end = keepLoop
+	}
+	r, err := end(dir, when)
 	if err != nil {
 		return err
 	}
@@ -88,15 +95,19 @@ func loopRecords(w io.Writer, dir, verb, when string) error {
 	return nil
 }
 
-func waitingLoop(dir, when string) (*loopRecord, error) {
+func loopThat(dir, when, is string, ok func(*loopRecord) bool) (*loopRecord, error) {
 	r, err := findLoop(dir, when)
 	if err != nil {
 		return nil, err
 	}
-	if r.Outcome != loopWaiting || r.Change == nil {
-		return nil, fmt.Errorf("the loop %s is not waiting for you: %s", when, r.line())
+	if !ok(r) || r.Change == nil {
+		return nil, fmt.Errorf("the loop %s is not %s: %s", when, is, r.line())
 	}
 	return r, nil
+}
+
+func waitingLoop(dir, when string) (*loopRecord, error) {
+	return loopThat(dir, when, loopWaiting, func(r *loopRecord) bool { return r.Outcome == loopWaiting })
 }
 
 func dismissLoop(dir, when string) (*loopRecord, error) {
@@ -108,7 +119,7 @@ func dismissLoop(dir, when string) (*loopRecord, error) {
 	return r, r.save(dir)
 }
 
-func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, applyTime string, only []string, runs, atOnce int, yes bool) error {
+func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, when string, decide func(*improveLoop, context.Context, string) error, only []string, runs, atOnce int, yes bool) error {
 	if err := c.resolve(); err != nil {
 		return err
 	}
@@ -125,8 +136,8 @@ func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, applyT
 	l := newImproveLoop(ctx, c, pf, st, router, log)
 	l.out, l.only, l.runs, l.atOnce = os.Stdout, only, runs, atOnce
 	l.accept = func(context.Context) bool { return yes }
-	if applyTime != "" {
-		return l.applyWaiting(ctx, applyTime)
+	if decide != nil {
+		return decide(l, ctx, when)
 	}
 	rec, err := l.once(ctx)
 	if err == nil && rec == nil {

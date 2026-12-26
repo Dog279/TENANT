@@ -184,6 +184,8 @@ func cliCommands() []*cliCommand {
 				{Syntax: "improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply]", Desc: "one improvement loop on your live checks: run them, read the work, propose one change, run them with it; a clear gain is kept and waits for you"},
 				{Syntax: "improve loop list", Desc: "the loops so far, newest first: the verdict, what was measured and what was changed"},
 				{Syntax: "improve loop show|apply|dismiss <time>", Desc: "read one loop's record, make its kept change live, or turn it down"},
+				{Syntax: "improve loop revert|keep <time>", Desc: "a change to a scheduled job that did not prove itself: take it back, or keep it"},
+				{Syntax: "improve loop widen <time>", Desc: "apply a change that was kept for one scheduled job to the agent as a whole"},
 			}},
 		{Names: []string{"skills"}, Section: "memory", Run: cmdSkills,
 			Sub:     []string{"list", "show", "import", "export", "trust", "untrust", "seed", "auto"},

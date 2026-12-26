@@ -64,7 +64,7 @@ type CronJobView struct {
 	Improve    string
 	OwnSetup   bool
 	Data       string
-	Suggested  bool
+	Improving  string
 	Skipped    string
 }
 
