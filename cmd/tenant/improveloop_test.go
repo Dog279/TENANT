@@ -52,7 +52,7 @@ func newLoopRig(t *testing.T) *loopRig {
 		models: func() string { return "m" },
 		accept: func(context.Context) bool { return false },
 		run:    r.fakeRun,
-		llm:    func(context.Context) (model.LLM, error) { return r.llm, nil },
+		llm:    func(context.Context) (model.LLM, string, error) { return r.llm, "judge-model", nil },
 	}
 	r.llm.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 		if len(req.JSONSchema) == 0 {

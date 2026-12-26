@@ -51,14 +51,14 @@ type TriedChange struct {
 	Skills       []string
 	Instructions int
 	Verdict      string
-	Gain         float64
-	GainHidden   float64
+	Result       string
+	Lacked       []string
 }
 
 func (t TriedChange) line() string {
 	line := t.Verdict
-	if t.Verdict != "refused" {
-		line += fmt.Sprintf(" (%+.1f shown, %+.1f held back)", t.Gain, t.GainHidden)
+	if t.Result != "" {
+		line += " (" + t.Result + ")"
 	}
 	var what []string
 	if len(t.Skills) > 0 {
@@ -67,7 +67,11 @@ func (t TriedChange) line() string {
 	if t.Instructions > 0 {
 		what = append(what, fmt.Sprintf("%d standing instructions", t.Instructions))
 	}
-	return line + ": " + strings.Join(what, "; ") + ": " + strings.Join(strings.Fields(t.Why), " ")
+	line += ": " + strings.Join(what, "; ") + ": " + strings.Join(strings.Fields(t.Why), " ")
+	if len(t.Lacked) > 0 {
+		line += " A judge found that the work with this change still lacked: " + strings.Join(t.Lacked, " | ")
+	}
+	return line
 }
 
 type ChangeInput struct {
@@ -194,7 +198,7 @@ You are given JSON:
 - work: pieces of work the team did with its present method. For each one: brief, what was asked; failed_checks, the checks the finished work failed, in how many of the runs, and the newest reason; readers_notes, what a demanding reader found missing or weak.
 - current_instructions: the standing instructions now.
 - current_skills: the skills now (name, description, recipe).
-- already_tried, when there is any: what earlier rounds changed for the same work, newest first, one line each: the result (with the average change in passed checks per run, on the checks you can be shown and on ones held back from you), what was changed, and why.
+- already_tried, when there is any: what earlier rounds changed for the same work, newest first, one line each: the result (with the average change in passed checks per run, on the checks you can be shown and on ones held back from you, or, for work that a judge compared pair by pair with the work done before the change, how many pairs it won, lost and tied), what was changed, why, and what the judge found lacking in the pairs it did not win.
 
 Each failed check and each note is evidence of a KIND of gap. Write the habit, or the piece of field knowledge, that would have prevented that kind of gap in any similar piece of work.
 

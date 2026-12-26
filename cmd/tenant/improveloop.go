@@ -34,7 +34,7 @@ type improveLoop struct {
 	st      *skills.Store
 	live    *soul.Live
 	run     func(*soul.Soul) skillEffectRun
-	llm     func(context.Context) (model.LLM, error)
+	llm     func(context.Context) (model.LLM, string, error)
 	emb     model.Embedder
 	accept  func(context.Context) bool
 	out     io.Writer
@@ -103,20 +103,20 @@ func (l *improveLoop) checks() ([]*eval.Task, error) {
 		}
 		tasks = slices.DeleteFunc(tasks, func(t *eval.Task) bool { return !slices.Contains(l.only, t.ID) })
 	}
-	if len(tasks) > 0 && !slices.ContainsFunc(tasks, showsPoints) {
-		return nil, errors.New("every point of these checks is held back, so there is nothing to learn from: give a check an expected.hidden list, or add another check")
+	if len(tasks) > 0 && !slices.ContainsFunc(tasks, shown) {
+		return nil, errors.New("all of these checks are held back, so there is nothing to learn from: give one an expected.hidden list, or held_back: false when it has no points, or add another check")
 	}
 	slices.SortFunc(tasks, func(a, b *eval.Task) int { return strings.Compare(a.ID, b.ID) })
 	return tasks, nil
 }
 
-func showsPoints(t *eval.Task) bool {
+func shown(t *eval.Task) bool {
 	for i := range t.Expected.Points {
 		if !t.PointHidden(i + 1) {
 			return true
 		}
 	}
-	return len(t.Expected.Points) == 0
+	return len(t.Expected.Points) == 0 && !t.WholeHeldBack()
 }
 
 func (l *improveLoop) current(ctx context.Context, tasks []*eval.Task) (loopSetup, error) {
@@ -256,8 +256,7 @@ func (l *improveLoop) steps(ctx context.Context, rec *loopRecord, tasks []*eval.
 	}
 	var after []*eval.Report
 	err = l.stage(rec, loopMeasuring, func() (err error) {
-		after, err = l.side(ctx, "with the change", tasks, next, rec.Runs, func(first *eval.Report) bool { return beatsAverage(first, before) })
-		rec.After = countRuns(after)
+		after, err = l.measure(ctx, rec, tasks, before, next)
 		return err
 	})
 	if err != nil {
@@ -268,15 +267,12 @@ func (l *improveLoop) steps(ctx context.Context, rec *loopRecord, tasks []*eval.
 
 func (l *improveLoop) judge(ctx context.Context, rec *loopRecord, before, after []*eval.Report) error {
 	e := compareSkillRuns(before, after)
-	rec.Gain, rec.GainHidden = e.Gain, e.GainHidden
-	switch {
-	case !beatsAverage(after[0], before):
+	rec.Gain, rec.GainHidden, rec.Compared = e.Gain, e.GainHidden, rec.tallyPairs()
+	if !rec.firstRunHolds(after[0], before) {
 		return l.finish(rec, loopDropped)
-	case candidateBetter(e):
-	case candidateWorse(e):
-		return l.finish(rec, loopWorse)
-	default:
-		return l.finish(rec, loopNoGain)
+	}
+	if verdict := bothVerdicts(pointsVerdict(e), rec.Compared.verdict()); verdict != loopKept {
+		return l.finish(rec, verdict)
 	}
 	rec.Outcome = loopWaiting
 	if err := l.finish(rec, loopKept); err != nil || !l.accept(ctx) {
@@ -291,7 +287,7 @@ func (l *improveLoop) finish(rec *loopRecord, verdict string) error {
 	return rec.save(l.dir())
 }
 
-func (l *improveLoop) side(ctx context.Context, name string, tasks []*eval.Task, s loopSetup, runs int, goOn func(first *eval.Report) bool) ([]*eval.Report, error) {
+func (l *improveLoop) side(ctx context.Context, name string, tasks []*eval.Task, s loopSetup, runs int, goOn func(first *eval.Report) (bool, error)) ([]*eval.Report, error) {
 	only := map[string]bool{}
 	for _, t := range tasks {
 		only[t.ID] = true
@@ -312,8 +308,9 @@ func (l *improveLoop) side(ctx context.Context, name string, tasks []*eval.Task,
 		if err := sr.one(ctx, 0); err != nil {
 			return nil, err
 		}
-		if from = 1; !goOn(sr.out[0]) {
-			return sr.out[:1], nil
+		from = 1
+		if more, err := goOn(sr.out[0]); err != nil || !more {
+			return sr.out[:1], err
 		}
 	}
 	gate := make(chan struct{}, max(l.atOnce, 1))
@@ -356,11 +353,26 @@ type sideRuns struct {
 
 func (sr *sideRuns) one(ctx context.Context, n int) error {
 	rep, note := sr.done[effectRunKey("", n)], "already done"
+	if rep != nil {
+		lost, err := lostWork(rep, sr.tasks)
+		if err != nil {
+			return err
+		}
+		if lost != "" {
+			rep = nil
+		}
+	}
 	if rep == nil {
 		began := time.Now()
 		var err error
 		if rep, err = runEffectOnce(ctx, sr.l.run(sr.s.soul), sr.set, sr.only); err == nil {
 			err = everyCheckGraded(rep, sr.tasks)
+		}
+		if err == nil {
+			var lost string
+			if lost, err = lostWork(rep, sr.tasks); lost != "" {
+				err = fmt.Errorf("what the check %s delivered could not be kept", lost)
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("%s, run %d: %w", sr.name, n+1, err)
@@ -416,12 +428,13 @@ func beatsAverage(first *eval.Report, before []*eval.Report) bool {
 	for _, c := range countRuns(before) {
 		sum += c.Shown
 	}
-	return countRuns([]*eval.Report{first})[0].Shown*len(before) > sum
+	c := countRuns([]*eval.Report{first})[0]
+	return c.ShownOf == 0 || c.Shown*len(before) > sum
 }
 
 func (l *improveLoop) read(ctx context.Context, rec *loopRecord, tasks []*eval.Task, before []*eval.Report) error {
 	for _, t := range tasks {
-		if t.Work == nil || !showsPoints(t) || slices.ContainsFunc(rec.Notes, func(n loopNote) bool { return n.Check == t.ID }) {
+		if t.Work == nil && !t.ByComparison() || !shown(t) || slices.ContainsFunc(rec.Notes, func(n loopNote) bool { return n.Check == t.ID }) {
 			continue
 		}
 		delivered, err := newestDelivered(t.ID, before)
@@ -438,7 +451,7 @@ func (l *improveLoop) read(ctx context.Context, rec *loopRecord, tasks []*eval.T
 				return err
 			}
 		}
-		llm, err := l.llm(ctx)
+		llm, _, err := l.llm(ctx)
 		if err != nil {
 			return err
 		}
@@ -504,7 +517,7 @@ func (l *improveLoop) propose(ctx context.Context, rec *loopRecord, tasks []*eva
 		l.say("%v", bad)
 	}
 	in.Tried = triedChanges(loops, l.agentID, rec.Checks)
-	llm, err := l.llm(ctx)
+	llm, _, err := l.llm(ctx)
 	if err != nil {
 		return err
 	}
@@ -520,7 +533,7 @@ func (l *improveLoop) propose(ctx context.Context, rec *loopRecord, tasks []*eva
 func loopEvidence(rec *loopRecord, tasks []*eval.Task, before []*eval.Report) []improve.CheckEvidence {
 	var out []improve.CheckEvidence
 	for _, t := range tasks {
-		if !showsPoints(t) {
+		if !shown(t) {
 			continue
 		}
 		ev := improve.CheckEvidence{Brief: t.Prompt}

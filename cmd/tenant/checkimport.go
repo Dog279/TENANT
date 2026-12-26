@@ -45,7 +45,7 @@ func importCheck(w io.Writer, dataDir, folder string) error {
 	if err := moveCheckFiles(t, dst); err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "imported %s, %d points: it waits for `tenant improve check accept %s`\n", t.ID, len(t.Expected.Points), t.ID)
+	fmt.Fprintf(w, "imported %s, %s: it waits for `tenant improve check accept %s`\n", t.ID, howGraded(t), t.ID)
 	return nil
 }
 

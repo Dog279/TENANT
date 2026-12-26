@@ -126,9 +126,11 @@ func (r *loopRecord) dashView(active bool) dashboard.LoopView {
 	}
 	v.Failed, _, _ = strings.Cut(r.Error, " in the reply: ")
 	if r.measured() {
-		v.Gains = fmt.Sprintf("%+.1f", r.Gain)
-		if r.After[0].HeldBackOf > 0 {
-			v.Gains = fmt.Sprintf("%+.1f shown · %+.1f held back", r.Gain, r.GainHidden)
+		v.Gains = r.dashGains()
+	}
+	for _, p := range r.Pairs {
+		if !p.HeldBack {
+			v.Pairs = append(v.Pairs, dashboard.LoopPairView{Check: p.Check, Run: p.Run, Result: p.result(), Reasons: p.said()})
 		}
 	}
 	for _, n := range r.Notes {
@@ -142,6 +144,21 @@ func (r *loopRecord) dashView(active bool) dashboard.LoopView {
 		v.Skills = append(v.Skills, dashboard.LoopSkillView{Name: sk.Name, Description: sk.Description, Recipe: sk.Recipe})
 	}
 	return v
+}
+
+func (r *loopRecord) dashGains() string {
+	var parts []string
+	switch {
+	case !r.onPoints():
+	case r.After[0].HeldBackOf > 0:
+		parts = append(parts, fmt.Sprintf("%+.1f shown · %+.1f held back", r.Gain, r.GainHidden))
+	default:
+		parts = append(parts, fmt.Sprintf("%+.1f", r.Gain))
+	}
+	if r.Compared != nil {
+		parts = append(parts, r.Compared.text(" · "))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (r *loopRecord) dashState(active bool) string {
@@ -166,7 +183,9 @@ func loopRunCounts(before, after []loopCount) []string {
 	}{{"before", before}, {"after", after}} {
 		var s, h []string
 		for _, c := range side.runs {
-			s = append(s, fmt.Sprintf("%d/%d", c.Shown, c.ShownOf))
+			if c.ShownOf > 0 {
+				s = append(s, fmt.Sprintf("%d/%d", c.Shown, c.ShownOf))
+			}
 			if c.HeldBackOf > 0 {
 				h = append(h, fmt.Sprintf("%d/%d", c.HeldBack, c.HeldBackOf))
 			}

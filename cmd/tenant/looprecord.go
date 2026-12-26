@@ -49,6 +49,9 @@ type loopCount struct {
 }
 
 func (c loopCount) String() string {
+	if c.ShownOf+c.HeldBackOf == 0 {
+		return byComparison
+	}
 	return fmt.Sprintf("shown %d of %d, held back %d of %d", c.Shown, c.ShownOf, c.HeldBack, c.HeldBackOf)
 }
 
@@ -72,6 +75,8 @@ type loopRecord struct {
 	Change       *improve.Change    `json:"change,omitempty"`
 	Gain         float64            `json:"gain"`
 	GainHidden   float64            `json:"gain_held_back"`
+	Pairs        []loopPair         `json:"pairs,omitempty"`
+	Compared     *loopTallies       `json:"compared,omitempty"`
 	Verdict      string             `json:"verdict,omitempty"`
 	Outcome      string             `json:"outcome,omitempty"`
 	Seconds      map[string]float64 `json:"seconds"`
@@ -180,9 +185,9 @@ func triedChanges(loops []*loopRecord, agentID string, checks []string) []improv
 		if r.Agent != agentID || r.Change == nil || !slices.Equal(r.Checks, checks) || !refused && !r.measured() {
 			continue
 		}
-		t := improve.TriedChange{Why: r.Change.Why, Instructions: len(r.Change.Instructions), Verdict: loopRefused, Gain: r.Gain, GainHidden: r.GainHidden}
+		t := improve.TriedChange{Why: r.Change.Why, Instructions: len(r.Change.Instructions), Verdict: loopRefused}
 		if !refused {
-			t.Verdict = r.Verdict
+			t.Verdict, t.Result, t.Lacked = r.Verdict, r.results(false), r.lostLacks()
 			if r.Outcome != "" {
 				t.Verdict += ", " + r.Outcome
 			}
@@ -195,13 +200,34 @@ func triedChanges(loops []*loopRecord, agentID string, checks []string) []improv
 	return out
 }
 
+func (r *loopRecord) onPoints() bool {
+	return r.Compared == nil || slices.ContainsFunc(r.Before, func(c loopCount) bool { return c.ShownOf+c.HeldBackOf > 0 })
+}
+
+func (r *loopRecord) results(heldBackPairs bool) string {
+	var parts []string
+	if r.onPoints() {
+		parts = append(parts, fmt.Sprintf("%+.1f shown, %+.1f held back", r.Gain, r.GainHidden))
+	}
+	if r.Compared != nil {
+		t := *r.Compared
+		if !heldBackPairs {
+			t.HeldBack = loopTally{}
+		}
+		if text := t.text(", "); text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
 func (r *loopRecord) line() string {
 	parts := []string{r.Time, cmp.Or(r.Verdict, "unfinished: "+r.State)}
 	if r.Outcome != "" {
 		parts[1] += ", " + r.Outcome
 	}
 	if r.measured() {
-		parts = append(parts, fmt.Sprintf("%+.1f shown, %+.1f held back", r.Gain, r.GainHidden))
+		parts = append(parts, r.results(true))
 	}
 	if names := r.changedNames(); names != "" {
 		parts = append(parts, names)
@@ -218,6 +244,13 @@ func (r *loopRecord) show(w io.Writer) {
 		for i, c := range side.runs {
 			fmt.Fprintf(w, "%s, run %d of %d: %s\n", side.name, i+1, r.Runs, c)
 		}
+	}
+	for _, p := range r.Pairs {
+		held := ""
+		if p.HeldBack {
+			held = " (held back)"
+		}
+		fmt.Fprintf(w, "%s, pair %d of %d: %s%s\n", p.Check, p.Run, r.Runs, p.result(), held)
 	}
 	for _, state := range loopStates {
 		if s, ok := r.Seconds[state]; ok {
@@ -237,6 +270,11 @@ func (r *loopRecord) show(w io.Writer) {
 		}
 		for _, sk := range c.Skills {
 			fmt.Fprintf(w, "\nSKILL %s\n%s\n\n%s\n", sk.Name, sk.Description, sk.Recipe)
+		}
+	}
+	for _, p := range r.Pairs {
+		if !p.HeldBack {
+			fmt.Fprintf(w, "\nCOMPARISON ON %s, PAIR %d: %s\n%s\n", p.Check, p.Run, p.result(), strings.Join(p.said(), "\n"))
 		}
 	}
 	for _, n := range r.Notes {

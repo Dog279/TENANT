@@ -41,6 +41,7 @@ type LoopView struct {
 	Skills       []LoopSkillView
 	Instructions []string
 	Notes        []LoopNoteView
+	Pairs        []LoopPairView
 	Runs         []string
 }
 
@@ -53,6 +54,13 @@ type LoopSkillView struct {
 type LoopNoteView struct {
 	Check string
 	Text  string
+}
+
+type LoopPairView struct {
+	Check   string
+	Run     int
+	Result  string
+	Reasons []string
 }
 
 func (l LoopView) Changed() string {

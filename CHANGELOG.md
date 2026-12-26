@@ -361,6 +361,15 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **A check of your own needs no points.** Leave out `expected.points` and the check is judged by
+  comparison: the improvement loop pairs each run made with a change with a run made before it and
+  asks a model twice, with the two swapped, which work a demanding client would rather receive. A
+  pair counts only when both answers agree and at least one is clear. A change is kept when it wins
+  two pairs or more and loses none on the shown checks, and does not lose more than it wins on the
+  held-back ones (`held_back: true` or `false` in the check, else by id). The judge is the quality
+  model when there is one and `egress` is allowed. `tenant improve loop list` and the Quality page show
+  pairs won, lost and tied; they are never added to a points total, and with both kinds of check in
+  a loop both must say so for a change to be kept.
 - **The improvement loop.** `tenant improve loop` works on your own live checks: it runs them
   three times, has a demanding reader list what the delivered work lacks, has a model write one
   change to the skills and the standing instructions from that and from the points that failed,

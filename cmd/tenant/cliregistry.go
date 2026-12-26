@@ -181,7 +181,7 @@ func cliCommands() []*cliCommand {
 				{Syntax: "improve check show|accept|dismiss <id>", Desc: "read a check's prompt and points, make a proposed one live, or set one aside"},
 				{Syntax: "improve check grade <id> --files <folder> [--quality-model M] [--json]", Desc: "grade a folder of delivered files against a work check, point by point, without running it"},
 				{Syntax: "improve loop [--check <id>]... [--runs N] [--at-once N] [--yes-apply]", Desc: "one improvement loop on your live checks: run them, read the work, propose one change, run them with it; a clear gain is kept and waits for you"},
-				{Syntax: "improve loop list", Desc: "the loops so far, newest first: the verdict, the two gains and what was changed"},
+				{Syntax: "improve loop list", Desc: "the loops so far, newest first: the verdict, what was measured and what was changed"},
 				{Syntax: "improve loop show|apply|dismiss <time>", Desc: "read one loop's record, make its kept change live, or turn it down"},
 			}},
 		{Names: []string{"skills"}, Section: "memory", Run: cmdSkills,

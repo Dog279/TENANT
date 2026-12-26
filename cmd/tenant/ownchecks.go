@@ -379,7 +379,20 @@ func showCheck(w io.Writer, dataDir, id string) error {
 	for i, p := range t.Expected.Points {
 		fmt.Fprintf(w, "%2d. %s\n", i+1, p)
 	}
+	if t.ByComparison() {
+		fmt.Fprintln(w, howGraded(t))
+	}
 	return nil
+}
+
+func howGraded(t *eval.Task) string {
+	switch {
+	case t.WholeHeldBack():
+		return byComparison + ", held back"
+	case t.ByComparison():
+		return byComparison
+	}
+	return fmt.Sprintf("%d points", len(t.Expected.Points))
 }
 
 func checkState(folder string) string {
@@ -398,7 +411,7 @@ func listChecks(w io.Writer, dataDir string) {
 			if t.Work != nil {
 				kind = "work, source files: " + cmp.Or(t.WorkDir(), "none") + "  "
 			}
-			fmt.Fprintf(w, "%-8s  %-24s  %2d points  %s%s\n", checkState(folder), t.ID, len(t.Expected.Points), kind, checkLine(t.Prompt, 70))
+			fmt.Fprintf(w, "%-8s  %-24s  %9s  %s%s\n", checkState(folder), t.ID, howGraded(t), kind, checkLine(t.Prompt, 70))
 		}
 		for _, b := range bad {
 			fmt.Fprintf(w, "%-8s  cannot be used: %v\n", checkState(folder), b)

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hash/fnv"
 	"slices"
 	"strings"
 
@@ -48,9 +47,7 @@ func (t *Task) PointHidden(n int) bool {
 	if t.Expected.Hidden != nil {
 		return slices.Contains(t.Expected.Hidden, n)
 	}
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(t.ID))
-	return h.Sum32()%2 == 1
+	return heldBackByID(t.ID)
 }
 
 func (t *Task) MarkHidden(points []PointResult) {

@@ -58,8 +58,8 @@ func (t *Task) validateWork() error {
 	switch files, deliver, minutes := t.Work.Files, t.Work.Deliver, t.Work.TimeoutMinutes; {
 	case t.Mode != ModeLive || t.Subset != SubsetOwn:
 		return errors.New("task: work requires mode live and subset own")
-	case len(exp.Points) == 0 || exp.Rubric != nil:
-		return errors.New("task: work requires expected.points and no rubric")
+	case exp.Rubric != nil:
+		return errors.New("task: work takes no rubric")
 	case len(exp.MustCall)+len(exp.MustNotCall)+len(exp.ResponseSubstrAny)+len(exp.FinalState) > 0:
 		return errors.New("task: work takes no must_call, must_not_call, response_substring_any or final_state")
 	case !plainFolder(files):
@@ -128,6 +128,10 @@ func (h *Harness) runWork(ctx context.Context, t *Task) TaskResult {
 	if len(out.Files) == 0 {
 		const why = "the run delivered no files"
 		res.Failures, res.Points = []string{why}, t.failedPoints(why)
+		return res
+	}
+	if t.ByComparison() {
+		res.Passed = true
 		return res
 	}
 	wg, ok := h.Grader.(WorkGrader)

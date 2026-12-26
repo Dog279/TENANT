@@ -260,6 +260,7 @@ func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlag
 	h.TaskTimeout = jOpts.taskTimeout
 	h.Partial = partialReportWriter(ctx, jOpts.out)
 	h.Only = jOpts.only
+	h.KeepAnswer = answerKeeper(c)
 	if sub != eval.SubsetSmoke {
 		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
 			jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)

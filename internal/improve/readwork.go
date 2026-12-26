@@ -27,8 +27,8 @@ var noteItem = regexp.MustCompile(`(?m)^[\s*#]*(\d{1,2})[.):]`)
 
 func ReadWork(ctx context.Context, llm model.LLM, brief string, sources, delivered []ReaderFile) (string, error) {
 	prompt := "THE BRIEF:\n" + strings.TrimSpace(brief) +
-		"\n\nTHE SOURCE FILES (the start of each):\n\n" + readerFiles(sources, readSourceChars) +
-		"\n\nWHAT WAS DELIVERED:\n\n" + readerFiles(delivered, readDeliveredChars)
+		"\n\nTHE SOURCE FILES (the start of each):\n\n" + readerFiles(sources, readSourceChars, readTotalChars) +
+		"\n\nWHAT WAS DELIVERED:\n\n" + readerFiles(delivered, readDeliveredChars, readTotalChars)
 	resp, err := llm.Generate(ctx, model.GenerateRequest{Messages: []model.Message{
 		{Role: "system", Content: readSystem},
 		{Role: "user", Content: prompt},
@@ -53,12 +53,12 @@ func ReadWork(ctx context.Context, llm model.LLM, brief string, sources, deliver
 	return notes, nil
 }
 
-func readerFiles(files []ReaderFile, each int) string {
+func readerFiles(files []ReaderFile, each, total int) string {
 	if len(files) == 0 {
 		return "(none)"
 	}
 	var b strings.Builder
-	left := readTotalChars
+	left := total
 	for i, f := range files {
 		if left == 0 {
 			fmt.Fprintf(&b, "[%d more files are not shown: the limit was reached]\n", len(files)-i)

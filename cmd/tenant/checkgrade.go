@@ -62,6 +62,9 @@ func (g checkGrading) run(ctx context.Context, w io.Writer, id string) error {
 	if t.Work == nil {
 		return fmt.Errorf("%s is not a work check: it is graded on an answer, not on files", t.ID)
 	}
+	if t.ByComparison() {
+		return fmt.Errorf("%s has no points to grade: it is %s", t.ID, byComparison)
+	}
 	files, err := filesToGrade(g.files)
 	if err != nil {
 		return err

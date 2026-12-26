@@ -109,7 +109,7 @@
     {{else}}
     <div>
       <div class="nm">{{visibleText .Title}} <span class="dim">({{.State}}{{if .Work}} · work{{end}})</span></div>
-      <details><summary class="dim">{{len .Points}} point{{if ne (len .Points) 1}}s{{end}}</summary><ol>{{range .Points}}<li>{{visibleText .}}</li>{{end}}</ol></details>
+      {{if .Points}}<details><summary class="dim">{{len .Points}} point{{if ne (len .Points) 1}}s{{end}}</summary><ol>{{range .Points}}<li>{{visibleText .}}</li>{{end}}</ol></details>{{else}}<div class="dim">Judged by comparison</div>{{end}}
       <details><summary class="dim">Request</summary><pre class="recipe">{{visibleText .Request}}</pre></details>
     </div>
     <div class="cronactions">
@@ -150,6 +150,7 @@
       {{range .Skills}}<details><summary class="dim">Skill: {{visibleText .Name}}</summary><div class="dim">{{visibleText .Description}}</div><pre class="recipe">{{visibleText .Recipe}}</pre></details>{{end}}
       {{if .Instructions}}<details><summary class="dim">Standing instructions</summary><ol>{{range .Instructions}}<li>{{visibleText .}}</li>{{end}}</ol></details>{{end}}
       {{range .Notes}}<details><summary class="dim">Reader's notes: {{visibleText .Check}}</summary><pre class="recipe">{{visibleText .Text}}</pre></details>{{end}}
+      {{range .Pairs}}<details><summary class="dim">Pair {{.Run}}: {{visibleText .Check}} · {{.Result}}</summary>{{range .Reasons}}<div>{{visibleText .}}</div>{{end}}</details>{{end}}
       {{if .Runs}}<details><summary class="dim">Runs</summary>{{range .Runs}}<div>{{.}}</div>{{end}}</details>{{end}}
     </div>
     {{if .Waiting}}

@@ -64,7 +64,7 @@ func TestProposeChange(t *testing.T) {
 
 func TestProposeChange_IsToldWhatWasTried(t *testing.T) {
 	in := ChangeInput{Tried: []TriedChange{
-		{Why: "Newest\n why.", Skills: []string{"rank-it", "sum-it"}, Instructions: 2, Verdict: "no clear gain", Gain: 0.4, GainHidden: -0.3},
+		{Why: "Newest\n why.", Skills: []string{"rank-it", "sum-it"}, Instructions: 2, Verdict: "no clear gain", Result: "+0.4 shown, -0.3 held back", Lacked: []string{"no total", "no ranking"}},
 		{Why: "It was refused.", Skills: []string{"old-it"}, Verdict: "refused"},
 	}}
 	for i := range 8 {
@@ -75,7 +75,7 @@ func TestProposeChange_IsToldWhatWasTried(t *testing.T) {
 		t.Fatal(err)
 	}
 	system, shown := llm.Generated[0].Messages[0].Content, llm.Generated[0].Messages[1].Content
-	first := strings.Index(shown, "no clear gain (+0.4 shown, -0.3 held back): skills rank-it, sum-it; 2 standing instructions: Newest why.")
+	first := strings.Index(shown, "no clear gain (+0.4 shown, -0.3 held back): skills rank-it, sum-it; 2 standing instructions: Newest why. A judge found that the work with this change still lacked: no total | no ranking")
 	second := strings.Index(shown, "refused: skills old-it: It was refused.")
 	if first < 0 || second < first || !strings.Contains(shown, "reason 5") || strings.Contains(shown, "reason 6") {
 		t.Errorf("want the 8 newest, newest first:\n%s", shown)

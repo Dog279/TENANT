@@ -22,7 +22,6 @@ func TestLoadTask_Points(t *testing.T) {
 	for _, tc := range []struct{ name, extra, wantErr string }{
 		{"points only", good, ""},
 		{"one rollout", "rollouts: 1\n" + good, ""},
-		{"neither", "", "requires expected.rubric (anchored) or expected.points"},
 		{"both", good + "  rubric: {criterion: good}\n  rubric_min_score: 3\n", "cannot both be set"},
 		{"a blank point", "expected:\n  points: [names the valve, \"  \"]\n", "points[1] is blank"},
 		{"too many", many, "at most 20"},

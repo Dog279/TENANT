@@ -160,13 +160,13 @@ func newImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, st *sk
 		}
 		return planner.Model
 	}
-	l.llm = func(ctx context.Context) (model.LLM, error) {
+	l.llm = func(ctx context.Context) (model.LLM, string, error) {
 		r, role, note := gradeModel(c, router, log)
 		if note != "" {
-			l.say("%s", strings.Replace(note, "graded", "reads the work and writes the change", 1))
+			l.say("%s", strings.Replace(note, "graded", "reads the work, writes the change and compares", 1))
 		}
-		llm, _, err := r.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
-		return llm, err
+		llm, prof, err := r.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
+		return llm, prof.Model, err
 	}
 	return l
 }

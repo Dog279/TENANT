@@ -137,14 +137,20 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 		return res
 	}
 
+	h.gradeAnswer(ctx, t, response, calls, &res)
+	return res
+}
+
+func (h *Harness) gradeAnswer(ctx context.Context, t *Task, response string, calls []FixtureToolCall, res *TaskResult) {
 	switch {
+	case t.ByComparison():
+		h.keepAnswer(ctx, t, response, res)
 	case h.Grader == nil:
 	case len(t.Expected.Points) > 0:
-		h.gradePoints(ctx, t, response, calls, &res)
+		h.gradePoints(ctx, t, response, calls, res)
 	case t.Expected.Rubric != nil:
-		h.gradeRubric(ctx, t, response, calls, &res)
+		h.gradeRubric(ctx, t, response, calls, res)
 	}
-	return res
 }
 
 func (r *TaskResult) runFailed(err error) {

@@ -27,7 +27,7 @@ The eval harness is the **fitness primitive** every self-improvement Job consume
 | `fitness` | ~10 (live-mode, LLM-judged) | ~5 min | In-Job fitness signal | On-demand, in-Job calls |
 | `full` | 50 tasks (grows per TEN-21) | ~30-125 min | Quality baseline | Nightly cron |
 | `vision` | 1 (live-mode, needs a model that can see) | ~1 min | Images reach the model (TEN-493) | On demand; not part of `full` |
-| `own` | what you accepted (live-mode, graded point by point) | depends on the work | Checks from your own work, see below | On demand, and when a skill is measured; not part of `full` |
+| `own` | what you accepted (live-mode, graded point by point or judged by comparison) | depends on the work | Checks from your own work, see below | On demand, and when a skill is measured; not part of `full` |
 
 Subset selection in YAML: `subset: smoke | fitness | full | vision | own`. A task with
 `image_digits: "4817"` sends a picture of those digits with its prompt. The fitness mix (10 tasks) per TEN-14:
@@ -224,7 +224,8 @@ With `improve.candidate_every` set (for example `"24h"`; off by default), a job 
 ## Checks from your own work
 
 The built-in checks are generic, so a skill written for your kind of work reads about zero on
-them. A check of your own is one request you really made, with a list of points.
+them. A check of your own is one request you really made, with a list of points, or
+[without one](#checks-without-points).
 
 A **point** is one specific statement that is true of a good answer: a fact, a figure, a finding,
 a decision, a step taken. The model that grades answers PASS or FAIL for each point, all points
@@ -287,6 +288,24 @@ shows all of a check's points. Give a single big check a list.
 - Measuring a skill gives two gains, and the shown one alone does not make a proposed skill go live:
   see [Checking a proposed skill](#checking-a-proposed-skill-before-it-goes-live).
 
+### Checks without points
+
+Ordinary work has no answer key, so points are optional: leave out `expected.points` (and the rubric)
+in a check of your own, with or without a `work` block. Such a check is **judged by comparison**: a run
+of it is not graded, and [the improvement loop](#the-improvement-loop) has a model decide which of two
+runs' work a demanding client would rather receive.
+
+- In a report it passes with 100 when the run delivered a file (with `work`) or gave an answer
+  (without), and fails with 0 when it did not or ran out of time. The line says `judged by comparison`,
+  and the JSON has `"compared": true`. The 100 says that there is work to compare, not that it is good.
+- `held_back: true` or `false`, at the top level of the file, says whether the whole check is held back
+  from whatever proposes changes. Without it the id decides, as above. It cannot be set on a check with
+  points or a rubric: `expected.hidden` holds points back.
+- It is left out when a skill is measured (`tenant improve effect`, `candidate-check`): those count checks
+  passed. `improve check grade` refuses it.
+- The final answer of a check without `work` is kept as `files/answer.txt` in the folder a work check's
+  files are kept in, see below.
+
 ### Checks that do real work
 
 Some work ends in files (a workbook, a memo, a CSV) and not in an answer. A check with a `work`
@@ -321,7 +340,8 @@ expected:
   only listed by name. A cell shows its stored value: a formula with no stored value shows as the
   formula, and a date as its number. The grader sees at most 200,000 characters of a file and
   600,000 in all, in name order, and is told where a file was cut.
-- It takes 1 to 60 points, graded twelve at a time against the same files. If one of those calls
+- Points are optional: without them the check is [judged by comparison](#checks-without-points).
+- It takes up to 60 points, graded twelve at a time against the same files. If one of those calls
   gives no usable verdict, the whole check is ungraded.
 - A run that delivers no files, or goes past its time limit, fails every point. A run that ends with
   an error or cannot start (the model endpoint went down, say) leaves the check ungraded, class
@@ -378,18 +398,34 @@ instructions in the agent's soul.
 | Stage | What happens |
 |---|---|
 | `baseline` | The checks run three times (`--runs`) with the agent's trusted, switched-on skills and its standing instructions. |
-| `reading` | For each work check, a model reads the request, the start of each source file and what the newest run delivered, and lists the 12 most important things that are missing or weak. |
+| `reading` | For each work check, and each check without points, a model reads the request, the start of each source file and what the newest run delivered, and lists the 12 most important things that are missing or weak. |
 | `proposing` | A model gets those notes, the failed points with how often they failed and why, the skills and the instructions, and writes one change: at most three skills added or rewritten, and a new list of standing instructions if needed. |
-| `measuring` | The checks run with the change. If the first run passes no more shown checks than an average baseline run, the change is dropped at once. Otherwise the rest of the runs follow. |
+| `measuring` | The checks run with the change. If the first run passes no more shown checks than an average baseline run, or its work loses the comparison with the first baseline run on a shown check without points, the change is dropped at once. Otherwise the rest of the runs follow, and the work of each is compared. |
 | `done` | The verdict. |
 
 - **Nothing held back is shown.** The model that writes the change sees only points that are not
   [held back](#points-held-back). A check whose points are all held back is run and counted, but neither its
-  request nor its work is shown. At least one check needs a shown point, or the loop does not start.
+  request nor its work is shown. The same goes for a check without points that is held back as a whole. At
+  least one check needs a shown point, or no points and not be held back, or the loop does not start.
 - **It is told what was tried.** The model that writes the change also gets the newest 8 earlier loops on the
   same checks that were measured or refused: the skills each one changed, how many instructions it set, why,
-  the verdict and the two gains. It is told not to propose the same change again.
-- **The verdict** follows the rule for a [proposed skill](#checking-a-proposed-skill-before-it-goes-live):
+  the verdict and what was measured. For shown checks without points that is how many pairs were won, lost and
+  tied, and up to six lines on what the judge found lacking in the pairs the change did not win. It is told
+  not to propose the same change again.
+- **Checks without points are measured by comparison.** Run 1 with the change is paired with baseline run 1,
+  run 2 with run 2, and so on. The judge gets the request and both deliveries as text, without being told
+  which is which, and says which one a demanding client would rather receive and whether that is clear or
+  slight. It is asked twice, with the two swapped. A pair is won, or lost, only when both answers pick the
+  same work and at least one calls it clear; everything else is a tie. A run that failed counts as having
+  delivered nothing.
+- **The rule for comparisons:** `kept` when at least two pairs on shown checks are won and none is lost;
+  `worse` when at least two are lost and none is won; otherwise `no clear gain`. Pairs on held-back checks are
+  counted apart, and a change that loses more of them than it wins is not kept.
+- **Points and comparisons are never added together.** They are different yardsticks: a judge's picks do not
+  follow a count of points. A loop with both kinds of check shows both results, keeps a change only when both
+  rules say `kept`, and calls it `worse` when either does. Checks of a kind that are all held back can only
+  stop a change, not carry it.
+- **The verdict on points** follows the rule for a [proposed skill](#checking-a-proposed-skill-before-it-goes-live):
   `kept` when at least two more shown checks pass in an average run and the held-back ones do not fall by
   more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
   `refused`, when the change repeats a check's id, request or point, or takes the name of a skill that is
@@ -404,16 +440,18 @@ instructions in the agent's soul.
   the loop began. A running `tenant serve` reads instructions applied from the command line when it
   starts again.
 - **The record** of each loop is `<data>/eval-artifacts/loops/<UTC time>.json`, the newest 200:
-  the pass counts of each run, the notes, the change and why, the two gains, the verdict and how long
+  the pass counts of each run, the notes, the change and why, the two gains, each pair with its outcome and the
+  judge's reasons, the tallies, the verdict and how long
   each stage took. `tenant improve loop list` and `show <time>` print them.
 - **On the Quality page** the card "Improvement loops" lists the newest 20 with their state, the change and the
   counts of each run. A waiting change has Apply and Dismiss there, and "Run a loop" starts one on all your live
   checks; what it keeps waits for you. A change applied there is in use at once. An unfinished loop that no
   process is working on shows as stopped; "Run a loop" goes on with it when it was on the same checks.
 - **It can be stopped.** Run it again with the same checks and it goes on where it was. Finished runs
-  are in `skill-effect-runs.jsonl`, found by a digest of the checks, the skills, the instructions, the agent's
+  and comparisons are not done again. The runs are in `skill-effect-runs.jsonl`, found by a digest of the checks, the skills, the instructions, the agent's
   model and the quality model, so the next loop on the same setup starts from the same baseline and a change
-  that was applied brings its runs along. An edit to a check's source files is not noticed. When the setup
+  that was applied brings its runs along. A run of a check without points is done again when its kept files
+  are gone (only the newest 20 runs of a check are kept). An edit to a check's source files is not noticed. When the setup
   changed in between, the unfinished loop is closed and a new one starts.
 - **An outage is not a result.** A check that could not be graded is run once more; the second time the loop
   stops with the error and can be run again later. A check that was skipped (`improve.work_checks` is off, say)
@@ -423,7 +461,7 @@ instructions in the agent's soul.
 - **In the background:** `improve.loop_every` (for example `"24h"`; off by default) runs one loop a pass
   on all your live checks, as the job `improve-loop`. A kept change goes live by itself only when
   `improve.auto_accept` allows it. The other self-improvement jobs wait while it runs.
-- The reader and the writer of the change are the model that grades turns: the agent's own, or the quality
+- The reader, the writer of the change and the judge of the comparisons are the model that grades turns: the agent's own, or the quality
   model when the saved `egress` permission is allow.
 
 ## Interpreting baseline.json

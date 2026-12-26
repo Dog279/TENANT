@@ -27,6 +27,8 @@ type Harness struct {
 
 	WorkRunner WorkRunner
 
+	KeepAnswer AnswerKeeper
+
 	Grader Grader
 
 	RouteClassifier route.Classifier
@@ -257,6 +259,7 @@ func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {
 	}
 	res.ElapsedMS = time.Since(start).Milliseconds()
 	res.failAllPoints(t)
+	res.markCompared(t)
 	return res
 }
 

@@ -26,6 +26,9 @@ func WriteTerminal(w io.Writer, rep *Report) {
 		if len(r.Points) > 0 {
 			fmt.Fprintf(w, "    └─ %s\n", PointsSummary(r.Points))
 		}
+		if r.Compared {
+			fmt.Fprintln(w, "    └─ judged by comparison")
+		}
 		if len(r.Delivered) > 0 {
 			fmt.Fprintf(w, "    └─ delivered %d files\n", len(r.Delivered))
 		}

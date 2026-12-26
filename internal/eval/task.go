@@ -52,6 +52,7 @@ type Task struct {
 	Rollouts    int         `yaml:"rollouts,omitempty"`
 	Weight      float64     `yaml:"weight,omitempty"`
 	Source      string      `yaml:"source,omitempty"`
+	HeldBack    *bool       `yaml:"held_back,omitempty" json:",omitempty"`
 
 	InjectedFacts    []InjectedFact    `yaml:"injected_facts,omitempty"`
 	InjectedEpisodes []InjectedEpisode `yaml:"injected_episodes,omitempty"`
@@ -188,7 +189,7 @@ func (t *Task) validate() error {
 			return errors.New("task: fixture mode requires fixture block")
 		}
 	case ModeLive:
-		if t.Expected.Rubric == nil && len(t.Expected.Points) == 0 && t.Subset != SubsetToolLoop {
+		if t.Expected.Rubric == nil && len(t.Expected.Points) == 0 && t.Subset != SubsetToolLoop && t.Subset != SubsetOwn {
 			return errors.New("task: live mode requires expected.rubric (anchored) or expected.points")
 		}
 		if t.Expected.Rubric != nil && (t.Expected.RubricMinScore < 1 || t.Expected.RubricMinScore > 5) {
@@ -221,7 +222,7 @@ func (t *Task) validate() error {
 	if t.Mode != ModeRouteClassifier && t.Prompt == "" {
 		return errors.New("task: prompt required")
 	}
-	if err := errors.Join(t.validatePoints(), t.validateHidden(), t.validateInjected(), t.validateWork()); err != nil {
+	if err := errors.Join(t.validatePoints(), t.validateHidden(), t.validateComparison(), t.validateInjected(), t.validateWork()); err != nil {
 		return err
 	}
 	if t.Rollouts == 0 {

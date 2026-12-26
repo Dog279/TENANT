@@ -30,7 +30,7 @@ func TestLoadTask_Work(t *testing.T) {
 		{"the folder itself", "work: {files: .}\n" + points(1), "plain name"},
 		{"a negative limit", "work: {timeout_minutes: -1}\n" + points(1), "0 to 1440"},
 		{"a limit too long", "work: {timeout_minutes: 1441}\n" + points(1), "0 to 1440"},
-		{"a rubric", "work: {}\nexpected:\n  rubric: {criterion: good}\n  rubric_min_score: 3\n", "requires expected.points"},
+		{"a rubric", "work: {}\nexpected:\n  rubric: {criterion: good}\n  rubric_min_score: 3\n", "takes no rubric"},
 		{"must_call", "work: {}\n" + points(1) + "  must_call: [{tool: x}]\n", "takes no must_call"},
 		{"must_not_call", "work: {}\n" + points(1) + "  must_not_call: [x]\n", "takes no must_call"},
 		{"a substring", "work: {}\n" + points(1) + "  response_substring_any: [x]\n", "takes no must_call"},

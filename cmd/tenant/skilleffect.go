@@ -130,7 +130,7 @@ func saveEffectRun(artifactDir string, l effectRunLine, rep *eval.Report) error 
 				points[i].Why = cut(oneLineStr(p.Why), effectWhyChars)
 			}
 		}
-		l.Checks = append(l.Checks, eval.TaskResult{TaskID: r.TaskID, Passed: r.Passed, Score: r.Score, Skipped: r.Skipped, Points: points, Kept: r.Kept})
+		l.Checks = append(l.Checks, eval.TaskResult{TaskID: r.TaskID, Passed: r.Passed, Score: r.Score, Skipped: r.Skipped, Points: points, Kept: r.Kept, Compared: r.Compared})
 	}
 	return appendArtifactLine(artifactDir, skillEffectRunsFile, l)
 }
@@ -203,7 +203,7 @@ func tallyChecks(reports []*eval.Report) map[string]checkTally {
 	out := map[string]checkTally{}
 	for _, rep := range reports {
 		for _, r := range rep.Results {
-			if r.Skipped || r.Ungraded {
+			if r.Skipped || r.Ungraded || r.Compared {
 				continue
 			}
 			if len(r.Points) == 0 {
@@ -330,6 +330,7 @@ func skillEffectTasks(ctx context.Context, dataDir string, emb model.Embedder, s
 	if err != nil {
 		return nil
 	}
+	tasks = slices.DeleteFunc(tasks, (*eval.Task).ByComparison)
 	if emb != nil && len(skill) > 0 {
 		prompts := make([]string, len(tasks))
 		for i, t := range tasks {

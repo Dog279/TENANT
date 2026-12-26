@@ -412,11 +412,31 @@ func renderDelivered(work string, files []deliveredFile, left int) ([]eval.Rende
 }
 
 func (r workRuns) keep(ctx context.Context, b workBench, id string, files []deliveredFile) string {
-	runs := filepath.Join(r.c.dataDir, "eval-artifacts", "work", id)
+	return keepRun(ctx, r.c.dataDir, id, func(dir string) error { return keepWorkFiles(b, dir, files) })
+}
+
+func answerKeeper(c *commonFlags) eval.AnswerKeeper {
+	return func(ctx context.Context, t *eval.Task, answer string) string {
+		return keepRun(ctx, c.dataDir, t.ID, func(dir string) error {
+			if err := fsperm.MkdirAll(filepath.Join(dir, "files")); err != nil {
+				return err
+			}
+			f, err := fsperm.OpenFile(filepath.Join(dir, "files", "answer.txt"), os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+			if err != nil {
+				return err
+			}
+			_, err = f.WriteString(answer)
+			return errors.Join(err, f.Close())
+		})
+	}
+}
+
+func keepRun(ctx context.Context, dataDir, id string, write func(dir string) error) string {
+	runs := filepath.Join(dataDir, "eval-artifacts", "work", id)
 	dir := filepath.Join(runs, time.Now().UTC().Format("20060102T150405.000Z"))
 	kept, err := filepath.Abs(dir)
 	if err == nil {
-		err = keepWorkFiles(b, dir, files)
+		err = write(dir)
 	}
 	if err := errors.Join(err, pruneWorkRuns(runs)); err != nil {
 		eval.NotSaved.Log(ctx, "record", "work run", "path", dir, "err", err)

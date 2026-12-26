@@ -64,6 +64,7 @@ func TestEval_LoopsCard_ShowsEachLoop(t *testing.T) {
 		waitingRow("w"),
 		LoopView{ID: "l", When: "2026-12-24 20:22", Checks: "own-a", State: "kept · Live", Gains: "+2.0", Instructions: []string{"Cite."}},
 		LoopView{ID: "d", When: "2026-12-23 20:22", Checks: "own-a", State: "dropped after one run", Gains: "-1.0"},
+		LoopView{ID: "c", When: "2026-12-22 20:22", Checks: "own-c", State: "no clear gain", Gains: "1 won · 0 lost · 2 tied", Pairs: []LoopPairView{{"own-c", 1, "won", []string{"X = before: <none>."}}}},
 	)
 	ev.view.Running = true
 	body := get(t, qualityWithSkills(ev, someSkills()), "/eval").Body.String()
@@ -73,6 +74,7 @@ func TestEval_LoopsCard_ShowsEachLoop(t *testing.T) {
 		`2026-12-25 20:22 · own-a, own-b · rank-it &#43; instructions · &#43;5.1 shown · -0.3 held back <span class="dim">(kept · Waiting for your OK)</span>`,
 		`2026-12-24 20:22 · own-a · instructions · &#43;2.0 <span class="dim">(kept · Live)</span>`,
 		`2026-12-23 20:22 · own-a · -1.0 <span class="dim">(dropped after one run)</span>`,
+		`2026-12-22 20:22 · own-c · 1 won · 0 lost · 2 tied <span class="dim">(no clear gain)</span>`, "Pair 1: own-c · won</summary><div>X = before: &lt;none&gt;.</div>",
 		"It ranks &lt;them&gt;.", "Skill: rank-it</summary>", "When numbers are compared.", "1. Rank.", "<li>Be brief.</li>", "Reader's notes: own-a</summary>", "1. No ranking.",
 		"<div>before: 10/20, 9/20 · after: 16/20, 15/20</div>", "<div>held back · before: 3/5, 3/5 · after: 3/5, 2/5</div>",
 		`data-on-interval__duration.20s="window.location.reload()"`,
