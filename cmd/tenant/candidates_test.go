@@ -182,8 +182,11 @@ func TestCandidateBetter_HeldBackPointsMayNotFall(t *testing.T) {
 		{"a clear gain, nothing held back", skillEffect{Gain: 2, Compared: 9}, true},
 		{"held back fell by half a check", skillEffect{Gain: 3, GainHidden: -0.5, ComparedHidden: 9}, true},
 		{"held back fell by one", skillEffect{Gain: 3, GainHidden: -1, ComparedHidden: 9}, true},
-		{"held back fell by two", skillEffect{Gain: 3, GainHidden: -2, ComparedHidden: 9}, false},
-		{"no gain", skillEffect{Gain: 1.7, GainHidden: 4, ComparedHidden: 9}, false},
+		{"held back fell by two", skillEffect{Gain: 5, GainHidden: -2, ComparedHidden: 9}, false},
+		{"the two halves together reach two", skillEffect{Gain: 1.7, GainHidden: 1, ComparedHidden: 9}, true},
+		{"the gain is all on the held-back points", skillEffect{Gain: 0, GainHidden: 2.5, ComparedHidden: 9}, true},
+		{"the shown points fell by two", skillEffect{Gain: -2, GainHidden: 5, ComparedHidden: 9}, false},
+		{"too little in all", skillEffect{Gain: 1.2, GainHidden: 0.5, ComparedHidden: 9}, false},
 	} {
 		if got := candidateBetter(tc.e); got != tc.want {
 			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)

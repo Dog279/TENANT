@@ -204,9 +204,9 @@ With `improve.candidate_every` set (for example `"24h"`; off by default), a job 
 - **After the check:** a skill that made the checks worse (a lower score, and more checks
   worse than better) stays off, with its measurement on the Quality page. A skill goes live
   by itself only on a clear gain: with it, at least two more checks pass in an average run
-  than without it, over three runs a side, and `auto_accept` allows it. Held-back points do not
-  count towards the two, and when there are any, they may not fall by more than one check in an
-  average run: a skill that gained on the shown ones and lost on those waits for you. Anything in between
+  than without it, over three runs a side, and `auto_accept` allows it. Shown and held-back points
+  count towards the two together, and neither kind may fall by more than one check in an
+  average run: a skill that gained on the shown ones and lost on the held-back ones waits for you. Anything in between
   waits for you with its measurement shown. One run a side is too noisy to tell a skill that
   helps from one that does nothing, and most proposed changes do nothing.
 - **A skill that names a quality check is not measured or accepted.** A proposed skill
@@ -466,8 +466,8 @@ instructions in the agent's soul.
   rules say `kept`, and calls it `worse` when either does. Checks of a kind that are all held back can only
   stop a change, not carry it.
 - **The verdict on points** follows the rule for a [proposed skill](#checking-a-proposed-skill-before-it-goes-live):
-  `kept` when at least two more shown checks pass in an average run and the held-back ones do not fall by
-  more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
+  `kept` when at least two more checks pass in an average run, shown and held back together, and neither
+  kind falls by more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
   `refused`, when the change repeats a check's id, request or point, or takes the name of a skill that is
   not in use.
 - **Runs of one side can go at the same time.** `--at-once N` (1 to 4, default 1) runs that many

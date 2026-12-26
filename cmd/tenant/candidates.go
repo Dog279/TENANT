@@ -52,7 +52,7 @@ const (
 func candidateWorse(e skillEffect) bool { return e.Delta < 0 && len(e.Worse) > len(e.Better) }
 
 func candidateBetter(e skillEffect) bool {
-	return e.Gain >= candidateGainMin && (e.ComparedHidden == 0 || e.GainHidden >= -candidateHiddenSlack)
+	return e.Gain+e.GainHidden >= candidateGainMin && e.Gain >= -candidateHiddenSlack && e.GainHidden >= -candidateHiddenSlack
 }
 
 func namesACheck(dataDir string, texts ...string) string {
@@ -94,7 +94,7 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 	switch {
 	case candidateWorse(e):
 		outcome = "it made the checks worse, so it stays off"
-	case e.Gain >= candidateGainMin && !candidateBetter(e):
+	case e.Gain >= candidateGainMin && e.GainHidden < -candidateHiddenSlack:
 		outcome = "it gained on the checks it could be taught from and lost on the ones held back, so it waits for you"
 	case !candidateBetter(e):
 		outcome = fmt.Sprintf("no clear gain (fewer than %d more checks passed a run), so it waits for you", candidateGainMin)

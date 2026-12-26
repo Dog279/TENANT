@@ -382,8 +382,8 @@ Releases page.
   three times, has a demanding reader list what the delivered work lacks, has a model write one
   change to the skills and the standing instructions from that and from the points that failed,
   and runs the checks three times with it. Points that are held back are never shown to it. A
-  change is kept only when at least two more shown checks pass in an average run and the
-  held-back ones do not fall by more than one; it then waits for `tenant improve loop apply`,
+  change is kept only when at least two more checks pass in an average run, shown and held
+  back together, and neither kind falls by more than one; it then waits for `tenant improve loop apply`,
   or goes live at once with `--yes-apply`. `list` and `show` print the record of each loop, and a
   loop that was stopped goes on where it was. New setting `improve.loop_every` (off by default)
   runs one loop a pass in the background. A work check's run now has its skills as files in
@@ -398,8 +398,8 @@ Releases page.
   check can name points to hold back (`expected.hidden`); without a list, about half of the
   checks are held back whole, by id. `tenant improve effect`, the Quality page and the
   `candidate-check` job give the checks gained on the shown points and on the held-back ones,
-  and a proposed skill goes live by itself only when the held-back ones did not fall by more
-  than one check. `tenant improve check grade <id> --files <folder>` grades delivered files
+  and a proposed skill goes live by itself only when the two together gain at least two checks
+  and neither falls by more than one. `tenant improve check grade <id> --files <folder>` grades delivered files
   against a work check without running it. A work check whose run ends with an error is now
   ungraded, not failed.
 - **A quality check can be graded on the files a run delivers.** A check of your own can have a
