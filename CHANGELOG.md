@@ -349,6 +349,12 @@ Releases page.
   refuse it, since there is nobody to ask. A vault secret is still refused outside the two
   tools made for one, as in an exec cron job, and each decision is in the security log.
   Nothing changes for a machine that never set `egress` to `allow`.
+- **A turn has no step limit unless you set one.** The default ceiling of 16 planner↔tool
+  steps a turn (5 for the built-in sample profiles) is gone, and so is the upper bound
+  of 200: long agentic tasks run for as many steps as they need. Set a limit with
+  `/ceiling <n>`, the dashboard's Models page, `plan_loop_ceiling` in `config.json` or
+  `--plan-loop-ceiling`; `/ceiling off` or 0 removes it. A saved limit keeps working as
+  before. Without one, a turn still ends on the repeat guard, a request timeout or a stop.
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`

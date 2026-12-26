@@ -87,7 +87,7 @@ func bindCommon(fs *flag.FlagSet) *commonFlags {
 	fs.StringVar(&c.embedModel, "embed-model", "", "embedding model id, e.g. nomic-embed-text")
 	fs.IntVar(&c.embedDim, "embed-dim", defaultEmbedDim, "embedding dimensionality (advisory; nomic-embed-text=768, bge-m3=1024)")
 	fs.StringVar(&c.genAPIKey, "api-key", "", "API key for a hosted provider (overrides config/credentials; prefer `tenant setup`)")
-	fs.IntVar(&c.planCeiling, "plan-loop-ceiling", 0, "max planner↔tool iterations per turn, per agent (0 = default 16)")
+	fs.IntVar(&c.planCeiling, "plan-loop-ceiling", 0, "max planner↔tool iterations per turn, per agent (0 = no limit)")
 	c.fs = fs
 	return c
 }
@@ -794,10 +794,7 @@ func anthropicGenProfiles(endpoint, modelID, apiKey, providerKind string, planCe
 	if providerKind == "" {
 		providerKind = "anthropic"
 	}
-	ceiling := planCeiling
-	if ceiling <= 0 {
-		ceiling = defaultPlanCeiling
-	}
+	ceiling := max(planCeiling, 0)
 	base := func(id string, role model.Role, respReserve int) model.Profile {
 		return model.Profile{
 			ID:                       id,
@@ -957,10 +954,7 @@ func claudecodeGenProfiles(endpoint, modelID, providerKind, reasoning string, pl
 	if providerKind == "" {
 		providerKind = "claudecode"
 	}
-	ceiling := planCeiling
-	if ceiling <= 0 {
-		ceiling = defaultPlanCeiling
-	}
+	ceiling := max(planCeiling, 0)
 	base := func(id string, role model.Role, respReserve int) model.Profile {
 		return model.Profile{
 			ID:                       id,
@@ -1029,10 +1023,7 @@ func vllmGenProfiles(o genProfileOpts) []model.Profile {
 		ctxLen = 131072
 	}
 	opBudget := ctxLen * 8 / 10
-	ceiling := o.planCeiling
-	if ceiling <= 0 {
-		ceiling = defaultPlanCeiling
-	}
+	ceiling := max(o.planCeiling, 0)
 	base := func(id string, role model.Role, respReserve int) model.Profile {
 		if respReserve > ctxLen/4 {
 			respReserve = ctxLen / 4

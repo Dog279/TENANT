@@ -90,14 +90,14 @@ func TestSettingsGroup_InlineErrorsLeaveThePage(t *testing.T) {
 		{"/models/add?kind=anthropic", "models-body", "Couldn&#39;t add that model. The Logs page has the reason."},
 		{"/models/add-server?address=http://my-server:8080&key=" + secret, "models-body", "Nothing was saved: submit it in the form, not the URL."},
 		{"/models/add-server?address=http://my-server:8080", "models-body", "Couldn&#39;t add that server. The Logs page has the reason."},
-		{"/models/ceiling", "models-body", "Enter a whole number greater than zero."},
+		{"/models/ceiling", "models-body", "Enter a whole number, or 0 for no limit."},
 		{"/models/repeat", "models-body", "Enter 0 (off) or a whole number from 2 to 200."},
 		{"/settings/keys/set?service=openai", "keys-body", "Couldn&#39;t store that key."},
 		{"/settings/keys/set?service=openai&value=" + secret, "keys-body", "Nothing was saved: submit it in the form, not the URL."},
 		{"/integrations/save?integration=brave", "integrations-body", "Couldn&#39;t save that. The Logs page has the reason."},
 		{"/integrations/github/repos/remove?repo=a/b", "integrations-body", "Couldn&#39;t stop watching a/b. Is it on the list?"},
 	} {
-		form := url.Values{"key": {secret}, "value": {secret}, "api_key": {secret}, "ceiling": {"0"}}
+		form := url.Values{"key": {secret}, "value": {secret}, "api_key": {secret}, "ceiling": {"-1"}}
 		body := sendForm(s.Handler(), http.MethodPost, c.route, form, datastar).Body.String()
 		if !strings.Contains(body, `<div id="toast" class="toast err" role="alert"><span class="toast-text">`+c.want+`</span>`) {
 			t.Errorf("%s: want the alert %q:\n%s", c.route, c.want, body)

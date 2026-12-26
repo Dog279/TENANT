@@ -84,7 +84,7 @@ func TestTurn_RepeatGuardOnlyTripsOnIdenticalResults(t *testing.T) {
 					{ID: "c1", Name: "poll", Arguments: json.RawMessage(`{"pid":75721}`)},
 				}}, nil
 			}
-			res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "wait for the job"})
+			res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "wait for the job", LoopCeiling: 12})
 			if err != nil {
 				t.Fatalf("Turn: %v", err)
 			}

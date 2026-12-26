@@ -231,12 +231,16 @@ func (s *Server) handleModelCeilingForm(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(r.FormValue("ceiling")))
-	if err != nil || n <= 0 {
-		s.modelsDone(w, r, "", "Enter a whole number greater than zero.")
+	if err != nil || n < 0 {
+		s.modelsDone(w, r, "", "Enter a whole number, or 0 for no limit.")
 		return
 	}
 	if _, serr := s.models.SetLoopCeiling(n); serr != nil {
-		s.modelsDone(w, r, "", s.flashFor(r.Context(), "model step limit", serr, "Couldn't update the limit. Use a number from 1 to 200."))
+		s.modelsDone(w, r, "", s.flashFor(r.Context(), "model step limit", serr, "Couldn't update the limit. Use a whole number, or 0 for no limit."))
+		return
+	}
+	if n == 0 {
+		s.modelsDone(w, r, "Saved: no step limit.", "")
 		return
 	}
 	s.modelsDone(w, r, "Saved: your agent takes at most "+strconv.Itoa(n)+" steps per answer.", "")

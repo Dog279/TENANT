@@ -376,7 +376,6 @@ const (
 	DefaultRouteStickySession       = route.DefaultStickySession
 	DefaultVLLMToolFmt              = "gemma"
 	CurrentSchemaVersion            = 2
-	DefaultPlanCeiling              = 16
 )
 
 type Judge struct {
