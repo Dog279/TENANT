@@ -14,6 +14,7 @@ import (
 	"tenant/internal/memory/skills"
 	"tenant/internal/model"
 	"tenant/internal/model/testllm"
+	"tenant/internal/plugins/osys"
 )
 
 const (
@@ -279,5 +280,14 @@ func TestQualityForChecks_RealRequestsNeedTheEgressPermission(t *testing.T) {
 	}
 	if got := qualityForChecks(c, own, qualityOpts{}, lc).model; got != "cloud-m" {
 		t.Errorf("with the permission own checks are graded by %q", got)
+	}
+}
+
+func TestFileToolGuards_TheAgentCannotReadItsOwnChecks(t *testing.T) {
+	data := t.TempDir()
+	_, secret := fileToolGuards(t.TempDir(), data, "", &pluginFlags{}, nil)
+	check := filepath.Join(data, ownChecksRoot, checksOwn, "own-20261225-aaaaaa.yaml")
+	if err := (osys.Roots{Secret: secret}).Check(check, false); err == nil {
+		t.Fatalf("the file tools may read %s, which holds the points a check is graded on", check)
 	}
 }

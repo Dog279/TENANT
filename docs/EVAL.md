@@ -254,6 +254,8 @@ ungraded; a verdict is never guessed.
   model grades a run that includes them only when the saved `egress` permission is allow;
   otherwise the agent's own model does.
 - A file that cannot be used is skipped with a note; the other checks still run.
+- The agent's file tools cannot read `<data>/eval-checks`, in a check run or at any other
+  time, so a check cannot be passed by reading its own points.
 
 ## Interpreting baseline.json
 
