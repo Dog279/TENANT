@@ -213,10 +213,12 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /access/deliver":                        noStep,
 	"POST /agents/add":                            noStep,
 	"POST /agents/edit":                           noStep,
+	"POST /agents/limit":                          noStep,
 	"POST /agents/soul":                           {confirms: []url.Values{{}, {"soul": {"  "}}}, passes: []url.Values{{"soul": {"Be terse."}}}},
 	"POST /agents/remove":                         always,
 	"POST /agents/reset":                          always,
 	"POST /cron/add":                              noStep,
+	"POST /cron/edit":                             withArm(noStep, commandJob),
 	"POST /cron/enable":                           noStep,
 	"POST /cron/delete":                           always,
 	"POST /cron/run":                              noStep,
@@ -349,6 +351,11 @@ func lastIMessageContact(s *Server) url.Values {
 	return url.Values{"handle": {"a@b.c"}}
 }
 
+func commandJob(s *Server) url.Values {
+	s.SetCron(&fakeCronCtl{jobs: []CronJobView{{ID: "j1", Spec: "@daily", Prompt: "df -h", Kind: "shell"}}})
+	return url.Values{"job": {"j1"}, "prompt": {"df -a"}}
+}
+
 func pairingRequest(s *Server) url.Values {
 	s.SetApprovals(&fakeApprovals{pending: []PendingApproval{{ID: "x", Category: "pairing", Action: "pair", Detail: "PIN 1234"}}})
 	return url.Values{"decision": {"approve"}}
@@ -409,25 +416,25 @@ func TestRouteInventory(t *testing.T) {
 		}
 		seen[route] = true
 		for _, f := range g.confirms {
-			if rec := sendForm(s.Handler(), method, path, f, nil); rec.Code != http.StatusPreconditionRequired || !strings.Contains(rec.Body.String(), notConfirmed) {
+			if rec := sendForm(s.Handler(), method, path, f, here); rec.Code != http.StatusPreconditionRequired || !strings.Contains(rec.Body.String(), notConfirmed) {
 				t.Errorf("%s %v without confirm = %d, want 428", route, f, rec.Code)
 			}
-			if rec := sendForm(s.Handler(), method, path, withField(f, "confirm", "yes"), nil); rec.Code == http.StatusPreconditionRequired {
+			if rec := sendForm(s.Handler(), method, path, withField(f, "confirm", "yes"), here); rec.Code == http.StatusPreconditionRequired {
 				t.Errorf("%s %v with confirm=yes still asks", route, f)
 			}
 		}
 		for _, f := range g.passes {
-			if rec := sendForm(s.Handler(), method, path, f, nil); rec.Code == http.StatusPreconditionRequired {
+			if rec := sendForm(s.Handler(), method, path, f, here); rec.Code == http.StatusPreconditionRequired {
 				t.Errorf("%s %v asks for a confirm step it shouldn't", route, f)
 			}
 		}
 		if g.arm != nil {
 			armed := inventoryServer(Config{})
 			f := g.arm(armed)
-			if rec := sendForm(armed.Handler(), method, path, f, nil); rec.Code != http.StatusPreconditionRequired {
+			if rec := sendForm(armed.Handler(), method, path, f, here); rec.Code != http.StatusPreconditionRequired {
 				t.Errorf("%s %v, armed, without confirm = %d, want 428", route, f, rec.Code)
 			}
-			if rec := sendForm(armed.Handler(), method, path, withField(f, "confirm", "yes"), nil); rec.Code == http.StatusPreconditionRequired {
+			if rec := sendForm(armed.Handler(), method, path, withField(f, "confirm", "yes"), here); rec.Code == http.StatusPreconditionRequired {
 				t.Errorf("%s %v, armed, with confirm=yes still asks", route, f)
 			}
 		}

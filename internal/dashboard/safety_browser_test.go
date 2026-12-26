@@ -95,7 +95,7 @@ func TestSafetyQueueInChrome(t *testing.T) {
 	err = run(ctx, tapsOpen,
 		chromedp.Evaluate(`(() => { const b = document.querySelector('#q-ap-1 .q-actions .btn.on'); b.click(); b.click(); return true })()`, nil),
 		chromedp.WaitNotPresent(`#q-ap-1`, chromedp.ByQuery),
-		chromedp.Text(`#approval-note`, &note, chromedp.ByQuery),
+		chromedp.Text(`#approval-note .banner`, &note, chromedp.ByQuery),
 		publish(agent.EventApprovalResolved),
 		tapsOpen,
 	)

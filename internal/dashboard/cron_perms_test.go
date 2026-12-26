@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -81,8 +83,34 @@ func (f *fakeCronPerms) Jobs() []CronJobView {
 		if out[i].Fleet != nil {
 			out[i].Fleet = &CronFleetView{Own: out[i].Fleet.Own, Targets: slices.Clone(out[i].Fleet.Targets)}
 		}
+		out[i].Seen = seenOf(out[i])
 	}
 	return out
+}
+
+func seenOf(j CronJobView) string {
+	j.Enabled, j.Runs, j.Seen = false, "", ""
+	b, err := json.Marshal(j)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (f *fakeCronPerms) moved(job, seen string) error {
+	if i := slices.IndexFunc(f.jobs, func(j CronJobView) bool { return j.ID == job }); i >= 0 && seenOf(f.jobs[i]) != seen {
+		return ErrCronMoved
+	}
+	return nil
+}
+
+func (f *fakeCronPerms) asShown(v url.Values) url.Values {
+	for _, j := range f.Jobs() {
+		if j.ID == v.Get("job") && !v.Has("seen") {
+			return withField(v, "seen", j.Seen)
+		}
+	}
+	return v
 }
 
 func (f *fakeCronPerms) call(format string, args ...any) error {
@@ -116,9 +144,12 @@ func (f *fakeCronPerms) targets(ids []string) []CronTarget {
 	return out
 }
 
-func (f *fakeCronPerms) SetPermission(job, key, mode string) error {
+func (f *fakeCronPerms) SetPermission(job, key, mode, seen string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.moved(job, seen); err != nil && mode != "deny" {
+		return err
+	}
 	if err := f.call("set %q %s=%s", job, key, mode); err != nil {
 		return err
 	}
@@ -132,9 +163,12 @@ func (f *fakeCronPerms) SetPermission(job, key, mode string) error {
 	return nil
 }
 
-func (f *fakeCronPerms) UseDefault(job, key string) error {
+func (f *fakeCronPerms) UseDefault(job, key, seen string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.moved(job, seen); err != nil {
+		return err
+	}
 	if err := f.call("default %q %s", job, key); err != nil {
 		return err
 	}
@@ -153,9 +187,15 @@ func (f *fakeCronPerms) UseDefault(job, key string) error {
 	return nil
 }
 
-func (f *fakeCronPerms) SetFleet(job string, ids []string) error {
+func (f *fakeCronPerms) SetFleet(job string, ids []string, seen string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	for _, j := range f.jobs {
+		adds := slices.ContainsFunc(ids, func(id string) bool { return j.Fleet == nil || !hasTarget(j.Fleet.Targets, id) })
+		if err := f.moved(job, seen); err != nil && j.ID == job && adds {
+			return err
+		}
+	}
 	if err := f.call("fleet %q %s", job, strings.Join(ids, ",")); err != nil {
 		return err
 	}
@@ -257,8 +297,8 @@ func TestCronPerms_PageShowsStateOnly(t *testing.T) {
 		`<span>A job on the computer running Tenant that makes no changes</span> <span class="risk">Ask</span>`,
 		`runs on the computer running Tenant · reaches mac-studio, build-box</div>`, `<span class="tag">own settings</span>`,
 		`runs on the computer running Tenant</div>`, `runs on build-box</div>`,
-		`<a class="btn sm" href="/cron?job=j1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Permissions</a>`,
-		`<a class="btn sm" href="/cron?job=j2"`, `<button type="button" class="btn sm" disabled>Permissions</button>`, `<div id="jobs-edit"></div>`,
+		`<a class="btn sm" href="/cron?job=j1" data-on:click__prevent="@get(el.href, {retryMaxCount:0})">Edit</a>`,
+		`<a class="btn sm" href="/cron?job=j2"`, `<a class="btn sm" href="/cron?job=bare3"`, `<div id="jobs-edit"></div>`,
 		`<summary>Permissions</summary>`, `<option value="">Default: Deny</option>`, `<option value="category.exec=allow">Allow</option>`, `<option value="none">No fleet machine</option>`,
 		`<option id="own-group:web-servers" value="group:web-servers">web-servers (group)</option>`, `Fleet machines <span class="dim">Default: no fleet machine</span>`,
 	} {
@@ -346,7 +386,7 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 	rec := sendForm(s.Handler(), http.MethodGet, "/cron?job=j1", nil, datastar)
 	body := rec.Body.String()
 	for _, want := range []string{
-		`data: elements <div id="jobs-edit">`, `id="jobs-edit-head">Permissions for nightly</div>`,
+		`data: elements <div id="jobs-edit">`, `id="jobs-edit-head">Edit nightly</div>`,
 		`<button type="button" class="btn sm on" disabled aria-pressed="true">Default: Deny</button>`,
 		`<button type="button" class="btn sm on" disabled aria-pressed="true">Default: Allow</button>`,
 		`<input type="hidden" name="job" value="j1">`, `<p>This job can then change things without asking you, even while nobody is watching.</p>`,
@@ -362,7 +402,7 @@ func TestCronPerms_PopupOpens(t *testing.T) {
 		t.Errorf("a tap on Permissions answers with the popup alone, and a job's has no agent rules:\n%s", body)
 	}
 	body = sendForm(s.Handler(), http.MethodGet, "/cron?job=j2", nil, datastar).Body.String()
-	if !strings.Contains(body, `id="jobs-edit-head">Permissions for sweep</div>`) || !strings.Contains(body, `aria-label="Run commands"`) ||
+	if !strings.Contains(body, `id="jobs-edit-head">Edit sweep</div>`) || !strings.Contains(body, `aria-label="Run commands"`) ||
 		strings.Contains(body, "Make changes") || strings.Contains(body, "Change files") || strings.Contains(body, "Fleet machines") {
 		t.Errorf("a job that runs a command has one setting, Run commands:\n%s", body)
 	}
@@ -377,7 +417,7 @@ func TestCronPerms_SetOneAtATime(t *testing.T) {
 	s := cronPermsServer(f)
 	post := func(form string, set func(*http.Request)) (int, string) {
 		v, _ := url.ParseQuery(form)
-		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", v, set)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/permission", f.asShown(v), set)
 		return rec.Code, rec.Body.String()
 	}
 	for _, loosens := range []string{"category=category.destructive&mode=allow", "job=j1&category=execute&mode=allow", "job=j1&category=category.exec&mode=unset",
@@ -397,8 +437,8 @@ func TestCronPerms_SetOneAtATime(t *testing.T) {
 		{"job=j1&category=category.write&mode=allow&confirm=yes", "Change files: Allow for nightly.", `<span class="tag">own settings</span>`},
 		{"job=j1&category=execute&mode=unset&confirm=yes", "Make changes: nightly follows the default, which is Allow.", `aria-pressed="true">Default: Allow</button>`},
 		{"job=j1&category=all&mode=unset&confirm=yes", "nightly is back on the defaults.", `<button type="button" class="btn sm" disabled>Use the defaults</button>`},
-		{"job=j1&category=fleet&mode=unset&confirm=yes", "nightly follows the default list of fleet machines.", `id="jobs-edit-head">Permissions for nightly`},
-		{"job=j2&category=category.exec&mode=allow&confirm=yes", "Run commands: Allow for sweep.", `id="jobs-edit-head">Permissions for sweep`},
+		{"job=j1&category=fleet&mode=unset&confirm=yes", "nightly follows the default list of fleet machines.", `id="jobs-edit-head">Edit nightly`},
+		{"job=j2&category=category.exec&mode=allow&confirm=yes", "Run commands: Allow for sweep.", `id="jobs-edit-head">Edit sweep`},
 		{"category=agent.fleet&mode=allow&confirm=yes", "A job that uses a fleet machine and makes no changes: your agent goes ahead without asking.", `<span class="tag">Allow</span>`},
 		{"category=agent.fleet&mode=ask", "A job that uses a fleet machine and makes no changes: your agent asks you first.", `<span class="risk">Ask</span>`},
 		{"category=agent.host&mode=deny", "A job on the computer running Tenant that makes no changes: your agent can&#39;t.", `id="jobs-edit-head">Defaults for jobs`},
@@ -454,7 +494,7 @@ func TestCronPerms_FleetMachines(t *testing.T) {
 	s := cronPermsServer(f)
 	post := func(form string) (int, string) {
 		v, _ := url.ParseQuery(form)
-		rec := sendForm(s.Handler(), http.MethodPost, "/cron/fleet", v, inPlace)
+		rec := sendForm(s.Handler(), http.MethodPost, "/cron/fleet", f.asShown(v), inPlace)
 		return rec.Code, rec.Body.String()
 	}
 	if code, _ := post("action=add&target=m00000000000000a1"); code != http.StatusPreconditionRequired || f.said() != "" {

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -59,19 +60,6 @@ func appendRaw(t *testing.T, path, text string) {
 	if err := os.WriteFile(path, append(old, text...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-}
-
-func lineBytes(t *testing.T, events ...Event) int64 {
-	t.Helper()
-	var n int64
-	for _, e := range events {
-		b, err := json.Marshal(e)
-		if err != nil {
-			t.Fatal(err)
-		}
-		n += int64(len(b)) + 1
-	}
-	return n
 }
 
 func listed(t *testing.T, ix *SessionIndex, limit int) []SessionInfo {
@@ -186,8 +174,9 @@ func TestSessions_OneEntryForASessionInSeveralMonths(t *testing.T) {
 	}
 	put(t, dir, events...)
 	got := only(t, dir)
-	want := SessionInfo{ID: "s", Title: "the first", LastUsed: last, Messages: 3, Tokens: int(lineBytes(t, events...) / 4)}
-	if got != want {
+	want := SessionInfo{ID: "s", Title: "the first", LastUsed: last, Messages: 3, TitleDue: true,
+		Replay: Replay{Bytes: 37, Since: 37, Newest: []Replayed{{"user", 13}, {"assistant", 12}, {"user", 12}}}}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -237,17 +226,6 @@ func TestSessions_CountsWhatTheChatShows(t *testing.T) {
 	}
 }
 
-func TestSessions_SizeCountsAToolResultOnceUpToTheCap(t *testing.T) {
-	big := strings.Repeat("x", 200<<10)
-	dir := t.TempDir()
-	user, small := said("s", "user", big, sessionT0), toolLine("s", "noon", sessionT0)
-	put(t, dir, user, toolLine("s", big, sessionT0), small)
-	want := int((lineBytes(t, user, small) + sessionResultCap) / 4)
-	if got := only(t, dir).Tokens; got != want {
-		t.Errorf("tokens = %d, want %d", got, want)
-	}
-}
-
 func TestSessions_LongAndTornLastLines(t *testing.T) {
 	last := sessionT0.Add(time.Hour)
 	for name, size := range map[string]int{"second window": 20 << 10, "third window": 200 << 10} {
@@ -294,8 +272,8 @@ func TestSessions_ALineOverTheLimitDoesNotEndTheFile(t *testing.T) {
 	first, after := said("s", "user", "hi", sessionT0), said("s", "user", "still here", sessionT0)
 	put(t, dir, first, toolLine("s", strings.Repeat("x", sessionLineMax+1), sessionT0), after)
 	got := only(t, dir)
-	if want := int((lineBytes(t, first, after) + sessionResultCap) / 4); got.Messages != 2 || got.Tokens != want {
-		t.Errorf("got %+v, want 2 messages and %d tokens", got, want)
+	if want := 4 + 2 + 4 + sessionLineMax + 4 + 10; got.Messages != 2 || got.Replay.Bytes > want || got.Replay.Bytes < want-1024 {
+		t.Errorf("%d messages and %d bytes, want 2 messages and about %d bytes", got.Messages, got.Replay.Bytes, want)
 	}
 	put(t, dir, said("s", "user", strings.Repeat("y", sessionLineMax+1), sessionT0), after)
 	if got := only(t, dir).Messages; got != 3 {
@@ -313,8 +291,9 @@ func TestSessions_OtherAgentsLinesInTheSameFile(t *testing.T) {
 	theirs.AgentID, theirs.Origin = "tenant-discord", ""
 	mine := said("s", "user", "from me", sessionT0.Add(time.Minute))
 	put(t, dir, theirs, mine)
-	want := SessionInfo{ID: "s", Title: "from me", LastUsed: mine.Timestamp, Messages: 1, Tokens: int(lineBytes(t, mine) / 4)}
-	if got := only(t, dir); got != want {
+	want := SessionInfo{ID: "s", Title: "from me", LastUsed: mine.Timestamp, Messages: 1, TitleDue: true,
+		Replay: Replay{Bytes: 11, Since: 11, Newest: []Replayed{{"user", 11}}}}
+	if got := only(t, dir); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
@@ -405,7 +384,7 @@ func TestScanSession_ReturnsAReadError(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := io.MultiReader(bytes.NewReader(append(line, '\n')), brokenReader{})
-	if err := scanSession(r, "main", &sessionScan{}); err == nil {
+	if err := scanSession(r, "main", 0, &sessionScan{}); err == nil {
 		t.Error("a read error was taken for the end of the file")
 	}
 }
@@ -834,5 +813,75 @@ func TestSessionRename_IsNotAMessage(t *testing.T) {
 	last := lines[len(lines)-1]
 	if len(lines) != 3 || last.Role != "system" || last.Content != "" || last.Metadata["kind"] != SessionTitleKind {
 		t.Errorf("%d lines, the last %+v", len(lines), last)
+	}
+}
+
+func TestSessionTitle_RenameThenAgentThenFirstMessage(t *testing.T) {
+	type step func(t *testing.T, dir string)
+	person := func(title string) step { return func(t *testing.T, dir string) { named(t, dir, "s", title) } }
+	model := func(title string) step {
+		return func(t *testing.T, dir string) {
+			if err := NewSessionIndex(NewWriter(dir), "main").SetAgentTitle("s", title, 1); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	june := func(t *testing.T, dir string) { put(t, dir, said("s", "user", "in june", sessionT0.AddDate(0, 1, 0))) }
+	for name, c := range map[string]struct {
+		steps []step
+		want  string
+		due   bool
+	}{
+		"nothing written":              {nil, "in may", true},
+		"agent":                        {[]step{model("A")}, "A", false},
+		"newest agent":                 {[]step{model("A"), model("B")}, "B", false},
+		"person, agent":                {[]step{person("P"), model("A")}, "P", false},
+		"agent, person":                {[]step{model("A"), person("P")}, "P", false},
+		"agent, person, agent":         {[]step{model("A"), person("P"), model("B")}, "P", false},
+		"person, person, agent":        {[]step{person("P"), person("Q"), model("A")}, "Q", false},
+		"person in may, agent in june": {[]step{person("P"), june, model("A")}, "P", false},
+		"agent in may, person in june": {[]step{model("A"), june, person("P")}, "P", false},
+		"agent in may, more in june":   {[]step{model("A"), june}, "A", false},
+		"a name taken off again":       {[]step{model("A"), person("P"), person("")}, "A", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			put(t, dir, said("s", "user", "in may", sessionT0))
+			for _, s := range c.steps {
+				s(t, dir)
+			}
+			if got := only(t, dir); got.Title != c.want || got.TitleDue != c.due {
+				t.Errorf("title %q, due %v; want %q, %v", got.Title, got.TitleDue, c.want, c.due)
+			}
+		})
+	}
+}
+
+func TestSessionTitle_DueAfterTenMoreMessages(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, said("s", "user", "hi", sessionT0), said("s", "assistant", "yes", sessionT0))
+	ix := NewSessionIndex(NewWriter(dir), "main")
+	if err := ix.SetAgentTitle("s", "A", 2); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 10 {
+		if got, err := ix.Session("s"); err != nil || got.TitleDue || got.Messages != 2+i {
+			t.Errorf("%d messages later: %+v, %v", i, got, err)
+		}
+		put(t, dir, said("s", "user", "more", sessionT0))
+	}
+	if got, err := ix.Session("s"); err != nil || !got.TitleDue || got.Title != "A" {
+		t.Errorf("10 messages later: %+v, %v", got, err)
+	}
+	if err := ix.SetAgentTitle("s", "B", 99); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ix.Session("s"); err != nil || !got.TitleDue {
+		t.Errorf("messages were removed since the title: %+v, %v", got, err)
+	}
+	for _, id := range []string{"none", "../x"} {
+		if _, err := ix.Session(id); !errors.Is(err, ErrNoSession) {
+			t.Errorf("Session(%q) = %v", id, err)
+		}
 	}
 }

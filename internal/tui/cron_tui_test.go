@@ -308,3 +308,40 @@ func TestSlashCronPerms(t *testing.T) {
 		t.Errorf("the usage does not name the new commands: %q", got)
 	}
 }
+
+type editCron struct {
+	permsCron
+	got [3]string
+}
+
+func (c *editCron) CronEdit(id, field, text string) (string, error) {
+	c.got = [3]string{id, field, text}
+	return "changed", c.err
+}
+
+func TestSlashCronEdit(t *testing.T) {
+	c := &editCron{}
+	m := newCronModel(c)
+	for line, want := range map[string][3]string{
+		"job j1 prompt echo \"a  b\" | wc": {"j1", "prompt", "echo \"a  b\" | wc"},
+		"job j1  Schedule 0 9 * * 1-5":     {"j1", "schedule", "0 9 * * 1-5"},
+		"job j1 tz default":                {"j1", "tz", "default"},
+		"JOB j1 name the mail":             {"j1", "name", "the mail"},
+		"job j1 prompt":                    {"j1", "prompt", ""},
+	} {
+		m.handleSlash("/cron " + line)
+		if c.got != want || lastMsg(m) != "changed" || c.args != nil {
+			t.Errorf("/cron %s: the control got %q (settings %q), the screen shows %q", line, c.got, c.args, lastMsg(m))
+		}
+	}
+	c.got = [3]string{}
+	m.handleSlash("/cron job j1 set write deny")
+	if c.got != [3]string{} || len(c.args) != 5 {
+		t.Errorf("a setting went to the edit: %q, settings %q", c.got, c.args)
+	}
+	c.err = errors.New("no job with id \"j1\"")
+	m.handleSlash("/cron job j1 name x")
+	if lastMsg(m) != "cron: no job with id \"j1\"" {
+		t.Errorf("an error prints as %q", lastMsg(m))
+	}
+}

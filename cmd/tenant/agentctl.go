@@ -17,11 +17,15 @@ type agentControl struct {
 }
 
 func (ac *agentControl) limitRows() ([]orchestra.LimitRow, error) {
-	lc, err := loadLaunchConfig(ac.cfgDir)
+	read := budgetsOnDisk(ac.cfgDir)
+	if ac.rt != nil && ac.rt.budgetsOnDisk != nil {
+		read = ac.rt.budgetsOnDisk
+	}
+	b, err := read()
 	if err != nil {
 		return nil, err
 	}
-	return configuredBudgets(lc).LimitRows(), nil
+	return b.LimitRows(), nil
 }
 
 func (ac *agentControl) Limits() ([]tui.LimitRow, error) {

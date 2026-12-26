@@ -22,9 +22,10 @@ import (
 type CronControl interface {
 	Jobs() []CronJobView
 	Add(spec CronAddSpec) error
+	Edit(id, seen string, e CronJobEdit) error
 	Remove(id string) error
-	SetEnabled(id string, on bool) error
-	RunNow(id string) error
+	SetEnabled(id string, on, inPerson bool) error
+	RunNow(id string, inPerson bool) error
 	Trigger(id, payload string) error
 	ExecEnabled() bool
 	SetExec(on bool) error
@@ -61,6 +62,7 @@ type CronJobView struct {
 	Runs       string
 	Settings   []CronSetting
 	Fleet      *CronFleetView
+	Seen       string
 }
 
 func (s *Server) SetCron(c CronControl) { s.cron = c }
@@ -68,18 +70,22 @@ func (s *Server) SetCron(c CronControl) { s.cron = c }
 func (s *Server) mountCronSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /cron", s.handleCronPage)
 	mux.HandleFunc("POST /cron/add", s.handleCronAddForm)
+	mux.HandleFunc("POST /cron/edit", s.cronInPerson(nil, needConfirm(s.cronAsksFirst, s.handleCronEdit)))
 	mux.HandleFunc("POST /cron/enable", s.handleCronEnableForm)
 	mux.HandleFunc("POST /cron/delete", needConfirm(nil, s.handleCronDeleteForm))
 	mux.HandleFunc("POST /cron/run", s.handleCronRunForm)
-	mux.HandleFunc("POST /cron/exec", needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm))
-	mux.HandleFunc("POST /cron/permission", needConfirm(confirmUnless("mode", "ask", "deny"), s.handleCronPermission))
-	mux.HandleFunc("POST /cron/fleet", needConfirm(confirmUnless("action", "remove"), s.handleCronFleet))
+	mux.HandleFunc("POST /cron/exec", s.cronInPerson(confirmUnless("enabled", "", "false"), needConfirm(confirmUnless("enabled", "", "false"), s.handleCronExecForm)))
+	mux.HandleFunc("POST /cron/permission", s.cronInPerson(nil, needConfirm(confirmUnless("mode", "ask", "deny"), s.handleCronPermission)))
+	mux.HandleFunc("POST /cron/fleet", s.cronInPerson(nil, needConfirm(confirmUnless("action", "remove"), s.handleCronFleet)))
 	mux.HandleFunc("POST /api/cron/{id}/run", s.handleCronTrigger)
 }
 
 const maxWebhookPayload = 64 << 10
 
-var ErrWebhookBusy = errors.New("a run this job's webhook started is still waiting or running: call again when it has ended")
+var (
+	ErrWebhookBusy  = errors.New("a run this job's webhook started is still waiting or running: call again when it has ended")
+	ErrCronInPerson = errors.New("not run: this job may leave the sandbox, use the computer or start outside the sandbox, so only the operator starts it, in the terminal app or in a signed-in browser")
+)
 
 func (s *Server) handleCronTrigger(w http.ResponseWriter, r *http.Request) {
 	if s.cron == nil {
@@ -111,6 +117,10 @@ func (s *Server) handleCronTrigger(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrWebhookBusy):
 		writeError(w, http.StatusTooManyRequests, err.Error())
 		return
+	case errors.Is(err, ErrCronInPerson):
+		refused(r, "a webhook for a scheduled job with a power", r.Pattern)
+		writeError(w, http.StatusForbidden, err.Error())
+		return
 	case err != nil:
 		writeError(w, http.StatusConflict, err.Error())
 		return
@@ -125,7 +135,6 @@ type cronPageData struct {
 	ExecOn     bool
 	Jobs       []CronJobView
 	AddKey     string
-	Days       []string
 	Err        string
 	Msg        string
 	Perms      *CronPermsView
@@ -135,7 +144,7 @@ type cronPageData struct {
 }
 
 func (s *Server) cronData(ctx context.Context) cronPageData {
-	d := cronPageData{layoutData: layoutData{Title: "Scheduled jobs", Page: "cron"}, Days: weekDays}
+	d := cronPageData{layoutData: layoutData{Title: "Scheduled jobs", Page: "cron"}}
 	if s.cron == nil {
 		return d
 	}
@@ -204,30 +213,23 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimSpace(r.FormValue("name"))
-	spec := strings.TrimSpace(r.FormValue("spec"))
-	if spec == "" {
-		spec = strings.TrimSpace(r.FormValue("preset"))
+	spec, problem := cronSpecOf(r.Form)
+	if problem != "" {
+		s.cronDone(w, r, "", problem, false)
+		return
 	}
-	if spec == "custom" {
-		var problem string
-		if spec, problem = customSpec(r.Form); problem != "" {
-			s.cronDone(w, r, "", problem, false)
-			return
-		}
-	}
-	prompt := strings.TrimSpace(r.FormValue("prompt"))
+	prompt := cronPromptOf(r.Form)
 	kind := strings.TrimSpace(r.FormValue("kind"))
 	tz := strings.TrimSpace(r.FormValue("tz"))
 	if spec == "" || prompt == "" {
-		s.cronDone(w, r, "", "A job needs a schedule and something to do.", false)
+		s.cronDone(w, r, "", cronAddNeeds, false)
 		return
 	}
 	add, fresh, problem := cronOwn(r.Form, s.cronData(r.Context()))
 	_, signedIn := s.signedInBrowser(r)
 	switch {
 	case fresh && !signedIn:
-		refused(r, "scheduled job settings without a signed-in browser", r.Pattern)
-		http.Error(w, cronSignIn, http.StatusForbidden)
+		cronRefused(w, r)
 		return
 	case problem != "":
 		s.cronDone(w, r, "", problem, false)
@@ -237,8 +239,7 @@ func (s *Server) handleCronAddForm(w http.ResponseWriter, r *http.Request) {
 	}
 	add.Name, add.Spec, add.Prompt, add.Kind, add.TZ = name, spec, prompt, kind, tz
 	if err := s.cron.Add(add); err != nil {
-		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron add", err,
-			"Couldn't schedule that job. Check the schedule (for example 0 9 * * 1-5, or @every 30m) and the time zone."), false)
+		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron add", err, "Couldn't schedule that job. "+cronWhenFailed), false)
 		return
 	}
 	s.cronDone(w, r, "Job scheduled.", "", true)
@@ -287,7 +288,12 @@ func (s *Server) handleCronEnableForm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	on := r.FormValue("enabled") == "true"
-	if err := s.cron.SetEnabled(id, on); err != nil {
+	_, inPerson := s.signedInBrowser(r)
+	switch err := s.cron.SetEnabled(id, on, inPerson); {
+	case errors.Is(err, ErrCronInPerson):
+		cronRefused(w, r)
+		return
+	case err != nil:
 		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron set-enabled", err, "Couldn't update that job."), false)
 		return
 	}
@@ -327,7 +333,12 @@ func (s *Server) handleCronRunForm(w http.ResponseWriter, r *http.Request) {
 		s.cronDone(w, r, "", cronGone, false)
 		return
 	}
-	if err := s.cron.RunNow(id); err != nil {
+	_, inPerson := s.signedInBrowser(r)
+	switch err := s.cron.RunNow(id, inPerson); {
+	case errors.Is(err, ErrCronInPerson):
+		cronRefused(w, r)
+		return
+	case err != nil:
 		s.cronDone(w, r, "", s.flashFor(r.Context(), "cron run", err, "Couldn't run that job."), false)
 		return
 	}

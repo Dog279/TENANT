@@ -27,6 +27,9 @@ const (
 	cronPermMay      = "agent."
 	cronPermDefault  = "default"
 	cronPermNone     = "none"
+	cronPermStarts   = "starts"
+	cronInside       = "inside"
+	cronOutside      = "outside"
 
 	maxCronPermValues = 64
 	maxCronPermValue  = 128
@@ -54,7 +57,7 @@ func cronAllows(start, cfgDir, dataDir string, writeRoots func() []string, modes
 			return false
 		}
 		cat := categorize(action)
-		if _, settable := cronFirstModes[cat]; !settable {
+		if _, settable := cronFirstModes[cat]; !settable && !croneng.JobOnly(cat) {
 			return false
 		}
 		if modes[cat] != croneng.ModeAllow {
@@ -210,6 +213,20 @@ func cronModesFrom(ctx context.Context) map[string]string {
 	return modes
 }
 
+func cronModesHereOnly(modes map[string]string) map[string]string {
+	out := maps.Clone(modes)
+	maps.DeleteFunc(out, func(kind, _ string) bool { return croneng.JobOnly(kind) })
+	return out
+}
+
+func cronHeldTitles(held []string) string {
+	titles := make([]string, len(held))
+	for i, power := range held {
+		titles[i] = cmp.Or(approval.CategoryPlain[power].Title, "Start outside the sandbox")
+	}
+	return strings.Join(titles, ", ")
+}
+
 func cronModesNote(job croneng.Job) string {
 	if !job.Exec {
 		return ""
@@ -218,7 +235,7 @@ func cronModesNote(job croneng.Job) string {
 	differs := false
 	for _, cat := range approval.Categories {
 		first, settable := cronFirstModes[cat]
-		if !settable {
+		if !settable && job.Modes[cat] != croneng.ModeAllow {
 			continue
 		}
 		title := strings.ToLower(approval.CategoryPlain[cat].Title)
@@ -533,13 +550,30 @@ func cronJobPerms(j croneng.Job) cronPermsView {
 		case cronPermFleet:
 			r.Own = !j.UsesDefault(croneng.SettingFleet)
 		default:
-			_, own := j.Permissions[strings.TrimPrefix(r.Setting, cronPermCategory)]
+			cat := strings.TrimPrefix(r.Setting, cronPermCategory)
+			if croneng.JobOnly(cat) {
+				r.Fixed = j.Refuses(cat) != nil
+				r.Own = j.Modes[cat] == croneng.ModeAllow
+				if r.Own {
+					r.Value = croneng.ModeAllow
+				}
+				continue
+			}
+			_, own := j.Permissions[cat]
 			r.Own = own && !r.Fixed
 		}
 	}
 	if v.Shell {
-		v.Rows = slices.DeleteFunc(v.Rows, func(r cronPermRow) bool { return r.Setting != cronPermCategory+catExec })
+		v.Rows = slices.DeleteFunc(v.Rows, func(r cronPermRow) bool {
+			cat, isCategory := strings.CutPrefix(r.Setting, cronPermCategory)
+			return !isCategory || cat != catExec && !croneng.JobOnly(cat)
+		})
 	}
+	starts := cronPermRow{Setting: cronPermStarts, Value: cronInside, Own: j.Outside, Fixed: j.Refuses(croneng.StartOutside) != nil}
+	if j.Outside {
+		starts.Value = cronOutside
+	}
+	v.Rows = append(v.Rows, starts)
 	return v
 }
 

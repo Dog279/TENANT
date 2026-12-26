@@ -12,7 +12,7 @@ import (
 
 func readPlainly(dir, agent, id string) (SessionInfo, error) {
 	out := SessionInfo{ID: id}
-	first, name := "", ""
+	first, auto, name := "", "", ""
 	for e, err := range NewReader(dir).Stream(Filter{SessionID: id, AgentID: agent}) {
 		if errors.Is(err, bufio.ErrTooLong) {
 			return out, err
@@ -23,6 +23,8 @@ func readPlainly(dir, agent, id string) (SessionInfo, error) {
 		out.LastUsed = e.Timestamp
 		kind, _ := e.Metadata["kind"].(string)
 		switch {
+		case e.Role == "system" && kind == "session_title" && e.Metadata["by"] == "agent":
+			auto, _ = e.Metadata["title"].(string)
 		case e.Role == "system" && kind == "session_title":
 			name, _ = e.Metadata["title"].(string)
 		case e.Role == "user" && kind != "judge_nudge":
@@ -32,7 +34,7 @@ func readPlainly(dir, agent, id string) (SessionInfo, error) {
 			out.Messages++
 		}
 	}
-	out.Title = cmp.Or(name, first)
+	out.Title = cmp.Or(name, auto, first)
 	return out, nil
 }
 
@@ -47,7 +49,7 @@ func checkAgainstPlainReader(t *testing.T, dir, agent string) int {
 	t.Logf("first list %v, second %v, %d sessions", first, time.Since(start), len(rows))
 	compared := 0
 	for _, got := range rows {
-		t.Logf("%s  %s  %4d messages  ~%d tokens  %q", got.ID, got.LastUsed.Format(time.RFC3339), got.Messages, got.Tokens, got.Title)
+		t.Logf("%s  %s  %4d messages  %d bytes  %q", got.ID, got.LastUsed.Format(time.RFC3339), got.Messages, got.Replay.Bytes, got.Title)
 		want, err := readPlainly(dir, agent, got.ID)
 		if err != nil {
 			t.Logf("%s: not compared: %v", got.ID, err)
@@ -75,6 +77,9 @@ func TestSessions_AgreesWithThePlainReader(t *testing.T) {
 		said("long", "user", "after", sessionT0),
 	)
 	named(t, dir, "a", "Home")
+	if err := NewSessionIndex(NewWriter(dir), "main").SetAgentTitle("b", "By the model", 1); err != nil {
+		t.Fatal(err)
+	}
 	if got := checkAgainstPlainReader(t, dir, "main"); got != 2 {
 		t.Errorf("compared %d sessions, want 2: the plain reader stops in the third", got)
 	}

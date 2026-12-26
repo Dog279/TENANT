@@ -8,16 +8,20 @@ import (
 
 const KindToolElided = "tool-elided"
 
-const redundantElideFloor = 256
+const (
+	redundantElideFloor  = 256
+	microcompactMinBytes = 2000
+	microcompactProtect  = 3
+)
 
 func (c *Compressor) Microcompact(msgs []working.Message) ([]working.Message, bool, error) {
 	minBytes := c.MicrocompactMinBytes
 	if minBytes <= 0 {
-		minBytes = 2000
+		minBytes = microcompactMinBytes
 	}
 	protect := c.MicrocompactProtectRecent
 	if protect <= 0 {
-		protect = 3
+		protect = microcompactProtect
 	}
 
 	toolName := make(map[string]string)

@@ -231,13 +231,17 @@ func (b *Backend) Generate(ctx context.Context, req model.GenerateRequest) (*mod
 	ch := resp.Choices[0]
 	adapter := toolfmt.AdapterFor(b.profile.ToolFormat)
 	content := ch.Message.Content
-	if strings.TrimSpace(content) == "" && strings.TrimSpace(ch.Message.Reasoning) != "" {
+	thinking := strings.TrimSpace(content) == "" && strings.TrimSpace(ch.Message.Reasoning) != ""
+	if thinking {
 		content = ch.Message.Reasoning
 	}
+	text := adapter.CleanText(content)
 	out := &model.GenerateResponse{
-		Text:         adapter.CleanText(content),
+		Text:         text,
 		FinishReason: ch.FinishReason,
 		Usage:        *b.usageOf(resp.Usage),
+
+		ThinkingInText: thinking || toolfmt.Answer(text) != strings.TrimSpace(adapter.CleanText(toolfmt.Answer(content))),
 	}
 	if len(ch.Message.ToolCalls) > 0 {
 		out.ToolCalls = make([]model.ToolCall, len(ch.Message.ToolCalls))

@@ -236,9 +236,11 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     system and not by the agent. It is sent to that program or not at all:
     Tenant brings the program back to the front after the operator answers,
     and sends nothing if another window is in its place.
-  - A turn from Discord, iMessage or a scheduled job is refused before anyone
+  - A turn from Discord, iMessage or Telegram is refused before anyone
     is asked, and so is a dashboard message sent with the API key and no
-    sign-in: nobody is behind those to answer for a click. A signed-in
+    sign-in: nobody is behind those to answer for a click. A scheduled job's
+    turn is refused too, unless the operator set "Use the computer" to allow
+    for that one job (see "What only the operator gives a job"). A signed-in
     browser's turn is taken, on this computer or another (the network
     listener, `tailscale serve`): a server has no other operator. That
     operator does not see the screen: what they judge is the card, which
@@ -374,6 +376,73 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     a quoted path with a space when the line also has an escaped quote.
     An SSH login that the agent should not use has to be taken off the
     computer.
+- **What only the operator gives a job.** Three powers. Two are kinds of
+  action, denied to every scheduled job by default, and the defaults cannot
+  open them, not even by hand in `config.json`; the third is where a job
+  starts. The operator can give each to one job at a time, on the Scheduled
+  jobs page (a confirmation, from a signed-in browser) or with
+  `/cron job <id>`.
+  - **Leave the sandbox** (`sandbox`), for an agent job and a shell job. A
+    command of that job that the sandbox refuses runs again outside it, with
+    nobody asked. Out there it can reach whatever Tenant's account can,
+    Tenant's own files and settings included. The run is recorded as any other command that
+    left the sandbox (`sandbox/2003`, and the approval in the Security log).
+  - **Use the computer** (`computer`), for an agent job. Its `desktop_*` calls
+    run with nobody asked, while computer use is switched on, while scheduled
+    jobs may make changes, and only if the job makes changes. What the screen
+    shows can steer the job, and nobody reads an action before it is sent.
+    Helpers the job starts have what the job has. Nothing else that needs the
+    operator present (1Password through its desktop app, a fleet machine's
+    screen) takes such a job for the operator.
+  - **Start outside the sandbox**, for an agent job and a shell job (*Starts* on
+    the page, `/cron job <id> starts outside`). Not a kind of action: every
+    command of that job runs on the host from the first one, as if
+    `exec_profiles` named `"backend": "host"` for its surface, with the network
+    and what the account can reach, Tenant's own settings included. No other job and no conversation is
+    changed. Run commands and the switch for jobs that make changes still
+    hold. The check for destructive commands holds for `os_exec` and for a
+    shell job's command. It does not hold for `os_python`: Python code is never
+    read for what it destroys, in this job or any other. Each run says where it
+    started (`starts` in `cron/1001`).
+  - **A run of such an agent job has a conversation of its own.** It starts
+    empty, and no later run sees it, not even the same job's next one. If it
+    cannot be emptied, the run fails and says so. Runs of scheduled jobs take
+    turns, so none runs beside it. Jobs without a power still share one
+    conversation per kind (one for jobs that make changes, one for the rest).
+    What jobs share outside a conversation, such as files, memory and skills,
+    is shared by these jobs too.
+  - **What it leaves running outside is closed to tasks inside.** A task whose
+    own commands run in a sandbox cannot list, read, write to, stop or wait on
+    a background command that another conversation started outside the sandbox,
+    nor read its log with the file tools. That holds for one a chat started
+    outside too. The refusal is `security/4202`. The conversation that started
+    it keeps full use of it, and so does any task whose own commands run on the
+    host. A fleet machine does not make this check: its commands all run under
+    the one `sandbox` setting it has.
+  - **Limit: a sub-agent such a job starts has what the job has**, the start
+    outside the sandbox included.
+  - None of the three reaches a fleet machine, and a job placed on one takes none.
+  - The agent cannot give any of them. A job that has one is not edited or turned on
+    by the agent, only turned off or removed; and the agent runs one now only
+    on the operator's own turn, after a request that is approved, every time.
+  - **Giving one, turning such a job on and starting it by hand take the
+    operator in person**: the terminal app, or a signed-in browser. A change
+    on the page that gives a job more (a setting moved to Allow, to Outside the
+    sandbox or back to the default, a fleet machine added, the job's text,
+    schedule, time zone or name) carries what the page showed of that job. It
+    is compared with the job under the scheduler's lock, and a job that
+    changed since is left as it is. A script with only the dashboard's API key
+    is refused each of these with 403 and a record in the Security log, and so
+    is its turning on of the switch for jobs that make changes. The webhook
+    route never starts such a job. The key can still turn any job off, remove
+    it, and turn that switch off.
+  - **Limits of that.** A script that signs in with the key holds a session,
+    and with an `Origin` header it counts as a browser, here as everywhere in
+    the dashboard. And the key answers a waiting approval, as it always could
+    (`POST /api/approvals/{id}`): the agent's request to run such a job is
+    one. A script cannot make the agent ask, because off the operator's own
+    turn the agent is refused that tool for such a job.
+  - The job's card, `/cron` and `tenant security audit` name each such job.
 - **Scheduled jobs on a fleet machine.** A command placed on a machine keeps
   running there on its schedule, as the account the machine's Tenant runs as
   (root or SYSTEM for the machine's own), with no link to the master and nobody
@@ -426,7 +495,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - On macOS every surface runs the `restricted` backend (Seatbelt) by default,
     **enforcing**: a command writes only to Desktop, Documents, Downloads and
     the temp folders, and never reads the file tools' secret list. A refusal
-    asks to leave the sandbox. It fails without a request in an unattended job,
+    asks to leave the sandbox. It fails without a request in an unattended job
+    (unless the operator lets that one job leave the sandbox),
     a background command and `os_python`, and in `tenant os`,
     `mcp-memory --tools`, `orchestrate`, `research` and the evals, which have
     nobody to ask. When the sandbox itself cannot start, the default does not fall back to the host: a command
@@ -816,7 +886,7 @@ This is the whole list. Nothing else in Tenant is machine-checked.
 | `refuseStep`, same file | A call that refuses a machine its link tells it only when the notice is owed and the call is the one that took the link's `told` flag. A call that finds the notice owed and did not take the flag leaves the link alone; one that finds it not owed ends the link at once. In a model of the flag written beside the claims, of any run of such calls at most one tells. |
 | `ruleFor` in `internal/plugins/desktop/terminal_core.go` | The screen tools refuse keys and text to a program classed as a terminal, and of the pointer's actions pass only a plain left click and the wheel, off the menu bar. To any other program this rule refuses nothing. |
 | `globMatch` in `internal/approval/glob_core.go` | Its answer for a pattern and an action is what the wildcards mean, for every pattern and every action: `*` is any run of bytes, `?` is one byte, any other byte is itself, and the whole action has to be matched. So for a pattern with one `*` and no `?`, the answer is yes exactly when the action begins with what stands before the `*`, ends with what stands after it, and is long enough to hold both. The function always returns. |
-| `screenAllowed` in `cmd/tenant/origin_core.go` | Its answer, which the screen tools and `fleet_call`'s check for them both take, is yes exactly when an operator stamped the turn (the terminal app, or the dashboard for a signed-in browser), its exec surface is `local`, and no relay's or scheduled job's approver and no API-key mark is on it. So a turn nobody stamped is refused, and so is one from Discord, iMessage or a scheduled job, or with a surface the function does not know. Where the stamps are set, the computer-use switch and the approval that follows are outside it. |
+| `screenAllowed` in `cmd/tenant/origin_core.go` | Its answer, which the screen tools and `fleet_call`'s check for them both take, is yes in exactly two cases. One: an operator stamped the turn (the terminal app, or the dashboard for a signed-in browser), its exec surface is `local`, and no relay's or scheduled job's approver and no API-key mark is on it. Two: its exec surface is `cron-exec`, the job's own setting allows the computer, and no API-key mark is on it. So a turn from Discord, iMessage, Telegram or a shell job is refused, and so is one of a job without the setting, one with an API-key mark, and one with a surface the function does not know; the job's setting changes the answer on no other surface. `fleet_call`'s check never passes the setting on, so a job is refused a machine's screen (a test holds that). Where the stamps and the setting are set, the computer-use switch and the approval that follows are outside it. |
 | `switchAllows`, same file | Its answer for an action the Discord relay's or the scheduled jobs' exec switch guards is yes only with that switch on, and for an action it does not guard always yes. Which actions are guarded (`relayExecLocks`), and what an action then needs past the switch (the relay's broker and modes, the cron approver), are outside it. |
 | `auditStep` in `internal/fleet/auditchain_core.go` | A line of a fleet machine's audit log is taken as a record only when it names the hash of the line before it (as the log's first line and numbered 1, the start value, 64 zeros) and its number is one more than the last record's. The first record of a log whose oldest files were removed (numbered above 1) may name any hash, and the first record after lines that are not records may have any number. A line that is not a record is taken, and the line after it must name its hash. The number after the largest is no number: the code does not add past it (`nextSeq`), which an assert in the code holds the proof to, and the tests hold too. So of two records with no line between them, the second names the first's hash and the next number, and a record that is not taken changes nothing. `tenant child audit` checks every line through it. |
 | `nextSeq`, same file | Whether a record's number is the one after the last record's; it never adds past the largest number, where Go's addition would wrap to 0. |

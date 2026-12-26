@@ -38,7 +38,7 @@ var ScheduledJobAdded = Security.Event(4701, event.Info, "Scheduled job", "Sched
 
 var ScheduledJobChanged = Security.Event(4702, event.Info, "Scheduled job", "Scheduled job {job} {state} by the {actor} from {surface}", "job", "id", "state", "actor", "surface").
 	Keywords("audit.success", "config").
-	Doc("A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, or all of them back to the defaults.",
+	Doc("A cron job was enabled or disabled, edited, or one of its own settings changed: execute, the fleet machines it may reach, allow or deny for one kind of action, whether it starts inside or outside the sandbox, or all of them back to the defaults.",
 		"The operator changed it (/cron, /cron job, the dashboard), or the agent did with cron_set_enabled or cron_edit.",
 		"None when expected.")
 

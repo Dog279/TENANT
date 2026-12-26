@@ -30,6 +30,7 @@ type JobView struct {
 	LastRun    string
 	LastStatus string
 	Also       string
+	Held       string
 }
 
 func (j JobView) OnFleet() bool { return j.Machine.ID != "" || len(j.Fleet) > 0 }
@@ -130,8 +131,12 @@ func facts(j JobView) string {
 	if CommandJob(j.Kind, j.Exec) {
 		execute = "on"
 	}
-	return fmt.Sprintf("schedule %q%s, %s %q, execute %s, machines %s, runs on %s",
-		j.Spec, tzNote(j.TZ), what, j.Prompt, execute, names(j.Fleet), cmp.Or(j.Machine.Name, "this computer"))
+	held := ""
+	if j.Held != "" {
+		held = ", with " + j.Held
+	}
+	return fmt.Sprintf("schedule %q%s, %s %q, execute %s, machines %s, runs on %s%s",
+		j.Spec, tzNote(j.TZ), what, j.Prompt, execute, names(j.Fleet), cmp.Or(j.Machine.Name, "this computer"), held)
 }
 
 func describe(j JobView) string {
@@ -292,6 +297,9 @@ func (d *Dispatcher) list() (string, bool, error) {
 		if j.LastStatus != "" {
 			fmt.Fprintf(&b, "  last=%s@%s", j.LastStatus, orDash(j.LastRun))
 		}
+		if j.Held != "" {
+			fmt.Fprintf(&b, "  with=%q (only the operator changes this job)", j.Held)
+		}
 		if j.State != "" {
 			fmt.Fprintf(&b, "  state=%s", j.State)
 			if j.Note != "" {
@@ -303,18 +311,20 @@ func (d *Dispatcher) list() (string, bool, error) {
 	return strings.TrimRight(b.String(), "\n"), false, nil
 }
 
-type sized struct {
-	name, val string
-	max       int
-}
-
-func tooLong(fields ...sized) string {
-	for _, f := range fields {
+func TooLong(prompt, name, spec, tz string) string {
+	for _, f := range []struct {
+		name, val string
+		max       int
+	}{{"prompt", prompt, maxPrompt}, {"name", name, maxName}, {"schedule", spec, maxSpec}, {"time zone", tz, maxTZ}} {
 		if len(f.val) > f.max {
 			return fmt.Sprintf("%s is %d bytes; at most %d", f.name, len(f.val), f.max)
 		}
 	}
 	return ""
+}
+
+func (e Edit) TooLong() string {
+	return TooLong(given(e.Prompt), given(e.Name), given(e.Spec), given(e.TZ))
 }
 
 func (d *Dispatcher) machines(refs []string) ([]Machine, string) {
@@ -365,7 +375,7 @@ func (d *Dispatcher) planAdd(a addArgs) (JobView, string) {
 	case kind == "shell" && len(a.Machines) > 0:
 		return JobView{}, errMachinesPrompt
 	}
-	if msg := tooLong(sized{"prompt", a.Prompt, maxPrompt}, sized{"name", a.Name, maxName}, sized{"spec", a.Spec, maxSpec}, sized{"tz", a.TZ, maxTZ}); msg != "" {
+	if msg := TooLong(a.Prompt, a.Name, a.Spec, a.TZ); msg != "" {
 		return JobView{}, msg
 	}
 	if err := d.mgr.CheckWhen(a.Spec, a.TZ); err != nil {
@@ -483,7 +493,7 @@ func (d *Dispatcher) planEdit(cur JobView, a editArgs) (JobView, Edit, string) {
 	case a.Machines != nil && len(*a.Machines) > 0 && cur.Kind == "shell":
 		return next, e, errMachinesPrompt
 	}
-	if msg := tooLong(sized{"prompt", given(a.Prompt), maxPrompt}, sized{"name", given(a.Name), maxName}, sized{"spec", given(a.Spec), maxSpec}, sized{"tz", given(a.TZ), maxTZ}); msg != "" {
+	if msg := e.TooLong(); msg != "" {
 		return next, e, msg
 	}
 	if err := d.mgr.CheckWhen(next.Spec, next.TZ); err != nil {

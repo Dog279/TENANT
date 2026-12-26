@@ -639,6 +639,22 @@ func launchLazyTools(lc *launchConfig) *bool {
 	return lc.LazyTools
 }
 
+func titlesOn(lc *launchConfig) bool {
+	return lc == nil || lc.ConversationTitles == nil || *lc.ConversationTitles
+}
+
+func followTitles(cfgDir string, lc *launchConfig) func() bool {
+	var on atomic.Bool
+	on.Store(titlesOn(lc))
+	read := followLaunchConfig(cfgDir)
+	return func() bool {
+		if lc, err := read(); err == nil {
+			on.Store(titlesOn(lc))
+		}
+		return on.Load()
+	}
+}
+
 func scriptToolsOn(lc *launchConfig, p *providerConfig) bool {
 	if p != nil && p.ScriptTools != nil {
 		return *p.ScriptTools

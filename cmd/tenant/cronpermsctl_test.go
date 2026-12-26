@@ -41,13 +41,17 @@ const cronJobText = `Job nightly (id j1), a prompt job
   send         allow   default
   egress       allow   default
   mcp          deny    fixed
-  sandbox      deny    fixed
-  computer     deny    fixed
-/cron job j1 execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · reset`
+  sandbox      deny    default
+  computer     deny    default
+  starts       inside   default
+/cron job j1 prompt <text> · schedule <sched> · tz <zone>|default · name <text>|none · execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset`
 
 const cronShellJobText = `Job backup (id s1), a shell job: it runs one command and has no execute or fleet setting
   exec         allow   default
-/cron job s1 set exec allow|deny|default · reset`
+  sandbox      deny    default
+  computer     deny    fixed
+  starts       inside   default
+/cron job s1 prompt <command> · schedule <sched> · tz <zone>|default · name <text>|none · set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset`
 
 func TestCronPermsCommand(t *testing.T) {
 	f := newFleetLab(t)
@@ -68,6 +72,8 @@ func TestCronPermsCommand(t *testing.T) {
 		}
 	}
 	const reach = " and no other fleet machine; each call is still checked by that machine's scheme, and unattended, ask means no"
+
+	const got = "\n  the job: write the report"
 
 	says("defaults", cronDefaultsText)
 	says("job s1", cronShellJobText)
@@ -94,6 +100,15 @@ func TestCronPermsCommand(t *testing.T) {
 		{"job j2 set web deny", "cron: j2 web deny (its own)"},
 		{"job j2 reset", "cron: j2 is back on the defaults"},
 		{"job s1 set exec deny", "cron: s1 exec deny (its own)"},
+		{"job s1 set sandbox allow", "cron: s1 sandbox allow (its own)" + got},
+		{"job s1 starts outside", "cron: s1 starts outside the sandbox" + got},
+		{"job s1 starts inside", "cron: s1 starts inside the sandbox"},
+		{"job j2 starts Outside", "cron: j2 starts outside the sandbox" + got},
+		{"job s1 set sandbox deny", "cron: s1 sandbox follows the default (now deny)"},
+		{"job j2 set computer allow", "cron: j2 computer allow (its own)" + got},
+		{"job j2 execute on", "cron: j2 execute on (its own)" + got},
+		{"job j2 set destructive allow", "cron: j2 destructive allow (its own)" + got},
+		{"job j2 reset", "cron: j2 is back on the defaults"},
 		{"job s1 reset", "cron: s1 is back on the defaults"},
 		{"job j1 fleet web1 lab", "cron: j1 may reach group Lab, web1" + reach},
 		{"job j1 set write deny", "cron: j1 write deny (its own)"},
@@ -114,7 +129,7 @@ func TestCronPermsCommand(t *testing.T) {
 
 func cronPermsRefusals(t *testing.T, l *cronSetLab) {
 	t.Helper()
-	const usage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]   |   /cron job <id> [execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | reset]"
+	const usage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]   |   /cron job <id> [prompt <text> | schedule <sched> | tz <zone>|default | name <text>|none | execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
 	before := l.file()
 	l.ev.clear()
 	for _, c := range [][2]string{
@@ -130,10 +145,14 @@ func cronPermsRefusals(t *testing.T, l *cronSetLab) {
 		{"defaults agent host", usage},
 		{"job j1 agent host allow", usage},
 		{"job j1 reset now", usage},
+		{"defaults starts outside", usage},
+		{"job j1 starts", usage},
+		{"job j1 starts elsewhere", "a job starts inside or outside the sandbox"},
 		{"defaults set write ask", "a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny"},
 		{"job j1 set write ask", "a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny"},
-		{"defaults set sandbox allow", "sandbox stays blocked for every scheduled job and cannot be allowed here"},
-		{"job j1 set computer allow", "computer stays blocked for every scheduled job and cannot be allowed here"},
+		{"defaults set sandbox allow", "sandbox stays blocked by default and is allowed for one job at a time: /cron job <id> set sandbox allow"},
+		{"job j1 set mcp allow", "mcp stays blocked for every scheduled job and cannot be allowed here"},
+		{"job s1 set computer allow", "a job that runs a command never uses the screen: only a job for your agent can use the computer"},
 		{"job s1 execute on", errCronShellJob.Error()},
 		{"job nope", `no job with id "nope"`},
 		{"job nope reset", `no job with id "nope"`},
@@ -185,7 +204,7 @@ func TestCronAddedInTheTerminalStartsOnTheDefaults(t *testing.T) {
 func TestCronJobViewKeepsANameOnOneLine(t *testing.T) {
 	l := newCronSetLab(t, croneng.JobDef{ID: "j1", Name: "nightly\n  sandbox      allow"})
 	got, err := (tuiCron{l.m}).CronPerms([]string{"job", "j1"})
-	if err != nil || strings.Count(got, "\n") != 12 {
+	if err != nil || strings.Count(got, "\n") != 13 {
 		t.Errorf("%v\n%s", err, got)
 	}
 }

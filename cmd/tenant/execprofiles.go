@@ -21,6 +21,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
 	"tenant/internal/logs"
 	"tenant/internal/logs/capture"
@@ -60,6 +61,9 @@ func inheritExecSurface(to, from context.Context) context.Context {
 	}
 	if modes := cronModesFrom(from); modes != nil {
 		to = withCronModes(to, modes)
+	}
+	if startsOutside(from) {
+		to = withStartsOutside(to)
 	}
 	if l, _ := from.Value(offsiteLockKey{}).(func(string) bool); l != nil {
 		to = withOffsiteLock(to, l)
@@ -278,6 +282,35 @@ func containerGrantError(surface string, p execProfileSetting) error {
 }
 
 func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
+	o, _ := defaultExecProfiles.lookup(surface)
+	return execProfileOf(o, surface, cfgDir, dataDir, workDir)
+}
+
+type startsOutsideKey struct{}
+
+func withStartsOutside(ctx context.Context) context.Context {
+	return context.WithValue(ctx, startsOutsideKey{}, true)
+}
+
+func startsOutside(ctx context.Context) bool {
+	on, _ := ctx.Value(startsOutsideKey{}).(bool)
+	return on
+}
+
+func runExecProfile(ctx context.Context, surface, cfgDir, dataDir string) execProfile {
+	o, _ := defaultExecProfiles.lookup(surface)
+	if startsOutside(ctx) {
+		o.Backend = "host"
+	}
+	return execProfileOf(o, surface, cfgDir, dataDir, "")
+}
+
+func turnExecProfile(ctx context.Context, cfgDir, dataDir string) (p execProfile, surface string) {
+	surface = execSurfaceFrom(ctx)
+	return runExecProfile(ctx, surface, cfgDir, dataDir), surface
+}
+
+func execProfileOf(o execProfileSetting, surface, cfgDir, dataDir, workDir string) execProfile {
 	backend, why := builtinExec()
 	if backend != "host" {
 		why = ""
@@ -293,7 +326,6 @@ func resolveExecProfile(surface, cfgDir, dataDir, workDir string) execProfile {
 	if surface == surfaceCronShell {
 		p.Policy.Network = sandbox.NetNone
 	}
-	o, _ := defaultExecProfiles.lookup(surface)
 	if o.Backend != "" {
 		p.Backend, p.Fallback = o.Backend, ""
 		p.Policy.Enforce, p.Policy.Network = true, sandbox.NetInherit
@@ -432,12 +464,20 @@ func osExecConfig(cfgDir, dataDir string, confirm confirmFunc) osys.Config {
 	return osys.Config{Runner: sandboxRunner(cfgDir, dataDir, confirm), Starter: sandboxStarter(cfgDir, dataDir),
 		ProcDir: filepath.Join(dataDir, "proc"),
 		Python:  profilePython(surfaceProfile(cfgDir, dataDir)), PythonKey: pythonRunnerKey, PythonProfile: pythonProfile(cfgDir, dataDir),
-		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir)}
+		Shell: surfaceShell(cfgDir, dataDir), RunDir: surfaceRunDir(cfgDir, dataDir), Caller: processCaller(cfgDir, dataDir)}
+}
+
+func processCaller(cfgDir, dataDir string) func(context.Context) (conversation string, confined bool) {
+	return func(ctx context.Context) (string, bool) {
+		p, _ := turnExecProfile(ctx, cfgDir, dataDir)
+		return agent.Conversation(ctx), p.Backend != "host"
+	}
 }
 
 func surfaceRunDir(cfgDir, dataDir string) func(context.Context) (string, error) {
 	return func(ctx context.Context) (string, error) {
-		be, err := readyBackend(ctx, resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend)
+		p, _ := turnExecProfile(ctx, cfgDir, dataDir)
+		be, err := readyBackend(ctx, p.Backend)
 		if err != nil || be.Isolation() == sandbox.IsolationNone {
 			return "", nil
 		}
@@ -500,8 +540,7 @@ func placeCommand(ctx context.Context, be sandbox.Backend, surface string, pol *
 }
 
 func commandStart(ctx context.Context, cfgDir, dataDir string) (string, error) {
-	surface := execSurfaceFrom(ctx)
-	p := resolveExecProfile(surface, cfgDir, dataDir, "")
+	p, surface := turnExecProfile(ctx, cfgDir, dataDir)
 	be, err := readyBackend(ctx, p.Backend)
 	if err != nil {
 		if p.Policy.Enforce {
@@ -518,7 +557,7 @@ func commandStart(ctx context.Context, cfgDir, dataDir string) (string, error) {
 
 func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 	return func(ctx context.Context) string {
-		if resolveExecProfile(execSurfaceFrom(ctx), cfgDir, dataDir, "").Backend == "container" || runtime.GOOS != "windows" {
+		if p, _ := turnExecProfile(ctx, cfgDir, dataDir); p.Backend == "container" || runtime.GOOS != "windows" {
 			return "sh"
 		}
 		return "powershell"
@@ -527,8 +566,8 @@ func surfaceShell(cfgDir, dataDir string) func(context.Context) string {
 
 func surfaceProfile(cfgDir, dataDir string) func(ctx context.Context) (execProfile, string, error) {
 	return func(ctx context.Context) (execProfile, string, error) {
-		surface := execSurfaceFrom(ctx)
-		return resolveExecProfile(surface, cfgDir, dataDir, ""), surface, nil
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+		return p, surface, nil
 	}
 }
 
@@ -538,8 +577,7 @@ func pythonRunnerKey(ctx context.Context) string {
 
 func pythonProfile(cfgDir, dataDir string) func(context.Context) string {
 	return func(ctx context.Context) string {
-		surface := execSurfaceFrom(ctx)
-		p := resolveExecProfile(surface, cfgDir, dataDir, "")
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
 		o, _ := defaultExecProfiles.lookup(surface)
 		p.Policy.DenyRoots = slices.Concat(o.DenyRoots, defaultExecProfiles.secretRoots())
 		return fmt.Sprintf("%+v", p)
@@ -596,8 +634,8 @@ func pickPython(candidates [][]string, look func(string) (string, error), standI
 func sandboxStarter(cfgDir, dataDir string) func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
 	return func(ctx context.Context, command string, log io.Writer) (osys.Proc, error) {
 		return profileStarter(func(ctx context.Context) (execProfile, string, error) {
-			surface := execSurfaceFrom(ctx)
-			return withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, nil
+			p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+			return withLogins(p, surface, command), surface, nil
 		})(ctx, command, log)
 	}
 }
@@ -642,7 +680,7 @@ func startExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol
 		auditExec(ctx, be.Name(), cmd, pol.Enforce, sandbox.Result{}, err)
 		return nil, err
 	}
-	return &loggedProc{Process: p, log: func(werr error) {
+	return &loggedProc{Process: p, confined: be.Isolation() != sandbox.IsolationNone, log: func(werr error) {
 		res := sandbox.Result{PID: p.Pid()}
 		var ee *exec.ExitError
 		if errors.As(werr, &ee) {
@@ -660,9 +698,12 @@ func startExec(ctx context.Context, be sandbox.Backend, cmd sandbox.Command, pol
 
 type loggedProc struct {
 	*sandbox.Process
-	once sync.Once
-	log  func(err error)
+	confined bool
+	once     sync.Once
+	log      func(err error)
 }
+
+func (p *loggedProc) Confined() bool { return p.confined }
 
 func (p *loggedProc) Wait() error {
 	err := p.Process.Wait()
@@ -869,8 +910,8 @@ type (
 
 func sandboxRunner(cfgDir, dataDir string, confirm confirmFunc) runnerFunc {
 	return func(ctx context.Context, command string, timeout time.Duration) (string, error) {
-		surface := execSurfaceFrom(ctx)
-		return profileRunner(withLogins(resolveExecProfile(surface, cfgDir, dataDir, ""), surface, command), surface, confirm)(ctx, command, timeout)
+		p, surface := turnExecProfile(ctx, cfgDir, dataDir)
+		return profileRunner(withLogins(p, surface, command), surface, confirm)(ctx, command, timeout)
 	}
 }
 
@@ -1151,7 +1192,7 @@ func runSandboxShell(ctx context.Context, command string, p execProfile) (string
 		pol.Env = envAllowlist(nil, nil)
 	}
 	cmd := sandbox.Command{Args: cronShellArgv(command), Surface: surfaceCronShell}
-	res, err := execute(ctx, be, cmd, pol, nil)
+	res, err := execute(ctx, be, cmd, pol, cronShellEscalator(ctx, pol, be))
 	s := strings.TrimSpace(res.Output)
 	if len(s) > cronShellOutputCap {
 		s = s[:cronShellOutputCap] + "\n…[truncated]"
@@ -1171,6 +1212,13 @@ func runSandboxShell(ctx context.Context, command string, p execProfile) (string
 		return s, fmt.Errorf("command failed: %s", status)
 	}
 	return s, nil
+}
+
+func cronShellEscalator(ctx context.Context, pol sandbox.Policy, be sandbox.Backend) sandbox.Escalator {
+	if cronModesFrom(ctx)[catSandbox] != croneng.ModeAllow {
+		return nil
+	}
+	return execEscalator(confirmFunc(offsiteConfirmFrom(ctx)), pol, be)
 }
 
 func cronShellArgv(command string) []string { return cronShellArgvFor(runtime.GOOS, command) }

@@ -80,19 +80,48 @@ finished turn and can show one whose file is gone.
 - **Whose:** the last line of the session's newest file is this agent's, and its origin is `operator` or
   absent.
 - **Order and "last used":** that line's own time. A privacy rewrite or a restore changes a file's time.
-- **Title:** the name it was given, else the start of its first message, at most 80 characters.
+- **Title:** the name it was given, else the title the agent wrote, else the start of its first message, at
+  most 80 characters.
 - **Messages:** the operator's messages and the answers with text. Tool calls and a judge's nudges are not
   counted.
-- **Size:** the bytes of its lines divided by 4, each tool result counted up to 32 KiB.
+- **Size:** the tokens that continuing it would send. See below.
 - **Left out:** a session with no message of the operator's left, because a load starts at the first one
   and would refuse it.
 - **More than one month:** a session in several months' folders is one entry.
 
-A line is judged by its first 512 bytes, where the writer puts the time, the agent, the origin and the role,
-so a large tool result is not decoded. On a 24 MB archive that took 23 ms against 177 ms for decoding every
-line. If those keys are elsewhere the whole line is decoded: slower, never wrong. What was read of a file is
+A line is judged by its first 512 bytes, where the writer puts the time, the agent, the origin and the role.
+A tool result is not decoded: its text is measured in place, up to the model's limit for one (reading 24 MB of
+results takes about 14 ms for plain text and 50 ms for text full of escapes, once per file). If those keys are elsewhere the whole line is decoded: slower, never wrong. What was read of a file is
 kept in memory until its size or time changes. A file that could not be read is left out of that call and
 tried again at the next.
+
+### Tokens to continue (TEN-764)
+
+The figure is the next request if the conversation were opened and continued: the history as `LoadSession`
+puts it back, plus the part that is the same for every conversation. `Agent.Continuation`
+(`internal/agent/continuation.go`) measures that fixed part once for a list and sizes each row from what the
+index recorded of its files (`archive.Replay`). It never calls a model.
+
+- **A count on record.** An assistant line holds the prompt tokens the provider counted for the request that
+  made it (`prompt_tokens`). The figure is the newest such count plus the text that came after it, 4 bytes a
+  token. The answer is measured by its text, not by the provider's completion tokens, because those include
+  reasoning that is not sent again. Two kinds of request leave no count: a sum of several requests (`claude -p`
+  with inner steps), and a request made from a summary or shortened results, because a reopened conversation
+  starts from the whole record again.
+- **No count.** The fixed part plus the text of the messages, the names and arguments of tool calls, and each
+  tool result up to the current model's limit, 4 bytes a token. A script's own calls are left out, as they are
+  when the conversation is reopened.
+- **One that is summarised as it opens** (its size reaches `assemble.CompactionPoint`): the fixed part plus
+  what a compaction leaves, the newest exchanges and a summary (`compress.Reopened`), whatever is on record.
+- **The open conversation** is not read again, so its figure comes from what the agent holds when that was
+  summarised or has no count.
+- **The fixed part** is what the last request of this process had besides its messages, while the model and the
+  number of tools are the same. Before the first request it is measured from the same prompt pieces, with the
+  core tools where tools load on demand, three skills, and as many remembered facts and episodes as a request
+  takes.
+
+`TestContinuation_IsWhatTheNextRequestSends` holds the claim: it reads the figure, opens the conversation, runs
+a task, and compares with the request the model got.
 
 ### A name
 
@@ -105,8 +134,48 @@ A name is one more line in the session's newest file:
 The archive stays append-only, and `tenant privacy` needs no change: the name leaves the disk with the
 session. `ts` is copied from the last line so that the name lands in the right month, the order of the list
 does not move, and a forget by date takes the name with the message it was given after. `meta.at` is the real
-time. The newest name wins. In the archive an empty one puts the first message back; the page does not
-accept an empty one.
+time. The newest name wins. In the archive an empty one takes the name off again; the page does not accept
+an empty one.
+
+### A title the agent writes (TEN-763)
+
+After an operator's task has its answer, the main agent of `tenant serve` and of the terminal app asks the
+model for a short title (`internal/agent/titles.go`). The line is the one a name uses, with
+`"by":"agent"` and `"messages"`, the number of messages the conversation had. A name always wins over it,
+whatever the order of the lines; without a name the newest title is shown.
+
+- **When:** after the first answer, and after 10 more messages than the last title says. `SessionInfo.TitleDue`
+  decides. A conversation that lost messages since its title (a forget) is due too. A conversation with a name
+  is never due, and an old conversation keeps its first message until it is continued.
+- **Opt-in:** `agent.Config.TitlesUntil`, a context whose end stops the calls. Without it no agent asks:
+  evals, scheduled jobs, relays, helpers and one-shot commands do not set it
+  (`TestSessionTitles_OnlyWhereTheOperatorTalks`). The task must also carry the operator's mark
+  (`agent.FromOperator`), so a message sent with the API key gets no title.
+- **Which model:** the one that gave the last answer, by itself (`model.WithAnswered`). A fallback chain is not
+  used: a title that fails must not move the next message to another provider, or send the text to one that
+  has not had it. The built-in `echo` stand-in is not asked.
+- **What it reads:** the first message (or the summary, once the conversation was compacted) and the newest
+  five messages, each clipped, about 4 KB. No tool results.
+- **Beside a task:** never. A task that starts, in any conversation of the agent, cancels the call; so do a clear
+  and opening another conversation. The title is asked for again after the next task of its own conversation. A
+  call has 30 seconds.
+- **The reply** is one line of at most 80 characters: quotes, markdown marks, control and direction characters
+  are taken out, and a tool call or nothing at all is no title.
+- **Thinking is no title.** A block of thinking at the start of the reply is removed (`toolfmt.Answer`). A reply
+  that ended because it was too long (`finish_reason` `length`) gives no title, and neither does one whose text
+  is the model's thinking (`GenerateResponse.ThinkingInText`): a vLLM server's `reasoning` field stands in for
+  an empty answer, and some tool formats take the marks off a block and leave its text.
+- **After a failure** (an error, a timeout, a reply with no title) that conversation is not asked about again
+  until it has 10 more messages. This is kept in memory, so a restart forgets it. A cancelled call is not a
+  failure. A failure is a debug line in the log.
+- **Off:** `"conversation_titles": false` in `config.json`, because a title sends the model server another
+  prompt, and a self-hosted server that keeps one prompt cached may then have to read the whole conversation again
+  for the next message. The key is on when it is absent. A running Tenant reads it before each title and each
+  list, and keeps the last value while the file can't be read or has gone missing. While it is off no model is
+  asked, and the list shows names and first messages; titles already written stay in the archive and show again
+  when it is on.
+- **Forgetting:** `tenant privacy` drops the titles that come after a line it removes in the same file, because
+  they may retell it. A name stays, as before.
 
 ## Reopening
 
@@ -202,7 +271,10 @@ The list:
 - A session with a line over 4 MiB is listed, but does not open. The page points to Logs.
 - A session whose own messages were all forgotten is not offered. Its answers stay on disk, for `recall` and
   `tenant privacy`.
-- The size is an estimate, and does not know the current model's limit for a tool result.
+- The size is an estimate. It leaves out the next message itself. Which tools, skills and memories a message
+  brings is known only when it is sent, so before the first task after a start the fixed part is a typical one.
+  A count on record keeps the tools and the tokenizer of its day. In a conversation of more than 2,048 messages
+  only the newest are looked at for what a summary would leave.
 - A name is lost while its session stays when a forget or retention removes the message it was given after.
 - The fact inspector can show an empty `system` row for a name at the end of a session's last turn.
 - `tenant privacy sessions` lists by episode and shows no names.
@@ -228,6 +300,16 @@ The page:
 - Chat shows the last 20 exchanges of the conversation. The popup has 30 rows and no search.
 - A popup open on another page keeps its `open` mark and an old name until it is opened again.
 - A name cannot be taken off from the page.
+- A forget in an older month's file leaves a title that a later month's file holds, until the next title.
+- A Tenant from before titles (TEN-763) that reads the archive shows an agent's title as if the person had given
+  it.
+- A title is written by the model that answered last. After a model switch, that model may not have seen the
+  first message of a very long conversation.
+- "Beside a task" means the main agent's tasks. A scheduled job, a relay's message and a helper belong to other
+  agents, and a title does not wait for them or stop for them. Nor does it stop for `/compact`.
+- Thinking that a server returns as plain text, with no marks and not cut short, can't be told from an answer and
+  can still become a title.
+- The tokens a title costs are in the log (`model/9002`), not in the usage figures, like a summary's.
 - The open conversation is not in the list until it has a message.
 - The API key is also the sign-in key, so whoever holds it can sign in and is then the operator.
 - `serveOnce` cannot be built in a test, so its two lines (`chats`, `OnSessionLoad`) are held by a scan of the

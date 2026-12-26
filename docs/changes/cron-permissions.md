@@ -31,7 +31,8 @@ until it is set.
 | `fleet` | none |
 | `exec`, `write`, `web`, `send`, `egress` | allow |
 | `destructive` | deny |
-| `sandbox`, `mcp`, `computer` | blocked for every job, not a setting |
+| `mcp` | blocked for every job, not a setting |
+| `sandbox`, `computer` | deny, and not a default: allowed for one job at a time (TEN-759) |
 | the agent may schedule: `host` | ask |
 | the agent may schedule: `host-exec`, `fleet`, `fleet-exec` | deny |
 
@@ -41,8 +42,8 @@ its kinds of action follow the defaults, which are what the code allowed before
 default for a kind of action reaches old jobs too.
 
 Two answers did change. The old rule let an `mcp` action (`mcp_add`, `mcp_remove`, `mcp_trust`)
-and a `computer` action (`desktop_*`) fall through to yes; both are now refused. Nothing a
-job can do today asks either question. A kind of action added to
+and a `computer` action (`desktop_*`) fall through to yes; both are now refused, the second
+unless the job has the setting of its own (TEN-759). A kind of action added to
 `approval.Categories` later is refused to a job until it is listed in `cronFirstModes`.
 
 ## How a run is decided
@@ -91,6 +92,44 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   (`os_exec_around_fleet`) and the rule for vault data hold.
 - **A group in a list is expanded at each run**, so a machine that joins it is reached from the
   next run. A group that is gone gives no machines, and the run says so (`cron/2006`).
+
+## What only the operator gives one job (TEN-759, TEN-760)
+
+`sandbox` (Leave the sandbox) and `computer` (Use the computer) are job-only: `croneng.JobOnly`. Where a job starts is a third, a field of its own.
+
+- **The engine resolves them from the job alone.** `resolved` skips both in the defaults, so one
+  written into `cron.defaults.permissions` by hand opens nothing, and a job's modes hold one only
+  as `allow`. Only `allow` is saved; deny removes the job's own setting.
+- **`JobDef.Refuses` says which job takes which**, for the save, the run and the page alike: a shell
+  job never has the screen, and a job on a fleet machine has neither.
+- **`JobDef.Held` is the one answer to "does this job have a power only the person gives".** The
+  agent's gate, the manager under it, `/cron` and the security audit all read it.
+- **`operatorTurn` and `screenTurn` are two questions.** The cron gate, 1Password and `fleet_call`
+  ask whether the operator is there; a job with the computer must not count as that. Only the
+  screen plugin asks `screenTurn`.
+- **`fleetOrigin` takes both out of the modes** (`cronModesHereOnly`) before a fleet call is decided.
+- **Where a job starts (TEN-760)** is `outside` on the job in `config.json`, absent when it starts in
+  the sandbox. The cron runner puts it on the run's context, and `runExecProfile` reads it there: the
+  surface's profile with `host` as its backend. Every reader of a turn's profile goes through
+  `turnExecProfile`, and the shell job through `runExecProfile`, so no caller passes it along. A
+  helper takes it from its job (`inheritExecSurface`). The Python runner is kept per profile, so one
+  started outside never serves a job that is inside.
+- **`starts` on `cron/1001` is what the profile resolved to**, not the setting: on a computer with no
+  sandbox it says `outside` for a job set to start inside.
+- **A run with a power has a conversation of its own.** `cronAgents.forRun` gives a job for which
+  `Held` is not empty an agent apart (`heldExec`, or `heldSafe` for one that makes no changes) and
+  clears it before each run, as it does for a webhook's payload. If it cannot be cleared the run fails.
+  So nothing an ordinary job read is there, and what the run read never reaches the agent the others
+  share. A separate agent, and not a clear of the shared one, because the other jobs keep the
+  conversation they share. `Engine.execute` holds one lock for a whole run, so runs never overlap.
+- **A background process is marked when it starts** with the conversation that started it and whether
+  it runs outside a sandbox (`osys`, `proc.owner` and `proc.outside`; a process that does not say it is
+  confined counts as outside). `Service.find`, which every call with a process id goes through, and
+  `ProcessList` ask `mayReach`: a task whose resolved profile is not `host` reaches one started outside
+  only from the same conversation. The file tools ask too before they read a file in the folder of the
+  logs. The refusal comes before any question and is `security/4202`.
+- **A shell job gets an escalator only when it may leave the sandbox**, so a job that may not
+  leaves the records it always left.
 
 ## The agent's changes
 
@@ -243,6 +282,25 @@ The add form hides Permissions for a job that runs a command, but a browser stil
 boxes. What was picked there before is dropped, so such a job starts on the defaults; its own
 **Run commands** is set in its popup.
 
+## The person's own edit (TEN-761)
+
+`cronManager.changeJob` changes a job's text, schedule, time zone and name for the person: **Edit**
+on the Scheduled jobs page, and `/cron job <id> prompt|schedule|tz|name` in the terminal app. It is
+not the agent's path (`EditJob`), and differs from it on purpose:
+
+- **It does not ask `JobDef.Held`.** A job with a power only the person gives is theirs to change.
+  `EditJob` still refuses it, under a gate that refuses first.
+- **It touches nothing else.** The agent's edit takes a job off the defaults and drops its own allows,
+  because the agent chose the new text; the person's keeps both, with the id, the run history and
+  whether the job is on.
+- **It takes a job on a fleet machine**, held to the check a new one gets (`machineForJob`) when the
+  command changes. The machine gets the change with the next exchange over its link.
+
+The schedule and the zone are checked by the engine, as for a new job. A job's text is at most 8,192
+bytes and its name 200, the limits the agent's tools had; they now hold for a job the person adds or
+edits too. A saved job over a limit stays, and only a changed field is measured. Each edit files
+`security/4702` with which fields changed, never the text.
+
 ## An older Tenant on the same config
 
 It ignores a job's `permissions` and runs the job under the old fixed rule. A setting that
@@ -284,10 +342,18 @@ links again and takes the jobs off. Results from that time are logged as `fleet/
 - **The goal-loop rule knows the terminal app's `/goal` only.** Anything else that starts tasks on
   the operator's context must be given to `cronInLoop`.
 - **An edit by the agent costs a job its own allows** even when only the schedule moved.
-- **The API key can still turn the switch on and add a command job**, as before.
+- **The API key can still add a command job and turn the switch off**, as before. Turning the
+  switch on takes the operator: `/cron exec on`, or the page in a signed-in browser.
 - **The agent cannot** name a group or set a job's kinds of action. A card records the asker as
   `tenant`. A refusal on a relay's turn is not in the Security log.
-- **`tenant permissions` and `tenant security audit` do not show these settings.**
+- **`tenant permissions` does not show these settings.** `tenant security audit` lists every job that
+  holds a power (leaves the sandbox, uses the computer, starts outside), and none of the other settings.
+- **A sub-agent a job starts has what the job has**, its powers and its start outside the sandbox
+  included.
+- **A job with a power still shares files, memory and skills with the other jobs.** Only the
+  conversation is its own.
+- **The check for destructive commands does not read Python.** It holds for `os_exec` and a shell job's
+  command, not for `os_python`, wherever the job starts.
 - **While the fleet's machines or groups cannot be read**, the page refuses a change to a list of
   machines, and says why. Every other setting can still be changed.
 - **A hand edit that cannot be read closes without a message.** `/cron defaults` and the page show

@@ -52,13 +52,9 @@ var adoptedConfirms = []struct {
 var moreAliases = []string{"allow", "ALLOW", " allow", "on", "ON", "true", "TRUE", " true", "t", "1", "yes", "always", "write", "WRITE", "trusted", "maybe"}
 
 func TestAdoptedRoutes_NeedConfirm(t *testing.T) {
-	s := New(Config{}, nil, nil, nil, nil, nil)
+	s := withSession(New(Config{}, nil, nil, nil, nil, nil))
 	post := func(route string, form url.Values) int {
-		r := httptest.NewRequest(http.MethodPost, route, strings.NewReader(form.Encode()))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		rec := httptest.NewRecorder()
-		s.Handler().ServeHTTP(rec, r)
-		return rec.Code
+		return sendForm(s.Handler(), http.MethodPost, route, form, here).Code
 	}
 	with := func(base url.Values, kv ...string) url.Values {
 		v := url.Values{}
@@ -122,16 +118,17 @@ func TestAdoptedRoutes_ControlUntouchedWithoutConfirm(t *testing.T) {
 	fc := &fakeCronCtl{jobs: []CronJobView{{ID: "j1"}}}
 	fs := &fakeSkillCtl{}
 	fr := &fakeRules{}
-	s := New(Config{}, nil, nil, nil, nil, nil)
+	s := withSession(New(Config{}, nil, nil, nil, nil, nil))
 	s.SetCron(fc)
 	s.SetSkills(fs)
 	s.SetRules(fr)
 	for _, p := range []struct{ route, body string }{
-		{"/cron/delete", "id=j1"}, {"/cron/exec", "enabled=true"},
+		{"/cron/delete", "job=j1"}, {"/cron/exec", "enabled=true"},
 		{"/skills/forget", "name=x"}, {"/skills/trust", "name=x&trusted=true"}, {"/skills/auto", "mode=on"},
 		{"/tools/rules/add", "pattern=x&mode=allow"}, {"/tools/rules/remove", "pattern=x&mode=deny"},
 	} {
-		if rec := submitForm(t, s, p.route, p.body); rec.Code != http.StatusPreconditionRequired {
+		form, _ := url.ParseQuery(p.body)
+		if rec := sendForm(s.Handler(), http.MethodPost, p.route, form, here); rec.Code != http.StatusPreconditionRequired {
 			t.Errorf("%s = %d, want 428", p.route, rec.Code)
 		}
 	}

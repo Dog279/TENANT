@@ -428,13 +428,18 @@ func TestTeamRuntime_SpawnCapRefusesRunaway(t *testing.T) {
 }
 
 func TestTeamRuntime_DefaultCap(t *testing.T) {
+	want := orchestra.DefaultBudgets().MaxConcurrentSubagents
 	rt := newTeamRuntime(TeamConfig{})
-	if got := rt.maxConcurrent(); got != defaultMaxConcurrentAgents {
-		t.Fatalf("default cap = %d, want %d", got, defaultMaxConcurrentAgents)
+	if got := rt.maxConcurrent(); got != want {
+		t.Fatalf("default cap = %d, want %d", got, want)
 	}
 	rt2 := newTeamRuntime(TeamConfig{MaxConcurrent: -1})
-	if got := rt2.maxConcurrent(); got != defaultMaxConcurrentAgents {
-		t.Fatalf("negative cap = %d, want the default %d", got, defaultMaxConcurrentAgents)
+	if got := rt2.maxConcurrent(); got != want {
+		t.Fatalf("negative cap = %d, want the default %d", got, want)
+	}
+	rt3 := newTeamRuntime(TeamConfig{Budgets: orchestra.Budgets{MaxConcurrentSubagents: 7}})
+	if got := rt3.maxConcurrent(); got != 7 {
+		t.Fatalf("cap = %d with max_concurrent_subagents 7", got)
 	}
 }
 

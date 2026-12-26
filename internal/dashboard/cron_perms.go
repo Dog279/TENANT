@@ -13,9 +13,9 @@ import (
 
 type CronPermControl interface {
 	Permissions() CronPermsView
-	SetPermission(job, key, mode string) error
-	UseDefault(job, key string) error
-	SetFleet(job string, targets []string) error
+	SetPermission(job, key, mode, seen string) error
+	UseDefault(job, key, seen string) error
+	SetFleet(job string, targets []string, seen string) error
 	SetAgentRule(key, mode string) error
 }
 
@@ -23,6 +23,9 @@ const (
 	CronKeyChanges      = "execute"
 	CronKeyRun          = "category.exec"
 	CronKeyIrreversible = "category.destructive"
+	CronKeySandbox      = "category.sandbox"
+	CronKeyComputer     = "category.computer"
+	CronKeyStarts       = "starts"
 	CronKeyFleet        = "fleet"
 	CronKeyAll          = "all"
 
@@ -34,6 +37,7 @@ const (
 	cronFleetBroken  = "The fleet's machines and groups can't be read right now. The Logs page has the reason."
 	cronNoSetting    = "That setting doesn't exist. Nothing changed."
 	cronFixed        = "That setting is fixed for scheduled jobs. Nothing changed."
+	cronNotForJob    = "That setting doesn't apply to this job. Nothing changed."
 	cronPermFailed   = "Couldn't change that setting. Nothing changed."
 	cronResetSaid    = "Every setting of this job goes back to the default, its fleet machines too. What it has of its own is dropped."
 	cronSetBad       = "Those settings didn't come through. Reload the page and try again."
@@ -49,12 +53,14 @@ const (
 	cronHere         = "the computer running Tenant"
 	cronNoMachine    = "no fleet machine"
 	cronChangesTitle = "Make changes"
+	cronStartsIn     = "In the sandbox"
+	cronStartsOut    = "Outside the sandbox"
 )
 
 type CronSetting struct {
 	Key, Title, Can string
 	Own, Mode       string
-	Fixed           bool
+	Fixed, JobOnly  bool
 }
 
 type CronTarget struct {
@@ -132,13 +138,23 @@ func (d cronPageData) Stopped(j CronJobView) string {
 	return ""
 }
 
-func (j CronJobView) Editable() bool { return len(j.Settings) > 0 || j.Fleet != nil }
-
 func (j CronJobView) HasOwn() bool {
 	if j.Fleet != nil && j.Fleet.Own {
 		return true
 	}
 	return slices.ContainsFunc(j.Settings, func(st CronSetting) bool { return st.Own != "" })
+}
+
+var cronPowerPills = map[string]string{CronKeySandbox: "may leave the sandbox", CronKeyComputer: "may use the computer", CronKeyStarts: "starts outside the sandbox"}
+
+func (j CronJobView) Powers() []string {
+	var out []string
+	for _, st := range j.Settings {
+		if said := cronPowerPills[st.Key]; said != "" && st.JobOnly && st.Mode == "allow" {
+			out = append(out, said)
+		}
+	}
+	return out
 }
 
 func (j CronJobView) Where() string { return cmp.Or(visibleText(j.Machine), cronHere) }
@@ -232,7 +248,7 @@ func (d *cronPageData) open(job string, defaults bool) (gone bool) {
 	switch j := d.job(job); {
 	case job != "" && j == nil:
 		return true
-	case j != nil && j.Editable():
+	case j != nil:
 		d.Edit = &cronEdit{Job: j, page: *d}
 	case j == nil && defaults:
 		d.Edit = &cronEdit{page: *d}
@@ -252,11 +268,18 @@ func (e cronEdit) JobID() string {
 	return e.Job.ID
 }
 
+func (e cronEdit) Seen() string {
+	if e.Job == nil {
+		return ""
+	}
+	return e.Job.Seen
+}
+
 func (e cronEdit) Head() string {
 	if e.Job == nil {
 		return "Defaults for jobs"
 	}
-	return "Permissions for " + e.Job.Label()
+	return "Edit " + e.Job.Label()
 }
 
 type cronSegRow struct {
@@ -272,12 +295,15 @@ func (e cronEdit) Segs() []cronSegRow {
 	out := make([]cronSegRow, 0, len(rows))
 	for _, st := range rows {
 		seg := PermSeg{Action: "/cron/permission", Category: st.Key, Title: cronTitle(st), Mode: st.Mode, NoAsk: true,
-			Allow: cronAllowSaid(e.Job != nil, st), Hidden: []HiddenField{{"job", e.JobID()}}}
+			Allow: cronAllowSaid(e.Job != nil, st), Hidden: []HiddenField{{"job", e.JobID()}, {"seen", e.Seen()}}}
+		if st.Key == CronKeyStarts {
+			seg.AllowLabel, seg.DenyLabel = cronStartsOut, cronStartsIn
+		}
 		if st.Fixed {
-			out = append(out, cronSegRow{seg, cronWord[st.Mode]})
+			out = append(out, cronSegRow{seg, cronModeWord(st.Key, st.Mode)})
 			continue
 		}
-		if e.Job != nil {
+		if e.Job != nil && !st.JobOnly {
 			word := cronWord[e.page.defaultMode(st.Key)]
 			seg.Mode, seg.Unset, seg.UnsetLabel = st.Own, true, strings.TrimSuffix("Default: "+word, ": ")
 			seg.UnsetSaid = "This job then follows the default, which is " + cmp.Or(word, "not set") + " now."
@@ -287,9 +313,25 @@ func (e cronEdit) Segs() []cronSegRow {
 	return out
 }
 
+func cronModeWord(key, mode string) string {
+	switch {
+	case key == CronKeyStarts && mode == "allow":
+		return cronStartsOut
+	case key == CronKeyStarts:
+		return cronStartsIn
+	}
+	return cronWord[mode]
+}
+
 func cronAllowSaid(job bool, st CronSetting) string {
 	const tail = " without asking you, even while nobody is watching."
 	switch {
+	case st.Key == CronKeySandbox:
+		return "When the sandbox stops a command of this job, the command runs again outside it" + tail + " Out there it can read and change whatever your account can, Tenant's own settings included."
+	case st.Key == CronKeyStarts:
+		return "Every command of this job then runs outside the sandbox, from the first one," + tail + " Out there it can read and change whatever your account can, Tenant's own settings included."
+	case st.Key == CronKeyComputer:
+		return "When it makes changes and computer use is on, this job can then see this computer's screen, and click and type in any program," + tail
 	case st.Key == CronKeyChanges && job:
 		return "This job can then change things" + tail
 	case st.Key == CronKeyChanges:
@@ -316,15 +358,15 @@ func (e cronEdit) AgentSegs() []PermSeg {
 
 type cronFleetEdit struct {
 	CronFleetView
-	Key, JobID string
-	Addable    []CronTarget
-	AddSaid    string
-	Default    string
-	Err        string
+	Key, JobID, Seen string
+	Addable          []CronTarget
+	AddSaid          string
+	Default          string
+	Err              string
 }
 
 func (e cronEdit) Fleet() *cronFleetEdit {
-	f := &cronFleetEdit{CronFleetView: e.page.Perms.Fleet, Key: rand.Text(), JobID: e.JobID(), AddSaid: cronAddDefSaid, Default: e.page.DefaultReach(), Err: e.page.FleetErr}
+	f := &cronFleetEdit{CronFleetView: e.page.Perms.Fleet, Key: rand.Text(), JobID: e.JobID(), Seen: e.Seen(), AddSaid: cronAddDefSaid, Default: e.page.DefaultReach(), Err: e.page.FleetErr}
 	if e.Job != nil {
 		if e.Job.Fleet == nil {
 			return nil
@@ -341,12 +383,12 @@ func hasTarget(ts []CronTarget, id string) bool {
 
 func (f cronFleetEdit) DefaultStep() (ConfirmView, error) {
 	said := "This job then follows the default list, which is " + f.Default + " now."
-	v, err := confirmGo("/cron/permission", "Default", said, "job", f.JobID, "category", CronKeyFleet, "mode", "unset")
+	v, err := confirmGo("/cron/permission", "Default", said, "job", f.JobID, "seen", f.Seen, "category", CronKeyFleet, "mode", "unset")
 	return inlineStep(v), err
 }
 
 func (e cronEdit) ResetStep() (ConfirmView, error) {
-	v, err := confirmGo("/cron/permission", "Use the defaults", cronResetSaid, "job", e.JobID(), "category", CronKeyAll, "mode", "unset")
+	v, err := confirmGo("/cron/permission", "Use the defaults", cronResetSaid, "job", e.JobID(), "seen", e.Seen(), "category", CronKeyAll, "mode", "unset")
 	return inlineStep(v), err
 }
 
@@ -365,22 +407,39 @@ func (s *Server) cronEdited(w http.ResponseWriter, r *http.Request, job, msg, er
 	if job != "" {
 		page = "/cron?" + url.Values{"job": {job}}.Encode()
 	}
-	s.formDone(w, r, page, msg, errMsg, func() (string, error) {
+	parts := func() (string, error) {
 		d := s.cronData(r.Context())
 		d.open(job, job == "")
 		return cronParts(s.tmpl.cron, d, "jobs-flash", "jobs-body", "jobs-own", "jobs-edit")
-	})
+	}
+	if errMsg == cronMoved {
+		s.formWarn(w, r, page, errMsg, parts)
+		return
+	}
+	s.formDone(w, r, page, msg, errMsg, parts)
+}
+
+func cronRefused(w http.ResponseWriter, r *http.Request) {
+	refused(r, "scheduled job settings without a signed-in browser", r.Pattern)
+	http.Error(w, cronSignIn, http.StatusForbidden)
+}
+
+func (s *Server) cronInPerson(when func(*http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if when == nil || when(r) {
+			if _, ok := s.signedInBrowser(r); !ok {
+				cronRefused(w, r)
+				return
+			}
+		}
+		h(w, r)
+	}
 }
 
 func (s *Server) cronChange(w http.ResponseWriter, r *http.Request) (CronPermControl, cronPageData, *CronJobView, bool) {
 	pc, ok := s.cron.(CronPermControl)
 	if !ok {
 		s.cronDone(w, r, "", "", false)
-		return nil, cronPageData{}, nil, false
-	}
-	if _, ok := s.signedInBrowser(r); !ok {
-		refused(r, "scheduled job settings without a signed-in browser", r.Pattern)
-		http.Error(w, cronSignIn, http.StatusForbidden)
 		return nil, cronPageData{}, nil, false
 	}
 	d, id := s.cronData(r.Context()), r.FormValue("job")
@@ -402,7 +461,7 @@ func (s *Server) handleCronPermission(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key, mode := r.FormValue("category"), strings.ToLower(strings.TrimSpace(r.FormValue("mode")))
-	msg, problem, err := cronSet(pc, d, job, key, mode)
+	msg, problem, err := cronSet(pc, d, job, key, mode, r.FormValue("seen"))
 	if err != nil {
 		problem = s.flashFor(r.Context(), "cron permission", err, cronPermFailed)
 	}
@@ -412,7 +471,7 @@ func (s *Server) handleCronPermission(w http.ResponseWriter, r *http.Request) {
 	s.cronEdited(w, r, r.FormValue("job"), msg, problem)
 }
 
-func cronSet(pc CronPermControl, d cronPageData, job *CronJobView, key, mode string) (msg, problem string, err error) {
+func cronSet(pc CronPermControl, d cronPageData, job *CronJobView, key, mode, seen string) (msg, problem string, err error) {
 	i := slices.IndexFunc(cronAgentRules, func(a cronAgentRule) bool { return a.Key == key })
 	_, listed := d.Perms.Agent[key]
 	switch {
@@ -423,14 +482,14 @@ func cronSet(pc CronPermControl, d cronPageData, job *CronJobView, key, mode str
 		}
 		return cronAgentRules[i].Title + ": " + said, "", pc.SetAgentRule(key, mode)
 	case job != nil && mode == "unset" && key == CronKeyAll:
-		return job.Label() + " is back on the defaults.", "", pc.UseDefault(job.ID, "")
+		return job.Label() + " is back on the defaults.", "", pc.UseDefault(job.ID, "", seen)
 	case job != nil && mode == "unset" && key == CronKeyFleet && job.Fleet != nil:
-		return job.Label() + " follows the default list of fleet machines.", "", pc.UseDefault(job.ID, CronKeyFleet)
+		return job.Label() + " follows the default list of fleet machines.", "", pc.UseDefault(job.ID, CronKeyFleet, seen)
 	}
-	return cronSetOne(pc, d, job, key, mode)
+	return cronSetOne(pc, d, job, key, mode, seen)
 }
 
-func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode string) (msg, problem string, err error) {
+func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode, seen string) (msg, problem string, err error) {
 	rows, id := d.Perms.Settings, ""
 	if job != nil {
 		rows, id = job.Settings, job.ID
@@ -439,17 +498,19 @@ func cronSetOne(pc CronPermControl, d cronPageData, job *CronJobView, key, mode 
 	switch {
 	case i < 0:
 		return "", cronNoSetting, nil
+	case rows[i].Fixed && rows[i].JobOnly:
+		return "", cronNotForJob, nil
 	case rows[i].Fixed:
 		return "", cronFixed, nil
 	}
 	title := cronTitle(rows[i])
 	switch {
 	case (mode == "allow" || mode == "deny") && job == nil:
-		return title + ": " + cronWord[mode] + " is the default now.", "", pc.SetPermission("", key, mode)
+		return title + ": " + cronWord[mode] + " is the default now.", "", pc.SetPermission("", key, mode, "")
 	case mode == "allow" || mode == "deny":
-		return title + ": " + cronWord[mode] + " for " + job.Label() + ".", "", pc.SetPermission(id, key, mode)
+		return title + ": " + cronModeWord(key, mode) + " for " + job.Label() + ".", "", pc.SetPermission(id, key, mode, seen)
 	case mode == "unset" && job != nil:
-		return title + ": " + job.Label() + " follows the default, which is " + cmp.Or(cronWord[d.defaultMode(key)], "not set") + ".", "", pc.UseDefault(id, key)
+		return title + ": " + job.Label() + " follows the default, which is " + cmp.Or(cronWord[d.defaultMode(key)], "not set") + ".", "", pc.UseDefault(id, key, seen)
 	case job != nil:
 		return "", "Choose Allow, Deny or Default. Nothing changed.", nil
 	}
@@ -473,7 +534,7 @@ func (s *Server) cronFleetSave(w http.ResponseWriter, r *http.Request) (msg, pro
 	if problem != "" {
 		return "", problem, true
 	}
-	if err := pc.SetFleet(r.FormValue("job"), list); err != nil {
+	if err := pc.SetFleet(r.FormValue("job"), list, r.FormValue("seen")); err != nil {
 		return "", s.flashFor(r.Context(), "cron fleet", err, cronFleetFailed), true
 	}
 	return msg, "", true

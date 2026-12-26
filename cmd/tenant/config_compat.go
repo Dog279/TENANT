@@ -2,8 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"sync"
+	"sync/atomic"
 
 	"tenant/internal/config"
 	"tenant/internal/orchestra"
@@ -58,6 +62,21 @@ func validAutoAccept(m string) bool { return config.ValidAutoAccept(m) }
 func launchConfigPath(cfgDir string) string { return config.Path(cfgDir) }
 
 func loadLaunchConfig(cfgDir string) (*launchConfig, error) { return config.Load(cfgDir) }
+
+func followLaunchConfig(cfgDir string) func() (*launchConfig, error) {
+	var had atomic.Bool
+	_, err := os.Stat(launchConfigPath(cfgDir))
+	had.Store(!errors.Is(err, fs.ErrNotExist))
+	return func() (*launchConfig, error) {
+		lc, err := config.Read(cfgDir)
+		if !errors.Is(err, fs.ErrNotExist) {
+			had.Store(true)
+		} else if !had.Load() {
+			return &launchConfig{}, nil
+		}
+		return lc, err
+	}
+}
 
 var persistMu sync.Mutex
 

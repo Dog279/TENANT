@@ -24,7 +24,7 @@ func TestCronPermsInChrome(t *testing.T) {
 	var head, pressed, card string
 	var bad []string
 	var at []float64
-	c.run("Permissions opens the popup over the page",
+	c.run("Edit opens the popup over the page",
 		tapsOpen,
 		markPlace(`#cron-j5`, `#cron-j5`, &at),
 		chromedp.Click(`#cron-j5 a[href="/cron?job=j5"]`, chromedp.ByQuery),
@@ -34,7 +34,7 @@ func TestCronPermsInChrome(t *testing.T) {
 		c.shot("popup"),
 		stayed(t, "Permissions", `#cron-j5`, &at),
 	)
-	if !strings.EqualFold(head, "Permissions for job 5") || len(bad) != 0 {
+	if !strings.EqualFold(head, "Edit job 5") || len(bad) != 0 {
 		t.Errorf("the popup is headed %q and at 390px: %v", head, bad)
 	}
 
@@ -199,7 +199,7 @@ func TestCronPermsInChrome(t *testing.T) {
 		return chromedp.Tasks{
 			tapsOpen,
 			chromedp.SetValue(`.cronadd select[name=preset]`, "@every 1h", chromedp.ByQuery),
-			chromedp.SendKeys(`.cronadd input[name=prompt]`, "Report.", chromedp.ByQuery),
+			chromedp.SendKeys(`.cronadd textarea[name=prompt]`, "Report.", chromedp.ByQuery),
 			chromedp.Click(`.cronadd button[type=submit]`, chromedp.ByQuery),
 			chromedp.WaitVisible(`#cron-`+id, chromedp.ByQuery),
 			toastSays("ok", "Job scheduled."),

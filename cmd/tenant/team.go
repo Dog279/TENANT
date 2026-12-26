@@ -78,6 +78,8 @@ type TeamRuntime struct {
 	cfg    TeamConfig
 	budget *orchestra.Governor
 
+	budgetsOnDisk func() (orchestra.Budgets, error)
+
 	mu      sync.Mutex
 	order   []string
 	agents  map[string]*member
@@ -108,6 +110,9 @@ func newTeamRuntime(cfg TeamConfig) *TeamRuntime {
 		lastTerm   string
 	)
 	r.budget = orchestra.NewGovernor(cfg.Budgets, func(st orchestra.BudgetStatus) {
+		if r.cfg.Bus != nil {
+			r.cfg.Bus.SetHistoryCap(st.Limits.BusHistoryCap)
+		}
 		if r.cfg.Observe == nil {
 			return
 		}
@@ -124,7 +129,25 @@ func newTeamRuntime(cfg TeamConfig) *TeamRuntime {
 		}
 		r.cfg.Observe(r.cfg.OrchID, agent.Event{Kind: agent.EventTeamBudget, Text: st.String(), TeamBudget: &st})
 	})
+	if cfg.CfgDir != "" {
+		r.budgetsOnDisk = budgetsOnDisk(cfg.CfgDir)
+		r.budget.Follow(func() (orchestra.Budgets, error) {
+			b, err := r.budgetsOnDisk()
+			if err != nil && cfg.Log != nil {
+				cfg.Log.Info("run limits: config.json could not be read, so the last ones stay", "err", err)
+			}
+			return b, err
+		})
+	}
 	return r
+}
+
+func budgetsOnDisk(cfgDir string) func() (orchestra.Budgets, error) {
+	read := followLaunchConfig(cfgDir)
+	return func() (orchestra.Budgets, error) {
+		lc, err := read()
+		return configuredBudgets(lc), err
+	}
 }
 
 func (r *TeamRuntime) SetAgentProfiles(profiles map[string]*agentProfile) {
@@ -457,13 +480,11 @@ func (c composite) RankingStatus() (ranked bool, surfaced, catalog int, reason s
 
 const keepFinishedDefault = 16
 
-const defaultMaxConcurrentAgents = 4
-
 func (r *TeamRuntime) maxConcurrent() int {
 	if r.cfg.MaxConcurrent > 0 {
 		return r.cfg.MaxConcurrent
 	}
-	return defaultMaxConcurrentAgents
+	return r.budget.Limits().MaxConcurrentSubagents
 }
 
 func (r *TeamRuntime) Spawn(ctx context.Context, role, task string, own ...*toolMux) (string, error) {

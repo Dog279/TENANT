@@ -7,47 +7,83 @@ package main
 // says. Gobra checks them for every input: every combination of stamps and
 // every string a surface can hold. Go does not compile this file.
 
-// claim (nobody stamped it): a turn no operator stamped never has the screen
-// tools, whatever else it carries.
+// claim (nobody stamped it): a turn no operator stamped, other than a
+// scheduled job's, never has the screen tools, whatever else it carries.
 decreases
 func claimAnUnstampedTurnIsRefused(o turnOrigin) {
 	ok := screenAllowed(o)
-	assert !o.operator ==> !ok
+	assert !o.operator && o.surface != surfaceCronExec ==> !ok
 }
 
-// claim (the remote surfaces): a turn from Discord, iMessage or a scheduled
-// job never has the screen tools, even when it carries an operator's stamp.
+// claim (the remote surfaces): a turn from Discord, iMessage or Telegram, or
+// of a scheduled job that runs one command, never has the screen tools, even
+// when it carries an operator's stamp or a job's setting.
 decreases
 func claimTheRemoteSurfacesAreRefused(o turnOrigin) {
 	ok := screenAllowed(o)
 	assert o.surface == surfaceDiscord ==> !ok
 	assert o.surface == surfaceIMessage ==> !ok
-	assert o.surface == surfaceCronExec ==> !ok
+	assert o.surface == surfaceTelegram ==> !ok
 	assert o.surface == surfaceCronShell ==> !ok
 }
 
-// claim (fails closed): any surface other than local is refused, a word this
-// function has never heard of included.
+// claim (a job without the setting): a turn of a scheduled job whose own
+// setting does not allow the computer never has the screen tools, even when
+// it carries an operator's stamp.
+decreases
+func claimAJobWithoutTheSettingIsRefused(o turnOrigin) {
+	ok := screenAllowed(o)
+	assert o.surface == surfaceCronExec && !o.jobScreen ==> !ok
+}
+
+// claim (the setting is a job's alone): on every surface but the scheduled
+// job's, a word this function has never heard of included, the answer is the
+// same with the job's setting and without it.
+decreases
+func claimTheSettingChangesNothingElsewhere(o turnOrigin) {
+	allowed := screenAllowed(turnOrigin{operator: o.operator, surface: o.surface, offsite: o.offsite, script: o.script, jobScreen: true})
+	plain := screenAllowed(turnOrigin{operator: o.operator, surface: o.surface, offsite: o.offsite, script: o.script, jobScreen: false})
+	assert o.surface != surfaceCronExec ==> allowed == plain
+}
+
+// claim (fails closed): any surface other than local and the scheduled job's
+// is refused, a word this function has never heard of included.
 decreases
 func claimAnUnknownSurfaceIsRefused(o turnOrigin) {
 	ok := screenAllowed(o)
-	assert o.surface != surfaceLocal ==> !ok
+	assert o.surface != surfaceLocal && o.surface != surfaceCronExec ==> !ok
 }
 
-// claim (approved elsewhere): a turn with a relay's or a job's own approver,
-// or one sent with the API key and no sign-in, never has the screen tools.
+// claim (approved elsewhere): a turn with a relay's or a job's own approver
+// never has the screen tools, other than a scheduled job's.
 decreases
-func claimAnotherApproverOrAScriptIsRefused(o turnOrigin) {
+func claimAnotherApproverIsRefused(o turnOrigin) {
 	ok := screenAllowed(o)
-	assert o.offsite ==> !ok
+	assert o.offsite && o.surface != surfaceCronExec ==> !ok
+}
+
+// claim (a script): a turn sent with the API key and no sign-in never has the
+// screen tools, on any surface, a job's setting or not.
+decreases
+func claimAScriptIsRefused(o turnOrigin) {
+	ok := screenAllowed(o)
 	assert o.script ==> !ok
 }
 
-// claim (the one way in): an operator's own local turn, with no relay, job
-// or script behind it, has the screen tools.
+// claim (the operator's way in): an operator's own local turn, with no relay,
+// job or script behind it, has the screen tools.
 decreases
 func claimTheOperatorsOwnTurnIsServed() {
 	ok := screenAllowed(turnOrigin{operator: true, surface: surfaceLocal})
+	assert ok
+}
+
+// claim (the job's way in): a turn of a scheduled job whose own setting
+// allows the computer has the screen tools when no script is behind it,
+// stamped by an operator or not, with the job's own approver or without.
+decreases
+func claimAJobWithTheSettingIsServed(stamped bool, approver bool) {
+	ok := screenAllowed(turnOrigin{operator: stamped, surface: surfaceCronExec, offsite: approver, jobScreen: true})
 	assert ok
 }
 

@@ -28,10 +28,10 @@ block for drift.
 | Measure | Result |
 |---|---:|
 | Go packages | 112 |
-| Go files | 1,945 |
-| Test files | 1,024 |
-| Production Go LOC | 212,856 |
-| Test Go LOC | 235,571 |
+| Go files | 1,971 |
+| Test files | 1,041 |
+| Production Go LOC | 214,693 |
+| Test Go LOC | 239,664 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -489,7 +489,8 @@ checks an id that came from outside. See `docs/changes/session-picker.md` (TEN-7
 owner-only (`fsperm`). A clear starts a new session, so a new file.
 **Invariants:** append-only (deletion = tombstone in higher tiers, never
 rewrite history), a rename included: it adds a `system` line with `meta.kind`
-`session_title`, and the newest one wins; per-Append open+write+fsync+close under a mutex, so a nil
+`session_title`, and the newest one wins (a title the agent wrote, `meta.by`
+`agent`, shows only while there is no name); per-Append open+write+fsync+close under a mutex, so a nil
 `Append` means the event is on disk, and a write, sync or close error is
 returned, never dropped (TEN-327). `WriterOptions.SyncInterval > 1` batches
 syncs and can lose up to that many acknowledged events per file on power loss;
@@ -1421,7 +1422,8 @@ text, a date, an archive month) and a **retention prune** (each class older than
 `privacy.retention_days`): it selects what goes, then works out what follows. Facts every
 source of which goes, the run records of forgotten turns, SME section versions citing only
 removed facts, the turn's archive events (the user message up to the next one), and, for
-text, matching archive events, skills, skill history and profile lines. A retention prune
+text, matching archive events, skills, skill history and profile lines. A title the agent
+wrote goes with any earlier line of its file. A retention prune
 keeps distilled facts. A kept fact that loses a source records it in
 `fact_source_tombstones` (`semantic.Store.RemovedSources`). `Plan.Items` is the preview;
 `Apply` selects again (so rows written since the preview are covered), then deletes store by

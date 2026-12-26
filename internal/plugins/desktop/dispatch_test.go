@@ -100,7 +100,7 @@ func TestATurnWithNoOperatorIsRefusedUnasked(t *testing.T) {
 		drv, op := one(100, 100, 100, 100), &operator{yes: true}
 		d := NewDispatcher(New(drv), pol(op))
 		for _, c := range everyTool {
-			if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "terminal app, or from its dashboard in a signed-in browser") {
+			if out, isErr := use(t, d, c.tool, c.args); !isErr || !strings.Contains(out, "terminal app, or from its dashboard in a signed-in browser") || !strings.Contains(out, "a scheduled job that was not given Use the computer") {
 				t.Errorf("%s, %s: %q", name, c.tool, out)
 			}
 		}

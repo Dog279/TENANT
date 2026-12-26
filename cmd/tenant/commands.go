@@ -1988,6 +1988,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		SystemPrompt:           mainPrompt,
 		RenderAgents:           func() string { return renderAgentsForOrchestrator(rt.AgentProfiles()) + fleetRoster() },
 		OnEpisode:              fleetOnEpisode,
+		TitlesUntil:            ctx,
+		TitlesOn:               followTitles(c.cfgDir, c.lc),
 		Compactor:              compressor,
 		UserProfile:            prof,
 		RenderProjectSME:       smeLive.String,

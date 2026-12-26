@@ -5,6 +5,96 @@ Releases page.
 
 ## Unreleased
 
+- **Scheduled jobs: one job at a time can use the computer, leave the sandbox, or start outside
+  it.** Leave the sandbox and Use the computer stay denied for every scheduled job by default,
+  and the defaults cannot allow them. You can now allow either for one job: in the job's Edit
+  popup on the Scheduled jobs page, or with `/cron job <id> set sandbox|computer allow` in the
+  terminal app. With Leave the sandbox, a command of that job that the sandbox stops is run
+  again the way your OK would run it, with nobody asked: outside the sandbox, or with the
+  `container` backend in a new container that has the one thing it needed. Background commands
+  and `os_python` have no second run. With Use the computer, that job's tasks get the screen
+  tools without asking: only while computer use is switched on, only on the computer running
+  Tenant, and only for a job that makes changes. A job that runs one command never has the
+  screen. A job can also be set to start outside the sandbox (Starts, in the same popup, or
+  `/cron job <id> starts outside`): every command it runs then uses the host from the first
+  one, while every other job stays in the sandbox. Out there a command can read and change
+  whatever your account can, Tenant's own settings included. None of the three is a setting
+  for a job that runs on a fleet machine, and none reaches a fleet machine from a job here.
+  **Only you give them, and only to the job you were looking at:** a change in the popup that
+  gives a job more is refused if the job changed after you opened it. Your agent's own job
+  tools cannot set them, cannot change or turn on a job that has one, and can run such a job
+  only from a conversation you started, after a request that is approved each time. A script
+  with the dashboard's API key alone cannot give one either, and cannot start or turn on a job
+  that has one; the webhook route never starts such a job. The key still answers a waiting
+  approval, as before, that request of your agent's included; a script cannot make your agent
+  ask. A job with one runs in a conversation of its own, emptied before each run, so nothing
+  another job read is in front of it. The job's card, `/cron` and `tenant security audit` name
+  every job that has one, and the record of each run that runs commands says where they were set
+  to start (`starts`, on `cron/1001`). A sub-agent that such a job starts has what the job has.
+  The proven rule for the screen tools now reads: your own task at this computer, or a scheduled
+  job whose own setting allows it; never a script, and never any other surface (TEN-759,
+  TEN-760).
+- **Security: a task in the sandbox cannot use a background process that runs outside it.** A
+  task whose own commands run in the sandbox can no longer list, read, write to, stop or wait
+  on a background process that another conversation started outside the sandbox, nor read its
+  log file; the refusal is in the Security log (`security/4202`). Before, any task could write
+  to any background process, so a sandboxed job could type a command into a shell that a job
+  or a chat had left running outside. The conversation that started a process keeps it, and a
+  task that runs on the host keeps today's reach (TEN-760).
+- **Security: the API key alone no longer turns on "Scheduled jobs may make changes".** Turning
+  that switch on needs a signed-in browser or the terminal app; turning it off stays open to
+  the key. Every route that changes what a job may do now answers a script with 403 and a
+  Security record before any confirm step (it could answer 428 without a record before)
+  (TEN-759, TEN-761).
+- **Scheduled jobs: a place to write the job, and to change it later.** Add a job now starts
+  with What it does and, under it, a box for the job itself: several lines of instructions for
+  your agent, or one line for a command. A job's Edit popup (the button was Permissions) shows
+  its text, schedule, time zone and name and saves a change in place; the job keeps its id,
+  its history and its settings. Saving a job that runs a command or makes changes asks you
+  first, and a save is refused if the job changed after you opened the popup. In the terminal
+  app: `/cron job <id> prompt <text or command>`, `schedule <sched>`, `tz <zone>|default` and
+  `name <text>|none`. A job's text is now held to 8,192 bytes (its name and schedule to 200,
+  its time zone to 64) on the page and in the terminal app too, as it already was for your
+  agent's tools (TEN-761).
+- **Run limits can be changed on the Sub-agents page.** Each row of the Run limits card has an
+  Edit that saves that one key of `budgets` in `config.json`; an empty value or 0 turns a
+  limit off (for Sub-agents at once, Browsers at once and Message history kept it means the
+  default). A change applies from the next run, in `tenant serve` and in the terminal app,
+  with no restart; a run that is going keeps the limits it started with. A running Tenant now
+  reads the limits from `config.json` when a run begins, so a change made by hand applies the
+  same way; if the file goes missing or cannot be read, the last limits stay, and a limit
+  cannot be saved from the page while there is no `config.json`. A `max_concurrent_subagents`
+  above 4, which never took effect, now does. The cost rates are two rows, one for each key
+  (TEN-762).
+- **Conversations are named for what they covered.** After an answer in Chat or the terminal
+  app, your agent asks its model for a short title for the conversation, and again after ten
+  more messages; the Conversations list shows it in place of the first message. A name you
+  give with Rename always wins. The request goes only to the model that just answered, after
+  the answer, with 30 seconds and no fallback to another model; the next task, Clear, or
+  opening another conversation cancels it. A reply that was cut off, or that is the model's
+  thinking rather than its answer, gives no title, and after an attempt that gave none the
+  conversation is not asked again for ten messages. Scheduled jobs, chat relays, sub-agents,
+  evals and the `echo` backend never ask for a title. `"conversation_titles": false` in
+  `config.json` turns the titles off, without a restart: a title is an extra prompt, which can
+  push the conversation out of a self-hosted server's only prompt cache. `tenant privacy`
+  removes a title written after a line it deletes in the same month's file (TEN-763).
+- **The Conversations list shows what continuing would send.** "about 89K tokens to continue"
+  is the next request if you opened the conversation and went on: the prompt, tools and memory
+  that every message sends, plus the history as it is put back. It is the provider's own count
+  where one was recorded (`prompt_tokens`, on the assistant's line in the archive from this
+  version on) plus the text since, and an estimate otherwise. Before, it was the archive's
+  bytes divided by four (TEN-764).
+- **Token counts read in K, M, B and T.** 1,383,380,000 tokens is `1.38B`, not `1383.38M`.
+  From a million up a count has three figures at most (`12.3M`, `123M`). The terminal app
+  uses the same rule, with a capital K (TEN-765).
+- **The Overview's range switches in place.** Choosing 1 day, 7 days or 30 days slides the
+  highlight to it and draws only the figures again; the page does not reload. The address
+  keeps the range, arrow keys move between the options, and with scripts off a Show button
+  does the same (TEN-766).
+- **One gap between cards on every dashboard page.** Cards sat anywhere from 0 to 30 pixels
+  apart (on the Overview, What it may do touched Quality). Every pair is now 16 pixels apart,
+  down and across, at desktop and phone width. Chat messages are 16 pixels apart too (they
+  were 12), and so are the two columns of a two-column page (they were 30) (TEN-767).
 - **On macOS, `git` and `gh` use your logins in the sandbox without asking.** A command made
   only of `git` and `gh` calls (`cd <folder>` may stand between them) can use the ssh agent
   and read `~/.ssh/config`, `config.d`, `known_hosts`, `known_hosts2` and `*.pub`,

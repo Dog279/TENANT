@@ -1,6 +1,7 @@
 package cron
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -11,6 +12,10 @@ const (
 	SettingFleet = "fleet"
 	ModeAllow    = "allow"
 	ModeDeny     = "deny"
+
+	PermSandbox  = "sandbox"
+	PermComputer = "computer"
+	StartOutside = "outside"
 
 	maxJobFleet   = 64
 	maxFleetEntry = 80
@@ -39,6 +44,46 @@ func FleetEntries(entries []string) ([]string, error) {
 
 func (d JobDef) UsesDefault(setting string) bool { return slices.Contains(d.UseDefault, setting) }
 
+var (
+	errSandboxOnMachine  = errors.New("this job runs on a fleet machine, so leaving this computer's sandbox is not a setting for it")
+	errOutsideOnMachine  = errors.New("this job runs on a fleet machine, so where it starts on this computer is not a setting for it")
+	errComputerOnMachine = errors.New("this job runs on a fleet machine, so using this computer's screen is not a setting for it")
+	errComputerForShell  = errors.New("a job that runs a command never uses the screen: only a job for your agent can use the computer")
+)
+
+func JobOnly(kind string) bool { return kind == PermSandbox || kind == PermComputer }
+
+func (d JobDef) Refuses(kind string) error {
+	switch {
+	case kind == PermSandbox && d.Machine != "":
+		return errSandboxOnMachine
+	case kind == StartOutside && d.Machine != "":
+		return errOutsideOnMachine
+	case kind == PermComputer && d.Machine != "":
+		return errComputerOnMachine
+	case kind == PermComputer && d.KindOf() == KindShell:
+		return errComputerForShell
+	}
+	return nil
+}
+
+func (d JobDef) given() []string {
+	var given []string
+	for _, kind := range []string{PermSandbox, PermComputer} {
+		if d.Permissions[kind] == ModeAllow {
+			given = append(given, kind)
+		}
+	}
+	if d.Outside {
+		given = append(given, StartOutside)
+	}
+	return given
+}
+
+func (d JobDef) Held() []string {
+	return slices.DeleteFunc(d.given(), func(power string) bool { return d.Refuses(power) != nil })
+}
+
 func (d JobDef) execWith(def Defaults) bool {
 	if d.UsesDefault(SettingExec) {
 		return def.Exec
@@ -53,6 +98,9 @@ func (d JobDef) resolved(def Defaults) (JobDef, map[string]string) {
 	}
 	modes := make(map[string]string, len(def.Modes))
 	for kind, mode := range def.Modes {
+		if JobOnly(kind) {
+			continue
+		}
 		if own, ok := d.Permissions[kind]; ok {
 			mode = own
 		}
@@ -60,6 +108,11 @@ func (d JobDef) resolved(def Defaults) (JobDef, map[string]string) {
 			mode = ModeDeny
 		}
 		modes[kind] = mode
+	}
+	for _, power := range d.Held() {
+		if len(def.Modes) > 0 && JobOnly(power) {
+			modes[power] = ModeAllow
+		}
 	}
 	return d, modes
 }
@@ -81,6 +134,11 @@ func normalize(d *JobDef) error {
 	perms, err := ownPermissions(d.Permissions)
 	if err != nil {
 		return err
+	}
+	for _, power := range d.given() {
+		if err := d.Refuses(power); err != nil {
+			return err
+		}
 	}
 	d.UseDefault, d.Fleet, d.Permissions = use, fleet, perms
 	if d.UsesDefault(SettingExec) {

@@ -3,6 +3,8 @@ package dashboard
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
@@ -69,12 +71,17 @@ func TestOvSummarize(t *testing.T) {
 	}
 }
 
-func TestOvFormats(t *testing.T) {
-	for n, want := range map[int]string{0: "0", 812: "812", 1000: "1K", 8400: "8.4K", 612000: "612K", 999400: "999K", 999600: "1M", 4077000: "4.08M", 250000: "250K", 2000000: "2M"} {
-		if got := ovTokens(n); got != want {
-			t.Errorf("ovTokens(%d) = %q, want %q", n, got, want)
-		}
+func TestTokenCountsGoUpToBillions(t *testing.T) {
+	runs := []UsageRun{{TraceID: "t-big", StartedAt: ovAt(5, 9, 0), PromptTokens: 1_383_380_000, Outcome: "success"}}
+	if body := get(t, overviewServer(func(context.Context, time.Time) ([]UsageRun, error) { return runs, nil }, 0, 0), "/").Body.String(); !strings.Contains(body, `<div class="stat-value">1.38B</div>`) || !strings.Contains(body, `<span style="top:24px">2B</span>`) || strings.Contains(body, "1383.38M") {
+		t.Error("the Overview does not count 1,383,380,000 tokens as 1.38B")
 	}
+	if got := (ChatSession{Tokens: 1_383_380_000}).Size(); got != "about 1.38B tokens to continue" {
+		t.Errorf("a conversation's size is %q", got)
+	}
+}
+
+func TestOvFormats(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 999: "999", 1180: "1,180", 1234567: "1,234,567"} {
 		if got := ovCount(n); got != want {
 			t.Errorf("ovCount(%d) = %q, want %q", n, got, want)
@@ -150,7 +157,8 @@ func TestOverview_Page(t *testing.T) {
 		t.Errorf("the page read the runs from %v", asked)
 	}
 	for _, want := range []string{
-		`<a href="/?range=1d" class="on" aria-current="true">1 day</a>`, `<a href="/?range=7d">7 days</a>`, `<a href="/?range=30d">30 days</a>`,
+		`<label><input type="radio" name="range" value="1d" checked>1 day</label><label><input type="radio" name="range" value="7d">7 days</label><label><input type="radio" name="range" value="30d">30 days</label>`,
+		`<form method="GET" class="ov-pick"`, `role="radiogroup" aria-label="Time range"`, `<noscript><button type="submit" class="btn sm">Show</button></noscript>`,
 		`<div class="stat-label">Tokens today</div>`, `<div class="stat-value">335K</div>`, `387K in the last 7 days.`,
 		`<div class="stat-label">Estimated cost today</div>`, `<div class="stat-value">$1.43</div>`, `$1.63 in the last 7 days.`,
 		`<div class="stat-label">Tasks today</div>`, `<div class="stat-value">3</div>`, `1 failed. 1 min 1 s a task on average.`,
@@ -179,7 +187,7 @@ func TestOverview_Page(t *testing.T) {
 
 	body = get(t, s, "/?range=7d").Body.String()
 	for _, want := range []string{
-		`<a href="/?range=7d" class="on" aria-current="true">7 days</a>`, `<div class="stat-label">Tokens in the last 7 days</div>`, `<div class="stat-value">387K</div>`, `335K today.`,
+		`value="1d">1 day`, `value="7d" checked>7 days`, `<div class="stat-label">Tokens in the last 7 days</div>`, `<div class="stat-value">387K</div>`, `335K today.`,
 		`<div class="stat-label">Tasks in the last 7 days</div>`, `<div class="stat-value">5</div>`,
 		`<div class="card-head">Tokens by day, last 7 days</div>`, `<div class="card-head">Latest in the last 7 days</div>`,
 		`<span class="ov-when">Dec 4 23:59</span><span class="ov-tag"><span class="pill">Message</span></span><span class="ov-what">Stopped early after 4 s</span>`,
@@ -191,6 +199,59 @@ func TestOverview_Page(t *testing.T) {
 	if !strings.Contains(get(t, s, "/?range=30d").Body.String(), `<div class="card-head">Tokens by day, last 30 days</div>`) ||
 		!strings.Contains(get(t, s, "/?range=nonsense").Body.String(), `<div class="stat-label">Tokens today</div>`) {
 		t.Error("a month's page is not a month's, or a range the page does not know is not a day")
+	}
+}
+
+func TestOvDays(t *testing.T) {
+	for query, want := range map[string]int{"": 1, "?range=1d": 1, "?range=7d": 7, "?range=30d": 30, "?range=90d": 1, "?range=": 1, "?range=7d&range=30d": 7} {
+		if got := ovDays(httptest.NewRequest(http.MethodGet, "/"+query, nil)); got != want {
+			t.Errorf("ovDays(%q) = %d, want %d", query, got, want)
+		}
+	}
+}
+
+func TestOverview_SwitchAnswersWithTheRangesPartsAlone(t *testing.T) {
+	fail := false
+	s := overviewServer(func(context.Context, time.Time) ([]UsageRun, error) {
+		if fail {
+			return nil, errors.New(rawStoreClosed)
+		}
+		return ovRuns(), nil
+	}, 3, 15)
+	ask := func(path string) *httptest.ResponseRecorder {
+		r, rec := httptest.NewRequest(http.MethodGet, path, nil), httptest.NewRecorder()
+		datastar(r)
+		s.Handler().ServeHTTP(rec, r)
+		return rec
+	}
+	for path, want := range map[string][]string{
+		"/?range=1d":  {`data-range="1d"`, `<div class="stat-value">335K</div>`, "Today, hour by hour", "What happened today", "300K in</span>"},
+		"/?range=7d":  {`data-range="7d"`, `<div class="stat-value">387K</div>`, "Tokens by day, last 7 days", "Latest in the last 7 days", "348K in</span>"},
+		"/?range=30d": {`data-range="30d"`, `<div class="stat-value">397K</div>`, "Tokens by day, last 30 days", "Latest in the last 30 days", "357K in</span>"},
+	} {
+		rec := ask(path)
+		body := rec.Body.String()
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Header().Get("Vary") != "Datastar-Request" || strings.Count(body, "event: ") != 1 {
+			t.Errorf("%s: %d %v", path, rec.Code, rec.Header())
+		}
+		for _, w := range append(want, `id="range-tiles"`, `id="range-chart"`, `id="range-feed"`, `id="range-split"`) {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s in place lacks %q", path, w)
+			}
+		}
+		for _, not := range []string{"<html", "ov-needs", "ov-pick", "healthy", "What it may do"} {
+			if strings.Contains(body, not) {
+				t.Errorf("%s in place also sends %q, which does not read the range", path, not)
+			}
+		}
+	}
+	if got := get(t, s, "/?range=7d").Header().Get("Vary"); got != "Datastar-Request" {
+		t.Errorf("the page's Vary is %q: Back may be given the answer to a switch", got)
+	}
+	fail = true
+	body := ask("/?range=7d").Body.String()
+	if !strings.Contains(body, "Couldn&#39;t read the run records.") || strings.Contains(body, rawStoreClosed) || strings.Contains(body, "stat-value") || !strings.Contains(body, `id="range-feed"`) {
+		t.Errorf("a switch to figures that can't be read:\n%s", body)
 	}
 }
 
