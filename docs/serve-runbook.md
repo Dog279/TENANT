@@ -26,6 +26,9 @@ tenant serve --self-improve=false # disable background distill/consolidate/profi
 | Nightly eval / soul-nudge | config-gated, off by default | `improve.eval_every` / `improve.soul_nudge_every` |
 | Grading of the day's turns | config-gated, off by default | `improve.grade_every` (for example `"24h"`): was each task done; the verdict is kept with the turn's run record |
 | Checking proposed skills | config-gated, off by default | `improve.candidate_every` (for example `"24h"`): one proposed skill a pass is measured with and without it; a new skill is never switched on before its check, goes live by itself only when at least two more checks pass in an average run with it, and stays off when it makes the checks worse |
+| Taking in the day's work | config-gated, off by default | `improve.intake_every` (for example `"24h"`): the day's own jobs that can be done again become quality checks without points, for the improvement loop |
+| Taken-in checks go live at once | off | `improve.intake_accept` (`true`): off, they wait for your OK on the Quality page. At most 40 are live; the oldest are retired |
+| Turns taken in a run | 6 | `improve.intake_max` |
 | The improvement loop | config-gated, off by default | `improve.loop_every` (for example `"24h"`): one loop a pass on your own live checks. It runs them, proposes one change to the skills and standing instructions and runs them with it. A clear gain goes live by itself only when `improve.auto_accept` allows it, otherwise it waits (`tenant improve loop list`). A pass can take hours on work checks, and the other self-improvement jobs wait for it |
 | Checks that do real work | config-gated, off by default | `improve.work_checks` (`true`): checks of your own with a `work` block run, each as a `tenant orchestrate` process with commands allowed, when a skill is measured and with `tenant eval --subset own`; off, they are skipped |
 

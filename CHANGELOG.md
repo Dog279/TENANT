@@ -361,6 +361,14 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **The day's work becomes checks by itself.** `tenant improve intake` looks at the jobs you gave the
+  agent in the last 24 hours and makes checks without points of the ones that can be done again: the
+  request stands on its own and the run used only tools a check run has. Turns in trouble go first,
+  for two thirds of the picks at most. The checks wait for your OK, or go live at once with
+  `--accept`. At most 40 live checks come from it; the oldest move to `retired/`. The Quality page has a
+  button for it, and `improve.intake_every`, `improve.intake_accept` and `improve.intake_max` run
+  it in the background (off by default). `tenant improve check draft --marked` no longer asks again
+  about a turn that does not stand on its own.
 - **A check of your own needs no points.** Leave out `expected.points` and the check is judged by
   comparison: the improvement loop pairs each run made with a change with a run made before it and
   asks a model twice, with the two swapped, which work a demanding client would rather receive. A

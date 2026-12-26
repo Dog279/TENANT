@@ -79,7 +79,7 @@ func TestDashChecks_DraftRunsOnceAtATime(t *testing.T) {
 	}
 	close(release)
 	eventually(t, "the draft ends", done)
-	if v := d.OwnChecks(); v.Drafted != "1 drafted, 1 not drafted" || v.Failed != "" || v.Waiting() != 1 {
+	if v := d.OwnChecks(); v.Done != "1 drafted, 1 not drafted" || v.Failed != "" || v.Waiting() != 1 {
 		t.Fatalf("view = %+v", v)
 	}
 
@@ -91,7 +91,7 @@ func TestDashChecks_DraftRunsOnceAtATime(t *testing.T) {
 		t.Fatal(err)
 	}
 	eventually(t, "the failed draft ends", done)
-	if v := d.OwnChecks(); !strings.Contains(v.Failed, "the model did not answer") || v.Drafted != "" {
+	if v := d.OwnChecks(); !strings.Contains(v.Failed, "the model did not answer") || v.Done != "" {
 		t.Fatalf("view = %+v", v)
 	}
 }

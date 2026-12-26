@@ -2449,7 +2449,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	dashMgr.safetyFacts = newSafetyFacts()
 	dashMgr.agents = newDashAgents(agentCtl)
 	dashMgr.research = newDashResearch(ctx, life, teamCfg, rt, researchCtl, teamWeb, researchSay)
-	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, effects: &skillEffects{c: c, pf: pf, st: skillStore, base: ctx}, checks: newOwnChecks(ctx, c, st.episodic, router, log), loops: newDashLoops(ctx, c, pf, skillStore, router, soulLive, log)}
+	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, effects: &skillEffects{c: c, pf: pf, st: skillStore, base: ctx}, checks: newOwnChecks(ctx, c, pf, st, router, log), loops: newDashLoops(ctx, c, pf, skillStore, router, soulLive, log)}
 	dashMgr.mcp = dashMCP{m: mcpCtl}
 	dashMgr.integrations = dashIntegrations{c: newSkillCfgControl(c.cfgDir, skillKinds, mainTools.SetPluginEnabled)}
 	dashMgr.access = dashAccess{im: imsgAllowMgr, relay: relayMgr, telegram: tgMgr, deliver: deliver}

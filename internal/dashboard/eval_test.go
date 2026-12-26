@@ -96,6 +96,7 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 		"/eval/check/accept":        {"id": {"own-a"}},
 		"/eval/check/dismiss":       {"id": {"own-a"}, "confirm": {"yes"}},
 		"/eval/check/draft":         {},
+		"/eval/check/intake":        {},
 		"/eval/loop/run":            {},
 		"/eval/loop/apply":          {"when": {"x"}},
 		"/eval/loop/dismiss":        {"when": {"x"}, "confirm": {"yes"}},

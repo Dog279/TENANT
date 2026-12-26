@@ -240,13 +240,15 @@ ungraded; a verdict is never guessed.
 | `proposed/` | Drafts that wait for you. They never run. |
 | `own/` | Live checks. |
 | `dismissed/` | What you turned down, kept so the same turn is not drafted again. |
+| `retired/` | Live checks the intake made that newer ones pushed out, see [below](#taking-in-the-days-work). They do not run, and the same request is not taken in again. |
 
 - `tenant improve check draft --run <id>` drafts a check from one stored turn, and
   `--marked [--max N]` does so for the turns you marked good (`tenant ack`) that have none yet,
   newest first, five at most. One model call a turn, with the request and the answer (the middle
   of a long one left out). The model is the one that grades turns, under the same rule: a quality
   model only when the saved `egress` permission is allow. A request that makes no sense without
-  the conversation before it is not drafted, and the command says why.
+  the conversation before it is not drafted, and the command says why. `--marked` does not ask about
+  that turn again (`intake-seen.jsonl`, see below); `--run` does.
 - `tenant improve check import <folder>` brings in a check that does real work, see below.
 - `tenant improve check list` and `show <id>` print the checks; `accept <id>` makes a proposed
   one live, `dismiss <id>` sets a proposed or live one aside. The files are plain task files, so
@@ -265,6 +267,44 @@ ungraded; a verdict is never guessed.
 - A file that cannot be used is skipped with a note; the other checks still run.
 - The agent's file tools cannot read `<data>/eval-checks`, in a check run or at any other
   time, so a check cannot be passed by reading its own points.
+
+### Taking in the day's work
+
+`tenant improve intake [--since 24h] [--max N] [--accept]` turns the jobs you gave the agent today into
+checks [without points](#checks-without-points), so the improvement loop has real work to run again.
+No points are drafted: such a check is judged by comparison. By default it looks at the last 24 hours (the
+newest 1,000 turns at most) and takes six. It prints a line for each turn, taken or not and why, and
+the counts.
+
+- **Taken:** a turn you started (terminal, dashboard or command line) that has a final answer and a
+  request of 40 to 20,000 characters.
+- **Not taken:**
+  - A turn from anywhere else, such as a scheduled job, or one whose run record is gone. Sub-agents,
+    scheduled jobs and the relays work under agent ids of their own, so their turns are not looked at.
+  - A turn that used a tool a check run does not have: anything that needs approval, helpers, saving a
+    skill, and `memory_recall`, since a check run starts with an empty memory. It could not be done again
+    under the same conditions.
+  - A request that is already a check in any folder, on whatever day it was made. This one is passed over
+    without a line. Of turns that ask exactly the same, one is taken.
+  - A request that does not stand on its own. The model decides this, one call a turn, with the same question
+    and the same choice of model as `check draft`.
+- **Turns in trouble come first:** marked bad, failed, cut short, with tool calls that failed or were
+  denied, or graded not done. They take at most two thirds of the limit, so good work has room
+  too: with a limit of six, at most four troubled turns are taken, and the rest of the places go to the
+  others if there are any. Within each kind the newest go first, and among the troubled ones the worst.
+- **They wait for your OK** in `proposed/`, unless `--accept` is given. The id decides whether a check is
+  held back.
+- **At most 40 live checks come from the intake** (`origin: intake` in the file). When one more goes live,
+  the oldest moves to `retired/`. Checks you drafted or imported are not counted and never retired.
+- **Asked once:** a turn that does not stand on its own is written to `<data>/eval-checks/intake-seen.jsonl`
+  (its id, when, why not; the newest 5,000), and neither the intake nor `check draft --marked` asks about it
+  again.
+- **On the Quality page**, "Take in today's work" does the same in the background, six turns at most. What it
+  takes always waits for your OK. It and drafting go one at a time.
+- **In the background:** `improve.intake_every` (for example `"24h"`; off by default) runs it as the job
+  `improve-intake`, over the last 24 hours or the time between two runs if that is longer.
+  `improve.intake_accept` (`true`; off by default) makes its checks live at once, and
+  `improve.intake_max` (default 6) is how many it takes a run.
 
 ### Points held back
 

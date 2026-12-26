@@ -311,6 +311,9 @@ type Improve struct {
 	ReflectEvery         string `json:"reflect_every,omitempty"`
 	GradeEvery           string `json:"grade_every,omitempty"`
 	CandidateEvery       string `json:"candidate_every,omitempty"`
+	IntakeEvery          string `json:"intake_every,omitempty"`
+	IntakeAccept         bool   `json:"intake_accept,omitempty"`
+	IntakeMax            int    `json:"intake_max,omitempty"`
 	LoopEvery            string `json:"loop_every,omitempty"`
 	WorkChecks           bool   `json:"work_checks,omitempty"`
 	QualityModel         string `json:"quality_model,omitempty"`

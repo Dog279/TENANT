@@ -232,6 +232,7 @@ var reviewedMutations = map[string]confirmGate{
 	"POST /eval/check/accept":                     noStep,
 	"POST /eval/check/dismiss":                    always,
 	"POST /eval/check/draft":                      noStep,
+	"POST /eval/check/intake":                     noStep,
 	"POST /eval/loop/run":                         noStep,
 	"POST /eval/loop/apply":                       noStep,
 	"POST /eval/loop/dismiss":                     always,

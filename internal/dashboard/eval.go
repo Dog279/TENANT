@@ -119,14 +119,18 @@ type OwnCheckControl interface {
 	AcceptCheck(id string) error
 	DismissCheck(id string) error
 	DraftChecks() (string, error)
+	IntakeChecks() (string, error)
 }
 
 type OwnChecksView struct {
 	Checks   []OwnCheckView
 	Drafting bool
-	Drafted  string
+	TakingIn bool
+	Done     string
 	Failed   string
 }
+
+func (v OwnChecksView) Busy() bool { return v.Drafting || v.TakingIn }
 
 func (v OwnChecksView) Waiting() int {
 	n := 0
@@ -186,6 +190,7 @@ func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("POST /eval/check/accept", s.handleEvalCheckAcceptForm)
 	mux.HandleFunc("POST /eval/check/dismiss", needConfirm(nil, s.handleEvalCheckDismissForm))
 	mux.HandleFunc("POST /eval/check/draft", s.handleEvalCheckDraftForm)
+	mux.HandleFunc("POST /eval/check/intake", s.handleEvalCheckIntakeForm)
 	mux.HandleFunc("POST /eval/loop/run", s.handleEvalLoopRunForm)
 	mux.HandleFunc("POST /eval/loop/apply", s.handleEvalLoopApplyForm)
 	mux.HandleFunc("POST /eval/loop/dismiss", needConfirm(nil, s.handleEvalLoopDismissForm))
@@ -312,14 +317,22 @@ func (s *Server) handleEvalCheckDismissForm(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleEvalCheckDraftForm(w http.ResponseWriter, r *http.Request) {
+	s.startEvalChecks(w, r, "check draft", "Couldn't start drafting.", OwnCheckControl.DraftChecks)
+}
+
+func (s *Server) handleEvalCheckIntakeForm(w http.ResponseWriter, r *http.Request) {
+	s.startEvalChecks(w, r, "check intake", "Couldn't start taking in work.", OwnCheckControl.IntakeChecks)
+}
+
+func (s *Server) startEvalChecks(w http.ResponseWriter, r *http.Request, op, fallback string, start func(OwnCheckControl) (string, error)) {
 	c, ok := s.eval.(OwnCheckControl)
 	if !ok {
 		s.evalDone(w, r, "", "")
 		return
 	}
-	msg, err := c.DraftChecks()
+	msg, err := start(c)
 	if err != nil {
-		s.evalDone(w, r, "", s.flashFor(r.Context(), "check draft", err, "Couldn't start drafting."))
+		s.evalDone(w, r, "", s.flashFor(r.Context(), op, err, fallback))
 		return
 	}
 	s.evalDone(w, r, msg, "")

@@ -47,11 +47,12 @@ type Task struct {
 	Prompt      string      `yaml:"prompt"`
 	Mode        Mode        `yaml:"mode"`
 	Fixture     *Fixture    `yaml:"fixture,omitempty"`
-	Expected    Expected    `yaml:"expected"`
+	Expected    Expected    `yaml:"expected,omitempty"`
 	RouteCases  []RouteCase `yaml:"route_cases,omitempty"`
 	Rollouts    int         `yaml:"rollouts,omitempty"`
 	Weight      float64     `yaml:"weight,omitempty"`
 	Source      string      `yaml:"source,omitempty"`
+	Origin      string      `yaml:"origin,omitempty" json:",omitempty"`
 	HeldBack    *bool       `yaml:"held_back,omitempty" json:",omitempty"`
 
 	InjectedFacts    []InjectedFact    `yaml:"injected_facts,omitempty"`

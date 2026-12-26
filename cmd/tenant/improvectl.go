@@ -22,11 +22,14 @@ func cmdImprove(ctx context.Context, args []string) error {
 	if len(args) > 0 && args[0] == "check" {
 		return cmdImproveCheck(ctx, args[1:])
 	}
+	if len(args) > 0 && args[0] == "intake" {
+		return cmdImproveIntake(ctx, args[1:])
+	}
 	if len(args) > 0 && args[0] == "loop" {
 		return cmdImproveLoop(ctx, args[1:])
 	}
 	if len(args) == 0 || !slices.Contains([]string{"evidence", "grade", "effect"}, args[0]) {
-		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N] | tenant improve check draft|import|list|show|accept|dismiss|grade | tenant improve loop [list|show|apply|dismiss]")
+		return fmt.Errorf("usage: tenant improve evidence [--cases N] | tenant improve grade [--max N] | tenant improve effect <skill> [--max N] [--runs N] | tenant improve check draft|import|list|show|accept|dismiss|grade | tenant improve intake [--since 24h] [--max N] [--accept] | tenant improve loop [list|show|apply|dismiss]")
 	}
 	rest, skill := args[1:], ""
 	if args[0] == "effect" && len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
@@ -148,6 +151,9 @@ func (e evidenceJobs) register(sched *improve.Scheduler) time.Duration {
 			Episodic: e.stores.episodic, Runs: e.stores.runs, Meta: e.meta, AgentID: e.c.agent,
 			Model: func() (*model.Router, model.Role, string) { return gradeModel(e.c, e.router, e.log) },
 		}, grade)
+	}
+	if every := resolveEvalCadence(false, 0, e.cfg.IntakeEvery, e.log); every > 0 {
+		sched.Register(e.intake(every), every)
 	}
 	if every := resolveEvalCadence(false, 0, e.cfg.CandidateEvery, e.log); every > 0 && e.skills != nil {
 		sched.Register(e.candidates(), every)

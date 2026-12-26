@@ -3,17 +3,17 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -32,6 +32,12 @@ const (
 	checkDraftMax   = 5
 
 	improveCheckUsage = "usage: tenant improve check draft --run <id> | tenant improve check draft --marked [--max N] | tenant improve check import <folder> | tenant improve check list | tenant improve check show|accept|dismiss <id> | tenant improve check grade <id> --files <folder> [--quality-model M] [--json]"
+)
+
+var (
+	checkFolders = []string{checksProposed, checksOwn, checksDismissed, checksRetired}
+
+	errCheckUnusable = errors.New("the check would not load as it was written")
 )
 
 func checksDir(dataDir, folder string) string {
@@ -138,10 +144,7 @@ func improveCheckDraft(ctx context.Context, c *commonFlags, run string, limit in
 	if err != nil {
 		return err
 	}
-	d := checkDrafter{
-		dataDir: c.dataDir, agentID: c.agent, episodic: st.episodic, out: os.Stdout,
-		model: func() (*model.Router, model.Role, string) { return gradeModel(c, own, log) },
-	}
+	d := newCheckDrafter(c, st.episodic, own, log, os.Stdout)
 	if run != "" {
 		return d.fromRun(ctx, run)
 	}
@@ -155,6 +158,13 @@ type checkDrafter struct {
 	episodic *episodic.Store
 	model    func() (router *model.Router, role model.Role, note string)
 	out      io.Writer
+}
+
+func newCheckDrafter(c *commonFlags, es *episodic.Store, router *model.Router, log *slog.Logger, out io.Writer) checkDrafter {
+	return checkDrafter{
+		dataDir: c.dataDir, agentID: c.agent, episodic: es, out: out,
+		model: func() (*model.Router, model.Role, string) { return gradeModel(c, router, log) },
+	}
 }
 
 type draftTally struct{ drafted, refused int }
@@ -193,7 +203,14 @@ func (d checkDrafter) fromMarked(ctx context.Context, limit int) (draftTally, er
 	}
 	slices.Sort(ids)
 	slices.Reverse(ids)
+	unfit, err := readUnfit(d.dataDir)
+	if err != nil {
+		return draftTally{}, err
+	}
 	seen := map[string]bool{}
+	for _, u := range unfit {
+		seen[u.ID] = true
+	}
 	var turns []*episodic.Episode
 	for _, epID := range ids {
 		if len(turns) == limit {
@@ -220,17 +237,25 @@ func (d checkDrafter) fromMarked(ctx context.Context, limit int) (draftTally, er
 	return d.draft(ctx, turns)
 }
 
-func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) (tally draftTally, err error) {
+func (d checkDrafter) llm(ctx context.Context, did string) (model.LLM, error) {
 	router, role, note := d.model()
 	if router == nil {
-		return tally, errors.New("there is no model to draft with")
+		return nil, errors.New("there is no model to read the turns with")
 	}
 	if note != "" {
-		fmt.Fprintln(d.out, strings.Replace(note, "graded", "drafted", 1))
+		fmt.Fprintln(d.out, strings.Replace(note, "graded", did, 1))
 	}
 	llm, _, err := router.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
 	if err != nil {
-		return tally, fmt.Errorf("resolve the model: %w", err)
+		return nil, fmt.Errorf("resolve the model: %w", err)
+	}
+	return llm, nil
+}
+
+func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) (tally draftTally, err error) {
+	llm, err := d.llm(ctx, "drafted")
+	if err != nil {
+		return tally, err
 	}
 	for _, ep := range turns {
 		draft, err := improve.DraftCheck(ctx, llm, ep.Prompt, ep.Response)
@@ -244,21 +269,28 @@ func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) (tal
 		case !draft.SelfContained:
 			fmt.Fprintf(d.out, "not drafted: %s\n    it does not stand on its own: %s\n", checkLine(ep.Prompt, 70), cmp.Or(draft.WhyNot, "no reason given"))
 			tally.refused++
+			if err := noteUnfit(d.dataDir, checkID(ep), draft.WhyNot); err != nil {
+				return tally, err
+			}
 			continue
 		}
-		id, err := writeProposedCheck(d.dataDir, ep, draft.Points)
-		if err != nil {
+		t := ownTask(ep.Prompt, ep.Timestamp, ep.SourceRunID, originDraft)
+		t.Expected.Points = draft.Points
+		if err := writeCheck(d.dataDir, checksProposed, t); err != nil {
 			return tally, err
 		}
 		tally.drafted++
-		fmt.Fprintf(d.out, "drafted %s, %d points: %s\n", id, len(draft.Points), checkLine(ep.Prompt, 70))
+		fmt.Fprintf(d.out, "drafted %s, %d points: %s\n", t.ID, len(draft.Points), checkLine(ep.Prompt, 70))
 	}
 	return tally, nil
 }
 
 func checkID(ep *episodic.Episode) string {
-	sum := sha256.Sum256([]byte(ep.Prompt))
-	return "own-" + ep.Timestamp.UTC().Format("20060102") + "-" + hex.EncodeToString(sum[:3])
+	return checkIDFor(ep.Prompt, ep.Timestamp)
+}
+
+func checkIDFor(request string, at time.Time) string {
+	return "own-" + at.UTC().Format("20060102") + "-" + improve.RequestHash(request)
 }
 
 func checkLine(prompt string, n int) string {
@@ -271,7 +303,7 @@ func checkFile(dataDir, folder, id string) string {
 }
 
 func draftedIn(dataDir, id string) (string, error) {
-	for _, folder := range []string{checksProposed, checksOwn, checksDismissed} {
+	for _, folder := range checkFolders {
 		_, err := os.Lstat(checkFile(dataDir, folder, id))
 		if err == nil {
 			return folder, nil
@@ -283,28 +315,30 @@ func draftedIn(dataDir, id string) (string, error) {
 	return "", nil
 }
 
-func writeProposedCheck(dataDir string, ep *episodic.Episode, points []string) (string, error) {
-	t := eval.Task{
-		ID: checkID(ep), Category: "own", Subset: eval.SubsetOwn, Mode: eval.ModeLive,
-		Description: checkLine(ep.Prompt, 100), Prompt: ep.Prompt,
-		Expected: eval.Expected{Points: points}, Source: ep.SourceRunID,
+func ownTask(request string, at time.Time, run, origin string) *eval.Task {
+	return &eval.Task{
+		ID: checkIDFor(request, at), Category: "own", Subset: eval.SubsetOwn, Mode: eval.ModeLive,
+		Description: checkLine(request, 100), Prompt: request, Source: run, Origin: origin,
 	}
-	data, err := yaml.Marshal(&t)
+}
+
+func writeCheck(dataDir, folder string, t *eval.Task) error {
+	data, err := yaml.Marshal(t)
 	if err != nil {
-		return "", err
+		return err
 	}
-	path := checkFile(dataDir, checksProposed, t.ID)
+	path := checkFile(dataDir, folder, t.ID)
 	back, err := eval.LoadOwnTask(data, path)
 	if err != nil {
-		return "", fmt.Errorf("the draft would not load, so it was not written: %w", err)
+		return fmt.Errorf("%w: %w", errCheckUnusable, err)
 	}
-	if back.Prompt != t.Prompt || !slices.Equal(back.Expected.Points, points) {
-		return "", fmt.Errorf("the draft %s does not read back as it was written, so it was not kept", t.ID)
+	if back.Prompt != t.Prompt || !slices.Equal(back.Expected.Points, t.Expected.Points) {
+		return fmt.Errorf("%w: %s reads back changed", errCheckUnusable, t.ID)
 	}
 	if err := fsperm.MkdirAll(filepath.Dir(path)); err != nil {
-		return "", err
+		return err
 	}
-	return t.ID, fsperm.Replace(path, data)
+	return fsperm.Replace(path, data)
 }
 
 func findCheck(dataDir, id string, folders ...string) (*eval.Task, string, error) {
@@ -321,25 +355,33 @@ func findCheck(dataDir, id string, folders ...string) (*eval.Task, string, error
 	return nil, "", errors.Join(append([]error{fmt.Errorf("there is no check %q in %s", id, strings.Join(folders, " or "))}, unreadable...)...)
 }
 
-func moveCheck(w io.Writer, dataDir, id, to string, from ...string) error {
+func shiftCheck(dataDir, id, to string, from ...string) (*eval.Task, error) {
 	t, _, err := findCheck(dataDir, id, from...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dst := checkFile(dataDir, to, t.ID)
 	if _, err := os.Lstat(dst); err == nil {
-		return fmt.Errorf("%s is already there", dst)
+		return nil, fmt.Errorf("%s is already there", dst)
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
 	if err := fsperm.MkdirAll(filepath.Dir(dst)); err != nil {
-		return err
+		return nil, err
 	}
-	if err := moveCheckFiles(t, dst); err != nil {
+	return t, moveCheckFiles(t, dst)
+}
+
+func moveCheck(w io.Writer, dataDir, id, to string, from ...string) error {
+	t, err := shiftCheck(dataDir, id, to, from...)
+	if err != nil {
 		return err
 	}
 	if to == checksOwn {
 		fmt.Fprintf(w, "accepted %s: it runs with `tenant eval --subset own` and when a skill is measured\n", t.ID)
+		if t.Origin == originIntake {
+			return retireIntake(w, dataDir, t.ID)
+		}
 		return nil
 	}
 	fmt.Fprintf(w, "dismissed %s\n", t.ID)

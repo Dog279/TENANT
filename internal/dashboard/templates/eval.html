@@ -89,14 +89,18 @@
 {{end}}
 
 {{with .Checks}}
-<div class="card"{{if and .Drafting (not $.Measuring) (not $.Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+<div class="card"{{if and .Busy (not $.Measuring) (not $.Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
   <div class="card-head">Checks from your work{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
   <div class="cronactions">
     <form method="POST" action="/eval/check/draft" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/draft', {contentType:'form', retryMaxCount:0})">
-      <button type="submit" class="btn sm"{{if .Drafting}} disabled{{end}}>Draft from good answers</button>
+      <button type="submit" class="btn sm"{{if .Busy}} disabled{{end}}>Draft from good answers</button>
+    </form>
+    <form method="POST" action="/eval/check/intake" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/intake', {contentType:'form', retryMaxCount:0})">
+      <button type="submit" class="btn sm"{{if .Busy}} disabled{{end}}>Take in today's work</button>
     </form>
     {{if .Drafting}}<span class="loading">Drafting</span>{{end}}
-    {{if .Drafted}}<span class="dim">{{.Drafted}}</span>{{end}}
+    {{if .TakingIn}}<span class="loading">Taking in</span>{{end}}
+    {{if .Done}}<span class="dim">{{.Done}}</span>{{end}}
     {{if .Failed}}<span class="risk">{{visibleText .Failed}}</span>{{end}}
   </div>
   {{range .Checks}}
@@ -132,7 +136,7 @@
 {{end}}
 
 {{with .Loops}}
-<div class="card"{{if and .Running (not $.Measuring) (not $.Sched.Running) (not (and $.Checks $.Checks.Drafting))}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+<div class="card"{{if and .Running (not $.Measuring) (not $.Sched.Running) (not (and $.Checks $.Checks.Busy))}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
   <div class="card-head">Improvement loops{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
   <div class="cronactions">
     <form method="POST" action="/eval/loop/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/loop/run', {contentType:'form', retryMaxCount:0})">

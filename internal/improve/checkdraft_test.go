@@ -47,3 +47,32 @@ func TestDraftCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestJobCheck_SharesTheDraftsSelfContainedDecision(t *testing.T) {
+	for _, tc := range []struct {
+		name, reply, finish string
+		want                JobVerdict
+		unreadable          bool
+	}{
+		{"self-contained", `{"self_contained":true,"why_not":""}`, "stop", JobVerdict{SelfContained: true}, false},
+		{"not self-contained", "```json\n" + `{"self_contained":false,"why_not":"It leans on an earlier file."}` + "\n```", "stop", JobVerdict{WhyNot: "It leans on an earlier file."}, false},
+		{"no decision", `{"why_not":""}`, "stop", JobVerdict{}, true},
+		{"cut off", `{"self_contained":true}`, "length", JobVerdict{}, true},
+		{"prose", "Sure.", "stop", JobVerdict{}, true},
+	} {
+		llm := testllm.New()
+		llm.GenerateFn = func(context.Context, model.GenerateRequest) (*model.GenerateResponse, error) {
+			return &model.GenerateResponse{Text: tc.reply, FinishReason: tc.finish}, nil
+		}
+		v, err := JobCheck(context.Background(), llm, "find the leak", "the seal")
+		if v != tc.want || errors.Is(err, ErrDraftUnreadable) != tc.unreadable || (err != nil) != tc.unreadable {
+			t.Errorf("%s: %+v, %v", tc.name, v, err)
+		}
+		if msgs := llm.Generated[0].Messages; !strings.Contains(msgs[1].Content, "find the leak") || !strings.Contains(msgs[1].Content, "the seal") {
+			t.Errorf("%s: the model was shown %s", tc.name, msgs[1].Content)
+		}
+	}
+	if !strings.Contains(jobSystem, selfContainedRule) || !strings.Contains(draftSystem, selfContainedRule) || strings.Contains(jobSchema, "points") {
+		t.Error("both calls must ask the same question, and the job check must ask for no points")
+	}
+}

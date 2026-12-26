@@ -45,6 +45,8 @@ type Case struct {
 	Tokens   int
 	Seconds  int
 	Weight   int
+	Trouble  bool
+	Tools    []string
 }
 
 type Evidence struct {
@@ -53,12 +55,18 @@ type Evidence struct {
 	AgentID  string
 	Scan     int
 	Max      int
+	Since    time.Time
 	Bodies   bool
 }
 
 func (c *Case) flag(weight int, signal string) {
 	c.Weight += weight
 	c.Signals = append(c.Signals, signal)
+}
+
+func (c *Case) trouble(weight int, signal string) {
+	c.Trouble = true
+	c.flag(weight, signal)
 }
 
 func (e Evidence) Collect(ctx context.Context) ([]Case, error) {
@@ -69,6 +77,7 @@ func (e Evidence) Collect(ctx context.Context) ([]Case, error) {
 	if err != nil {
 		return nil, fmt.Errorf("evidence: recent turns: %w", err)
 	}
+	eps = slices.DeleteFunc(eps, func(ep *episodic.Episode) bool { return ep.Timestamp.Before(e.Since) })
 	if len(eps) == 0 {
 		return nil, nil
 	}
@@ -110,7 +119,7 @@ func (e Evidence) caseFor(ctx context.Context, ep *episodic.Episode, kids map[st
 	c := Case{RunID: ep.SourceRunID, At: ep.Timestamp, Prompt: ep.Prompt, Answer: ep.Response}
 	switch ep.UserFeedback {
 	case episodic.FeedbackUndo:
-		c.flag(6, "the operator marked this turn bad")
+		c.trouble(6, "the operator marked this turn bad")
 	case episodic.FeedbackAck:
 		c.flag(1, "the operator marked this turn good")
 	}
@@ -127,7 +136,7 @@ func (e Evidence) caseFor(ctx context.Context, ep *episodic.Episode, kids map[st
 
 func (c Case) withoutRun(ep *episodic.Episode) Case {
 	if ep.Outcome == episodic.OutcomeError {
-		c.flag(5, "the turn ended in an error")
+		c.trouble(5, "the turn ended in an error")
 	}
 	return c
 }
@@ -138,19 +147,22 @@ func (c *Case) addRun(run runtrace.Run, kids []runtrace.Brief, bodies bool) {
 	c.Seconds = int(run.LatencyMS / 1000)
 	switch run.Outcome {
 	case "error":
-		c.flag(5, "the run failed ("+cmp.Or(run.ErrorClass, "error")+")")
+		c.trouble(5, "the run failed ("+cmp.Or(run.ErrorClass, "error")+")")
 	case "partial":
-		c.flag(3, "the answer was cut short")
+		c.trouble(3, "the answer was cut short")
 	}
 	switch v := run.Verdict; {
 	case v == nil || !v.Task:
 	case v.Done:
 		c.flag(0, "graded done")
 	default:
-		c.flag(4, "graded not done ("+cmp.Or(v.Summary, "no reason kept")+")")
+		c.trouble(4, "graded not done ("+cmp.Or(v.Summary, "no reason kept")+")")
 	}
 	failed, denied := 0, 0
 	for _, tc := range run.ToolCalls {
+		if !slices.Contains(c.Tools, tc.Name) {
+			c.Tools = append(c.Tools, tc.Name)
+		}
 		switch tc.Outcome {
 		case "success":
 		case "denied":
@@ -160,10 +172,10 @@ func (c *Case) addRun(run runtrace.Run, kids []runtrace.Brief, bodies bool) {
 		}
 	}
 	if failed > 0 {
-		c.flag(min(failed, 3), fmt.Sprintf("tool calls failed: %d of %d", failed, len(run.ToolCalls)))
+		c.trouble(min(failed, 3), fmt.Sprintf("tool calls failed: %d of %d", failed, len(run.ToolCalls)))
 	}
 	if denied > 0 {
-		c.flag(2, fmt.Sprintf("tool calls denied: %d", denied))
+		c.trouble(2, fmt.Sprintf("tool calls denied: %d", denied))
 	}
 	if n, worst := slowCalls(run.ToolCalls); n > 0 {
 		c.flag(1, fmt.Sprintf("slow tool calls: %d took over %s (the longest: %s, %s)", n, evidenceSlow, worst.Name, took(worst).Round(time.Second)))
@@ -176,7 +188,7 @@ func (c *Case) addRun(run runtrace.Run, kids []runtrace.Brief, bodies bool) {
 	}
 	switch {
 	case kidsFailed > 0:
-		c.flag(2, fmt.Sprintf("sub-agents failed: %d of %d", kidsFailed, len(kids)))
+		c.trouble(2, fmt.Sprintf("sub-agents failed: %d of %d", kidsFailed, len(kids)))
 	case len(kids) > 0:
 		c.flag(0, fmt.Sprintf("sub-agents: %d", len(kids)))
 	}

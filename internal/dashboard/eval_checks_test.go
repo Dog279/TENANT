@@ -41,6 +41,14 @@ func (f *fakeCheckEvalCtl) DraftChecks() (string, error) {
 	return "Drafting from your good answers.", nil
 }
 
+func (f *fakeCheckEvalCtl) IntakeChecks() (string, error) {
+	if f.view.Busy() {
+		return "", PlainError("Already taking in work.")
+	}
+	f.view.TakingIn = true
+	return "Taking in today's work.", nil
+}
+
 func checksCtl(rows ...OwnCheckView) *fakeCheckEvalCtl {
 	return &fakeCheckEvalCtl{fakeEvalCtl: fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}, view: &OwnChecksView{Checks: rows}}
 }
@@ -113,10 +121,27 @@ func TestEval_CheckDraft_ShowsTheRunAndThenItsResult(t *testing.T) {
 	wantAll(t, body, "Drafting from your good answers.", `<span class="loading">Drafting</span>`, "disabled>Draft from good answers</button>", reload)
 	inlineError(t, s, "/eval/check/draft", nil, "eval-body", "Already drafting.")
 
-	ev.view = &OwnChecksView{Drafted: "2 drafted, 1 not drafted", Failed: "the model did not answer"}
+	ev.view = &OwnChecksView{Done: "2 drafted, 1 not drafted", Failed: "the model did not answer"}
 	body = get(t, s, "/eval").Body.String()
 	wantAll(t, body, "2 drafted, 1 not drafted", "the model did not answer", `class="btn sm">Draft from good answers</button>`)
 	if strings.Contains(body, reload) || strings.Contains(body, `>Drafting</span>`) {
 		t.Error("the card still says it is drafting")
+	}
+}
+
+func TestEval_CheckIntake_ShowsTheRunAndThenItsResult(t *testing.T) {
+	const reload = `data-on-interval__duration.20s="window.location.reload()"`
+	ev := checksCtl(OwnCheckView{ID: "own-c", Title: "Compare the three quotes", Request: "Compare the three quotes"})
+	s := qualityWithSkills(ev, nil)
+	body := inlineAnswer(t, s, "/eval/check/intake", nil, "eval-body")
+	wantAll(t, body, `<span class="loading">Taking in</span>`, "disabled>Draft from good answers</button>", "disabled>Take in today's work</button>", reload,
+		"Compare the three quotes", `<div class="dim">Judged by comparison</div>`)
+	inlineError(t, s, "/eval/check/intake", nil, "eval-body", "Already taking in work.")
+
+	ev.view.TakingIn, ev.view.Done = false, "3 taken in, 2 skipped"
+	body = get(t, s, "/eval").Body.String()
+	wantAll(t, body, "3 taken in, 2 skipped", `class="btn sm">Take in today's work</button>`)
+	if strings.Contains(body, reload) {
+		t.Error("the card still reloads")
 	}
 }

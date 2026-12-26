@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"tenant/internal/memory/episodic"
 	"tenant/internal/runtrace"
@@ -106,6 +107,28 @@ func TestEvidence_PutsTroubleFirstAndJoinsTheRunRecord(t *testing.T) {
 		if !strings.Contains(out, s) {
 			t.Errorf("the evidence lacks %q:\n%s", s, out)
 		}
+	}
+}
+
+func TestEvidence_NamesEveryToolAndTellsTroubleFromAGoodMark(t *testing.T) {
+	es, rs := evidenceStores(t)
+	addTurn(t, es, "clean the work folder", "r-clean", "")
+	addTurn(t, es, "summarise the report", "", episodic.FeedbackAck)
+	troubledRun(t, rs)
+	e := Evidence{Episodic: es, Runs: rs, AgentID: "main", Since: time.Now().Add(-time.Hour)}
+	cases, err := e.Collect(context.Background())
+	if err != nil || len(cases) != 2 {
+		t.Fatalf("%d cases, %v", len(cases), err)
+	}
+	if c := cases[0]; !c.Trouble || fmt.Sprint(c.Tools) != "[os_list_dir os_exec]" {
+		t.Errorf("the failed turn: trouble %v, tools %v", c.Trouble, c.Tools)
+	}
+	if cases[1].Trouble {
+		t.Error("a turn marked good is not in trouble")
+	}
+	e.Since = time.Now().Add(time.Hour)
+	if cases, err := e.Collect(context.Background()); err != nil || len(cases) != 0 {
+		t.Errorf("turns before Since were collected: %d, %v", len(cases), err)
 	}
 }
 
