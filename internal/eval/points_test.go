@@ -103,9 +103,12 @@ func TestGradePoints_ReadsOneVerdictForEachPoint(t *testing.T) {
 	good := `{"points":[{"n":2,"passed":false,"why":"no cost is given"},{"n":1,"passed":true,"why":"it names the valve"}]}`
 	for _, tc := range []struct{ name, reply, wantErr string }{
 		{"in any order", good, ""},
-		{"wrong count", `{"points":[{"n":1,"passed":true}]}`, "judges 1 points, want 2"},
-		{"twice the same", `{"points":[{"n":1,"passed":true},{"n":1,"passed":true}]}`, "point 1 twice"},
-		{"out of range", `{"points":[{"n":1,"passed":true},{"n":3,"passed":true}]}`, "point 3 of 2"},
+		{"a point nobody asked about", strings.Replace(good, "]}", `,{"n":3,"passed":true,"why":"extra"}]}`, 1), ""},
+		{"one point twice, the same way", strings.Replace(good, "]}", `,{"n":2,"passed":false,"why":"again"}]}`, 1), ""},
+		{"one point twice, differently", strings.Replace(good, "]}", `,{"n":1,"passed":false}]}`, 1), "point 1 twice, differently"},
+		{"a point short", `{"points":[{"n":1,"passed":true}]}`, "no verdict on point 2 of 2"},
+		{"a point short, one twice", `{"points":[{"n":1,"passed":true},{"n":1,"passed":true}]}`, "no verdict on point 2 of 2"},
+		{"a point short, one out of range", `{"points":[{"n":1,"passed":true},{"n":3,"passed":true}]}`, "no verdict on point 2 of 2"},
 		{"no verdict", `{"points":[{"n":1,"passed":true},{"n":2}]}`, "no verdict on point 2"},
 		{"unfinished", `{"points":[{"n":1,"passed":true},{"n":2,"pas`, "not the JSON asked for"},
 		{"prose", "Both are fine.", "no JSON"},

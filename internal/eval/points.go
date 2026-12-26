@@ -134,20 +134,24 @@ func parsePoints(raw string, points []string) ([]PointResult, error) {
 	if err := json.Unmarshal([]byte(raw[start:end+1]), &reply); err != nil {
 		return nil, fmt.Errorf("judge: the reply is not the JSON asked for: %w", err)
 	}
-	if len(reply.Points) != len(points) {
-		return nil, fmt.Errorf("judge: the reply judges %d points, want %d", len(reply.Points), len(points))
-	}
 	out := make([]PointResult, len(points))
 	for _, p := range reply.Points {
 		switch {
 		case p.N < 1 || p.N > len(points):
-			return nil, fmt.Errorf("judge: the reply judges point %d of %d", p.N, len(points))
-		case out[p.N-1].Point != "":
-			return nil, fmt.Errorf("judge: the reply judges point %d twice", p.N)
+			continue
 		case p.Passed == nil:
 			return nil, fmt.Errorf("judge: the reply gives no verdict on point %d", p.N)
+		case out[p.N-1].Point != "" && out[p.N-1].Passed != *p.Passed:
+			return nil, fmt.Errorf("judge: the reply judges point %d twice, differently", p.N)
+		case out[p.N-1].Point != "":
+			continue
 		}
 		out[p.N-1] = PointResult{Point: points[p.N-1], Passed: *p.Passed, Why: p.Why}
+	}
+	for i, p := range out {
+		if p.Point == "" {
+			return nil, fmt.Errorf("judge: the reply gives no verdict on point %d of %d", i+1, len(points))
+		}
 	}
 	return out, nil
 }

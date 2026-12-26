@@ -173,20 +173,38 @@ INSTRUCTIONS:
 func (j *LLMJudge) GradeWork(ctx context.Context, t *Task, response string, files []RenderedFile) ([]PointResult, error) {
 	shown := renderFiles(files)
 	var out []PointResult
-	for batch := range slices.Chunk(t.Expected.Points, workPointsPerCall) {
+	ask := func(batch []string) ([]PointResult, error) {
 		prompt := strings.NewReplacer(
 			"{{TASK_PROMPT}}", t.Prompt,
 			"{{RESPONSE}}", response,
 			"{{FILES}}", shown,
 			"{{POINTS}}", numberPoints(batch),
 		).Replace(WorkPointsPrompt)
-		got, err := j.askPoints(ctx, prompt, batch)
+		return j.askPoints(ctx, prompt, batch)
+	}
+	for batch := range slices.Chunk(t.Expected.Points, workPointsPerCall) {
+		got, err := ask(batch)
+		if err != nil && len(batch) > 1 && ctx.Err() == nil {
+			got, err = inHalves(batch, ask)
+		}
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, got...)
 	}
 	return out, nil
+}
+
+func inHalves(batch []string, ask func([]string) ([]PointResult, error)) ([]PointResult, error) {
+	first, err := ask(batch[:len(batch)/2])
+	if err != nil {
+		return nil, err
+	}
+	second, err := ask(batch[len(batch)/2:])
+	if err != nil {
+		return nil, err
+	}
+	return append(first, second...), nil
 }
 
 func renderFiles(files []RenderedFile) string {

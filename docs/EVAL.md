@@ -381,8 +381,10 @@ expected:
   formula, and a date as its number. The grader sees at most 200,000 characters of a file and
   600,000 in all, in name order, and is told where a file was cut.
 - Points are optional: without them the check is [judged by comparison](#checks-without-points).
-- It takes up to 60 points, graded twelve at a time against the same files. If one of those calls
-  gives no usable verdict, the whole check is ungraded.
+- It takes up to 60 points, graded twelve at a time against the same files. A reply that also judges a
+  point nobody asked about, or judges one point twice the same way, is still used. If a call gives no
+  usable verdict, those twelve are asked again as two sixes; only when that fails too is the whole
+  check ungraded.
 - A run that delivers no files, or goes past its time limit, fails every point. A run that ends with
   an error or cannot start (the model endpoint went down, say) leaves the check ungraded, class
   `run` or the kind of outage, and out of every comparison.

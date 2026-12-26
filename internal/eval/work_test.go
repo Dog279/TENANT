@@ -176,15 +176,16 @@ func TestRunWork_OneAtATime(t *testing.T) {
 
 type workLLM struct {
 	scriptedLLM
-	prompts []string
-	failAt  int
+	prompts  []string
+	failAt   int
+	failFull bool
 }
 
 func (w *workLLM) Generate(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
 	w.prompts = append(w.prompts, req.Messages[0].Content)
 	_, list, _ := strings.Cut(req.Messages[0].Content, "\nPOINTS:\n")
 	list, _, _ = strings.Cut(list, "\n\nINSTRUCTIONS:")
-	if w.failAt > 0 && len(w.prompts) >= w.failAt {
+	if w.failAt > 0 && len(w.prompts) >= w.failAt || w.failFull && strings.Count(list, "\n") == workPointsPerCall-1 {
 		return &model.GenerateResponse{Text: "no idea"}, nil
 	}
 	var entries []string
@@ -214,6 +215,11 @@ func TestGradeWork_TwelvePointsACall(t *testing.T) {
 	h.Grader = &LLMJudge{LLM: &workLLM{failAt: 2}}
 	if res := h.runOne(context.Background(), workTask(25)); !res.Ungraded || res.Points != nil || res.Score != 0 {
 		t.Fatalf("one bad call = %+v", res)
+	}
+	halves := &workLLM{failFull: true}
+	h.Grader = &LLMJudge{LLM: halves}
+	if res := h.runOne(context.Background(), workTask(25)); res.Ungraded || len(res.Points) != 25 || res.Points[6].Point != "fact 7 is named" || len(halves.prompts) != 9 {
+		t.Fatalf("a batch that only works in halves = %d calls, %+v", len(halves.prompts), res)
 	}
 }
 
