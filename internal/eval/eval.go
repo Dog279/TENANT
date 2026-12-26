@@ -25,6 +25,8 @@ type Harness struct {
 
 	AgentFactory AgentFactory
 
+	WorkRunner WorkRunner
+
 	Grader Grader
 
 	RouteClassifier route.Classifier
@@ -205,6 +207,10 @@ func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {
 	case ModeFixture:
 		res = ScoreFixture(t)
 	case ModeLive:
+		if t.Work != nil {
+			res = h.runWork(ctx, t)
+			break
+		}
 		if missing := h.missingTool(t); missing != "" {
 			res = TaskResult{
 				TaskID:     t.ID,

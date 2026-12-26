@@ -361,6 +361,12 @@ Releases page.
   was building were never delivered. The orchestrator is now told which helpers are still
   working and asked to wait for them or cancel them, up to three times, before its answer
   is taken as final.
+- **A quality check can be graded on the files a run delivers.** A check of your own can have a
+  `work` block: a folder of source files beside it and a time limit of its own (four hours
+  unless set). Its points, up to 60, are graded against the delivered files, read as text
+  (workbooks, Word documents, CSV and other plain text), and the report says how many files
+  there were. The runner that does the work is not in yet, so for now such a check is
+  skipped, and the report gives the reason for every skipped check.
 - **Checks from your own work on the Quality page.** A new card under Skills lists the
   proposed and live checks with their points and full requests, with Accept and Dismiss in
   the row. "Draft from good answers" does what `tenant improve check draft --marked` does, in

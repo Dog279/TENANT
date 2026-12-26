@@ -223,7 +223,8 @@ them. A check of your own is one request you really made, with a list of points.
 A **point** is one specific statement that is true of a good answer: a fact, a figure, a finding,
 a decision, a step taken. The model that grades answers PASS or FAIL for each point, all points
 in one call, and says what it found. The score is the share of points that passed, and the check
-passes when all do. A task has `expected.points` (1 to 20) or `expected.rubric`, not both. A
+passes when all do. A task has `expected.points` (1 to 20; up to 60 with
+`work`, see below) or `expected.rubric`, not both. A
 reply that is cut off, or that does not judge every point exactly once, leaves the check
 ungraded; a verdict is never guessed.
 
@@ -256,6 +257,42 @@ ungraded; a verdict is never guessed.
 - A file that cannot be used is skipped with a note; the other checks still run.
 - The agent's file tools cannot read `<data>/eval-checks`, in a check run or at any other
   time, so a check cannot be passed by reading its own points.
+
+### Checks that do real work
+
+Some work ends in files (a workbook, a memo, a CSV) and not in an answer. A check with a `work`
+block is graded on the files the run delivers; the final answer is only context for the grader.
+
+```yaml
+id: own-close-march
+category: own
+subset: own
+mode: live
+prompt: "Reconcile the March ledger and write the memo."
+work:
+  files: close-march       # a folder beside this file with the source files; optional
+  timeout_minutes: 120     # default 240, at most 1440
+expected:
+  points:
+    - "The workbook has a sheet that lists every unmatched entry."
+    - "The memo gives the total difference as 4,310.22."
+```
+
+- `files` is a plain folder name, never a path. A check whose folder is missing is reported as a
+  file that cannot be used.
+- The time limit is for the work, not the grading, and `--task-timeout` does not change it.
+- The files are read as text: `.xlsx`, `.xlsm`, `.docx`, `.csv`, `.tsv`, `.md`, `.txt`, `.json`,
+  `.yaml`, `.yml`, `.py`, `.html`, `.xml` and `.log`. Any other kind (a PDF, slides, a picture) is
+  only listed by name. A cell shows its stored value: a formula with no stored value shows as the
+  formula, and a date as its number. The grader sees at most 200,000 characters of a file and
+  600,000 in all, in name order, and is told where a file was cut.
+- It takes 1 to 60 points, graded twelve at a time against the same files. If one of those calls
+  gives no usable verdict, the whole check is ungraded.
+- A run that delivers no files fails every point.
+- `must_call`, `must_not_call`, `response_substring_any`, `final_state` and `rubric` cannot be used
+  with `work`.
+- It runs only when a runner for such work is switched on, and is skipped otherwise. This version
+  has no switch yet: it arrives with the runner.
 
 ## Interpreting baseline.json
 

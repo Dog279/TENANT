@@ -26,6 +26,9 @@ func LoadOwnTask(data []byte, path string) (*Task, error) {
 	if t.Subset != SubsetOwn || t.Mode != ModeLive || !ownTaskID.MatchString(t.ID) {
 		return nil, fmt.Errorf("eval: %s: an own check needs subset own, mode live and an id that starts with own- and holds only letters, digits, dots, dashes and underscores", path)
 	}
+	if err := t.checkWorkDir(); err != nil {
+		return nil, err
+	}
 	return t, nil
 }
 

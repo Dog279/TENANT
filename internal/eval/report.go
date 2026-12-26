@@ -26,6 +26,12 @@ func WriteTerminal(w io.Writer, rep *Report) {
 		if len(r.Points) > 0 {
 			fmt.Fprintf(w, "    └─ points %d/%d\n", passedPoints(r.Points), len(r.Points))
 		}
+		if len(r.Delivered) > 0 {
+			fmt.Fprintf(w, "    └─ delivered %d files\n", len(r.Delivered))
+		}
+		if r.SkipReason != "" {
+			fmt.Fprintf(w, "    └─ skipped: %s\n", r.SkipReason)
+		}
 		for _, f := range r.Failures {
 			fmt.Fprintf(w, "    └─ %s\n", f)
 		}
@@ -57,7 +63,7 @@ func WriteTerminal(w io.Writer, rep *Report) {
 		fmt.Fprintf(w, "   Ungraded: %d (judge unusable — excluded)", n)
 	}
 	if n := rep.Aggregates.SkippedCount; n > 0 {
-		fmt.Fprintf(w, "   Skipped: %d (tools unavailable — excluded)", n)
+		fmt.Fprintf(w, "   Skipped: %d (excluded)", n)
 	}
 	fmt.Fprintln(w)
 }

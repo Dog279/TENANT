@@ -26,6 +26,7 @@ var rules = []rule{
 	{Pkg: "internal/secrets", Notes: "leaf"},
 	{Pkg: "internal/datalock", Notes: "leaf"},
 	{Pkg: "internal/httplimits", Notes: "leaf"},
+	{Pkg: "internal/docrender", Notes: "leaf: a document (xlsx, docx, plain text) as text for a model to read"},
 	{Pkg: "internal/cnsa", Notes: "leaf: the one TLS profile of every Fleet and Peer connection (TLS 1.3, AES-256-GCM, ML-KEM-1024, ML-DSA-87), and the check that a connection got it"},
 	{Pkg: "internal/version", Notes: "leaf"},
 	{Pkg: "internal/procprotect", Notes: "leaf: asks the operating system to keep other programs out of the process"},

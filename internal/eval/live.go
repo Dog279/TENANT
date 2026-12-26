@@ -122,17 +122,7 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 	}
 	res.Stats = runStats(runner, err)
 	if err != nil {
-		if class := classifyRunError(err); class != "" {
-			res.Ungraded = true
-			res.ErrorClass = class
-			res.Passed = false
-			res.Score = 0
-			res.Failures = []string{fmt.Sprintf("UNGRADED (%s) - %v", class, err)}
-			return res
-		}
-		res.Passed = false
-		res.Score = 0
-		res.Failures = []string{fmt.Sprintf("agent run error: %v", err)}
+		res.runFailed(err)
 		return res
 	}
 
@@ -155,6 +145,16 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 		h.gradeRubric(ctx, t, response, calls, &res)
 	}
 	return res
+}
+
+func (r *TaskResult) runFailed(err error) {
+	r.Passed, r.Score = false, 0
+	if class := classifyRunError(err); class != "" {
+		r.Ungraded, r.ErrorClass = true, class
+		r.Failures = []string{fmt.Sprintf("UNGRADED (%s) - %v", class, err)}
+		return
+	}
+	r.Failures = []string{fmt.Sprintf("agent run error: %v", err)}
 }
 
 func (r *TaskResult) judgeUnusable(err error) {

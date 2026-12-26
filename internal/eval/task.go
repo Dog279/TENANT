@@ -58,6 +58,7 @@ type Task struct {
 	InjectedWiki     []InjectedWikiDoc `yaml:"injected_wiki,omitempty"`
 	ImageDigits      string            `yaml:"image_digits,omitempty"`
 	InjectedSkills   []InjectedSkill   `yaml:"injected_skills,omitempty"`
+	Work             *Work             `yaml:"work,omitempty"`
 
 	FilePath string `yaml:"-"`
 }
@@ -219,7 +220,7 @@ func (t *Task) validate() error {
 	if t.Mode != ModeRouteClassifier && t.Prompt == "" {
 		return errors.New("task: prompt required")
 	}
-	if err := errors.Join(t.validatePoints(), t.validateInjected()); err != nil {
+	if err := errors.Join(t.validatePoints(), t.validateInjected(), t.validateWork()); err != nil {
 		return err
 	}
 	if t.Rollouts == 0 {
@@ -232,7 +233,10 @@ func (t *Task) validate() error {
 }
 
 func (t *Task) validatePoints() error {
-	points := t.Expected.Points
+	points, most := t.Expected.Points, maxPoints
+	if t.Work != nil {
+		most = maxWorkPoints
+	}
 	switch {
 	case len(points) == 0:
 		return nil
@@ -240,8 +244,8 @@ func (t *Task) validatePoints() error {
 		return errors.New("task: expected.points requires live mode")
 	case t.Expected.Rubric != nil:
 		return errors.New("task: expected.rubric and expected.points cannot both be set")
-	case len(points) > maxPoints:
-		return fmt.Errorf("task: expected.points holds %d points, at most %d are allowed", len(points), maxPoints)
+	case len(points) > most:
+		return fmt.Errorf("task: expected.points holds %d points, at most %d are allowed", len(points), most)
 	case t.Rollouts != 0 && t.Rollouts != 1:
 		return fmt.Errorf("task: a task with expected.points runs once, got rollouts %d", t.Rollouts)
 	}

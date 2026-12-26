@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-25; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-26; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
-| Go packages | 112 |
-| Go files | 1,945 |
-| Test files | 1,024 |
-| Production Go LOC | 212,856 |
-| Test Go LOC | 235,571 |
+| Go packages | 113 |
+| Go files | 1,980 |
+| Test files | 1,045 |
+| Production Go LOC | 216,378 |
+| Test Go LOC | 238,671 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -137,6 +137,7 @@ generated from `internal/archtest/rules.go`, and
 | `internal/secrets` | nothing in the module | leaf |
 | `internal/datalock` | nothing in the module | leaf |
 | `internal/httplimits` | nothing in the module | leaf |
+| `internal/docrender` | nothing in the module | leaf: a document (xlsx, docx, plain text) as text for a model to read |
 | `internal/cnsa` | nothing in the module | leaf: the one TLS profile of every Fleet and Peer connection (TLS 1.3, AES-256-GCM, ML-KEM-1024, ML-DSA-87), and the check that a connection got it |
 | `internal/version` | nothing in the module | leaf |
 | `internal/procprotect` | nothing in the module | leaf: asks the operating system to keep other programs out of the process |

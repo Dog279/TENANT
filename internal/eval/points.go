@@ -44,12 +44,16 @@ INSTRUCTIONS:
 - Do not include markdown fences, prefixes, or commentary outside the JSON.`
 
 func (j *LLMJudge) GradePoints(ctx context.Context, t *Task, response string, calls []FixtureToolCall) ([]PointResult, error) {
+	return j.askPoints(ctx, renderPointsPrompt(t, response, calls), t.Expected.Points)
+}
+
+func (j *LLMJudge) askPoints(ctx context.Context, prompt string, points []string) ([]PointResult, error) {
 	var out []PointResult
-	err := j.ask(ctx, renderPointsPrompt(t, response, calls), func(resp *model.GenerateResponse) (perr error) {
+	err := j.ask(ctx, prompt, func(resp *model.GenerateResponse) (perr error) {
 		if resp.FinishReason == "length" {
 			return errors.New("judge: the reply was cut off before it was finished")
 		}
-		out, perr = parsePoints(resp.Text, t.Expected.Points)
+		out, perr = parsePoints(resp.Text, points)
 		return perr
 	})
 	if err != nil {
@@ -58,16 +62,20 @@ func (j *LLMJudge) GradePoints(ctx context.Context, t *Task, response string, ca
 	return out, nil
 }
 
-func renderPointsPrompt(t *Task, response string, calls []FixtureToolCall) string {
-	var points strings.Builder
-	for i, p := range t.Expected.Points {
-		fmt.Fprintf(&points, "%d. %s\n", i+1, strings.Join(strings.Fields(p), " "))
+func numberPoints(points []string) string {
+	var b strings.Builder
+	for i, p := range points {
+		fmt.Fprintf(&b, "%d. %s\n", i+1, strings.Join(strings.Fields(p), " "))
 	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func renderPointsPrompt(t *Task, response string, calls []FixtureToolCall) string {
 	return strings.NewReplacer(
 		"{{TASK_PROMPT}}", t.Prompt,
 		"{{RESPONSE}}", response,
 		"{{TOOL_CALLS}}", renderCalls(calls),
-		"{{POINTS}}", strings.TrimRight(points.String(), "\n"),
+		"{{POINTS}}", numberPoints(t.Expected.Points),
 	).Replace(PointsPrompt)
 }
 
@@ -111,16 +119,20 @@ func (h *Harness) gradePoints(ctx context.Context, t *Task, response string, cal
 		return
 	}
 	points, err := pg.GradePoints(ctx, t, response, calls)
+	res.scorePoints(points, err)
+}
+
+func (r *TaskResult) scorePoints(points []PointResult, err error) {
 	if err != nil {
-		res.judgeUnusable(err)
+		r.judgeUnusable(err)
 		return
 	}
-	res.Points = points
-	res.Passed = passedPoints(points) == len(points)
-	res.Score = 100 * float64(passedPoints(points)) / float64(len(points))
+	r.Points = points
+	r.Passed = passedPoints(points) == len(points)
+	r.Score = 100 * float64(passedPoints(points)) / float64(len(points))
 	for i, p := range points {
 		if !p.Passed {
-			res.Failures = append(res.Failures, fmt.Sprintf("point %d: %s (%s)", i+1, oneLine(p.Point, 100), oneLine(p.Why, 160)))
+			r.Failures = append(r.Failures, fmt.Sprintf("point %d: %s (%s)", i+1, oneLine(p.Point, 100), oneLine(p.Why, 160)))
 		}
 	}
 }
