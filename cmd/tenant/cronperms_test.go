@@ -444,6 +444,7 @@ const cronProbeTool = "probe_write"
 type cronRunLab struct {
 	t       *testing.T
 	target  string
+	data    string
 	engine  *croneng.Engine
 	gate    *execGate
 	offered bool
@@ -482,7 +483,7 @@ func (l *cronRunLab) generate(_ context.Context, req model.GenerateRequest) (*mo
 
 func newCronRunLab(t *testing.T, jobs ...croneng.JobDef) *cronRunLab {
 	t.Helper()
-	l := &cronRunLab{t: t, target: filepath.Join(t.TempDir(), "report.md"), gate: &execGate{}}
+	l := &cronRunLab{t: t, target: filepath.Join(t.TempDir(), "report.md"), data: t.TempDir(), gate: &execGate{}}
 	l.gate.set(true)
 	planner := testllm.New()
 	planner.GenerateFn = l.generate
@@ -495,8 +496,8 @@ func newCronRunLab(t *testing.T, jobs ...croneng.JobDef) *cronRunLab {
 	t.Cleanup(func() { _ = runs.Close() })
 	mux := newToolMux()
 	mux.Add("probe", l)
-	runner, err := buildCronRunner(cronAgentDeps{router: fleetTestRouter(t, planner), soulLive: live, runs: runs,
-		fullReg: mux, fullDisp: mux, log: quietLog, cfgDir: t.TempDir(), dataDir: t.TempDir(), allowExec: l.gate})
+	runner, err := buildCronRunner(cronAgentDeps{router: fleetTestRouter(t, planner, "yes"), soulLive: live, runs: runs,
+		fullReg: mux, fullDisp: mux, log: quietLog, cfgDir: t.TempDir(), dataDir: l.data, allowExec: l.gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,6 +558,30 @@ func TestCronRunUsesTheJobsSettings(t *testing.T) {
 	l.want("write denied by default", map[string]string{"follows": "refused", "own": "allowed", "denied": "refused"})
 	l.defaults(config.CronDefaults{})
 	l.want("execute off by default", map[string]string{"follows": "not offered", "own": "allowed", "denied": "refused"})
+}
+
+func TestCronJobSeesThePictureAToolReturns(t *testing.T) {
+	events := eventtest.Capture(t)
+	l := newCronRunLab(t, croneng.JobDef{ID: "looks", Exec: true})
+	pic := fleetPNG(t, 12, 9, 200)
+	l.called = func(ctx context.Context) { model.AttachImage(ctx, pic, "screen.png") }
+	l.want("a tool returns a picture", map[string]string{"looks": "allowed"})
+	if dropped := eventData(events, "turns", 2110); dropped != nil {
+		t.Errorf("the picture was dropped: %v", dropped)
+	}
+	var seen []model.Image
+	for _, m := range l.asked[len(l.asked)-1] {
+		seen = append(seen, m.Images...)
+	}
+	if len(seen) != 1 {
+		t.Fatalf("the model was handed %d pictures after the tool ran, want 1", len(seen))
+	}
+	if !strings.HasPrefix(seen[0].Path, filepath.Join(l.data, "attachments")+string(filepath.Separator)) {
+		t.Errorf("the picture is kept at %s, want it under the data folder's attachments", seen[0].Path)
+	}
+	if kept, err := os.ReadFile(seen[0].Path); err != nil || !slices.Equal(kept, pic) {
+		t.Errorf("the kept picture is unreadable or changed: %v", err)
+	}
 }
 
 func TestCronShellJobFollowsTheRunCommandsDefault(t *testing.T) {

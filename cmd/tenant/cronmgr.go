@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"tenant/internal/agent"
+	"tenant/internal/attach"
 	"tenant/internal/config"
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
@@ -304,6 +305,10 @@ func notOfferedLine(ctx context.Context, job croneng.Job, full, offered agent.To
 }
 
 func (d cronAgentDeps) agentConfig(id string, reg agent.ToolRegistry, disp agent.ToolDispatcher, suffix string) agent.Config {
+	var pictures *attach.Store
+	if d.dataDir != "" {
+		pictures = attach.NewStore(d.dataDir)
+	}
 	return agent.Config{
 		LazyTools: d.lazyTools,
 		AgentID:   id, Origin: archive.OriginCron, Router: d.router, SoulLive: d.soulLive, Working: working.New(),
@@ -311,7 +316,7 @@ func (d cronAgentDeps) agentConfig(id string, reg agent.ToolRegistry, disp agent
 		Observer:  mirrorObserver(d.events, id, "cron"),
 		Compactor: d.compactor, UserProfile: d.userProfile, SystemPrompt: d.sysPrompt + suffix,
 		RouteHook: d.routeHook, RouteActive: d.routeActive, RouteSticky: d.routeSticky,
-		Stopping: d.stopping,
+		Stopping: d.stopping, Attachments: pictures,
 	}
 }
 

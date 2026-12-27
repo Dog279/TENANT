@@ -474,6 +474,14 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **Fixed: with computer use on, a strict self-hosted model server refused every turn.** A
+  server that checks tool definitions strictly (vLLM with a Mistral model) answered 400 to
+  any request that carried the screen tools, because `desktop_look` was sent with
+  `"required": null`. It is now sent with an empty list.
+- **Fixed: a scheduled job that may use the computer was working blind.** The pictures of the
+  screen never reached the model in a scheduled job: they were dropped with `turns/2110`, "no
+  attachment store on this agent". Scheduled jobs now keep the pictures their tools return in
+  `<data>/attachments`, like a conversation does.
 - **Fixed: on a self-hosted model, a tool that returned nothing could end the turn with
   `400 'content'`.** A tool result with no text was sent to the server without its
   `content` field, and a server that checks the chat format refused the request. The
