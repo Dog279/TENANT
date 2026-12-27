@@ -463,6 +463,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			Observer:   emit,
 		},
 		ConfirmSensitiveEgress: egressConfirm,
+		StaysInternal:          rt.spawnStaysInternal,
 		Logger:                 log.With("source", "turns"),
 		Stream:                 true,
 		Observer:               observeMain,
@@ -517,29 +518,31 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if cronRunner, cerr := buildCronRunner(cronAgentDeps{
-		lazyTools:    launchLazyTools(c.lc),
-		router:       router,
-		soulLive:     soulLive,
-		runs:         st.runs,
-		skills:       skillRetriever{st: skillStore, agentID: c.agent},
-		compactor:    compressor,
-		userProfile:  prof,
-		fullReg:      mainTools,
-		fullDisp:     mainTools,
-		sysPrompt:    sysPrompt,
-		log:          log.With("source", "cron"),
-		routeHook:    routeRT.Hook(),
-		routeActive:  routeRT.Active,
-		routeSticky:  routeRT.Sticky,
-		events:       emit,
-		cfgDir:       c.cfgDir,
-		dataDir:      c.dataDir,
-		allowExec:    cronExecGate,
-		writeRoots:   cronWriteRoots(wikiIx),
-		authProblems: mcpAuthProblemsFn(c.cfgDir, mainTools),
-		violations:   sandboxViolationsSince(hub),
-		ask:          broker.Ask,
-		stopping:     serveStopping.Load,
+		lazyTools:     launchLazyTools(c.lc),
+		router:        router,
+		soulLive:      soulLive,
+		runs:          st.runs,
+		skills:        skillRetriever{st: skillStore, agentID: c.agent},
+		compactor:     compressor,
+		userProfile:   prof,
+		fullReg:       mainTools,
+		fullDisp:      mainTools,
+		staysInternal: rt.spawnStaysInternal,
+		sysPrompt:     sysPrompt,
+		log:           log.With("source", "cron"),
+		routeHook:     routeRT.Hook(),
+		routeActive:   routeRT.Active,
+		routeSticky:   routeRT.Sticky,
+		events:        emit,
+		cfgDir:        c.cfgDir,
+		dataDir:       c.dataDir,
+		allowExec:     cronExecGate,
+		writeRoots:    cronWriteRoots(wikiIx),
+		setups:        newCronSetups(c, skillStore),
+		authProblems:  mcpAuthProblemsFn(c.cfgDir, mainTools),
+		violations:    sandboxViolationsSince(hub),
+		ask:           broker.Ask,
+		stopping:      serveStopping.Load,
 	}); cerr != nil {
 		pushSys("cron: disabled (" + cerr.Error() + ")")
 	} else {
@@ -557,12 +560,8 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 			},
 		})
 		cronEngine.SetNotify(deliver.cronRun)
-		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, func(on bool) error {
-			if c.lc == nil {
-				return nil
-			}
-			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
-		})
+		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, cronSaveExec(c.cfgDir, c.lc))
+		cronMgr.useImprove(c, skillStore, st.runs, router)
 		cronMgr.usePerms(c.cfgDir, c.lc)
 		cronMgr.named = cronSecretNames(c, pf)
 		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
@@ -655,7 +654,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 
 	evalProg := &evalProgress{}
 	sched, evalSched := buildServeImprove(ctx, serveImproveDeps{
-		c: c, pf: pf, on: *selfImprove, router: router, distiller: distiller, distillJob: distillJob,
+		c: c, pf: pf, on: *selfImprove, router: router, soulLive: soulLive, distiller: distiller, distillJob: distillJob,
 		skills: skillStore, embedder: skEmb, stores: st, sme: smeStore, smeLive: smeLive, refreshProfile: refreshProfile,
 		degraded: degraded, feed: sysCh, distillEvery: *distillEvery, profileEvery: *profileEvery,
 		evalEvery: *evalEvery, evalEverySet: fsVisited(fs, "eval-every"), log: log.With("source", "improve"),
@@ -664,7 +663,7 @@ func serveOnce(ctx context.Context, args []string) (err error) {
 	if sched != nil {
 		life.StartFunc(lifecycle.Drain, "improve scheduler", lifecycle.Subsystem, "improve", sched.Stop)
 	}
-	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, prog: evalProg}
+	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, prog: evalProg, effects: &skillEffects{c: c, pf: pf, st: skillStore, prog: evalProg, base: ctx}, checks: newOwnChecks(ctx, c, pf, st, router, log), loops: newDashLoops(ctx, c, pf, skillStore, router, soulLive, log)}
 	dashMgr.mcp = dashMCP{m: mcpCtl}
 	dashMgr.integrations = dashIntegrations{c: newSkillCfgControl(c.cfgDir, skillKinds, mainTools.SetPluginEnabled)}
 	dashMgr.agents = newDashAgents(&agentControl{cfgDir: c.cfgDir, rt: rt})

@@ -31,6 +31,10 @@ type TaskResult struct {
 	ElapsedMS      int64                   `json:"elapsed_ms"`
 	JudgeScore     int                     `json:"judge_score,omitempty"`
 	JudgeReasoning string                  `json:"judge_reasoning,omitempty"`
+	Points         []PointResult           `json:"points,omitempty"`
+	Delivered      []string                `json:"delivered,omitempty"`
+	Kept           string                  `json:"kept,omitempty"`
+	Compared       bool                    `json:"compared,omitempty"`
 	RouteMetrics   *RouteClassifierMetrics `json:"route_metrics,omitempty"`
 	Stats          *TurnStats              `json:"stats,omitempty"`
 	Response       string                  `json:"response,omitempty"`

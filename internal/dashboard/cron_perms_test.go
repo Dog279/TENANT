@@ -224,6 +224,20 @@ func (f *fakeCronPerms) SetAgentRule(key, mode string) error {
 	return nil
 }
 
+func (f *fakeCronPerms) ResetSetup(job string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.call("reset setup %q", job); err != nil {
+		return err
+	}
+	for i := range f.jobs {
+		if f.jobs[i].ID == job {
+			f.jobs[i].OwnSetup = false
+		}
+	}
+	return nil
+}
+
 func (f *fakeCronPerms) said() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()

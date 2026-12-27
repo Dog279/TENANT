@@ -678,3 +678,30 @@ func TestEnginePrimeKeepsEachJobsLastRun(t *testing.T) {
 		}
 	}
 }
+
+func TestRunRecord_KeepsTheDigestOfThePromptThatRan(t *testing.T) {
+	var e *Engine
+	first := true
+	e = NewEngine([]JobDef{{ID: "a", Spec: "@daily", Prompt: "one", Enabled: true}, {ID: "b", Spec: "@daily", Prompt: "two", Enabled: true}}, func(_ context.Context, job Job) (string, string, error) {
+		if first {
+			first = false
+			if _, err := e.Update("b", func(d *JobDef) error { d.Prompt = "three"; return nil }); err != nil {
+				t.Error(err)
+			}
+		}
+		return job.Prompt, "", nil
+	}, nil)
+	now := time.Now().Add(48 * time.Hour)
+	got := e.runDue(context.Background(), now)
+	if len(got) != 2 {
+		t.Fatalf("%+v", got)
+	}
+	for _, rec := range got {
+		if want := (JobDef{Prompt: rec.Summary}).PromptDigest(); rec.Prompt != want {
+			t.Errorf("%s ran %q with the digest %s, want %s", rec.JobID, rec.Summary, rec.Prompt, want)
+		}
+	}
+	if got[1].Summary != "three" {
+		t.Errorf("the second job ran %q", got[1].Summary)
+	}
+}

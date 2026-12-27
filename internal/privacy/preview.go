@@ -193,6 +193,22 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 		}
 		add(it)
 	}
+	if err := p.previewLines(s, add); err != nil {
+		return err
+	}
+	p.Items = items
+	return nil
+}
+
+func (p *Plan) previewLines(s *selection, add func(Item)) error {
+	measured, err := p.d.oldMeasurements(s.evalBefore, func(path string, drop func(string) bool) (int, error) {
+		_, n, err := keptLines(path, drop)
+		return n, err
+	})
+	if err != nil {
+		return err
+	}
+	add(Item{What: measurementLines, Action: "delete", Count: measured})
 	lines := 0
 	for _, f := range s.profiles {
 		b, err := os.ReadFile(f)
@@ -206,7 +222,6 @@ func (p *Plan) preview(ctx context.Context, s *selection) error {
 		}
 	}
 	add(Item{What: "lines of the synthesized user profile", Action: "delete", Count: lines})
-	p.Items = items
 	return nil
 }
 

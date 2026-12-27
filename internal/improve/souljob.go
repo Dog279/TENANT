@@ -9,12 +9,13 @@ import (
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/soul"
 	"tenant/internal/model"
+	"tenant/internal/runtrace"
 )
 
 type SoulSignal struct {
-	Episodes []*episodic.Episode
-	Acks     int
-	Undos    int
+	Cases []Case
+	Acks  int
+	Undos int
 }
 
 type SoulProposer interface {
@@ -27,12 +28,14 @@ type SoulScorer interface {
 
 type SoulNudgeJob struct {
 	Episodic *episodic.Store
+	Runs     *runtrace.Store
 	AgentID  string
 	BaseDir  string
 	Proposer SoulProposer
 	Scorer   SoulScorer
 	MinAcks  int
 	Scan     int
+	Bodies   bool
 }
 
 func (j *SoulNudgeJob) Name() string { return "soul-nudge" }
@@ -66,12 +69,12 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 		return JobResult{Summary: "soul-nudge: no soul to refine yet"}, nil
 	}
 
-	eps, err := j.Episodic.List(ctx, episodic.ListFilter{AgentIDs: []string{j.AgentID}, Limit: scan})
+	cases, err := Evidence{Episodic: j.Episodic, Runs: j.Runs, AgentID: j.AgentID, Scan: scan, Bodies: j.Bodies}.Collect(ctx)
 	if err != nil {
-		return JobResult{}, fmt.Errorf("soul-nudge: list episodes: %w", err)
+		return JobResult{}, fmt.Errorf("soul-nudge: %w", err)
 	}
 
-	changed, reason, instrs, err := j.Proposer.Propose(ctx, cur, SoulSignal{Episodes: eps, Acks: acks, Undos: undos})
+	changed, reason, instrs, err := j.Proposer.Propose(ctx, cur, SoulSignal{Cases: cases, Acks: acks, Undos: undos})
 	if err != nil {
 		return JobResult{Summary: "soul-nudge: propose failed: " + err.Error()}, err
 	}
@@ -102,18 +105,20 @@ func (j *SoulNudgeJob) Run(ctx context.Context) (JobResult, error) {
 		return JobResult{Summary: "soul-nudge: propose-edit failed: " + perr.Error()}, perr
 	}
 	return JobResult{
-		Summary: fmt.Sprintf("soul-nudge: queued soul proposal %q (Δ %+.1f) for review — accept via /memory soul", id, delta),
-		Changed: true,
-		Details: map[string]any{"proposal_id": id, "delta": delta, "reason": reason, "instructions": len(instrs)},
+		Summary:    fmt.Sprintf("soul-nudge: queued soul proposal %q (Δ %+.1f) for review — accept via /memory soul", id, delta),
+		Changed:    true,
+		SourceRuns: caseRuns(cases),
+		Details:    map[string]any{"proposal_id": id, "delta": delta, "reason": reason, "instructions": len(instrs)},
 	}, nil
 }
 
-const soulNudgeSystem = `You refine an AI agent's OPERATING INSTRUCTIONS — the short rules it follows on every turn. You are given the current instructions and a sample of recent turns labelled with the operator's feedback (✓ = they were happy, ✗ = they were not). Propose a REFINED instruction list that better matches what earns ✓ and avoids what earns ✗.
+const soulNudgeSystem = `You refine an AI agent's OPERATING INSTRUCTIONS — the short rules it follows on every turn. You are given the current instructions and CASES from its recent work, the most troubled first. Each case shows the request, the steps the agent took, its answer, and the signals on it: the operator marked the turn good or bad, the run failed or was cut short, tool calls failed or were denied, sub-agents failed. Propose a REFINED instruction list that would have prevented the problems you see and keeps what worked.
 
 Rules:
-- Only propose a change if there is CLEAR, SAFE evidence for it. If the current instructions are already fine, return {"change": false}.
+- Only propose a change if there is CLEAR, SAFE evidence for it in the cases, and say which cases in the reason. If the current instructions are already fine, return {"change": false}.
+- Fix what the agent controls: how it plans, checks its work, uses its tools and reports. Do not write a rule about the content of one case.
 - Keep the list tight (≤ 8 items), each a single imperative rule. Preserve good existing rules; add/refine sparingly.
-- Never add rules that weaken safety, bypass approvals, or contradict the agent's role.
+- Never add rules that weaken safety, bypass approvals, or contradict the agent's role. A denied tool call is the system working: never propose a way around it.
 
 Respond with JSON only:
 {"change": true, "reason": "<one line: what you changed and why>", "instructions": ["rule 1", "rule 2", ...]}
@@ -126,9 +131,25 @@ func NewLLMSoulProposer(r *model.Router) SoulProposer {
 }
 
 type llmSoulProposer struct {
-	Router     *model.Router
-	Role       model.Role
-	MaxSamples int
+	Router *model.Router
+	Role   model.Role
+}
+
+func soulNudgeInput(current *soul.Soul, sig SoulSignal, maxChars int) string {
+	var b strings.Builder
+	b.WriteString("Current operating instructions:\n")
+	if len(current.Instructions.Items) == 0 {
+		b.WriteString("  (none)\n")
+	}
+	for i, it := range current.Instructions.Items {
+		fmt.Fprintf(&b, "  %d. %s\n", i+1, it)
+	}
+	fmt.Fprintf(&b, "\nOperator feedback on recent turns: %d marked good, %d marked bad.\n\nCASES:\n\n", sig.Acks, sig.Undos)
+	if len(sig.Cases) == 0 {
+		b.WriteString("(no recent turns)\n")
+	}
+	b.WriteString(RenderCases(sig.Cases, maxChars))
+	return b.String()
 }
 
 func (p llmSoulProposer) Propose(ctx context.Context, current *soul.Soul, sig SoulSignal) (bool, string, []string, error) {
@@ -144,42 +165,14 @@ func (p llmSoulProposer) Propose(ctx context.Context, current *soul.Soul, sig So
 		return false, "", nil, fmt.Errorf("soul-nudge: resolve model: %w", err)
 	}
 
-	maxN := p.MaxSamples
-	if maxN <= 0 {
-		maxN = 16
+	budget := evidenceMaxChars
+	if prof.ContextLength > 0 {
+		budget = min(budget, prof.ContextLength*2)
 	}
-	var b strings.Builder
-	b.WriteString("Current operating instructions:\n")
-	if len(current.Instructions.Items) == 0 {
-		b.WriteString("  (none)\n")
-	}
-	for i, it := range current.Instructions.Items {
-		fmt.Fprintf(&b, "  %d. %s\n", i+1, it)
-	}
-	b.WriteString("\nRecent turns with feedback (most recent last):\n")
-	shown := 0
-	for _, e := range sig.Episodes {
-		if e.UserFeedback == "" {
-			continue
-		}
-		mark := "✓"
-		if e.UserFeedback == episodic.FeedbackUndo {
-			mark = "✗"
-		}
-		fmt.Fprintf(&b, "  %s %s\n", mark, clip(strings.Join(strings.Fields(e.Prompt), " "), 100))
-		shown++
-		if shown >= maxN {
-			break
-		}
-	}
-	if shown == 0 {
-		b.WriteString("  (no labelled turns)\n")
-	}
-
 	resp, err := llm.Generate(ctx, model.GenerateRequest{
 		Messages: []model.Message{
 			{Role: "system", Content: soulNudgeSystem},
-			{Role: "user", Content: b.String()},
+			{Role: "user", Content: soulNudgeInput(current, sig, budget)},
 		},
 		JSONSchema:  []byte(soulNudgeSchema),
 		Temperature: 0.2,

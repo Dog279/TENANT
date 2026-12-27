@@ -14,7 +14,7 @@ const (
 	cronEditUsage = "usage: /cron job <id> prompt <text or command> | schedule <sched> | tz <zone>|default | name <text>|none"
 
 	cronPermsUsage = "usage: /cron defaults [execute on|off | fleet <machine|group>...|none | set <category> allow|deny | agent <host|host-exec|fleet|fleet-exec> allow|ask|deny]" +
-		"   |   /cron job <id> [prompt <text> | schedule <sched> | tz <zone>|default | name <text>|none | execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | reset]"
+		"   |   /cron job <id> [prompt <text> | schedule <sched> | tz <zone>|default | name <text>|none | execute on|off|default | fleet <machine|group>...|none|default | set <category> allow|deny|default | starts inside|outside | improve off|ask|allow | data internal|external | reset]"
 
 	maxCronPermWords = 70
 	maxCronPermLabel = 80
@@ -80,7 +80,7 @@ func parseCronPermWords(args []string) (cronPermWords, bool) {
 	switch {
 	case sub == "reset" && forJob && len(values) == 0:
 		w.reset = true
-	case sub == cronPermExecute && len(values) == 1, sub == cronPermFleet && len(values) > 0:
+	case sub == cronPermExecute && len(values) == 1, (sub == cronPermImprove || sub == cronPermData) && forJob && len(values) == 1, sub == cronPermFleet && len(values) > 0:
 		w.setting, w.values = sub, values
 	case sub == cronPermStarts && forJob && len(values) == 1:
 		w.setting, w.values = sub, values
@@ -104,6 +104,12 @@ func (v cronPermsView) row(setting string) (cronPermRow, bool) {
 }
 
 func (m *cronManager) cronPermSaid(v cronPermsView, setting string) string {
+	switch setting {
+	case cronPermImprove:
+		return "cron: " + v.ID + " improve " + v.Improve
+	case cronPermData:
+		return "cron: " + v.ID + " data " + v.Data
+	}
 	r, _ := v.row(setting)
 	name := strings.TrimPrefix(setting, cronPermCategory)
 	if cell, isCell := strings.CutPrefix(setting, cronPermMay); isCell {
@@ -187,7 +193,7 @@ func renderCronDefaults(v cronPermsView, execOn bool) string {
 
 func renderCronJob(v cronPermsView) string {
 	var b strings.Builder
-	kind, change := "a prompt job", "prompt <text> · schedule <sched> · tz <zone>|default · name <text>|none · execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · reset"
+	kind, change := "a prompt job", "prompt <text> · schedule <sched> · tz <zone>|default · name <text>|none · execute on|off|default · fleet <machine|group>...|none|default · set <category> allow|deny|default · starts inside|outside · improve off|ask|allow · data internal|external · reset"
 	if v.Shell {
 		kind, change = "a shell job: it runs one command and has no execute or fleet setting", "prompt <command> · schedule <sched> · tz <zone>|default · name <text>|none · set exec allow|deny|default · set sandbox allow|deny · starts inside|outside · reset"
 	}
@@ -201,6 +207,10 @@ func renderCronJob(v cronPermsView) string {
 			note = "its own"
 		}
 		b.WriteString(cronPermLine(strings.TrimPrefix(r.Setting, cronPermCategory), r.Value, note))
+	}
+	if !v.Shell {
+		b.WriteString(cronPermLine(cronPermImprove, v.Improve, v.Note))
+		b.WriteString(cronPermLine(cronPermData, v.Data, ""))
 	}
 	b.WriteString("/cron job " + v.ID + " " + change)
 	return b.String()

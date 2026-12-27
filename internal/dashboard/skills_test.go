@@ -173,7 +173,7 @@ func TestSkills_TrustForm(t *testing.T) {
 
 func inlineAnswer(t *testing.T, s *Server, path string, form url.Values, region string) string {
 	t.Helper()
-	rec := sendForm(s.Handler(), http.MethodPost, path, form, datastar)
+	rec := sendForm(s.Handler(), http.MethodPost, path, form, inPlace)
 	body := rec.Body.String()
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Header().Get("Location") != "" {
 		t.Errorf("%s %v: %d %q to %q, want 200 text/event-stream", path, form, rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Location"))
@@ -188,7 +188,7 @@ func inlineAnswer(t *testing.T, s *Server, path string, form url.Values, region 
 
 func inlineError(t *testing.T, s *Server, path string, form url.Values, region, msg string) {
 	t.Helper()
-	body := sendForm(s.Handler(), http.MethodPost, path, form, datastar).Body.String()
+	body := sendForm(s.Handler(), http.MethodPost, path, form, inPlace).Body.String()
 	if !strings.Contains(body, `<div id="toast" class="toast err" role="alert"><span class="toast-text">`+html.EscapeString(msg)+`</span>`) {
 		t.Errorf("%s %v: want the alert %q:\n%s", path, form, msg, body)
 	}

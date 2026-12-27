@@ -20,6 +20,7 @@ func TestAPowerGoesToTheJobThePopupShowed(t *testing.T) {
 	const agents = "AGENT TEXT"
 	setup := func(t *testing.T, edit string) (l *cronSetLab, a dashCron, seen string) {
 		l = newCronSetLab(t, croneng.JobDef{ID: "j1"})
+		l.m.setups.cfgDir = l.dir
 		cronAgentOpen(l)
 		call, _ := cronToolsOn(l, control.DenyOnce)
 		a, seen = dashCron{l.m}, l.shown("j1")
@@ -44,6 +45,12 @@ func TestAPowerGoesToTheJobThePopupShowed(t *testing.T) {
 		},
 		"irreversible": func(a dashCron, seen string) error {
 			return a.SetPermission("j1", dashboard.CronKeyIrreversible, "allow", seen)
+		},
+		"improvement": func(a dashCron, seen string) error {
+			return a.SetPermission("j1", dashboard.CronKeyImprove, "allow", seen)
+		},
+		"data": func(a dashCron, seen string) error {
+			return a.SetPermission("j1", dashboard.CronKeyData, "external", seen)
 		},
 		"a machine":     func(a dashCron, seen string) error { return a.SetFleet("j1", []string{web.id}, seen) },
 		"one default":   func(a dashCron, seen string) error { return a.UseDefault("j1", dashboard.CronKeyChanges, seen) },
@@ -79,8 +86,14 @@ func TestAPowerGoesToTheJobThePopupShowed(t *testing.T) {
 func TestTakingAwayIsNeverHeldUp(t *testing.T) {
 	f := wiredLab(t)
 	web, build := f.machine("web1", false), f.machine("build1", false)
-	l := newCronSetLab(t, croneng.JobDef{ID: "j1", Exec: true, Outside: true, Fleet: []string{web.id, build.id}, Permissions: cronBothPowers})
+	l := newCronSetLab(t, croneng.JobDef{ID: "j1", Exec: true, Outside: true, Fleet: []string{web.id, build.id}, Permissions: cronBothPowers, Improve: "allow", Data: "external"})
+	l.m.setups.cfgDir = l.dir
 	a := dashCron{l.m}
+	for key, mode := range map[string]string{dashboard.CronKeyImprove: "off", dashboard.CronKeyData: "internal"} {
+		if err := a.SetPermission("j1", key, mode, "an older page"); err != nil {
+			t.Errorf("%s %s: %v", key, mode, err)
+		}
+	}
 	for _, key := range []string{dashboard.CronKeySandbox, dashboard.CronKeyComputer, dashboard.CronKeyStarts, dashboard.CronKeyChanges, dashboard.CronKeyRun} {
 		if err := a.SetPermission("j1", key, "deny", "an older popup"); err != nil {
 			t.Errorf("%s denied: %v", key, err)

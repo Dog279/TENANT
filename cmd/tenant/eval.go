@@ -25,6 +25,7 @@ import (
 	"tenant/internal/memory/compress"
 	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/semantic"
+	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
 	"tenant/internal/memory/working"
 	"tenant/internal/model"
@@ -53,7 +54,7 @@ func cmdEval(ctx context.Context, args []string) error {
 		baselineDiff   bool
 		jOpts          qualityOpts
 	)
-	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop")
+	fs.StringVar(&subset, "subset", "smoke", "task subset to run: smoke | fitness | ui | full | vision | tool-loop | own")
 	fs.IntVar(&jOpts.concurrency, "concurrency", 1, "live mode: run up to N tasks at once (>1 parallelizes; web/Chrome tasks auto-serialize). 1 = sequential (TEN-221)")
 	fs.StringVar(&jOpts.out, "out", "", "also write the JSON report to this file, rewritten as each task finishes, so a stopped run keeps the tasks that finished and how long each took")
 	fs.DurationVar(&jOpts.taskTimeout, "task-timeout", 10*time.Minute, "live mode: max wall-time per task before it's failed (0 = unlimited). Bounds a runaway on a flaky endpoint (TEN-222)")
@@ -62,10 +63,7 @@ func cmdEval(ctx context.Context, args []string) error {
 	fs.BoolVar(&listOnly, "list", false, "list tasks in the subset and exit (no run)")
 	fs.BoolVar(&compactionMode, "compaction", false, "score the context-compaction compressor's fidelity (needle/continuation/drift) vs the configured model — TEN-99 baseline; ignores --subset")
 	fs.BoolVar(&jOpts.gateOnly, "gate-only", false, "live mode: skip the Quality model, score on the deterministic gate only (answer QUALITY is not graded)")
-	fs.StringVar(&jOpts.model, "quality-model", "", "the Quality model for this run: which model grades eval answers (default: the planner / main-agent model, or the saved /eval model choice). A cloud model here needs the key env var below.")
-	fs.StringVar(&jOpts.kind, "quality-kind", "", "the Quality model's provider kind: anthropic|openai|zai|grok|… (default anthropic). Selects the backend + default endpoint/key-env. (TEN-91)")
-	fs.StringVar(&jOpts.endpoint, "quality-endpoint", "", "the Quality model's API endpoint (default: the provider's, e.g. https://api.anthropic.com)")
-	fs.StringVar(&jOpts.keyEnv, "quality-key-env", "ANTHROPIC_API_KEY", "env var holding the Quality model's API key (never stored or printed)")
+	bindQualityModel(fs, &jOpts)
 	fs.StringVar(&baselineWrite, "baseline-write", "", "after the run, write a baseline snapshot (per-task scores) to this path")
 	fs.StringVar(&baselineFrom, "baseline-from", "", "build the regression baseline from an EXISTING run artifact (eval-*.json) - no run needed; writes <data>/eval-artifacts/baseline.<subset>.json and arms the nightly gate without a fresh 3h eval")
 	fs.StringVar(&baselineCheck, "baseline-check", "", "after the run, compare to the baseline at this path (paired-bootstrap 95% CI; non-zero exit on regression)")
@@ -118,11 +116,11 @@ func cmdEval(ctx context.Context, args []string) error {
 
 	sub := eval.Subset(subset)
 	if !sub.IsValid() {
-		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop", sub)
+		return fmt.Errorf("invalid subset %q: want smoke | fitness | ui | full | vision | tool-loop | own", sub)
 	}
 
 	if listOnly {
-		h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+		h, err := loadSubsetHarness(c, sub)
 		if err != nil {
 			return fmt.Errorf("load harness: %w", err)
 		}
@@ -169,6 +167,13 @@ func cmdEval(ctx context.Context, args []string) error {
 			rep.Aggregates.PassCount+rep.Aggregates.FailCount)
 	}
 	return nil
+}
+
+func bindQualityModel(fs *flag.FlagSet, jOpts *qualityOpts) {
+	fs.StringVar(&jOpts.model, "quality-model", "", "the Quality model for this run: which model grades eval answers (default: the planner / main-agent model, or the saved /eval model choice). A cloud model here needs the key env var below.")
+	fs.StringVar(&jOpts.kind, "quality-kind", "", "the Quality model's provider kind: anthropic|openai|zai|grok|… (default anthropic). Selects the backend + default endpoint/key-env. (TEN-91)")
+	fs.StringVar(&jOpts.endpoint, "quality-endpoint", "", "the Quality model's API endpoint (default: the provider's, e.g. https://api.anthropic.com)")
+	fs.StringVar(&jOpts.keyEnv, "quality-key-env", "ANTHROPIC_API_KEY", "env var holding the Quality model's API key (never stored or printed)")
 }
 
 func handleBaseline(rep *eval.Report, writePath, checkPath, judgeProfile string) error {
@@ -247,29 +252,64 @@ func runEvalToReport(ctx context.Context, c *commonFlags, pf *pluginFlags, sub e
 }
 
 func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event), progress *evalProgress) (*eval.Report, error) {
-	h, err := eval.LoadHarness(eval.EmbeddedTasks, nil)
+	h, done, err := evalHarness(ctx, c, pf, sub, jOpts, soulOverride, events, progress)
 	if err != nil {
-		return nil, fmt.Errorf("load harness: %w", err)
+		return nil, err
+	}
+	defer done()
+	return h.Run(ctx, sub)
+}
+
+func checksCanRun(ctx context.Context, c *commonFlags, pf *pluginFlags, only map[string]bool) error {
+	h, done, err := evalHarness(ctx, c, pf, eval.SubsetFitness, qualityOpts{only: only}, nil, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer done()
+	for _, t := range h.FilterSubset(eval.SubsetFitness) {
+		why := h.SkipReason(t)
+		if t.Work != nil && why == "" {
+			if _, err := closedToWork(c); err != nil {
+				why = err.Error()
+			}
+		}
+		if why != "" {
+			return fmt.Errorf("the check %s cannot be run: %s", t.ID, why)
+		}
+	}
+	return nil
+}
+
+func evalHarness(ctx context.Context, live *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event), progress *evalProgress) (*eval.Harness, func(), error) {
+	own := *live
+	c := &own
+	h, err := loadSubsetHarness(c, sub)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load harness: %w", err)
 	}
 	h.Concurrency = jOpts.concurrency
 	h.TaskTimeout = jOpts.taskTimeout
 	h.Partial = partialReportWriter(ctx, jOpts.out)
-	if sub != eval.SubsetSmoke {
-		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
-			jOpts = applyQualityConfig(jOpts, lc)
-		}
-		if progress != nil {
-			progress.begin()
-			defer progress.finish()
-			h.Progress = progress.step
-		}
-		cleanup, err := wireLiveHarness(ctx, h, c, pf, sub, jOpts, soulOverride, events)
-		if err != nil {
-			return nil, err
-		}
-		defer cleanup()
+	h.Only = jOpts.only
+	h.KeepAnswer = answerKeeper(c)
+	if sub == eval.SubsetSmoke {
+		return h, func() {}, nil
 	}
-	return h.Run(ctx, sub)
+	if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
+		jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)
+		h.WorkRunner = workRunnerFor(c, lc, jOpts, soulOverride)
+	}
+	finish := func() {}
+	if progress != nil {
+		progress.begin()
+		finish, h.Progress = progress.finish, progress.step
+	}
+	cleanup, err := wireLiveHarness(ctx, h, c, pf.clone(), sub, jOpts, soulOverride, events)
+	if err != nil {
+		finish()
+		return nil, nil, err
+	}
+	return h, func() { cleanup(); finish() }, nil
 }
 
 type qualityOpts struct {
@@ -281,6 +321,8 @@ type qualityOpts struct {
 	concurrency int
 	taskTimeout time.Duration
 	out         string
+	skills      *skills.Store
+	only        map[string]bool
 }
 
 func partialReportWriter(ctx context.Context, path string) func(*eval.Report) {
@@ -512,7 +554,7 @@ func (g *browserGate) release() {
 }
 
 func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event)) (func(), error) {
-	if err := c.resolve(); err != nil {
+	if err := c.readAgain(); err != nil {
 		return nil, err
 	}
 	if cfg, err := resolveRouteConfig(c.lc); err != nil {
@@ -521,12 +563,9 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		h.RouteClassifier = route.NewSupra(cfg.Endpoint, cfg.Model, time.Duration(cfg.TimeoutMS)*time.Millisecond)
 	}
 	log := newLogger().With("source", "eval")
-	router, err := buildRouter(c, log)
+	router, err := evalRouter(c, log)
 	if err != nil {
-		return nil, fmt.Errorf("eval: build router: %w", err)
-	}
-	if c.lc != nil {
-		installFallbackChain(router, c.cfgDir, c.lc, c.planCeiling, log)
+		return nil, err
 	}
 	if sub == eval.SubsetVision {
 		pctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
@@ -586,7 +625,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 	h.AgentFactory = func(fctx context.Context, taskID string) (eval.AgentRunner, func() error, error) {
 		agentID := "eval-" + taskID
 		t, records := tasksByID[taskID], newTLRecords(tasksByID[taskID])
-		tr, err := openEvalTask(fctx, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
+		tr, err := openEvalTaskWith(fctx, jOpts.skills, agentID, t, records.over(surface), emb, embedderID, arc.Reader())
 		if err != nil {
 			return nil, nil, fmt.Errorf("eval task %s: %w", taskID, err)
 		}
@@ -610,7 +649,7 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 			Logger:                 log,
 			Observer:               obs,
 			Runs:                   tr.runs,
-			Skills:                 taskSkills(t),
+			Skills:                 evalSkillSource(t, jOpts.skills),
 			ConfirmSensitiveEgress: fixtures.egress(),
 			LazyTools:              launchLazyTools(c.lc),
 		})
@@ -627,40 +666,60 @@ func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *p
 		return cleanup, nil
 	}
 
+	h.Grader, err = qualityGrader(ctx, router, jOpts)
+	if err != nil {
+		cleanup()
+		return nil, err
+	}
+	return cleanup, nil
+}
+
+func evalRouter(c *commonFlags, log *slog.Logger) (*model.Router, error) {
+	router, err := buildRouter(c, log)
+	if err != nil {
+		return nil, fmt.Errorf("eval: build router: %w", err)
+	}
+	if c.lc != nil {
+		installFallbackChain(router, c.cfgDir, c.lc, c.planCeiling, log)
+	}
+	return router, nil
+}
+
+func qualityGrader(ctx context.Context, router *model.Router, jOpts qualityOpts) (*eval.LLMJudge, error) {
 	if jOpts.model == "" {
-		plannerLLM, plannerProf, perr := router.LLMForRole(ctx, model.RolePlanner)
-		if perr != nil {
-			cleanup()
-			return nil, fmt.Errorf("eval: resolve planner as default judge: %w", perr)
+		plannerLLM, plannerProf, err := router.LLMForRole(ctx, model.RolePlanner)
+		if err != nil {
+			return nil, fmt.Errorf("eval: resolve planner as default judge: %w", err)
 		}
 		evalNote("Quality model = the planner model %q (grades its own answers; pass --quality-model <id> for a separate grader).", plannerProf.Model)
-		h.Grader = &eval.LLMJudge{LLM: plannerLLM, Profile: plannerProf}
-		return cleanup, nil
+		return &eval.LLMJudge{LLM: plannerLLM, Profile: plannerProf}, nil
 	}
-
-	kind := strings.TrimSpace(jOpts.kind)
-	if kind == "" {
-		kind = "anthropic"
+	if err := attachQualityModel(router, jOpts); err != nil {
+		return nil, err
 	}
-	key, kerr := resolveJudgeKey(kind, jOpts.keyEnv)
-	if kerr != nil {
-		cleanup()
-		return nil, kerr
-	}
-	if err := attachJudge(router, kind, jOpts.endpoint, jOpts.model, key); err != nil {
-		cleanup()
-		return nil, fmt.Errorf("eval: configure override judge: %w", err)
-	}
-	judgeLLM, judgeProf, jerr := router.LLMForRole(ctx, model.RoleJudge)
-	if jerr != nil {
-		cleanup()
-		return nil, fmt.Errorf("eval: resolve override judge: %w", jerr)
+	judgeLLM, judgeProf, err := router.LLMForRole(ctx, model.RoleJudge)
+	if err != nil {
+		return nil, fmt.Errorf("eval: resolve override judge: %w", err)
 	}
 	if _, plannerProf, perr := router.LLMForRole(ctx, model.RolePlanner); perr == nil && plannerProf.Model == judgeProf.Model {
 		evalNote("note — override judge %q matches the planner; that's the same as the default (self-judging).", judgeProf.Model)
 	}
-	h.Grader = &eval.LLMJudge{LLM: judgeLLM, Profile: judgeProf}
-	return cleanup, nil
+	return &eval.LLMJudge{LLM: judgeLLM, Profile: judgeProf}, nil
+}
+
+func attachQualityModel(router *model.Router, jOpts qualityOpts) error {
+	kind := strings.TrimSpace(jOpts.kind)
+	if kind == "" {
+		kind = "anthropic"
+	}
+	key, err := resolveJudgeKey(kind, jOpts.keyEnv)
+	if err != nil {
+		return err
+	}
+	if err := attachJudge(router, kind, jOpts.endpoint, jOpts.model, key); err != nil {
+		return fmt.Errorf("eval: configure override judge: %w", err)
+	}
+	return nil
 }
 
 type evalTask struct {
@@ -894,7 +953,11 @@ func listTasks(w io.Writer, h *eval.Harness, sub eval.Subset) {
 	tasks := h.FilterSubset(sub)
 	fmt.Fprintf(w, "%d task(s) in subset %s:\n", len(tasks), sub)
 	for _, t := range tasks {
-		fmt.Fprintf(w, "  %-40s %s\n", t.ID, t.Category)
+		kind := ""
+		if t.Work != nil {
+			kind = "  work"
+		}
+		fmt.Fprintf(w, "  %-40s %s%s\n", t.ID, t.Category, kind)
 	}
 }
 

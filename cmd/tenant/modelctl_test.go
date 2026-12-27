@@ -52,8 +52,8 @@ func TestPlanLoopCeiling_Configurable(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if p := build(nil); p.PlanLoopCeiling != defaultPlanCeiling {
-		t.Errorf("default ceiling = %d, want %d", p.PlanLoopCeiling, defaultPlanCeiling)
+	if p := build(nil); p.PlanLoopCeiling != 0 {
+		t.Errorf("default ceiling = %d, want 0 (no limit)", p.PlanLoopCeiling)
 	}
 	cfg.PlanLoopCeiling = 40
 	if err := cfg.Save(dir); err != nil {

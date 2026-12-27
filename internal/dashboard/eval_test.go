@@ -91,8 +91,20 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 	forms := map[string]url.Values{
 		"/eval/schedule":            {"mode": {"every"}, "spec_every": {"12h"}},
 		"/eval/run":                 {},
+		"/eval/switch":              {"group": {"quality"}, "on": {"false"}},
+		"/eval/limits":              {"at_once": {"4"}, "approval": {"allow"}},
 		"/eval/quality-model":       {"kind": {"zai"}, "model": {"glm"}},
 		"/eval/quality-model/clear": {},
+		"/eval/check/accept":        {"id": {"own-a"}},
+		"/eval/check/dismiss":       {"id": {"own-a"}, "confirm": {"yes"}},
+		"/eval/check/draft":         {},
+		"/eval/check/intake":        {},
+		"/eval/loop/run":            {},
+		"/eval/loop/apply":          {"when": {"x"}},
+		"/eval/loop/revert":         {"when": {"x"}},
+		"/eval/loop/keep":           {"when": {"x"}},
+		"/eval/loop/widen":          {"when": {"x"}},
+		"/eval/loop/dismiss":        {"when": {"x"}, "confirm": {"yes"}},
 	}
 	for path, f := range forms {
 		for _, on := range []bool{true, false} {
@@ -100,7 +112,7 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 			if on {
 				fc = &fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}
 			}
-			rec := sendForm(evalServer(fc).Handler(), http.MethodPost, path, f, datastar)
+			rec := sendForm(withSession(evalServer(fc)).Handler(), http.MethodPost, path, f, inPlace)
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Header().Get("Location") != "" {
 				t.Errorf("%s (control %v): %d %q to %q, want 200 text/event-stream", path, on, rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Location"))

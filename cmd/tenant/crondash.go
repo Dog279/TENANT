@@ -22,7 +22,8 @@ func (a dashCron) Permissions() dashboard.CronPermsView {
 		return dashboard.CronPermsView{Err: err}
 	}
 	choices, err := dashCronChoices()
-	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err}
+	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err,
+		ImproveOff: switchedOff(a.m.setups.cfgDir, improveConfig.ImprovementOn), JobsOff: switchedOff(a.m.setups.cfgDir, jobsPassOn)}
 	settings, reach := dashCronSettings(perms.Rows, false)
 	v.Settings = settings
 	if reach != nil {
@@ -119,7 +120,7 @@ func (a dashCron) Edit(id, seen string, e dashboard.CronJobEdit) error {
 
 func (a dashCron) SetPermission(job, key, mode, seen string) error {
 	var checks []func(croneng.Job) error
-	if mode != croneng.ModeDeny {
+	if !slices.Contains([]string{croneng.ModeDeny, croneng.ImproveOff, croneng.DataInternal}, mode) {
 		checks = append(checks, cronAsShown(seen))
 	}
 	if key == dashboard.CronKeyChanges {
@@ -140,6 +141,8 @@ func (a dashCron) SetPermission(job, key, mode, seen string) error {
 	}
 	return a.m.setPerm(job, key, []string{mode}, surfaceDashboard, checks...)
 }
+
+func (a dashCron) ResetSetup(job string) error { return a.m.resetSetup(job, surfaceDashboard) }
 
 func (a dashCron) UseDefault(job, key, seen string) error {
 	if key == "" {

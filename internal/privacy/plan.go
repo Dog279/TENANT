@@ -69,6 +69,7 @@ type selection struct {
 	usageBefore   time.Time
 	archiveBefore time.Time
 	factsBefore   time.Time
+	evalBefore    time.Time
 
 	sessions      map[string]bool
 	archiveMonths map[string]bool

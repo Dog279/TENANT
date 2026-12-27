@@ -31,7 +31,7 @@ var providers = []struct {
 	{"route", []string{"internal/route", "cmd/tenant/route*.go"}},
 	{"skills", []string{"internal/skillpkg", "internal/memory/skills", "cmd/tenant/skill*.go"}},
 	{"memory", []string{"internal/memory/**", "cmd/tenant/memory*.go", "cmd/tenant/recall_tool.go"}},
-	{"improve", []string{"internal/improve", "cmd/tenant/improveprofile.go", "cmd/tenant/selfimprove_feed.go", "cmd/tenant/souljob_wire.go"}},
+	{"improve", []string{"internal/improve", "cmd/tenant/improveprofile.go", "cmd/tenant/improvectl.go", "cmd/tenant/selfimprove_feed.go", "cmd/tenant/souljob_wire.go"}},
 	{"dashboard", []string{"internal/dashboard", "cmd/tenant/dashboard*.go"}},
 	{"peering", []string{"internal/peering", "cmd/tenant/peer*.go"}},
 	{"plugin.*", []string{"internal/plugins/*", "internal/toolmux", "internal/pluginreg", "cmd/tenant/plugin_*.go"}},

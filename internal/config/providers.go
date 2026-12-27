@@ -1,5 +1,82 @@
 package config
 
+import (
+	"cmp"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+const (
+	ScopeInternal = "internal"
+	ScopeExternal = "external"
+)
+
+func (l *Launch) ScopeOf(kind, endpoint string) string {
+	marked := false
+	if l != nil {
+		entries := make([]*Provider, 0, len(l.Providers)+1)
+		entries = append(entries, l.Embed)
+		for _, p := range l.Providers {
+			entries = append(entries, p)
+		}
+		for _, p := range entries {
+			if p == nil || p.Scope == "" || p.Kind != kind {
+				continue
+			}
+			at := endpointOf(p)
+			same := at != "" && strings.EqualFold(at, trimEndpoint(endpoint))
+			if p.Scope != ScopeInternal && (same || at == "") {
+				return ScopeExternal
+			}
+			marked = marked || (p.Scope == ScopeInternal && same)
+		}
+	}
+	k := ProviderKinds[kind]
+	if marked || k.Backend == "echo" || k.Local && privateAddress(cmp.Or(trimEndpoint(endpoint), k.DefaultEndpoint)) {
+		return ScopeInternal
+	}
+	return ScopeExternal
+}
+
+var (
+	carrierNAT      = netip.MustParsePrefix("100.64.0.0/10")
+	privateSuffixes = []string{".local", ".lan", ".internal", ".home.arpa", ".ts.net"}
+)
+
+func privateAddress(endpoint string) bool {
+	if !strings.Contains(endpoint, "://") {
+		endpoint = "http://" + endpoint
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		return ip.IsLoopback() || ip.IsUnspecified() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || carrierNAT.Contains(ip)
+	}
+	if !strings.Contains(host, ".") {
+		_, err := strconv.ParseUint(host, 0, 64)
+		return host != "" && err != nil
+	}
+	return slices.ContainsFunc(privateSuffixes, func(s string) bool { return strings.HasSuffix(host, s) })
+}
+
+func endpointOf(p *Provider) string {
+	if at := trimEndpoint(p.Endpoint); at != "" {
+		return at
+	}
+	return trimEndpoint(ProviderKinds[p.Kind].DefaultEndpoint)
+}
+
+func trimEndpoint(s string) string {
+	return strings.TrimRight(strings.TrimSpace(s), "/")
+}
+
 type ProviderKind struct {
 	ID                string
 	Label             string

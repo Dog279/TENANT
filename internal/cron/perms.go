@@ -12,6 +12,11 @@ const (
 	SettingFleet = "fleet"
 	ModeAllow    = "allow"
 	ModeDeny     = "deny"
+	ImproveOff   = "off"
+	ImproveAsk   = "ask"
+	ImproveAllow = "allow"
+	DataInternal = "internal"
+	DataExternal = "external"
 
 	PermSandbox  = "sandbox"
 	PermComputer = "computer"
@@ -43,6 +48,33 @@ func FleetEntries(entries []string) ([]string, error) {
 }
 
 func (d JobDef) UsesDefault(setting string) bool { return slices.Contains(d.UseDefault, setting) }
+
+func (d JobDef) improves() bool { return d.Improve == ImproveAsk || d.Improve == ImproveAllow }
+
+func (d JobDef) Frozen() bool { return d.KindOf() == KindPrompt && !d.improves() }
+
+func (d JobDef) Improves() bool { return d.KindOf() == KindPrompt && d.improves() }
+
+func (d JobDef) With(def Defaults) JobDef {
+	d, _ = d.resolved(def)
+	return d
+}
+
+func (d JobDef) PersonOnly() bool {
+	return d.KindOf() == KindPrompt && (d.Exec || len(d.Held()) > 0)
+}
+
+func (d JobDef) ImproveMode() string {
+	switch {
+	case !d.Improves():
+		return ImproveOff
+	case d.PersonOnly():
+		return ImproveAsk
+	}
+	return d.Improve
+}
+
+func (d JobDef) Internal() bool { return d.Data != DataExternal }
 
 var (
 	errSandboxOnMachine  = errors.New("this job runs on a fleet machine, so leaving this computer's sandbox is not a setting for it")
@@ -127,6 +159,9 @@ func normalize(d *JobDef) error {
 	if len(use) > 0 && d.KindOf() == KindShell {
 		return fmt.Errorf("cron: a shell job takes no exec or fleet setting from the defaults")
 	}
+	if err := normalizeImprove(d); err != nil {
+		return err
+	}
 	fleet, err := FleetEntries(d.Fleet)
 	if err != nil {
 		return err
@@ -146,6 +181,26 @@ func normalize(d *JobDef) error {
 	}
 	if d.UsesDefault(SettingFleet) {
 		d.Fleet = nil
+	}
+	return nil
+}
+
+func normalizeImprove(d *JobDef) error {
+	if d.Improve == ImproveOff {
+		d.Improve = ""
+	}
+	if d.Data == DataInternal {
+		d.Data = ""
+	}
+	switch {
+	case d.Improve != "" && !d.improves():
+		return fmt.Errorf("cron: improve is %q, not ask or allow", d.Improve)
+	case d.Data != "" && d.Internal():
+		return fmt.Errorf("cron: data is %q, not internal or external", d.Data)
+	case d.Improve != "" && d.KindOf() == KindShell:
+		return fmt.Errorf("cron: a shell job has no improve setting")
+	case d.Data != "" && d.KindOf() == KindShell:
+		return fmt.Errorf("cron: a shell job has no data setting")
 	}
 	return nil
 }

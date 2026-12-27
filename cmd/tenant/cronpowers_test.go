@@ -592,12 +592,12 @@ func TestAJobWithAPowerSharesNoConversation(t *testing.T) {
 					t.Errorf("the job with a power starts from %d messages:\n%s", turns, text)
 				}
 			}
-			text, _ := first("plain", "PLAIN-RESULT")
+			text, turns := first("plain", "PLAIN-RESULT")
 			if strings.Contains(text, "HELD-") {
 				t.Errorf("the job with a power left something for the next job:\n%s", text)
 			}
-			if strings.Count(text, "PLAIN-PROMPT") != 2 || strings.Contains(text, "PLAIN-RESULT") != held.Exec {
-				t.Errorf("jobs without a power no longer share what they shared:\n%s", text)
+			if turns != 1 || strings.Contains(text, "PLAIN-RESULT") {
+				t.Errorf("the job without a power starts from %d messages:\n%s", turns, text)
 			}
 		})
 	}

@@ -1498,7 +1498,7 @@ other stores keep, so each of them leads back to the run that made it:
 - `route-decisions.jsonl` and `cron-history.json` hold one record per line.
   Appends take a shared lock on a sibling `<file>.lock`; a rewrite (route
   retention, confirming an assisted suggestion, trimming cron history to its
-  newest 64) takes it exclusively. Serve and the TUI therefore never lose each
+  newest 64 and the last three runs of every job) takes it exclusively. Serve and the TUI therefore never lose each
   other's rows. A `cron-history.json` in the old format (one JSON array)
   becomes lines on its first load.
 

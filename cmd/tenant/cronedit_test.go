@@ -15,7 +15,7 @@ import (
 func words(s string) *string { return &s }
 
 func TestThePersonEditsAJobTheAgentMayNot(t *testing.T) {
-	l := newCronSetLab(t, croneng.JobDef{ID: "j1", Name: "nightly", UseDefault: []string{croneng.SettingFleet}, Permissions: map[string]string{catWrite: croneng.ModeDeny}})
+	l := newCronSetLab(t, croneng.JobDef{ID: "j1", Name: "nightly", Improve: croneng.ImproveAsk, Data: croneng.DataExternal, UseDefault: []string{croneng.SettingFleet}, Permissions: map[string]string{catWrite: croneng.ModeDeny}})
 	l.set("j1", cronPermStarts, "outside")
 	if _, _, err := l.m.engine.SetEnabled("j1", false); err != nil {
 		t.Fatal(err)
@@ -58,7 +58,7 @@ func TestThePersonEditsAJobTheAgentMayNot(t *testing.T) {
 	want := was.JobDef
 	want.Prompt, want.Spec, want.TZ, want.Name = "line one\nline two PRIVATE", "@every 1h", "Europe/Oslo", "mail"
 	wantSame(t, "the job after the edits: its text, schedule, zone and name moved and nothing else did", now.JobDef, want)
-	if saved := l.file().Jobs[0]; saved.Prompt != want.Prompt || saved.TZ != want.TZ || saved.Name != "mail" || !saved.Outside || saved.Enabled {
+	if saved := l.file().Jobs[0]; saved.Prompt != want.Prompt || saved.TZ != want.TZ || saved.Name != "mail" || !saved.Outside || saved.Improve != want.Improve || saved.Data != want.Data || saved.Enabled {
 		t.Errorf("config.json holds %+v", saved)
 	}
 }

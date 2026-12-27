@@ -118,10 +118,9 @@ There is no ask. A job runs with nobody there, so the commands refuse the word a
   sandbox it says `outside` for a job set to start inside.
 - **A run with a power has a conversation of its own.** `cronAgents.forRun` gives a job for which
   `Held` is not empty an agent apart (`heldExec`, or `heldSafe` for one that makes no changes) and
-  clears it before each run, as it does for a webhook's payload. If it cannot be cleared the run fails.
-  So nothing an ordinary job read is there, and what the run read never reaches the agent the others
-  share. A separate agent, and not a clear of the shared one, because the other jobs keep the
-  conversation they share. `Engine.execute` holds one lock for a whole run, so runs never overlap.
+  clears it before the run, as it clears the agent of every other run. If it cannot be cleared the run
+  fails. So nothing an ordinary job read is there, and what the run read never reaches the agent the
+  others use, not even between runs. `Engine.execute` holds one lock for a whole run, so runs never overlap.
 - **A background process is marked when it starts** with the conversation that started it and whether
   it runs outside a sandbox (`osys`, `proc.owner` and `proc.outside`; a process that does not say it is
   confined counts as outside). `Service.find`, which every call with a process id goes through, and
@@ -291,8 +290,8 @@ not the agent's path (`EditJob`), and differs from it on purpose:
 - **It does not ask `JobDef.Held`.** A job with a power only the person gives is theirs to change.
   `EditJob` still refuses it, under a gate that refuses first.
 - **It touches nothing else.** The agent's edit takes a job off the defaults and drops its own allows,
-  because the agent chose the new text; the person's keeps both, with the id, the run history and
-  whether the job is on.
+  because the agent chose the new text; the person's keeps both, with the id, the run history,
+  whether the job is on, its improvement and data settings and its own setup.
 - **It takes a job on a fleet machine**, held to the check a new one gets (`machineForJob`) when the
   command changes. The machine gets the change with the next exchange over its link.
 

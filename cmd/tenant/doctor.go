@@ -403,7 +403,7 @@ func privatePermissionTargets(dataDir, cfgDir, logsRoot string) ([]permissionTar
 		return nil, errors.New("config and data roots must be resolved")
 	}
 	targets := []permissionTarget{{path: dataDir}, {path: cfgDir}}
-	for _, name := range []string{"archive", "attachments", "research", "wiki", "screenshots", "eval-artifacts", "logs"} {
+	for _, name := range []string{"archive", "attachments", "research", "wiki", "screenshots", "eval-artifacts", ownChecksRoot, "logs"} {
 		targets = append(targets, permissionTarget{path: filepath.Join(dataDir, name), recursive: true})
 	}
 	if logsRoot != "" && filepath.Clean(logsRoot) != filepath.Join(dataDir, "logs") && logsRootTooBroad(logsRoot, dataDir, cfgDir) == "" {

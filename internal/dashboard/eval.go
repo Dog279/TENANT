@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -74,26 +75,202 @@ type EvalTrendPoint struct {
 	HasBase   bool
 }
 
+type SkillEffectControl interface {
+	SkillEffects() map[string]SkillEffectView
+	MeasureSkill(name string) (string, error)
+}
+
+type SkillEffectView struct {
+	Measured     bool
+	Running      bool
+	Failed       string
+	Delta        float64
+	Gain         float64
+	GainHeldBack float64
+	Compared     int
+	HeldBack     int
+	Runs         int
+	Better       []string
+	Worse        []string
+	When         string
+}
+
+func (v SkillEffectView) Points() string { return fmt.Sprintf("%+.1f", v.Delta) }
+
+func (v SkillEffectView) Gains() string {
+	if v.HeldBack == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%+.1f shown · %+.1f held back", v.Gain, v.GainHeldBack)
+}
+
+func (v SkillEffectView) Direction() string {
+	switch {
+	case len(v.Better) > len(v.Worse):
+		return "up"
+	case len(v.Worse) > len(v.Better):
+		return "down"
+	}
+	return "steady"
+}
+
+type OwnCheckControl interface {
+	OwnChecks() *OwnChecksView
+	AcceptCheck(id string) error
+	DismissCheck(id string) error
+	DraftChecks() (string, error)
+	IntakeChecks() (string, error)
+}
+
+type OwnChecksView struct {
+	Checks   []OwnCheckView
+	Drafting bool
+	TakingIn bool
+	Done     string
+	Failed   string
+}
+
+func (v OwnChecksView) Busy() bool { return v.Drafting || v.TakingIn }
+
+func (v OwnChecksView) Waiting() int {
+	n := 0
+	for _, c := range v.Checks {
+		if !c.Live && c.Broken == "" {
+			n++
+		}
+	}
+	return n
+}
+
+type OwnCheckView struct {
+	ID      string
+	Title   string
+	Request string
+	Points  []string
+	Work    bool
+	Live    bool
+	Broken  string
+}
+
+func (c OwnCheckView) State() string {
+	if c.Live {
+		return "Live"
+	}
+	return "Waiting for your OK"
+}
+
+type evalSkillRow struct {
+	SkillView
+	Effect SkillEffectView
+}
+
+func (r evalSkillRow) Proposed() bool { return r.Status == "proposed" }
+
+func (r evalSkillRow) Waiting() bool { return r.Proposed() || r.Untrusted }
+
+func (r evalSkillRow) State() string {
+	switch {
+	case r.Proposed():
+		return "waiting for your OK"
+	case r.Untrusted:
+		return "waiting for your review"
+	case !r.Enabled:
+		return "off"
+	}
+	return "in use"
+}
+
+const evalSignIn = "Nothing changed: what goes live by improvement is decided on the Quality page in a signed-in browser."
+
+func evalRefused(w http.ResponseWriter, r *http.Request) {
+	refused(r, "quality or improvement change without a signed-in browser", r.Pattern)
+	http.Error(w, evalSignIn, http.StatusForbidden)
+}
+
+func (s *Server) evalInPerson(h http.HandlerFunc) http.HandlerFunc {
+	return s.inPerson(evalRefused, nil, h)
+}
+
 func (s *Server) SetEval(c EvalControl) { s.eval = c }
 
 func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /eval", s.handleEvalPage)
-	mux.HandleFunc("POST /eval/schedule", s.handleEvalScheduleForm)
-	mux.HandleFunc("POST /eval/run", s.handleEvalRunForm)
+	mux.HandleFunc("POST /eval/switch", s.evalInPerson(s.handleEvalSwitchForm))
+	mux.HandleFunc("POST /eval/limits", s.evalInPerson(s.handleEvalLimitsForm))
+	mux.HandleFunc("POST /eval/schedule", s.whenOn(QualityGroup, s.handleEvalScheduleForm))
+	mux.HandleFunc("POST /eval/run", s.whenOn(QualityGroup, s.handleEvalRunForm))
+	mux.HandleFunc("POST /eval/skill/measure", s.whenOn(ImprovementGroup, s.handleEvalSkillMeasureForm))
+	mux.HandleFunc("POST /eval/check/accept", s.evalInPerson(s.handleEvalCheckAcceptForm))
+	mux.HandleFunc("POST /eval/check/dismiss", needConfirm(nil, s.handleEvalCheckDismissForm))
+	mux.HandleFunc("POST /eval/check/draft", s.whenOn(QualityGroup, s.handleEvalCheckDraftForm))
+	mux.HandleFunc("POST /eval/check/intake", s.whenOn(QualityGroup, s.handleEvalCheckIntakeForm))
+	mux.HandleFunc("POST /eval/loop/run", s.whenOn(ImprovementGroup, s.handleEvalLoopRunForm))
+	mux.HandleFunc("POST /eval/loop/apply", s.evalInPerson(s.handleEvalLoopDecide("loop apply", "Change applied.", "Couldn't apply that change.", LoopControl.ApplyLoop)))
+	mux.HandleFunc("POST /eval/loop/revert", s.evalInPerson(s.handleEvalLoopDecide("loop revert", "Change reverted.", "Couldn't revert that change.", LoopControl.RevertLoop)))
+	mux.HandleFunc("POST /eval/loop/keep", s.evalInPerson(s.handleEvalLoopDecide("loop keep", "Change kept.", "Couldn't keep that change.", LoopControl.KeepLoop)))
+	mux.HandleFunc("POST /eval/loop/widen", s.evalInPerson(s.handleEvalLoopDecide("loop widen", "Change applied to your agent.", "Couldn't apply that change to your agent.", LoopControl.WidenLoop)))
+	mux.HandleFunc("POST /eval/loop/dismiss", needConfirm(nil, s.handleEvalLoopDismissForm))
 	mux.HandleFunc("POST /eval/quality-model", s.handleEvalQualityModelForm)
 	mux.HandleFunc("POST /eval/quality-model/clear", s.handleEvalQualityModelClearForm)
 }
 
 type evalPageData struct {
 	layoutData
-	Configured   bool
-	Sched        EvalScheduleView
-	Points       []EvalTrendPoint
-	Chart        template.HTML
-	Diff         string
-	QualityModel string
-	Err          string
-	Msg          string
+	Configured    bool
+	Settings      *ImproveSettingsView
+	Sched         EvalScheduleView
+	Points        []EvalTrendPoint
+	Chart         template.HTML
+	Diff          string
+	QualityModel  string
+	SkillsOn      bool
+	Skills        []evalSkillRow
+	SkillsWaiting int
+	CanMeasure    bool
+	Measuring     bool
+	Checks        *OwnChecksView
+	Loops         *LoopsView
+	Err           string
+	Msg           string
+}
+
+func (d evalPageData) Off(group string) bool {
+	return d.Settings != nil && !d.Settings.Switch(group).On
+}
+
+func (s *Server) evalSkillRows() (rows []evalSkillRow, waiting int, canMeasure, measuring bool) {
+	if s.skills == nil {
+		return nil, 0, false, false
+	}
+	effects := map[string]SkillEffectView{}
+	if c, ok := s.eval.(SkillEffectControl); ok {
+		if e := c.SkillEffects(); e != nil {
+			effects, canMeasure = e, true
+		}
+	}
+	for _, sk := range s.skills.Skills() {
+		row := evalSkillRow{SkillView: sk, Effect: effects[sk.Name]}
+		show := row.Effect.Measured || row.Effect.Running || row.Effect.Failed != ""
+		if row.Waiting() && sk.Origin != "import" {
+			waiting++
+			show = true
+		}
+		if sk.Status == "tombstoned" || !show {
+			continue
+		}
+		measuring = measuring || row.Effect.Running
+		rows = append(rows, row)
+	}
+	slices.SortStableFunc(rows, func(a, b evalSkillRow) int {
+		switch {
+		case a.Waiting() && !b.Waiting():
+			return -1
+		case b.Waiting() && !a.Waiting():
+			return 1
+		}
+		return 0
+	})
+	return rows, waiting, canMeasure, measuring
 }
 
 func (s *Server) evalData() evalPageData {
@@ -102,6 +279,10 @@ func (s *Server) evalData() evalPageData {
 		return d
 	}
 	d.Configured = true
+	if c, ok := s.eval.(ImproveSettingsControl); ok {
+		v := c.ImproveSettings()
+		d.Settings = &v
+	}
 	d.QualityModel = s.eval.QualityModel()
 	d.Sched = s.eval.Schedule()
 	d.Points = s.eval.Trend()
@@ -109,7 +290,77 @@ func (s *Server) evalData() evalPageData {
 	if diff, err := s.eval.Diff(); err == nil {
 		d.Diff = diff
 	}
+	d.SkillsOn = s.skills != nil
+	d.Skills, d.SkillsWaiting, d.CanMeasure, d.Measuring = s.evalSkillRows()
+	if c, ok := s.eval.(OwnCheckControl); ok {
+		d.Checks = c.OwnChecks()
+	}
+	if c, ok := s.eval.(LoopControl); ok {
+		d.Loops = c.Loops()
+	}
 	return d
+}
+
+func (s *Server) handleEvalSkillMeasureForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(SkillEffectControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	msg, err := c.MeasureSkill(strings.TrimSpace(r.FormValue("name")))
+	if err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "skill measure", err, "Couldn't start measuring that skill."))
+		return
+	}
+	s.evalDone(w, r, msg, "")
+}
+
+func (s *Server) handleEvalCheckAcceptForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(OwnCheckControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	if err := c.AcceptCheck(strings.TrimSpace(r.FormValue("id"))); err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "check accept", err, "Couldn't accept that check."))
+		return
+	}
+	s.evalDone(w, r, "Check accepted.", "")
+}
+
+func (s *Server) handleEvalCheckDismissForm(w http.ResponseWriter, r *http.Request) {
+	c, ok := s.eval.(OwnCheckControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	if err := c.DismissCheck(strings.TrimSpace(r.FormValue("id"))); err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), "check dismiss", err, "Couldn't dismiss that check."))
+		return
+	}
+	s.evalDone(w, r, "Check dismissed.", "")
+}
+
+func (s *Server) handleEvalCheckDraftForm(w http.ResponseWriter, r *http.Request) {
+	s.startEvalChecks(w, r, "check draft", "Couldn't start drafting.", OwnCheckControl.DraftChecks)
+}
+
+func (s *Server) handleEvalCheckIntakeForm(w http.ResponseWriter, r *http.Request) {
+	s.startEvalChecks(w, r, "check intake", "Couldn't start taking in work.", OwnCheckControl.IntakeChecks)
+}
+
+func (s *Server) startEvalChecks(w http.ResponseWriter, r *http.Request, op, fallback string, start func(OwnCheckControl) (string, error)) {
+	c, ok := s.eval.(OwnCheckControl)
+	if !ok {
+		s.evalDone(w, r, "", "")
+		return
+	}
+	msg, err := start(c)
+	if err != nil {
+		s.evalDone(w, r, "", s.flashFor(r.Context(), op, err, fallback))
+		return
+	}
+	s.evalDone(w, r, msg, "")
 }
 
 func (s *Server) handleEvalPage(w http.ResponseWriter, r *http.Request) {
@@ -119,10 +370,10 @@ func (s *Server) handleEvalPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) evalDone(w http.ResponseWriter, r *http.Request, msg, errMsg string) {
-	s.formDone(w, r, "/eval", msg, errMsg, func() (string, error) {
-		return part(s.tmpl.eval, "eval-body", s.evalData())
-	})
+	s.formDone(w, r, "/eval", msg, errMsg, s.evalBody)
 }
+
+func (s *Server) evalBody() (string, error) { return part(s.tmpl.eval, "eval-body", s.evalData()) }
 
 func (s *Server) handleEvalScheduleForm(w http.ResponseWriter, r *http.Request) {
 	if s.eval == nil {

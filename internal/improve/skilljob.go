@@ -23,9 +23,37 @@ type SkillInductionJob struct {
 	AutoAccept   func() string
 	TrustMinAcks int
 	TrustWindow  int
+	HoldForCheck bool
+	BeforeLive   func(context.Context) error
+}
+
+func (j *SkillInductionJob) beforeLive(ctx context.Context) error {
+	if j.BeforeLive == nil {
+		return nil
+	}
+	return j.BeforeLive(ctx)
+}
+
+func (j *SkillInductionJob) embed(ctx context.Context, text string) []float32 {
+	if j.Embedder == nil {
+		return nil
+	}
+	v, err := j.Embedder.Embed(ctx, []string{text})
+	if err != nil || len(v) != 1 {
+		return nil
+	}
+	return v[0]
+}
+
+func (j *SkillInductionJob) AutoAcceptOK(ctx context.Context) bool {
+	ok, _ := j.autoAcceptOK(ctx)
+	return ok
 }
 
 func (j *SkillInductionJob) autoAcceptOK(ctx context.Context) (bool, string) {
+	if j.HoldForCheck {
+		return false, "checked first"
+	}
 	mode := "off"
 	if j.AutoAccept != nil {
 		mode = strings.ToLower(strings.TrimSpace(j.AutoAccept()))
@@ -63,9 +91,9 @@ func (j *SkillInductionJob) Run(ctx context.Context) (JobResult, error) {
 	if scan <= 0 {
 		scan = 300
 	}
-	eps, err := j.Episodic.List(ctx, episodic.ListFilter{AgentIDs: []string{j.AgentID}, Limit: scan})
+	eps, err := j.Episodic.Recent(ctx, j.AgentID, scan)
 	if err != nil {
-		return JobResult{}, fmt.Errorf("skilljob: list episodes: %w", err)
+		return JobResult{}, fmt.Errorf("skilljob: recent episodes: %w", err)
 	}
 
 	type group struct {
@@ -120,20 +148,19 @@ func (j *SkillInductionJob) Run(ctx context.Context) (JobResult, error) {
 		}
 		desc := fmt.Sprintf("Recurring approach (seen %d×) for tasks like: %q", g.count, clipStr(g.example, 80))
 		recipe := "Follow these tools in order: " + strings.Join(g.tools, " → ")
-		var embed []float32
 		sourceRunIDs := make([]string, 0, len(g.runIDs))
 		for id := range g.runIDs {
 			sourceRunIDs = append(sourceRunIDs, id)
 		}
 		sort.Strings(sourceRunIDs)
-		if j.Embedder != nil {
-			if v, err := j.Embedder.Embed(ctx, []string{name + ": " + desc}); err == nil && len(v) == 1 {
-				embed = v[0]
+		if autoAccept && accepted == 0 {
+			if err := j.beforeLive(ctx); err != nil {
+				return JobResult{}, fmt.Errorf("skilljob: nothing went live: %w", err)
 			}
 		}
 		if _, err := j.Skills.UpsertWithSource(ctx, &skills.Skill{
 			AgentID: j.AgentID, Name: name, Description: desc, Recipe: recipe,
-			Status: status, Enabled: enabled, Embedding: embed, SourceRunIDs: sourceRunIDs,
+			Status: status, Enabled: enabled, Embedding: j.embed(ctx, name+": "+desc), SourceRunIDs: sourceRunIDs,
 		}, source); err == nil {
 			sourceRuns = append(sourceRuns, sourceRunIDs...)
 			if autoAccept {
@@ -163,5 +190,5 @@ func clipStr(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return strings.ToValidUTF8(s[:n], "") + "…"
 }

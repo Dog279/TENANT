@@ -407,8 +407,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
   - **A run of such an agent job has a conversation of its own.** It starts
     empty, and no later run sees it, not even the same job's next one. If it
     cannot be emptied, the run fails and says so. Runs of scheduled jobs take
-    turns, so none runs beside it. Jobs without a power still share one
-    conversation per kind (one for jobs that make changes, one for the rest).
+    turns, so none runs beside it. A run of a job without a power starts
+    empty in the same way, on an agent kept apart from these.
     What jobs share outside a conversation, such as files, memory and skills,
     is shared by these jobs too.
   - **What it leaves running outside is closed to tasks inside.** A task whose
@@ -436,6 +436,9 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     is its turning on of the switch for jobs that make changes. The webhook
     route never starts such a job. The key can still turn any job off, remove
     it, and turn that switch off.
+  - **Improvement never changes such a job by itself**, nor any agent job that makes changes: a suggestion for it waits until
+    a person applies it, whatever its Improvement setting, and a change improvement makes to the agent does not reach
+    it. Only taking such a change back can happen without a person.
   - **Limits of that.** A script that signs in with the key holds a session,
     and with an `Origin` header it counts as a browser, here as everywhere in
     the dashboard. And the key answers a waiting approval, as it always could
@@ -443,6 +446,13 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
     one. A script cannot make the agent ask, because off the operator's own
     turn the agent is refused that tool for such a job.
   - The job's card, `/cron` and `tenant security audit` name each such job.
+- **What improvement makes live.** On the Quality page, applying, reverting, keeping or widening a change, accepting a
+  check, the Quality and Improvement switches and the limits (which hold whether kept changes wait for you) take a
+  signed-in browser. A script with only the dashboard's API key gets 403 and a record in the Security log. The key can
+  still start a run, a loop, a measurement or a draft, set the check schedule and the quality model, and dismiss;
+  and it can still accept or trust a proposed skill (`/skills/accept`, `/skills/trust`), as before.
+  A loop it starts goes live by itself only where you left approval on Apply. The agent's file tools cannot open the
+  records of these changes (`<data>/eval-artifacts`) or write the job history.
 - **Scheduled jobs on a fleet machine.** A command placed on a machine keeps
   running there on its schedule, as the account the machine's Tenant runs as
   (root or SYSTEM for the machine's own), with no link to the master and nobody

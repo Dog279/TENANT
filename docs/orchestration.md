@@ -94,8 +94,9 @@ no effect.
 Every team run (a turn that spawns sub-agents, `tenant orchestrate`, `/research`)
 can be held to limits you set on the dashboard's Sub-agents page (the **Run
 limits** card) or under `budgets` in `config.json`. **The run limits
-are off by default** (TEN-508): a run is bounded only by the loop ceiling and the
-machine guards below. On local hardware tokens are free, and a limit nobody chose
+are off by default** (TEN-508), and so is the step limit of a turn (`plan_loop_ceiling`):
+unless you set one, a run is bounded only by the repeat guard, request timeouts, a stop and the
+machine guards below, and a scheduled job by its run limit (`cron.per_run_minutes`, 15 minutes). On local hardware tokens are free, and a limit nobody chose
 ended real work partway through. Set a positive value to turn one on. When a run
 reaches it, the run stops and the feed and the log say which limit it hit.
 

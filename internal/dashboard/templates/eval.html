@@ -13,6 +13,19 @@
 {{template "ui-off" "Quality checks aren't available on this Tenant."}}
 {{else}}
 
+{{with .Settings}}
+<div class="card">
+  {{template "eval-switch" (.Switch "quality")}}
+  {{template "eval-switch" (.Switch "improvement")}}
+  <form method="POST" action="/eval/limits" class="cronactions fl-updbar mt" data-on:submit__prevent__throttle.1s="@post('/eval/limits', {contentType:'form', retryMaxCount:0})">
+    <label>At once <input type="number" name="at_once" min="1" max="{{.AtOnceMax}}" value="{{.AtOnce}}" class="cinput short" required></label>
+    <label>Time limit <input type="text" name="time_limit" value="{{.TimeLimit}}" class="cinput short" placeholder="none"></label>
+    <label>Kept changes <select name="approval"><option value="allow">Apply</option><option value="ask"{{if .Ask}} selected{{end}}>Ask first</option></select></label>
+    <button type="submit" class="btn sm">Save</button>
+  </form>
+</div>
+{{end}}
+
 <div class="cards">
   <div class="card stat">
     <div class="stat-label">Quality score</div>
@@ -29,7 +42,7 @@
   </div>
   <div class="card stat">
     <div class="stat-label">Schedule</div>
-    <div class="stat-value small">{{.Sched.Desc}}</div>
+    <div class="stat-value small">{{if .Off "quality"}}off{{else}}{{.Sched.Desc}}{{end}}</div>
   </div>
 </div>
 
@@ -45,6 +58,143 @@
 <div class="dim">Last checked {{.Sched.LastWhen}}{{if .Sched.Skipped}} · {{.Sched.Skipped}} skipped (tools your agent doesn't have){{end}}{{if .Sched.Ungraded}} · {{.Sched.Ungraded}} couldn't be graded{{end}}</div>
 {{end}}
 
+{{if .SkillsOn}}
+<div class="card"{{if and .Measuring (not .Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+  <div class="card-head">Skills{{if .SkillsWaiting}}: {{.SkillsWaiting}} waiting{{end}}</div>
+  {{range .Skills}}
+  <div class="soul-row">
+    <div>
+      <div class="nm">{{visibleText .Name}} <span class="dim">({{.State}})</span></div>
+      <div class="dim">{{visibleText .Description}}</div>
+      <div>
+        {{if .Effect.Running}}<span class="loading">Measuring</span>
+        {{else if .Effect.Measured}}<span class="{{if eq .Effect.Direction "up"}}trend-up{{else if eq .Effect.Direction "down"}}trend-down{{else}}dim{{end}}">{{.Effect.Points}} points</span><span class="dim">{{with .Effect.Gains}} · {{.}}{{end}} · {{.Effect.Compared}} checks{{if gt .Effect.Runs 1}} × {{.Effect.Runs}} runs{{end}} · {{len .Effect.Better}} better · {{len .Effect.Worse}} worse · {{.Effect.When}}</span>
+        {{else}}<span class="dim">Not measured</span>{{end}}
+        {{if .Effect.Failed}}<span class="risk"> · {{visibleText .Effect.Failed}}</span>{{end}}
+      </div>
+      {{if or .Effect.Better .Effect.Worse}}<details><summary class="dim">Checks that changed</summary>
+        {{range .Effect.Better}}<div class="trend-up">{{visibleText .}}</div>{{end}}
+        {{range .Effect.Worse}}<div class="trend-down">{{visibleText .}}</div>{{end}}
+      </details>{{end}}
+      {{if .Recipe}}<details><summary class="dim">Instructions</summary><pre class="recipe">{{visibleText .Recipe}}</pre></details>{{end}}
+    </div>
+    <div class="cronactions">
+      <form method="POST" action="/eval/skill/measure" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/skill/measure', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <button type="submit" class="btn sm"{{if or ($.Off "improvement") (not $.CanMeasure) $.Measuring $.Sched.Running}} disabled{{end}}>Measure</button>
+      </form>
+      {{if .Proposed}}
+      <form method="POST" action="/skills/accept" class="inline" data-on:submit__prevent__throttle.1s="@post('/skills/accept', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="name" value="{{.Name}}">
+        <input type="hidden" name="from" value="eval">
+        <button type="submit" class="btn on sm">Accept</button>
+      </form>
+      {{else if .Untrusted}}
+      {{template "ui-confirm" (inline (confirmGo "/skills/trust" "Trust" "Read the instructions first: something your agent read could have told it to save this skill. Your agent will follow them from now on, in every conversation where they fit." "name" .Name "trusted" "true" "from" "eval"))}}
+      {{end}}
+      {{if .Waiting}}{{template "ui-confirm" (inline (confirm "/skills/forget" "Dismiss" "Your agent forgets this skill. It can't be brought back here." "name" .Name "from" "eval"))}}{{end}}
+    </div>
+  </div>
+  {{else}}
+  {{template "ui-empty" "No skills are waiting, and none has been measured."}}
+  {{end}}
+</div>
+{{end}}
+
+{{with .Checks}}
+<div class="card"{{if and .Busy (not $.Measuring) (not $.Sched.Running)}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+  <div class="card-head">Checks from your work{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
+  <div class="cronactions">
+    <form method="POST" action="/eval/check/draft" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/draft', {contentType:'form', retryMaxCount:0})">
+      <button type="submit" class="btn sm"{{if or .Busy ($.Off "quality")}} disabled{{end}}>Draft from good answers</button>
+    </form>
+    <form method="POST" action="/eval/check/intake" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/intake', {contentType:'form', retryMaxCount:0})">
+      <button type="submit" class="btn sm"{{if or .Busy ($.Off "quality")}} disabled{{end}}>Take in today's work</button>
+    </form>
+    {{if .Drafting}}<span class="loading">Drafting</span>{{end}}
+    {{if .TakingIn}}<span class="loading">Taking in</span>{{end}}
+    {{if .Done}}<span class="dim">{{.Done}}</span>{{end}}
+    {{if .Failed}}<span class="risk">{{visibleText .Failed}}</span>{{end}}
+  </div>
+  {{range .Checks}}
+  <div class="soul-row">
+    {{if .Broken}}
+    <div>
+      <div class="nm">Can't be used</div>
+      <div class="risk">{{visibleText .Broken}}</div>
+    </div>
+    {{else}}
+    <div>
+      <div class="nm">{{visibleText .Title}} <span class="dim">({{.State}}{{if .Work}} · work{{end}})</span></div>
+      {{if .Points}}<details><summary class="dim">{{len .Points}} point{{if ne (len .Points) 1}}s{{end}}</summary><ol>{{range .Points}}<li>{{visibleText .}}</li>{{end}}</ol></details>{{else}}<div class="dim">Judged by comparison</div>{{end}}
+      <details><summary class="dim">Request</summary><pre class="recipe">{{visibleText .Request}}</pre></details>
+    </div>
+    <div class="cronactions">
+      {{if .Live}}
+      {{template "ui-confirm" (inline (confirm "/eval/check/dismiss" "Dismiss" "This check stops running." "id" .ID))}}
+      {{else}}
+      <form method="POST" action="/eval/check/accept" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/check/accept', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="id" value="{{.ID}}">
+        <button type="submit" class="btn on sm">Accept</button>
+      </form>
+      {{template "ui-confirm" (inline (confirm "/eval/check/dismiss" "Dismiss" "This request won't be drafted again." "id" .ID))}}
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{else}}
+  {{template "ui-empty" "No checks from your work yet."}}
+  {{end}}
+</div>
+{{end}}
+
+{{with .Loops}}
+<div class="card"{{if and .Running (not $.Measuring) (not $.Sched.Running) (not (and $.Checks $.Checks.Busy))}} data-on-interval__duration.20s="window.location.reload()"{{end}}>
+  <div class="card-head">Improvement loops{{if .Waiting}}: {{.Waiting}} waiting{{end}}</div>
+  <div class="cronactions">
+    <form method="POST" action="/eval/loop/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/loop/run', {contentType:'form', retryMaxCount:0})">
+      <button type="submit" class="btn sm"{{if or .Running .NoChecks ($.Off "improvement")}} disabled{{end}}>Run a loop</button>
+    </form>
+    {{if .Running}}<span class="loading">Running</span>{{end}}
+    {{if .Failed}}<span class="risk">{{visibleText .Failed}}</span>{{end}}
+  </div>
+  {{range .Loops}}
+  <div class="soul-row">
+    <div>
+      <div class="nm">{{.When}} · {{with .Job}}job {{visibleText .}}{{else}}{{visibleText .Checks}}{{end}}{{with .Changed}} · {{visibleText .}}{{end}}{{with .Gains}} · {{.}}{{end}} <span class="dim">({{visibleText .State}})</span></div>
+      {{if .Failed}}<div class="risk">{{visibleText .Failed}}</div>{{end}}
+      {{if .Why}}<details><summary class="dim">Why</summary><div>{{visibleText .Why}}</div></details>{{end}}
+      {{range .Skills}}<details><summary class="dim">Skill: {{visibleText .Name}}</summary><div class="dim">{{visibleText .Description}}</div><pre class="recipe">{{visibleText .Recipe}}</pre></details>{{end}}
+      {{if .Instructions}}<details><summary class="dim">Standing instructions</summary><ol>{{range .Instructions}}<li>{{visibleText .}}</li>{{end}}</ol></details>{{end}}
+      {{range .Notes}}<details><summary class="dim">Reader's notes: {{visibleText .Check}}</summary><pre class="recipe">{{visibleText .Text}}</pre></details>{{end}}
+      {{range .Pairs}}<details><summary class="dim">Pair {{.Run}}: {{visibleText .Check}} · {{.Result}}</summary>{{range .Reasons}}<div>{{visibleText .}}</div>{{end}}</details>{{end}}
+      {{if .Runs}}<details><summary class="dim">Runs</summary>{{range .Runs}}<div>{{.}}</div>{{end}}</details>{{end}}
+    </div>
+    {{if .Waiting}}
+    <div class="cronactions">
+      <form method="POST" action="/eval/loop/apply" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/loop/apply', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="when" value="{{.ID}}">
+        <button type="submit" class="btn on sm">Apply</button>
+      </form>
+      {{template "ui-confirm" (inline (confirm "/eval/loop/dismiss" "Dismiss" "This change can't be applied afterwards." "when" .ID))}}
+    </div>
+    {{end}}
+    {{$id := .ID}}{{with .Steps}}
+    <div class="cronactions">
+      {{range .}}<form method="POST" action="{{.Path}}" class="inline" data-on:submit__prevent__throttle.1s="@post('{{.Path}}', {contentType:'form', retryMaxCount:0})">
+        <input type="hidden" name="when" value="{{$id}}">
+        <button type="submit" class="btn sm">{{.Label}}</button>
+      </form>
+      {{end}}
+    </div>
+    {{end}}
+  </div>
+  {{else}}
+  {{template "ui-empty" "No loops yet."}}
+  {{end}}
+</div>
+{{end}}
+
 <div class="card">
   <div class="card-head">How is my agent doing over time?</div>
   {{if .Chart}}{{.Chart}}<div class="dim mt">Red dots scored worse than the saved baseline.</div>
@@ -53,7 +203,7 @@
 
 <div class="card">
   <div class="card-head">Run a check</div>
-  {{if .Sched.Live}}
+  {{if and .Sched.Live (not (.Off "quality"))}}
   <form method="POST" action="/eval/run" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/run', {contentType:'form', retryMaxCount:0})">
     <button type="submit" class="btn on">Run a quality check now</button>
   </form>
@@ -65,14 +215,14 @@
 
 <div class="card">
   <div class="card-head">Automatic checks</div>
-  <div class="dim mb">Now: <strong>{{.Sched.Desc}}</strong>{{if not .Sched.Live}} <span class="dim">(applies when Tenant next starts)</span>{{end}}</div>
+  <div class="dim mb">Now: <strong>{{if .Off "quality"}}off{{else}}{{.Sched.Desc}}{{end}}</strong>{{if not .Sched.Live}} <span class="dim">(applies when Tenant next starts)</span>{{end}}</div>
   <form method="POST" action="/eval/schedule" class="evalsched" data-on:submit__prevent__throttle.1s="@post('/eval/schedule', {contentType:'form', retryMaxCount:0})">
     <label><input type="radio" name="mode" value="every"{{if eq .Sched.Mode "every"}} checked{{end}}> Every
       <input type="text" name="spec_every" value="{{if eq .Sched.Mode "every"}}{{.Sched.Spec}}{{else}}24h{{end}}" class="cinput short" placeholder="24h"> (for example 24h, 12h)</label>
     <label><input type="radio" name="mode" value="at"{{if eq .Sched.Mode "at"}} checked{{end}}> Daily at
       <input type="text" name="spec_at" value="{{if eq .Sched.Mode "at"}}{{.Sched.Spec}}{{end}}" class="cinput short" placeholder="03:15"> (24-hour clock)</label>
     <label><input type="radio" name="mode" value="off"{{if eq .Sched.Mode "off"}} checked{{end}}> Off: only run checks by hand</label>
-    <button type="submit" class="btn">Save schedule</button>
+    <button type="submit" class="btn"{{if .Off "quality"}} disabled{{end}}>Save schedule</button>
   </form>
 </div>
 
@@ -101,3 +251,12 @@
 
 {{end}}
 </div>{{end}}
+
+{{define "eval-switch"}}<div class="soul-row">
+    <div class="nm">{{.Name}} <span class="dim">({{if .On}}On{{else}}Off{{end}}{{if not .Live}} · no background jobs{{end}})</span></div>
+    <form method="POST" action="/eval/switch" class="inline" data-on:submit__prevent__throttle.1s="@post('/eval/switch', {contentType:'form', retryMaxCount:0})">
+      <input type="hidden" name="group" value="{{.Group}}">
+      <input type="hidden" name="on" value="{{not .On}}">
+      <button type="submit" class="btn sm" aria-label="{{if .On}}Turn off{{else}}Turn on{{end}} {{.Name}}">{{if .On}}Turn off{{else}}Turn on{{end}}</button>
+    </form>
+  </div>{{end}}

@@ -179,16 +179,25 @@ func (p *Plan) Apply(ctx context.Context) (res *Result, err error) {
 		count(string(c), "delete", len(byClass[c]))
 	}
 
+	return res, p.dropLines(&s, count)
+}
+
+func (p *Plan) dropLines(s *selection, count func(what, action string, n int)) error {
+	measured, err := p.d.oldMeasurements(s.evalBefore, trimMeasurements)
+	if err != nil {
+		return err
+	}
+	count(measurementLines, "delete", measured)
 	lines := 0
 	for _, f := range s.profiles {
-		n, err := scrubLines(f, s.match)
+		n, err := dropLines(f, func(l string) bool { return containsFold(l, s.match) })
 		if err != nil {
-			return res, err
+			return err
 		}
 		lines += n
 	}
 	count("lines of the synthesized user profile", "delete", lines)
-	return res, nil
+	return nil
 }
 
 func (p *Plan) inTx(ctx context.Context, name string, res *Result, fn func(*sql.Tx) error, fts string) error {
@@ -337,25 +346,28 @@ func exists(path string) bool {
 	return err == nil
 }
 
-func scrubLines(path, match string) (int, error) {
+func keptLines(path string, drop func(string) bool) (keep []string, dropped int, err error) {
 	b, err := os.ReadFile(path)
 	if missing(err) {
-		return 0, nil
+		return nil, 0, nil
 	}
 	if err != nil {
-		return 0, err
+		return nil, 0, err
 	}
-	var keep []string
-	n := 0
 	for _, l := range strings.Split(string(b), "\n") {
-		if containsFold(l, match) {
-			n++
+		if drop(l) {
+			dropped++
 			continue
 		}
 		keep = append(keep, l)
 	}
-	if n == 0 {
-		return 0, nil
+	return keep, dropped, nil
+}
+
+func dropLines(path string, drop func(string) bool) (int, error) {
+	keep, n, err := keptLines(path, drop)
+	if err != nil || n == 0 {
+		return 0, err
 	}
 	if err := fsperm.Replace(path, []byte(strings.Join(keep, "\n"))); err != nil {
 		return 0, err

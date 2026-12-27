@@ -38,3 +38,21 @@ func TestSchedulerPausedSuppresses(t *testing.T) {
 		t.Fatalf("unpaused RunDue should run once: n=%d", got)
 	}
 }
+
+func TestSchedulerSkipsAJobThatIsOffUntilItIsOnAgain(t *testing.T) {
+	var n int32
+	s := NewScheduler()
+	s.Register(countJob{&n}, time.Hour)
+	off := true
+	s.Off = func(job string) bool { return off && job == "count" }
+	s.RunDue(context.Background())
+	s.RunAll(context.Background())
+	if got := atomic.LoadInt32(&n); got != 0 {
+		t.Fatalf("a job that is off ran %d times", got)
+	}
+	off = false
+	s.RunDue(context.Background())
+	if got := atomic.LoadInt32(&n); got != 1 {
+		t.Fatalf("switched on again, the job should be due at once: n=%d", got)
+	}
+}

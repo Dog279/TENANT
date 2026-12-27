@@ -385,7 +385,7 @@ func cronCommands() []*slashCommand {
 				{Syntax: "/cron job <id> prompt <text or command>", Desc: "change what one job does, e.g. /cron job j1 prompt check the build and tell me what failed"},
 				{Syntax: "/cron job <id> schedule <sched> | tz <zone>|default | name <text>|none", Desc: "change when one job runs, its time zone or its name, one at a time, e.g. /cron job j1 schedule 0 9 * * 1-5"},
 				{Syntax: "/cron job <id> starts inside|outside", Desc: "whether one job's commands start in the sandbox (the default) or outside it"},
-				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | reset]", Desc: "one job's settings, each its own value or default; reset puts it back on the defaults"},
+				{Syntax: "/cron job <id> [execute … | fleet … | set <category> … | improve off|ask|allow | data internal|external | reset]", Desc: "one job's settings, each its own value or default; improve off keeps the job's instructions and skills as they are, ask suggests a change from its runs, allow applies it; data internal keeps its runs from a model outside; reset puts it back on the defaults"},
 			}},
 		{Names: []string{"/deliver"}, Section: "automation", Run: slashDeliver,
 			Summary: "where cron and /goal results go besides the activity feed",

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -40,6 +41,8 @@ type JobDef struct {
 	UseDefault  []string          `json:"use_default,omitempty"`
 	Permissions map[string]string `json:"permissions,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
+	Improve     string            `json:"improve,omitempty"`
+	Data        string            `json:"data,omitempty"`
 	Outside     bool              `json:"outside,omitempty"`
 }
 
@@ -53,6 +56,11 @@ func (d JobDef) KindOf() string {
 }
 
 func (d JobDef) Label() string { return cmp.Or(d.Name, d.ID) }
+
+func (d JobDef) PromptDigest() string {
+	sum := sha256.Sum256([]byte(d.Prompt))
+	return hex.EncodeToString(sum[:6])
+}
 
 type Job struct {
 	JobDef
@@ -99,6 +107,7 @@ type RunRecord struct {
 	Run       string    `json:"run,omitempty"`
 	Exit      *int      `json:"exit,omitempty"`
 	Missed    int       `json:"missed,omitempty"`
+	Prompt    string    `json:"prompt_digest,omitempty"`
 }
 
 func (r RunRecord) Status() string {
@@ -146,6 +155,8 @@ type Engine struct {
 	loopCancel context.CancelFunc
 	wg         sync.WaitGroup
 }
+
+const Interrupted = "interrupted: Tenant stopped"
 
 const NotAMachineJob = "a job on a fleet machine is a shell job"
 
@@ -514,14 +525,16 @@ func fromWebhook(ctx context.Context) bool {
 	return ok
 }
 
-func (e *Engine) runOne(ctx context.Context, job Job, checks []func(Job) error) (summary, trace string, err error) {
+func (e *Engine) runOne(ctx context.Context, job *Job, checks []func(Job) error) (summary, trace string, err error) {
 	if e.runner == nil {
 		return "", "", fmt.Errorf("cron: no runner configured")
 	}
 	if !job.unlisted {
-		if job, err = e.inForce(job.ID, fromWebhook(ctx), checks); err != nil {
+		now, err := e.inForce(job.ID, fromWebhook(ctx), checks)
+		if err != nil {
 			return "", "", err
 		}
+		*job = now
 	}
 	runCtx := ctx
 	if e.perRun > 0 {
@@ -529,7 +542,7 @@ func (e *Engine) runOne(ctx context.Context, job Job, checks []func(Job) error) 
 		runCtx, cancel = context.WithTimeout(ctx, e.perRun)
 		defer cancel()
 	}
-	return e.runner(runCtx, job)
+	return e.runner(runCtx, *job)
 }
 
 func (e *Engine) inForce(id string, webhook bool, checks []func(Job) error) (Job, error) {
@@ -586,8 +599,8 @@ func (e *Engine) execute(ctx context.Context, job Job, checks ...func(Job) error
 	start := e.now()
 	rec := RunRecord{JobID: job.ID, Name: job.Name, StartedAt: start, Webhook: fromWebhook(ctx)}
 
-	summary, trace, err := e.runOne(ctx, job, checks)
-	rec.TraceID = trace
+	summary, trace, err := e.runOne(ctx, &job, checks)
+	rec.TraceID, rec.Prompt = trace, job.PromptDigest()
 
 	rec.Duration = e.now().Sub(start).Milliseconds()
 	rec.Summary = summary
@@ -595,7 +608,7 @@ func (e *Engine) execute(ctx context.Context, job Job, checks ...func(Job) error
 	if err != nil {
 		rec.Err = err.Error()
 		if ctx.Err() != nil {
-			rec.Err = "interrupted: Tenant stopped"
+			rec.Err = Interrupted
 		}
 	}
 

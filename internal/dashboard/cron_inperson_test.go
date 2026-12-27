@@ -47,6 +47,9 @@ func TestCron_TheKeyAloneNeverStartsAJobWithAPower(t *testing.T) {
 		{"a command's new text", "/cron/edit", "job=held&prompt=rm+x&confirm=yes", key, 403, job, ""},
 		{"a power, no step", "/cron/permission", "job=held&category=starts&mode=allow", key, 403, job, ""},
 		{"a machine, no step", "/cron/fleet", "job=plain&action=add&target=m00000000000000a1", key, 403, job, ""},
+		{"improvement", "/cron/improve", "job=plain&mode=allow", key, 403, job, ""},
+		{"data", "/cron/data", "job=plain&mode=external", key, 403, job, ""},
+		{"own setup reset, no step", "/cron/setup/reset", "job=plain", key, 403, job, ""},
 		{"turn off", "/cron/enable", "job=held&enabled=false", key, 200, "", "[held:false] [] [] [] [] 0 []"},
 		{"delete", "/cron/delete", "job=held&confirm=yes", key, 200, "", "[] [] [] [] [held] 0 []"},
 		{"the switch off", "/cron/exec", "enabled=false", key, 200, "", "[] [] [] [false] [] 0 []"},
@@ -89,6 +92,33 @@ func TestCron_TheKeyAloneNeverStartsAJobWithAPower(t *testing.T) {
 				t.Errorf("want one record %q and the reason %q, got %q and %s", c.record, says, log.security(), rec.Body)
 			}
 		})
+	}
+}
+
+func TestEval_TheKeyAloneNeverMakesAChangeGoLive(t *testing.T) {
+	forms := map[string]url.Values{
+		"/eval/loop/apply": {"when": {"w"}}, "/eval/loop/revert": {"when": {"w"}}, "/eval/loop/keep": {"when": {"w"}}, "/eval/loop/widen": {"when": {"w"}},
+		"/eval/limits": {"at_once": {"1"}, "approval": {"allow"}}, "/eval/switch": {"group": {"improvement"}, "on": {"false"}}, "/eval/check/accept": {"id": {"own-a"}},
+	}
+	for path, form := range forms {
+		log, s := installCapture(t), authedServer()
+		loops, set := loopsCtl(waitingRow("w")), &fakeSwitchEvalCtl{set: ImproveSettingsView{Improvement: true, AtOnce: 4, Ask: true}}
+		s.SetEval(loops)
+		if !strings.HasPrefix(path, "/eval/loop") {
+			s.SetEval(set)
+		}
+		rec := sendForm(s.served(), http.MethodPost, path, form, and(datastar, bearer("s3cret")))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), evalSignIn) || len(loops.calls) != 0 || !set.set.Improvement || !set.set.Ask {
+			t.Errorf("%s with the key = %d %q, calls %q, settings %+v", path, rec.Code, rec.Body, loops.calls, set.set)
+		}
+		if n := log.countSecurity("reason=quality or improvement change without a signed-in browser", "route=POST "+path); n != 1 {
+			t.Errorf("%s: %d records: %q", path, n, log.security())
+		}
+	}
+	s, loops := authedServer(), loopsCtl(waitingRow("w"))
+	s.SetEval(loops)
+	if rec := sendForm(s.served(), http.MethodPost, "/eval/loop/apply", forms["/eval/loop/apply"], and(datastar, from("http://example.com"))); rec.Code != http.StatusOK || len(loops.calls) != 1 {
+		t.Errorf("in person = %d, calls %q", rec.Code, loops.calls)
 	}
 }
 

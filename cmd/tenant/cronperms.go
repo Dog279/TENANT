@@ -23,6 +23,8 @@ import (
 const (
 	cronPermExecute  = "execute"
 	cronPermFleet    = "fleet"
+	cronPermImprove  = "improve"
+	cronPermData     = "data"
 	cronPermCategory = "category."
 	cronPermMay      = "agent."
 	cronPermDefault  = "default"
@@ -369,6 +371,15 @@ func cronSaveJobs(cfgDir string, lc *launchConfig) func([]croneng.JobDef) error 
 	}
 }
 
+func cronSaveExec(cfgDir string, lc *launchConfig) func(bool) error {
+	return func(on bool) error {
+		if lc == nil {
+			return nil
+		}
+		return persistLaunchConfig(cfgDir, lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
+	}
+}
+
 const cronGroupRef = "group:"
 
 func cronReach(entries []string) (ids, gone []string) {
@@ -508,6 +519,9 @@ type cronPermRow struct {
 type cronPermsView struct {
 	ID, Label string
 	Shell     bool
+	Improve   string
+	Data      string
+	Note      string
 	Rows      []cronPermRow
 	May       []cronPermRow
 }
@@ -537,11 +551,13 @@ func (m *cronManager) perms(id string) (cronPermsView, error) {
 	if err != nil {
 		return cronPermsView{}, err
 	}
-	return cronJobPerms(j), nil
+	v := cronJobPerms(j)
+	v.Note = m.improveNote(j)
+	return v, nil
 }
 
 func cronJobPerms(j croneng.Job) cronPermsView {
-	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
+	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Improve: j.ImproveMode(), Data: cmp.Or(j.Data, croneng.DataInternal), Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
 	for i := range v.Rows {
 		r := &v.Rows[i]
 		switch r.Setting {

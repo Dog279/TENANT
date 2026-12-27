@@ -5,6 +5,65 @@ Releases page.
 
 ## Unreleased
 
+- **Going back to an older version loses the new settings.** A version without the settings listed below rewrites
+  `config.json` without them the first time it saves: each scheduled job's Improvement and Data, and under `improve`
+  the two switches, `at_once`, `time_limit`, `approval`, `jobs_every`, `loop_every`, `grade_every`,
+  `candidate_every`, `intake_*` and `work_checks`; and the `scope` of a model provider and of `embed`.
+  Keep a copy of the file before you go back, or set them again afterwards.
+- **Security: improvement never changes a job that makes changes, or has a power only you give, by itself.** A
+  suggestion for such a job waits for you whatever its setting, Allow is greyed out for it, and a change
+  improvement makes to your agent does not reach it: it keeps a copy of what it had.
+- **Security: the API key alone no longer decides what improvement makes live.** Apply, Revert, Keep, Apply to
+  the agent, accepting a check, the Quality and Improvement switches and the limits on the Quality page need a
+  signed-in browser; a script gets 403 and a Security record.
+- **Security: a self-hosted model counts as internal only at an address of your own.** For vLLM, Ollama, llama.cpp
+  and OpenAI-compatible servers the kind alone does not make a model internal: the endpoint must be this
+  machine, a private or tailnet address, a name without a dot, or one ending in `.local`, `.lan`, `.internal`,
+  `.home.arpa` or `.ts.net`. **On upgrade**, mark your own server at a public name with `"scope": "internal"` in
+  `config.json`, or a sub-agent on it asks before it is handed what its parent read.
+- **Security: a work check's run cannot open your real data, config or log folder** with its file tools, nor with
+  commands in a sandbox that enforces. On the `host` backend a command that names one is refused, but nothing confines it.
+  What `--os-deny-roots` names is now closed to sandboxed commands everywhere.
+- **Security: the agent's file tools cannot open `<data>/eval-artifacts`** (improvement's records and the check
+  reports) **or write the scheduled jobs' history.**
+- **An internal job's runs stay inside in two more ways.** The job is skipped when the embedder is external, and a
+  chat turn that ran the job is not graded, or made into a check, by an external model.
+- **Runs a webhook started are not read by improvement**, neither for a suggestion nor to judge a change.
+- **A change to a scheduled job is watched, and taken back when it does not prove itself.** Once the job
+  has three runs after the change, they are compared with three from before it: the answers, blind, and
+  failures, time and tokens. Better answers at no more than 1.5 times the time and tokens are kept, and so is
+  the same quality at a fifth less, when that is at least 2 seconds or 200 tokens. Anything else is reverted by itself, or waits for Revert or Keep when
+  `improve.approval` is `"ask"`. The job's row shows how far it is. An internal job's answers never go to an
+  external model; time, tokens and failures then decide. Runs that Tenant or an unreachable model cut short do
+  not count, and editing the job's prompt closes the watch, or a suggestion that waits, without a verdict.
+- **A change that was kept for one job can be applied to your agent as a whole**, from the Quality page or
+  with `tenant improve loop widen`. Jobs that are Off stay as they are.
+- **A scheduled job that does what was asked is left alone.** Its runs are read for real weaknesses only,
+  and when there are none nothing is suggested.
+- **Improvement suggests changes for one scheduled job.** Once a day (`improve.jobs_every` sets another
+  pace, or `"off"`), a model reads the last runs of each job whose Improvement is Ask or Allow,
+  once it has three new ones, and suggests a change to that job's standing instructions and skills. No
+  job is run for it. In Ask the suggestion waits for you: the job's row says so, and Apply and Dismiss
+  are on the Quality page and in `tenant improve loop`. In Allow it goes live by itself, unless
+  `improve.approval` is `"ask"`. It applies to that job only, which keeps following your agent in
+  everything else.
+- **A scheduled job's data is Internal or External.** Internal is the default: improvement never gives
+  the job's runs to an external model, and the job's row says when it is skipped for that. Set it in the
+  job's row or with `/cron job <id> data internal|external`.
+- **The cron history keeps the last three runs of every job** when it is shortened, not only the last one.
+- **Improvement is set for each scheduled job: Off, Ask or Allow.** Off is the default and freezes
+  the job: when improvement changes your agent's standing instructions or skills, the job keeps the
+  ones it had. The job's row on the Scheduled jobs page then shows "Own setup", with Reset to make it
+  follow the agent again. What you change by hand (standing instructions, also in the soul file, and
+  skills) still reaches every job. A job in Ask or Allow follows the agent, as every job did before; a frozen job switched to one of them
+  does so from that moment, and keeps only a change that was made for it alone.
+  Set it in the job's row or with `/cron job <id> improve off|ask|allow`.
+  A job that runs a command has no such setting. **On upgrade every existing job is Off.**
+- **Every run of a scheduled job starts with a clean conversation.** Prompt jobs shared one
+  conversation (those that may make changes shared a second one), so what one job was asked and
+  answered was still in view when the next one ran; only a run with a webhook's payload started
+  clean. Now no run sees an earlier one, of the same job or another. What a job should have
+  next time still goes in memory, a file or its own prompt.
 - **Scheduled jobs: one job at a time can use the computer, leave the sandbox, or start outside
   it.** Leave the sandbox and Use the computer stay denied for every scheduled job by default,
   and the defaults cannot allow them. You can now allow either for one job: in the job's Edit
@@ -421,6 +480,136 @@ Releases page.
   runner, and `team_await` reports only helpers started in the conversation that asks. Approvals
   for the rest of the session stay. A compaction reads at most the newest 8 MiB of the
   session's archive (TEN-739, TEN-741).
+- **A sub-agent on your own models is handed what its parent read, without asking.** A
+  `spawn_agent` task that quoted a file, a note or a memory needed an approval, so a run
+  with nobody to ask (`tenant orchestrate`, an exec cron job) could not delegate anything
+  it had read: the spawn was refused, and after two refusals the turn ended with an empty
+  answer. Tenant now tells model providers apart. The self-hosted kinds (vLLM, Ollama,
+  llama.cpp, an OpenAI-compatible server) are internal and the hosted ones are external;
+  `"scope": "internal"` or `"external"` on a provider in `config.json` overrides that for
+  its endpoint. A spawn whose sub-agent can only reach internal models is not asked about.
+  The sensitivity label still travels with the task, so the sub-agent's own web, messaging
+  and MCP sends of that text are checked as before, and a sub-agent that can reach an
+  external model (its own, a fallback or a routed one) still asks.
+- **`tenant orchestrate` obeys the saved `egress` permission.** It had no way to answer
+  the sensitive-data check, so it refused every command, search or message that repeated
+  anything it had read, a file's name included, whatever `/permissions` said. It now reads
+  the `egress` mode saved for its agent: `allow` lets the call through, `ask` and `deny`
+  refuse it, since there is nobody to ask. A vault secret is still refused outside the two
+  tools made for one, as in an exec cron job, and each decision is in the security log.
+  Nothing changes for a machine that never set `egress` to `allow`.
+- **A turn has no step limit unless you set one.** The default ceiling of 16 planner↔tool
+  steps a turn (5 for the built-in sample profiles) is gone, and so is the upper bound
+  of 200: long agentic tasks run for as many steps as they need. Set a limit with
+  `/ceiling <n>`, the dashboard's Models page, `plan_loop_ceiling` in `config.json` or
+  `--plan-loop-ceiling`; `/ceiling off` or 0 removes it. A saved limit keeps working as
+  before. Without one, a turn still ends on the repeat guard, a request timeout or a stop.
+  **Scheduled jobs** keep their run limit, 15 minutes unless `cron.per_run_minutes` says otherwise. A run
+  that reaches it during a model call ends without an answer; before, a long run was often made to answer at
+  step 16. Raise the limit for a job that needs longer, or set a step limit.
+- **`tenant orchestrate` no longer ends a run while helpers are still working.** If the
+  orchestrator stopped calling tools while a sub-agent was still running (a model sometimes
+  ends on a note to itself), the run ended and the helper was cut off mid-work, so files it
+  was building were never delivered. The orchestrator is now told which helpers are still
+  working and asked to wait for them or cancel them, up to three times, before its answer
+  is taken as final.
+- **Quality and improvement are two switches.** `improve.quality` stops the scheduled check run, the
+  grading of turns and taking in the day's work; `improve.improvement` stops everything that writes
+  or tests changes: proposing and checking skills, reflection, the soul nudge and the improvement
+  loop. Both are on unless set to `false`, both are at the top of the Quality page, and neither
+  needs a restart. Next to them: how many runs go at once (`improve.at_once`, 4 unless set, now also
+  the default of `tenant improve loop --at-once`), a time limit for a night's improvement work
+  (`improve.time_limit`, none unless set; what was cut goes on the next night), and whether a
+  change the loop kept goes live by itself, as it does unless set, or asks first (`improve.approval`:
+  `"ask"`). `improve.auto_accept` stays the setting for proposed skills only.
+- **The day's work becomes checks by itself.** `tenant improve intake` looks at the jobs you gave the
+  agent in the last 24 hours and makes checks without points of the ones that can be done again: the
+  request stands on its own and the run used only tools a check run has. Turns in trouble go first,
+  for two thirds of the picks at most. The checks wait for your OK, or go live at once with
+  `--accept`. At most 40 live checks come from it; the oldest move to `retired/`. The Quality page has a
+  button for it, and `improve.intake_every`, `improve.intake_accept` and `improve.intake_max` run
+  it in the background (off by default). `tenant improve check draft --marked` no longer asks again
+  about a turn that does not stand on its own.
+- **A check of your own needs no points.** Leave out `expected.points` and the check is judged by
+  comparison: the improvement loop pairs each run made with a change with a run made before it and
+  asks a model twice, with the two swapped, which work a demanding client would rather receive. A
+  pair counts only when both answers agree and at least one is clear. A change is kept when it wins
+  two pairs or more and loses none on the shown checks, and does not lose more than it wins on the
+  held-back ones (`held_back: true` or `false` in the check, else by id). The judge is the quality
+  model when there is one and `egress` is allowed. `tenant improve loop list` and the Quality page show
+  pairs won, lost and tied; they are never added to a points total, and with both kinds of check in
+  a loop both must say so for a change to be kept.
+- **The improvement loop.** `tenant improve loop` works on your own live checks: it runs them
+  three times, has a demanding reader list what the delivered work lacks, has a model write one
+  change to the skills and the standing instructions from that and from the points that failed,
+  and runs the checks three times with it. Points that are held back are never shown to it. A
+  change is kept only when at least two more checks pass in an average run, shown and held
+  back together, and neither kind falls by more than one; it then waits for `tenant improve loop apply`,
+  or goes live at once with `--yes-apply`. `list` and `show` print the record of each loop, and a
+  loop that was stopped goes on where it was. New setting `improve.loop_every` (off by default)
+  runs one loop a pass in the background. A work check's run now has its skills as files in
+  `skills/`, `tenant orchestrate` takes `--soul-instructions <file>`, and a check run that could
+  not be graded is run once more and never stored as finished. A loop refuses to start when a check
+  cannot be run as things stand, stops when the checks, the configuration, the models or Tenant's
+  version change under it, and ends a change whose runs fail on two passes in a row (`could not be measured`).
+- **Improvement loops on the Quality page, and a loop knows what was tried.** The card
+  "Improvement loops" lists the newest 20 loops with what each changed, its gains and its
+  counts. Apply and Dismiss are in the row of a change that waits, and "Run a loop" starts one on
+  all your live checks. The model that writes a change is now told what earlier loops on the same
+  checks changed and what was measured, so it does not propose the same change again.
+- **Some points of your own checks are held back, and a measured skill shows two gains.** A
+  check can name points to hold back (`expected.hidden`); without a list, about half of the
+  checks are held back whole, by id. `tenant improve effect`, the Quality page and the
+  `candidate-check` job give the checks gained on the shown points and on the held-back ones,
+  and a proposed skill goes live by itself only when the two together gain at least two checks
+  and neither falls by more than one. `tenant improve check grade <id> --files <folder>` grades delivered files
+  against a work check without running it. A work check whose run ends with an error is now
+  ungraded, not failed.
+- **A quality check can be graded on the files a run delivers.** A check of your own can have a
+  `work` block: a folder of source files beside it and a time limit of its own (four hours
+  unless set). Its points, up to 60, are graded against the delivered files, read as text
+  (workbooks, Word documents, CSV and other plain text), and the report says how many files
+  there were, and why a check was skipped.
+- **Checks that do real work can run.** With `improve.work_checks` on (off by default), each such
+  check is done by a `tenant orchestrate` process in a private folder with a fresh data dir, the
+  agent's skills and commands allowed, when a skill is measured and with
+  `tenant eval --subset own`. What it delivered is kept in `<data>/eval-artifacts/work`.
+  `tenant improve check import <folder>` brings such a check in with its source files;
+  accepting or dismissing it moves them along. Source files with a `skills` folder of their own are
+  refused, because a run's skills are written there.
+- **Checks from your own work on the Quality page.** A new card under Skills lists the
+  proposed and live checks with their points and full requests, with Accept and Dismiss in
+  the row. "Draft from good answers" does what `tenant improve check draft --marked` does, in
+  the background, and the card shows how many were drafted or why it failed. A check file
+  that cannot be used is shown with the reason.
+- **Quality checks from your own work.** `tenant improve check draft` turns a turn you were
+  happy with (`--run <id>`, or `--marked` for the ones you marked good) into a quality check:
+  the request, and 4 to 10 points a good answer must contain. A draft waits in
+  `<data>/eval-checks/proposed` until you `accept` it; `list`, `show` and `dismiss` do the
+  rest. Each point is graded pass or fail on its own. Accepted checks run with
+  `tenant eval --subset own` and when a skill is measured, where every point counts as a
+  check; the nightly run leaves them out. A skill whose text holds one of your checks' ids,
+  prompts or points is refused like one that names a built-in check. Without the saved
+  `egress` permission set to allow, the agent's own model drafts and grades them, not the
+  saved quality model.
+- **A proposed skill is run for real before it can go live.** New setting
+  `improve.candidate_every` (off by default): a `candidate-check` job measures one proposed
+  skill a pass, three runs with it and three without. While it is on, auto-accept no longer
+  switches a new skill on at once: the skill waits for its check and is accepted afterwards
+  only on a clear gain (at least two more checks passed in an average run with it than
+  without it). One that made the checks worse stays off, anything in between waits for you,
+  and the measurement is on the Quality page either way. A skill whose text names a quality check is refused unmeasured.
+- **The agent cannot read the checks made from your work.** Its file tools could read
+  `<data>/eval-checks`, the points a check is graded on included, during the check itself.
+  That folder is now one the file tools never read.
+- **A skill measurement stopped part-way is not saved as finished.** A run that was cancelled
+  or timed out came back as a short report with no error and was stored as a complete run, so
+  a repeat of the measurement kept it. It is an error now, and the run is done again.
+- **Measuring a skill survives a crash.** Each finished run is saved as it ends, a repeat
+  of the measurement does only the missing runs while the checks, the other skills, the
+  instructions, the models and the configuration are the same, and one failed run is tried again before
+  the measurement stops. The two files with measurements keep the newest 400 lines each, and the
+  `eval_artifacts` retention of `tenant privacy` drops their old lines.
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`
@@ -474,6 +663,53 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **Fixed: a sub-agent can read the skills of the agent that started it.** Skills are
+  stored per agent and each sub-agent has a name of its own, so `skill_read` answered
+  "There is no skill named …" and no skill was offered to it. A sub-agent now reads, and
+  is offered, its orchestrator's skills, under the same rule as the orchestrator: only
+  one the operator trusts. What a sub-agent saves with `skill_save` stays under its own
+  name, untrusted.
+- **The Quality page lists the skills that wait for you, and what each skill is worth.** A
+  Skills card shows the skills waiting for your OK or your review (not the ones you
+  imported), with Accept, Trust and Dismiss in the row, and every skill that has been
+  measured. Measure runs the same quality checks with the skill and without it, three
+  times each, in the background, and the row then shows the difference in points, how
+  many checks were compared, and which ones got better or worse. A check counts as
+  changed only when it changes in most of the runs, and the row is coloured by the checks
+  that changed, not by the points, since a model that answers differently from run to run
+  moves the average by itself. `tenant improve effect <skill>` does the same from the
+  command line. A skill that waits is measured as if it were accepted; nothing about it
+  changes.
+- **Tenant can grade its own turns, and a verdict is kept with each turn.** With
+  `improve.grade_every` set (for example `"24h"`; off by default), a self-improvement job
+  goes through the turns not graded yet, at most 40 a run, and asks a model the four
+  questions the judge asks: is the request done, is every part done, does the answer
+  claim an action no tool call shows, did it hand the work back. The verdict (done or
+  not, and what is missing) is stored on the turn's run record, shows in
+  `tenant runs export` and in `tenant improve evidence`, and the soul nudge reads it. A
+  chat or a plain question is marked as no task. The judge's own verdict on a turn is now
+  stored the same way, and such a turn is not graded again. The grader is the agent's
+  own model. A quality model (`/eval model`) grades real turns only when the saved
+  `egress` permission is allow; otherwise the agent's own model does and the job says so.
+  With `runs.redact_tool_bodies` on, the verdict is kept without its reason.
+  `tenant improve grade` runs it once by hand.
+- **A run record says how long each tool call took.** Tenant timed every tool call for
+  its live view and then dropped the figure. It is now kept on the call (`took_ms` in
+  `tenant runs export`), and the self-improvement evidence uses it: a case says how many
+  of its tool calls took over 30 seconds and which was the longest, and such a step is
+  shown with its time. Waiting on a helper (the `team_` tools) is not counted as slow.
+  Records written before this have no times.
+- **Fixed: the self-improvement jobs read the newest turns, and the soul nudge sees how
+  they went.** Skill induction, the soul nudge and reflection asked for a number of
+  episodes and were given the oldest ones, so once an agent had more turns than a job
+  scans, its new work was never looked at. They now read the newest. The soul nudge's
+  proposer used to get the first 100 characters of each marked prompt. It now gets cases
+  from recent work, the most troubled first: the request, the steps and how each ended,
+  the answer, and what is known about the turn (marked good or bad, the run failed or was
+  cut short, tool calls failed or were denied, sub-agents failed, and the steps that
+  failed inside them). When `improve.profile` names a model other than the agent's own,
+  the cases leave out what the tools were given and what they returned. The new
+  `tenant improve evidence` prints the same cases.
 - **Fixed: with computer use on, a strict self-hosted model server refused every turn.** A
   server that checks tool definitions strictly (vLLM with a Mistral model) answered 400 to
   any request that carried the screen tools, because `desktop_look` was sent with

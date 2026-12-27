@@ -1,6 +1,7 @@
 package privacy
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -8,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"tenant/internal/datalock"
 )
 
 const (
@@ -16,7 +19,43 @@ const (
 	relayInboxDir  = "relay-inbox"
 	evalDir        = "eval-artifacts"
 	attachmentsDir = "attachments"
+
+	measurementLines = "lines of skill and change measurements"
 )
+
+var evalLedgers = []string{"skill-effect-runs.jsonl", "skill-effects.jsonl"}
+
+func (d Data) oldMeasurements(before time.Time, edit func(path string, drop func(string) bool) (int, error)) (int, error) {
+	if before.IsZero() {
+		return 0, nil
+	}
+	total := 0
+	for _, name := range evalLedgers {
+		n, err := edit(d.path(evalDir, name), func(line string) bool {
+			var l struct {
+				TS time.Time `json:"ts"`
+			}
+			return strings.TrimSpace(line) != "" && (json.Unmarshal([]byte(line), &l) != nil || l.TS.Before(before))
+		})
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
+}
+
+func trimMeasurements(path string, drop func(string) bool) (int, error) {
+	if _, err := os.Stat(path); missing(err) {
+		return 0, nil
+	}
+	lock, err := datalock.File(path, true)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = lock.Release() }()
+	return dropLines(path, drop)
+}
 
 func (s *selection) selectAttachments(d Data, before time.Time, months map[string]bool) error {
 	entries, err := os.ReadDir(d.path(attachmentsDir))
@@ -65,6 +104,7 @@ func (s *selection) selectFilesBefore(d Data, cutoffs map[Class]time.Time) error
 		case Screenshots:
 			err = s.addOld(d.path(screenshotsDir), cutoff, false, regularFile)
 		case EvalArtifacts:
+			s.evalBefore = cutoff
 			err = s.addOld(d.path(evalDir), cutoff, false, func(e fs.DirEntry) (time.Time, bool) {
 				if !strings.HasPrefix(e.Name(), "eval-") || !strings.HasSuffix(e.Name(), ".json") {
 					return time.Time{}, false

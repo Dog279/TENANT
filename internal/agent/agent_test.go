@@ -774,7 +774,7 @@ func TestAgent_Turn_LoopCeilingForcesSynthesis(t *testing.T) {
 		return original(ctx, req)
 	}
 
-	res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "loop forever"})
+	res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "loop forever", LoopCeiling: 5})
 	if err != nil {
 		t.Fatalf("Turn: %v", err)
 	}
@@ -1167,6 +1167,32 @@ func TestAgent_LoopCeilingOverride(t *testing.T) {
 	}
 	if got := run(5); got != 5 {
 		t.Errorf("LoopCeiling=5 ran %d tool-call iterations, want 5", got)
+	}
+}
+
+func TestAgent_NoCeilingByDefault(t *testing.T) {
+	tools := []model.ToolSpec{{Name: "search", Parameters: json.RawMessage(`{}`)}}
+	a, fake, _, _ := buildAgent(t, model.Profile{}, tools, dispatchOK("noop"))
+	const steps = 250
+	calls := 0
+	fake.GenerateFn = func(_ context.Context, req model.GenerateRequest) (*model.GenerateResponse, error) {
+		if calls++; calls > steps {
+			return &model.GenerateResponse{Text: "done", FinishReason: "stop"}, nil
+		}
+		return &model.GenerateResponse{
+			ToolCalls:    []model.ToolCall{{ID: "call", Name: "search", Arguments: json.RawMessage(fmt.Sprintf(`{"n":%d}`, calls))}},
+			FinishReason: "tool_calls",
+		}, nil
+	}
+	res, err := a.Turn(context.Background(), agent.TurnRequest{UserQuery: "go"})
+	if err != nil {
+		t.Fatalf("Turn: %v", err)
+	}
+	if got := len(res.ToolTrace); got != steps {
+		t.Errorf("ran %d tool calls, want all %d", got, steps)
+	}
+	if res.Error != nil || res.Truncated || res.Response != "done" {
+		t.Errorf("turn ended early: error=%v truncated=%v response=%q", res.Error, res.Truncated, res.Response)
 	}
 }
 

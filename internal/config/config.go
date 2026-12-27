@@ -1,6 +1,10 @@
 package config
 
 import (
+	"fmt"
+	"strings"
+	"time"
+
 	"tenant/internal/orchestra"
 	"tenant/internal/route"
 )
@@ -167,6 +171,7 @@ type Provider struct {
 	LazyToolsAbove      int    `json:"lazy_tools_above,omitempty"`
 	SkillsInline        bool   `json:"skills_inline,omitempty"`
 	ScriptTools         *bool  `json:"script_tools,omitempty"`
+	Scope               string `json:"scope,omitempty"`
 }
 
 type Route struct {
@@ -300,7 +305,14 @@ type IMessage struct {
 	AllowFleet      bool              `json:"allow_fleet,omitempty"`
 }
 
+const ImproveAtOnceMax = 4
+
 type Improve struct {
+	Quality              *bool  `json:"quality,omitempty"`
+	Improvement          *bool  `json:"improvement,omitempty"`
+	AtOnce               int    `json:"at_once,omitempty"`
+	TimeLimit            string `json:"time_limit,omitempty"`
+	Approval             string `json:"approval,omitempty"`
 	AutoAccept           string `json:"auto_accept,omitempty"`
 	TrustMinAcks         int    `json:"trust_min_acks,omitempty"`
 	TrustWindow          int    `json:"trust_window,omitempty"`
@@ -309,6 +321,14 @@ type Improve struct {
 	Profile              string `json:"profile,omitempty"`
 	SoulNudgeEvery       string `json:"soul_nudge_every,omitempty"`
 	ReflectEvery         string `json:"reflect_every,omitempty"`
+	GradeEvery           string `json:"grade_every,omitempty"`
+	CandidateEvery       string `json:"candidate_every,omitempty"`
+	IntakeEvery          string `json:"intake_every,omitempty"`
+	IntakeAccept         bool   `json:"intake_accept,omitempty"`
+	IntakeMax            int    `json:"intake_max,omitempty"`
+	LoopEvery            string `json:"loop_every,omitempty"`
+	JobsEvery            string `json:"jobs_every,omitempty"`
+	WorkChecks           bool   `json:"work_checks,omitempty"`
 	QualityModel         string `json:"quality_model,omitempty"`
 	QualityModelKind     string `json:"quality_model_kind,omitempty"`
 	QualityModelEndpoint string `json:"quality_model_endpoint,omitempty"`
@@ -318,6 +338,31 @@ type Improve struct {
 	LegacyJudgeEndpoint  string `json:"judge_endpoint,omitempty"`
 	LegacyJudgeKeyEnv    string `json:"judge_key_env,omitempty"`
 }
+
+func (i Improve) QualityOn() bool { return i.Quality == nil || *i.Quality }
+
+func (i Improve) ImprovementOn() bool { return i.Improvement == nil || *i.Improvement }
+
+func (i Improve) RunsAtOnce() int {
+	if i.AtOnce < 1 || i.AtOnce > ImproveAtOnceMax {
+		return ImproveAtOnceMax
+	}
+	return i.AtOnce
+}
+
+func (i Improve) NightLimit() (time.Duration, error) {
+	s := strings.TrimSpace(i.TimeLimit)
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("improve.time_limit %q is not a length like 6h or 90m", s)
+	}
+	return d, nil
+}
+
+func (i Improve) KeptGoesLive() bool { return i.Approval == "" || i.Approval == "allow" }
 
 func ValidAutoAccept(m string) bool {
 	switch m {
@@ -357,6 +402,8 @@ type CronJob struct {
 	UseDefault  []string          `json:"use_default,omitempty"`
 	Permissions map[string]string `json:"permissions,omitempty"`
 	Machine     string            `json:"machine,omitempty"`
+	Improve     string            `json:"improve,omitempty"`
+	Data        string            `json:"data,omitempty"`
 	Outside     bool              `json:"outside,omitempty"`
 }
 
@@ -377,7 +424,6 @@ const (
 	DefaultRouteStickySession       = route.DefaultStickySession
 	DefaultVLLMToolFmt              = "gemma"
 	CurrentSchemaVersion            = 2
-	DefaultPlanCeiling              = 16
 )
 
 type Judge struct {

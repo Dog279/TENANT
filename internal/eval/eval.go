@@ -20,9 +20,14 @@ const SchemaVersion = 1
 
 type Harness struct {
 	Tasks []*Task
+	Only  map[string]bool
 	Log   *slog.Logger
 
 	AgentFactory AgentFactory
+
+	WorkRunner WorkRunner
+
+	KeepAnswer AnswerKeeper
 
 	Grader Grader
 
@@ -35,6 +40,7 @@ type Harness struct {
 	TaskTimeout time.Duration
 
 	runMu    sync.Mutex
+	workMu   sync.Mutex
 	Progress func(done, total int, taskID string)
 
 	Partial func(*Report)
@@ -76,7 +82,11 @@ func (h *Harness) FilterSubset(sub Subset) []*Task {
 	full := sub == "" || sub == SubsetFull
 	out := make([]*Task, 0, len(h.Tasks))
 	for _, t := range h.Tasks {
-		if t.Subset == sub || (full && t.Subset != SubsetVision && t.Subset != SubsetToolLoop) {
+		in := t.Subset == sub || (full && t.Subset != SubsetVision && t.Subset != SubsetToolLoop && t.Subset != SubsetOwn)
+		if h.Only != nil {
+			in = h.Only[t.ID]
+		}
+		if in {
 			out = append(out, t)
 		}
 	}
@@ -200,13 +210,12 @@ func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {
 	case ModeFixture:
 		res = ScoreFixture(t)
 	case ModeLive:
-		if missing := h.missingTool(t); missing != "" {
-			res = TaskResult{
-				TaskID:     t.ID,
-				Category:   t.Category,
-				Skipped:    true,
-				SkipReason: "tool unavailable: " + missing,
-			}
+		if why := h.SkipReason(t); why != "" {
+			res = TaskResult{TaskID: t.ID, Category: t.Category, Skipped: true, SkipReason: why}
+			break
+		}
+		if t.Work != nil {
+			res = h.runWork(ctx, t)
 			break
 		}
 		lctx := ctx
@@ -244,6 +253,8 @@ func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {
 		}
 	}
 	res.ElapsedMS = time.Since(start).Milliseconds()
+	res.failAllPoints(t)
+	res.markCompared(t)
 	return res
 }
 
@@ -319,13 +330,16 @@ func aggregateRollouts(t *Task, rollouts []TaskResult) TaskResult {
 	return rep
 }
 
-func (h *Harness) missingTool(t *Task) string {
+func (h *Harness) SkipReason(t *Task) string {
+	if t.Work != nil && h.WorkRunner == nil {
+		return "work checks are switched off"
+	}
 	if h.AvailableTools == nil {
 		return ""
 	}
 	for _, want := range t.Expected.MustCall {
 		if _, ok := h.AvailableTools[want.Tool]; !ok {
-			return want.Tool
+			return "tool unavailable: " + want.Tool
 		}
 	}
 	return ""

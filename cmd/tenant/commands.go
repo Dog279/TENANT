@@ -1407,6 +1407,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	c := bindCommon(fs)
 	pf := bindPluginFlags(fs)
 	awaitTimeout := fs.Duration("await-timeout", awaitCeiling, "the most team_await waits without news from a sub-agent before reporting current state")
+	soulFile := fs.String("soul-instructions", "", "a text file with one standing instruction a line; for this run they replace the ones in the agent's soul")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -1429,6 +1430,9 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		return err
 	}
 	defer closeStores()
+	if st.soul, err = withSoulInstructions(st.soul, *soulFile); err != nil {
+		return err
+	}
 
 	teamWeb := webFlagsOf(pf).on
 	webCfg := webConfig(c.cfgDir, c.dataDir, pf, c.lc)
@@ -1464,26 +1468,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		outMu.Unlock()
 	}
 
-	observe := func(id string, e agent.Event) {
-		switch e.Kind {
-		case agent.EventToolCall:
-			say("  [%s] → %s %s", id, e.Tool, clip(e.Args, 80))
-		case agent.EventToolResult:
-			mark := "✓"
-			if e.IsErr {
-				mark = "✗"
-			}
-			say("  [%s] %s %s: %s", id, mark, e.Tool, clip(oneLineStr(e.Result), 100))
-		case agent.EventFinal:
-			say("  [%s] ✦ done", id)
-		case agent.EventError:
-			say("  [%s] ✗ error: %s", id, clip(e.Text, 120))
-		case agent.EventTruncated:
-			say("  [%s] ! loop ceiling — synthesized", id)
-		case agent.EventStuck:
-			say("  [%s] ! stuck repeating — synthesized", id)
-		}
-	}
+	observe := func(id string, e agent.Event) { sayTeamEvent(say, id, e) }
 
 	_, embProf, _ := router.EmbedderForRole(ctx, model.RoleEmbedder)
 	var orcAgents map[string]*agentProfile
@@ -1497,7 +1482,8 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 		Bus:       bus, Router: router, Stores: st, Shared: shared, Skills: skillStore,
 		Embedder: skEmb, EmbedderID: embedderID, Compressor: compressor, Profile: prof,
 		OrchID: orchID, Log: log, Observe: observe, Budgets: budgets,
-		Web: teamWeb, WebConfig: webCfg, WebPolicy: webPolicy,
+		ConfirmSensitiveEgress: savedEgressConfirm(c.cfgDir, c.agent, "orchestrate", log),
+		Web:                    teamWeb, WebConfig: webCfg, WebPolicy: webPolicy,
 		Shots:         filepath.Join(c.dataDir, "screenshots"),
 		AgentProfiles: orcAgents,
 		CfgDir:        c.cfgDir,
@@ -1514,24 +1500,26 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	otools = composite{shared: shared, local: olocal, budget: rt.budget, agentID: orchID}
 
 	orch, err := agent.New(agent.Config{
-		LazyTools:    launchLazyTools(c.lc),
-		AgentID:      orchID,
-		Router:       router,
-		Soul:         roleSoul(st.soul, orchID, "orchestrator"),
-		Working:      working.New(),
-		Archive:      st.archive,
-		Origin:       archive.OriginOperator,
-		Episodic:     st.episodic,
-		Semantic:     st.semantic,
-		Runs:         st.runs,
-		Tools:        otools,
-		Dispatcher:   otools,
-		Logger:       log,
-		SystemPrompt: orchestratorPrompt + renderAgentsForOrchestrator(orcAgents),
-		Observer:     func(e agent.Event) { rt.ObserveMain(e, func(ev agent.Event) { observe(orchID, ev) }) },
-		Skills:       skillRetriever{st: skillStore, agentID: orchID, tools: otools},
-		Compactor:    compressor,
-		UserProfile:  prof,
+		LazyTools:              launchLazyTools(c.lc),
+		AgentID:                orchID,
+		Router:                 router,
+		Soul:                   roleSoul(st.soul, orchID, "orchestrator"),
+		Working:                working.New(),
+		Archive:                st.archive,
+		Origin:                 archive.OriginOperator,
+		Episodic:               st.episodic,
+		Semantic:               st.semantic,
+		Runs:                   st.runs,
+		Tools:                  otools,
+		Dispatcher:             otools,
+		StaysInternal:          rt.spawnStaysInternal,
+		ConfirmSensitiveEgress: rt.cfg.ConfirmSensitiveEgress,
+		Logger:                 log,
+		SystemPrompt:           orchestratorPrompt + renderAgentsForOrchestrator(orcAgents),
+		Observer:               func(e agent.Event) { rt.ObserveMain(e, func(ev agent.Event) { observe(orchID, ev) }) },
+		Skills:                 skillRetriever{st: skillStore, agentID: orchID, tools: otools},
+		Compactor:              compressor,
+		UserProfile:            prof,
 	})
 	if err != nil {
 		return err
@@ -1563,7 +1551,7 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	}()
 
 	say("orchestrator %s · task: %s\n", orchID, task)
-	res, terr := orch.Turn(ctx, agent.TurnRequest{UserQuery: task})
+	res, terr := turnUntilTeamIsDone(ctx, orch.Turn, rt.Running, task, say)
 	bus.Close()
 	<-busDone
 	if terr != nil {
@@ -1571,6 +1559,27 @@ func cmdOrchestrate(ctx context.Context, args []string) error {
 	}
 	say("\n=== FINAL ANSWER ===\n%s", res.Response)
 	return nil
+}
+
+func sayTeamEvent(say func(string, ...any), id string, e agent.Event) {
+	switch e.Kind {
+	case agent.EventToolCall:
+		say("  [%s] → %s %s", id, e.Tool, clip(e.Args, 80))
+	case agent.EventToolResult:
+		mark := "✓"
+		if e.IsErr {
+			mark = "✗"
+		}
+		say("  [%s] %s %s: %s", id, mark, e.Tool, clip(oneLineStr(e.Result), 100))
+	case agent.EventFinal:
+		say("  [%s] ✦ done", id)
+	case agent.EventError:
+		say("  [%s] ✗ error: %s", id, clip(e.Text, 120))
+	case agent.EventTruncated:
+		say("  [%s] ! loop ceiling — synthesized", id)
+	case agent.EventStuck:
+		say("  [%s] ! stuck repeating — synthesized", id)
+	}
 }
 
 func oneLineStr(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -1975,6 +1984,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			Observer:   emit,
 		},
 		ConfirmSensitiveEgress: egressConfirm,
+		StaysInternal:          rt.spawnStaysInternal,
 		Logger:                 log.With("source", "turns"),
 		Stream:                 true,
 		Observer:               func(e agent.Event) { rt.ObserveMain(e, emit) },
@@ -2020,28 +2030,30 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		}
 	}
 	if cronRunner, cerr := buildCronRunner(cronAgentDeps{
-		lazyTools:    launchLazyTools(c.lc),
-		router:       router,
-		soulLive:     soulLive,
-		runs:         st.runs,
-		skills:       skillRetriever{st: skillStore, agentID: c.agent},
-		compactor:    compressor,
-		userProfile:  prof,
-		fullReg:      mainTools,
-		fullDisp:     mainTools,
-		sysPrompt:    sysPrompt,
-		log:          log.With("source", "cron"),
-		routeHook:    routeRT.Hook(),
-		routeActive:  routeRT.Active,
-		routeSticky:  routeRT.Sticky,
-		events:       emit,
-		cfgDir:       c.cfgDir,
-		dataDir:      c.dataDir,
-		allowExec:    cronExecGate,
-		writeRoots:   cronWriteRoots(wikiIx),
-		authProblems: mcpAuthProblemsFn(c.cfgDir, mainTools),
-		violations:   sandboxViolationsSince(hub),
-		ask:          broker.Ask,
+		lazyTools:     launchLazyTools(c.lc),
+		router:        router,
+		soulLive:      soulLive,
+		runs:          st.runs,
+		skills:        skillRetriever{st: skillStore, agentID: c.agent},
+		compactor:     compressor,
+		userProfile:   prof,
+		fullReg:       mainTools,
+		fullDisp:      mainTools,
+		staysInternal: rt.spawnStaysInternal,
+		sysPrompt:     sysPrompt,
+		log:           log.With("source", "cron"),
+		routeHook:     routeRT.Hook(),
+		routeActive:   routeRT.Active,
+		routeSticky:   routeRT.Sticky,
+		events:        emit,
+		cfgDir:        c.cfgDir,
+		dataDir:       c.dataDir,
+		allowExec:     cronExecGate,
+		writeRoots:    cronWriteRoots(wikiIx),
+		setups:        newCronSetups(c, skillStore),
+		authProblems:  mcpAuthProblemsFn(c.cfgDir, mainTools),
+		violations:    sandboxViolationsSince(hub),
+		ask:           broker.Ask,
 	}); cerr != nil {
 		pushSys("cron: disabled (" + cerr.Error() + ")")
 	} else {
@@ -2059,12 +2071,8 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 			},
 		})
 		cronEngine.SetNotify(deliver.cronRun)
-		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, func(on bool) error {
-			if c.lc == nil {
-				return nil
-			}
-			return persistLaunchConfig(c.cfgDir, c.lc, func(lc *launchConfig) { lc.Cron.AllowExec = on })
-		})
+		cronMgr := newCronManager(ctx, cronEngine, cronExecGate, cronSaveExec(c.cfgDir, c.lc))
+		cronMgr.useImprove(c, skillStore, st.runs, router)
 		cronMgr.usePerms(c.cfgDir, c.lc)
 		cronMgr.named = cronSecretNames(c, pf)
 		cronMgr.trackFleet(ctx, fleetJobsOptions{dataDir: c.dataDir, perRun: cronPerRun(c.lc), zone: cronLoc.String(),
@@ -2330,7 +2338,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	if *selfImprove {
 		sched = improve.NewScheduler()
 		life.StartFunc(lifecycle.Drain, "improve scheduler", lifecycle.Subsystem, "improve", sched.Stop)
-		sched.Paused = degraded.Degraded
+		sched.Paused, sched.Off = degraded.Degraded, improveJobOff(c.cfgDir)
 		sched.OnRun = func(rec improve.JobRunRecord) {
 			if line, ok := formatSelfImproveFeedLine(rec); ok {
 				pushTo("improve", line)
@@ -2357,14 +2365,11 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		distiller.SummarizerRouter = proposerRouter
 		sched.Register(&improve.SkillInductionJob{
 			Episodic: st.episodic, Skills: skillStore, Embedder: skEmb, AgentID: c.agent,
-			AutoAccept: func() string {
-				if x, err := loadLaunchConfig(c.cfgDir); err == nil {
-					return x.Improve.AutoAccept
-				}
-				return ""
-			},
+			AutoAccept:   savedAutoAccept(c.cfgDir),
 			TrustMinAcks: improveCfg.TrustMinAcks,
 			TrustWindow:  improveCfg.TrustWindow,
+			HoldForCheck: candidatesOn(improveCfg),
+			BeforeLive:   newCronSetups(c, skillStore).beforeSkill,
 		}, *distillEvery)
 		sched.Register(&improve.ConsolidationJob{
 			Semantic: st.semantic, Router: router, SummarizerRouter: proposerRouter,
@@ -2388,14 +2393,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		if evalDue != nil {
 			log.Info("nightly eval armed", "schedule", evalDesc, "clock_seed", seed.Format(time.RFC3339))
 		}
-		soulCadence := resolveEvalCadence(false, 0, improveCfg.SoulNudgeEvery, log)
-		if soulCadence > 0 {
-			sched.Register(&improve.SoulNudgeJob{
-				Episodic: st.episodic, AgentID: c.agent, BaseDir: c.cfgDir,
-				Proposer: improve.NewLLMSoulProposer(proposerRouter),
-				Scorer:   evalSoulScorer{c: c, pf: pf, baselinePath: resolveBaselinePath(filepath.Join(c.dataDir, "eval-artifacts"), "fitness"), log: log},
-			}, soulCadence)
-		}
+		soulCadence := evidenceJobs{c: c, pf: pf, stores: st, skills: skillStore, meta: meta, router: router, soulLive: soulLive, proposer: proposerRouter, cfg: improveCfg, log: log}.register(sched)
 		reflectCadence := resolveEvalCadence(false, 0, improveCfg.ReflectEvery, log)
 		if reflectCadence > 0 && smeStore != nil {
 			sched.Register(&improve.ReflectionJob{
@@ -2446,7 +2444,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 	dashMgr.safetyFacts = newSafetyFacts()
 	dashMgr.agents = newDashAgents(agentCtl)
 	dashMgr.research = newDashResearch(ctx, life, teamCfg, rt, researchCtl, teamWeb, researchSay)
-	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}}
+	dashMgr.eval = dashEval{ev: evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir}, quality: qualityModelCtl{cfgDir: c.cfgDir, planner: c.vllmModel}, effects: &skillEffects{c: c, pf: pf, st: skillStore, base: ctx}, checks: newOwnChecks(ctx, c, pf, st, router, log), loops: newDashLoops(ctx, c, pf, skillStore, router, soulLive, log)}
 	dashMgr.mcp = dashMCP{m: mcpCtl}
 	dashMgr.integrations = dashIntegrations{c: newSkillCfgControl(c.cfgDir, skillKinds, mainTools.SetPluginEnabled)}
 	dashMgr.access = dashAccess{im: imsgAllowMgr, relay: relayMgr, telegram: tgMgr, deliver: deliver}
@@ -2556,7 +2554,7 @@ func cmdTUI(ctx context.Context, args []string) (err error) {
 		Eval:     evalTUIControl{sched: evalSched, cfgDir: c.cfgDir, dataDir: c.dataDir},
 		Route:    routeRT,
 		SkillSeeds: func(bundle string) (int, error) {
-			return installSkillSeeds(bundle, seedAdder{skillControl{st: skillStore, emb: skEmb, agentID: c.agent}})
+			return installSkillSeeds(bundle, seedAdder{skillControl{st: skillStore, emb: skEmb, agentID: c.agent, cfgDir: c.cfgDir, dataDir: c.dataDir}})
 		},
 		Memory:          memCtl,
 		Approvals:       broker.Requests(),

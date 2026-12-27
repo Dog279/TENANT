@@ -523,6 +523,41 @@ func TestANewScheduleIsNotMeasuredFromTheOldLastRun(t *testing.T) {
 	}
 }
 
+func TestDataSetting(t *testing.T) {
+	for _, c := range []struct {
+		kind, data, saved string
+		internal, refused bool
+	}{
+		{"", "", "", true, false}, {"", DataInternal, "", true, false}, {"", DataExternal, DataExternal, false, false},
+		{"", "public", "public", true, true}, {KindShell, DataExternal, DataExternal, false, true},
+	} {
+		d := JobDef{Kind: c.kind, Data: c.data}
+		if err := normalize(&d); (err != nil) != c.refused || d.Data != c.saved || d.Internal() != c.internal {
+			t.Errorf("%s job, data %q: saved %q, internal %v, %v", d.KindOf(), c.data, d.Data, d.Internal(), err)
+		}
+	}
+}
+
+func TestImproveSetting(t *testing.T) {
+	for _, c := range []struct {
+		kind, improve, saved string
+		frozen, refused      bool
+	}{
+		{KindPrompt, "", "", true, false},
+		{KindPrompt, "off", "", true, false},
+		{"", "ask", "ask", false, false},
+		{KindPrompt, "allow", "allow", false, false},
+		{KindPrompt, "always", "always", true, true},
+		{KindShell, "off", "", false, false},
+		{KindShell, "ask", "ask", false, true},
+	} {
+		d := JobDef{Kind: c.kind, Improve: c.improve}
+		if err := normalize(&d); (err != nil) != c.refused || d.Improve != c.saved || d.Frozen() != c.frozen {
+			t.Errorf("%s job, improve %q: saved %q, frozen %v, %v", d.KindOf(), c.improve, d.Improve, d.Frozen(), err)
+		}
+	}
+}
+
 func TestPowersOnlyOneJobIsGiven(t *testing.T) {
 	both := map[string]string{PermSandbox: ModeAllow, PermComputer: ModeAllow}
 	def := testDefaults()

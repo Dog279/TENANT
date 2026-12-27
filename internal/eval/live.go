@@ -122,17 +122,7 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 	}
 	res.Stats = runStats(runner, err)
 	if err != nil {
-		if class := classifyRunError(err); class != "" {
-			res.Ungraded = true
-			res.ErrorClass = class
-			res.Passed = false
-			res.Score = 0
-			res.Failures = []string{fmt.Sprintf("UNGRADED (%s) - %v", class, err)}
-			return res
-		}
-		res.Passed = false
-		res.Score = 0
-		res.Failures = []string{fmt.Sprintf("agent run error: %v", err)}
+		res.runFailed(err)
 		return res
 	}
 
@@ -147,37 +137,67 @@ func (h *Harness) runLive(ctx context.Context, t *Task) TaskResult {
 		return res
 	}
 
-	if t.Expected.Rubric != nil && h.Grader != nil {
-		jr, err := h.Grader.Grade(ctx, t, response, calls)
-		if err != nil {
-			res.Ungraded = true
-			if c := classifyRunError(err); c != "" {
-				res.ErrorClass = "judge-" + c
-			}
-			res.Passed = false
-			res.Score = 0
-			res.JudgeScore = 0
-			res.Failures = []string{fmt.Sprintf("UNGRADED — judge unusable after retry: %v (gate passed)", err)}
-			return res
-		}
-		res.JudgeScore = jr.Score
-		res.JudgeReasoning = jr.Reasoning
-		min := t.Expected.RubricMinScore
-		if min == 0 {
-			min = 3
-		}
-		if jr.Score < min {
-			res.Passed = false
-			res.Score = 50
-			res.Failures = []string{fmt.Sprintf("rubric score %d < min %d (%s)", jr.Score, min, jr.Reasoning)}
-		} else {
-			span := 5 - min
-			if span <= 0 {
-				res.Score = 100
-			} else {
-				res.Score = 70 + 30*float64(jr.Score-min)/float64(span)
-			}
-		}
-	}
+	h.gradeAnswer(ctx, t, response, calls, &res)
 	return res
+}
+
+func (h *Harness) gradeAnswer(ctx context.Context, t *Task, response string, calls []FixtureToolCall, res *TaskResult) {
+	switch {
+	case t.ByComparison():
+		h.keepAnswer(ctx, t, response, res)
+	case h.Grader == nil:
+	case len(t.Expected.Points) > 0:
+		h.gradePoints(ctx, t, response, calls, res)
+	case t.Expected.Rubric != nil:
+		h.gradeRubric(ctx, t, response, calls, res)
+	}
+}
+
+func (r *TaskResult) runFailed(err error) {
+	if class := classifyRunError(err); class != "" {
+		r.runUngraded(class, err)
+		return
+	}
+	r.Passed, r.Score = false, 0
+	r.Failures = []string{fmt.Sprintf("agent run error: %v", err)}
+}
+
+func (r *TaskResult) runUngraded(class string, err error) {
+	r.Passed, r.Score, r.Ungraded, r.ErrorClass = false, 0, true, class
+	r.Failures = []string{fmt.Sprintf("UNGRADED (%s) - %v", class, err)}
+}
+
+func (r *TaskResult) judgeUnusable(err error) {
+	r.Ungraded = true
+	if c := classifyRunError(err); c != "" {
+		r.ErrorClass = "judge-" + c
+	}
+	r.Passed = false
+	r.Score = 0
+	r.JudgeScore = 0
+	r.Failures = []string{fmt.Sprintf("UNGRADED — judge unusable after retry: %v (gate passed)", err)}
+}
+
+func (h *Harness) gradeRubric(ctx context.Context, t *Task, response string, calls []FixtureToolCall, res *TaskResult) {
+	jr, err := h.Grader.Grade(ctx, t, response, calls)
+	if err != nil {
+		res.judgeUnusable(err)
+		return
+	}
+	res.JudgeScore = jr.Score
+	res.JudgeReasoning = jr.Reasoning
+	min := t.Expected.RubricMinScore
+	if min == 0 {
+		min = 3
+	}
+	if jr.Score < min {
+		res.Passed = false
+		res.Score = 50
+		res.Failures = []string{fmt.Sprintf("rubric score %d < min %d (%s)", jr.Score, min, jr.Reasoning)}
+		return
+	}
+	res.Score = 100
+	if span := 5 - min; span > 0 {
+		res.Score = 70 + 30*float64(jr.Score-min)/float64(span)
+	}
 }

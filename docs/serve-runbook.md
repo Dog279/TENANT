@@ -20,10 +20,23 @@ tenant serve --self-improve=false # disable background distill/consolidate/profi
 | Web dashboard | **on** | the only control surface — chat, tools, approvals, models, memory |
 | Headless approval drain | on | gated "ask" actions wait on the dashboard's Approvals & safety page and at `/api/approvals` (no TUI to prompt) |
 | Self-improvement scheduler | on | distill / skill-induction / consolidate / profile; `--self-improve=false` to disable |
-| Cron jobs | on | recurring agent prompts; honors `cron.allow_exec` + timezone |
+| Cron jobs | on | recurring agent prompts; honors `cron.allow_exec` + timezone. Jobs run one at a time, and every run starts with a clean conversation: it sees nothing an earlier run, of the same job or another, was asked or answered. A job keeps its instructions and skills when improvement changes the agent's, unless its Improvement is Ask or Allow (EVAL.md). Its Data setting, Internal unless changed, keeps improvement from giving its runs to an external model |
 | Federation peer listener | if `peer.listen` set | paired peers reach this instance |
 | Discord relay | if a token is configured **and** `relay.enabled` | drive the hub from your phone |
+| Quality jobs | on | `improve.quality` (`false`): the check run, the grading of turns and taking in the day's work stop. Also on the Quality page, no restart needed |
+| Improvement jobs | on | `improve.improvement` (`false`): proposing and checking skills, reflection, the soul nudge, the improvement loop and suggestions for scheduled jobs stop. Also on the Quality page, no restart needed |
+| Runs of a loop at once | 4 | `improve.at_once` (1 to 4) |
+| Time for improvement in a night | no limit | `improve.time_limit` (for example `"6h"`): the improvement loop, the check of proposed skills and suggestions for scheduled jobs start nothing new after it, and go on the next night |
+| A change the loop kept, or a suggestion for a job in Allow, goes live by itself, and a change to a job that did not prove itself is taken back | on | `improve.approval` (`"ask"`): each waits for you on the Quality page |
 | Nightly eval / soul-nudge | config-gated, off by default | `improve.eval_every` / `improve.soul_nudge_every` |
+| Grading of the day's turns | config-gated, off by default | `improve.grade_every` (for example `"24h"`): was each task done; the verdict is kept with the turn's run record |
+| Checking proposed skills | config-gated, off by default | `improve.candidate_every` (for example `"24h"`): one proposed skill a pass is measured with and without it; a new skill is never switched on before its check, goes live by itself only when at least two more checks pass in an average run with it, and stays off when it makes the checks worse |
+| Taking in the day's work | config-gated, off by default | `improve.intake_every` (for example `"24h"`): the day's own jobs that can be done again become quality checks without points, for the improvement loop |
+| Taken-in checks go live at once | off | `improve.intake_accept` (`true`): off, they wait for your OK on the Quality page. At most 40 are live; the oldest are retired |
+| Turns taken in a run | 6 | `improve.intake_max` |
+| The improvement loop | config-gated, off by default | `improve.loop_every` (for example `"24h"`): one loop a pass on your own live checks. It runs them, proposes one change to the skills and standing instructions and runs them with it. A clear gain goes live by itself unless `improve.approval` is `"ask"`; then it waits (`tenant improve loop list`). A pass can take hours on work checks, and the other self-improvement jobs wait for it |
+| Suggestions for scheduled jobs | on, once a day; every job is Off until you switch it to Ask or Allow | `improve.jobs_every` (another pace such as `"12h"`, or `"off"`; read at start): for each job whose Improvement is Ask or Allow, with three new runs, a model reads those runs and suggests a change to the instructions and skills of that job alone. Nothing is run again. Ask waits for Apply on the Quality page; Allow goes live by itself unless `improve.approval` is `"ask"`. After three more runs of the job a change that did not prove itself is taken back, or waits for Revert or Keep when `improve.approval` is `"ask"`; one that did can be applied to the agent as a whole |
+| Checks that do real work | config-gated, off by default | `improve.work_checks` (`true`): checks of your own with a `work` block run, each as a `tenant orchestrate` process with commands allowed, when a skill is measured and with `tenant eval --subset own`; off, they are skipped |
 
 While the model is **degraded to echo** (endpoint unreachable / misconfigured), all
 autonomous work (cron, self-improve, relay turns) is suspended automatically — exactly

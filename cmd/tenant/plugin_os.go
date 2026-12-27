@@ -74,7 +74,7 @@ func bindOSFlags(fs *flag.FlagSet) any {
 	fs.BoolVar(&f.allowExec, "os-allow-exec", false, "permit os_exec (run shell commands) — destructive ones still need confirm")
 	fs.BoolVar(&f.allowWrite, "os-allow-write", false, "permit os_write/os_edit/os_append/os_make_dir (file writes)")
 	fs.StringVar(&f.writeRoots, "os-write-roots", "", "comma-separated directories the file tools may WRITE to (default: Tenant's config and data dirs, the operator's Desktop/Documents/Downloads, and the temp dir). Tenant's own control and secret files stay off limits either way.")
-	fs.StringVar(&f.denyRoots, "os-deny-roots", "", "comma-separated directories the file tools may never touch, read OR write (default: Windows/Program Files/ProgramData)")
+	fs.StringVar(&f.denyRoots, "os-deny-roots", "", "comma-separated directories the file tools may never touch, read OR write (default: Windows/Program Files/ProgramData). A sandboxed command cannot open the ones named here either, and a command that names one is refused")
 	return f
 }
 
@@ -155,19 +155,8 @@ func checkOSProcesses(_ context.Context, _ *doctorEnv) checkResult {
 }
 
 func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launchConfig) osys.Roots {
-	split := func(v string) []string {
-		var out []string
-		for _, part := range strings.Split(v, ",") {
-			if p := strings.TrimSpace(part); p != "" {
-				out = append(out, p)
-			}
-		}
-		return out
-	}
-
-	deny := append(osys.DefaultDeny(), split(osFlagsOf(pf).denyRoots)...)
-
-	write := split(osFlagsOf(pf).writeRoots)
+	closed := splitRoots(osFlagsOf(pf).denyRoots)
+	write := splitRoots(osFlagsOf(pf).writeRoots)
 	if len(write) == 0 {
 		seen := map[string]bool{}
 		add := func(p string) {
@@ -185,7 +174,17 @@ func resolveOSRoots(pf *pluginFlags, cfgDir, dataDir, logsRoot string, lc *launc
 		}
 	}
 	protect, secret := fileToolGuards(cfgDir, dataDir, logsRoot, pf, lc)
-	return osys.Roots{Deny: deny, Write: write, Protect: protect, Secret: secret}
+	return osys.Roots{Deny: append(osys.DefaultDeny(), closed...), Write: write, Protect: protect, Secret: append(secret, closed...)}
+}
+
+func splitRoots(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func userWriteRoots(home string) []string {
@@ -222,7 +221,8 @@ func fileToolGuards(cfgDir, dataDir, logsRoot string, pf *pluginFlags, lc *launc
 	}
 	if dataDir != "" {
 		db := filepath.Join(dataDir, "skills.db")
-		add(&protect, filepath.Join(dataDir, "skills"), db, db+"-wal", db+"-shm")
+		add(&protect, filepath.Join(dataDir, "skills"), filepath.Join(dataDir, cronSetupDir), cronHistoryPath(dataDir), cronHistoryPath(dataDir)+".*", db, db+"-wal", db+"-shm")
+		add(&secret, filepath.Join(dataDir, ownChecksRoot), filepath.Join(dataDir, "eval-artifacts"))
 	}
 	managed, _ := managedSecrets(cfgDir, dataDir)
 	for _, m := range managed {

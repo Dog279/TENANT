@@ -523,10 +523,11 @@ details.tool[open] summary{border-bottom:1px solid var(--line2)}
 .fl-cmd{display:grid;grid-template-columns:max-content 1fr;gap:10px 16px;align-items:center}
 .fl-cmd select,.fl-cmd .cinput{width:auto;flex:0 1 auto}
 .fl-cmd .cinput[name=pattern]{flex:1 1 200px;min-width:140px}
-.fl-updbar label{display:inline-flex;align-items:center;gap:6px;width:auto;flex:0 0 auto}
-.fl-updbar .cinput{width:auto}
+.fl-updbar label{display:inline-flex;align-items:center;gap:6px;width:auto;flex:0 0 auto;white-space:nowrap}
+.fl-updbar .cinput,.fl-updbar select{width:auto}
 .fl-updbar input[name=version]{width:150px}
 .fl-updbar input[name=at_once]{width:64px}
+.fl-updbar input[name=time_limit]{width:90px}
 @media (max-width:640px){.fl-cmd{grid-template-columns:1fr;gap:4px 0}.fl-cmd>.cronactions{margin-bottom:8px}}
 .fl-names{margin:6px 0 0 18px;padding:0}
 /* == end TEN-533 == */

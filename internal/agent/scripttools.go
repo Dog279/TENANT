@@ -84,6 +84,9 @@ func (a *Agent) admit(ctx context.Context, span *runtrace.Span, profile model.Pr
 	if !matched {
 		return admission{}
 	}
+	if a.cfg.StaysInternal != nil && a.cfg.StaysInternal(call) {
+		return admission{flow: Flow{results: a.infoFlow.quotedByArgs(leaving)}}
+	}
 	if first {
 		if res, refused := askRefusal(a.ev(ctx), a.cfg.Dispatcher, call); refused {
 			return admission{settled: &res}
@@ -141,7 +144,7 @@ func (a *Agent) settle(ctx context.Context, iter int, span *runtrace.Span, br To
 		outcome = "error"
 	}
 	host := callHost(br.Call)
-	span.AddTool(runtrace.ToolCall{ID: br.Call.ID, Name: br.Call.Name, Host: host, Arguments: string(br.Call.Arguments), Result: text, Outcome: outcome, Via: via})
+	span.AddTool(runtrace.ToolCall{ID: br.Call.ID, Name: br.Call.Name, Host: host, Arguments: string(br.Call.Arguments), Result: text, Outcome: outcome, Via: via, TookMS: br.Duration.Milliseconds()})
 	a.emit(Event{Kind: EventToolResult, Iter: iter, Tool: br.Call.Name, Host: host, ToolCallID: br.Call.ID, Result: text, IsErr: failed, Duration: br.Duration})
 	kv := []any{"agent", a.cfg.AgentID, "iter", iter, "tool", br.Call.Name, "duration", br.Duration}
 	if host != "" {
