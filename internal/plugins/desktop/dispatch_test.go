@@ -3,6 +3,7 @@ package desktop
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image/png"
 	"runtime"
@@ -612,6 +613,29 @@ func specNamed(specs []model.ToolSpec, name string) (model.ToolSpec, bool) {
 		return model.ToolSpec{}, false
 	}
 	return specs[i], true
+}
+
+func TestEveryToolListsItsRequiredArgumentsAsAList(t *testing.T) {
+	d, _, _ := plugin()
+	for _, spec := range d.Tools() {
+		var params struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+			Required   json.RawMessage            `json:"required"`
+		}
+		if err := json.Unmarshal(spec.Parameters, &params); err != nil {
+			t.Errorf("%s: its parameters are not a JSON object: %v", spec.Name, err)
+			continue
+		}
+		var required []string
+		if err := json.Unmarshal(params.Required, &required); err != nil || required == nil {
+			t.Errorf("%s: required is %q, want a list", spec.Name, params.Required)
+		}
+		for _, name := range required {
+			if _, ok := params.Properties[name]; !ok {
+				t.Errorf("%s requires %q, which is not one of its properties", spec.Name, name)
+			}
+		}
+	}
 }
 
 func TestRefusesSaysWhatDispatchWouldRefuseUnasked(t *testing.T) {

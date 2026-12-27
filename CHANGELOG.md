@@ -474,6 +474,10 @@ Releases page.
   out of steps and quotes up to five of the turn's latest
   tool results, each named and marked as unchecked tool output; results marked sensitive
   are counted, not shown (TEN-710).
+- **Fixed: with computer use on, a strict self-hosted model server refused every turn.** A
+  server that checks tool definitions strictly (vLLM with a Mistral model) answered 400 to
+  any request that carried the screen tools, because `desktop_look` was sent with
+  `"required": null`. It is now sent with an empty list.
 - **Fixed: on a self-hosted model, a tool that returned nothing could end the turn with
   `400 'content'`.** A tool result with no text was sent to the server without its
   `content` field, and a server that checks the chat format refused the request. The
