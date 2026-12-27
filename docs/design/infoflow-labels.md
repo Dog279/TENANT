@@ -98,10 +98,13 @@ not remove or relabel the source result.
     that data is checked too.
   - A spawn whose sub-agent can only reach internal models does not ask: the
     text goes to no model its parent was not already using. Every provider is
-    internal or external (`config.Launch.ScopeOf`): the self-hosted kinds
-    (`ProviderKind.Local`) are internal, every other kind and an unknown one
-    are external, and `"scope": "internal"` or `"external"` on a provider in
-    `config.json` (or on `embed`) overrides the kind for that endpoint. Two
+    internal or external (`config.Launch.ScopeOf`): a self-hosted kind
+    (`ProviderKind.Local`) is internal when its endpoint is this machine, a
+    private, link-local or carrier-grade NAT (tailnet) address, a name without a
+    dot, or one ending in `.local`, `.lan`, `.internal`, `.home.arpa` or
+    `.ts.net` (no name is looked up). Every other address, kind and an unknown
+    kind are external, and `"scope": "internal"` or `"external"` on a provider in
+    `config.json` (or on `embed`) overrides that for that endpoint. Two
     entries that disagree about one endpoint make it external, and so does a
     value that is neither word. The team runtime answers for one call
     (`TeamRuntime.spawnStaysInternal`, wired as `agent.Config.StaysInternal`):

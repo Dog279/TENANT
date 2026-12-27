@@ -57,6 +57,17 @@ func TestCronImprove_SetFromTheRow(t *testing.T) {
 	}
 }
 
+func TestCronImprove_AJobThatMakesChangesHasNoAllow(t *testing.T) {
+	f := twoJobs()
+	f.jobs[0].AsksFirst, f.jobs[0].Improve = true, "ask"
+	s := cronPermsServer(f)
+	wantAll(t, cronCard(get(t, s, "/cron").Body.String(), "j1"), `disabled aria-pressed="true">Ask</button>`, `disabled aria-pressed="false">Allow</button>`, `name="mode" value="off"`, `name="mode" value="external"`)
+	wantAll(t, postCron(t, s, "/cron/improve", f.asShown(url.Values{"job": {"j1"}, "mode": {"allow"}})), "A change to this job waits for your OK")
+	if f.said() != "" {
+		t.Errorf("calls %q", f.said())
+	}
+}
+
 func TestCronImprove_OwnSetupAndReset(t *testing.T) {
 	f := twoJobs()
 	f.jobs[0].OwnSetup = true

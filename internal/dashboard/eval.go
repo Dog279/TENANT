@@ -180,24 +180,35 @@ func (r evalSkillRow) State() string {
 	return "in use"
 }
 
+const evalSignIn = "Nothing changed: what goes live by improvement is decided on the Quality page in a signed-in browser."
+
+func evalRefused(w http.ResponseWriter, r *http.Request) {
+	refused(r, "quality or improvement change without a signed-in browser", r.Pattern)
+	http.Error(w, evalSignIn, http.StatusForbidden)
+}
+
+func (s *Server) evalInPerson(h http.HandlerFunc) http.HandlerFunc {
+	return s.inPerson(evalRefused, nil, h)
+}
+
 func (s *Server) SetEval(c EvalControl) { s.eval = c }
 
 func (s *Server) mountEvalSSR(mux *http.ServeMux) {
 	mux.HandleFunc("GET /eval", s.handleEvalPage)
-	mux.HandleFunc("POST /eval/switch", s.handleEvalSwitchForm)
-	mux.HandleFunc("POST /eval/limits", s.handleEvalLimitsForm)
+	mux.HandleFunc("POST /eval/switch", s.evalInPerson(s.handleEvalSwitchForm))
+	mux.HandleFunc("POST /eval/limits", s.evalInPerson(s.handleEvalLimitsForm))
 	mux.HandleFunc("POST /eval/schedule", s.whenOn(QualityGroup, s.handleEvalScheduleForm))
 	mux.HandleFunc("POST /eval/run", s.whenOn(QualityGroup, s.handleEvalRunForm))
 	mux.HandleFunc("POST /eval/skill/measure", s.whenOn(ImprovementGroup, s.handleEvalSkillMeasureForm))
-	mux.HandleFunc("POST /eval/check/accept", s.handleEvalCheckAcceptForm)
+	mux.HandleFunc("POST /eval/check/accept", s.evalInPerson(s.handleEvalCheckAcceptForm))
 	mux.HandleFunc("POST /eval/check/dismiss", needConfirm(nil, s.handleEvalCheckDismissForm))
 	mux.HandleFunc("POST /eval/check/draft", s.whenOn(QualityGroup, s.handleEvalCheckDraftForm))
 	mux.HandleFunc("POST /eval/check/intake", s.whenOn(QualityGroup, s.handleEvalCheckIntakeForm))
 	mux.HandleFunc("POST /eval/loop/run", s.whenOn(ImprovementGroup, s.handleEvalLoopRunForm))
-	mux.HandleFunc("POST /eval/loop/apply", s.handleEvalLoopDecide("loop apply", "Change applied.", "Couldn't apply that change.", LoopControl.ApplyLoop))
-	mux.HandleFunc("POST /eval/loop/revert", s.handleEvalLoopDecide("loop revert", "Change reverted.", "Couldn't revert that change.", LoopControl.RevertLoop))
-	mux.HandleFunc("POST /eval/loop/keep", s.handleEvalLoopDecide("loop keep", "Change kept.", "Couldn't keep that change.", LoopControl.KeepLoop))
-	mux.HandleFunc("POST /eval/loop/widen", s.handleEvalLoopDecide("loop widen", "Change applied to your agent.", "Couldn't apply that change to your agent.", LoopControl.WidenLoop))
+	mux.HandleFunc("POST /eval/loop/apply", s.evalInPerson(s.handleEvalLoopDecide("loop apply", "Change applied.", "Couldn't apply that change.", LoopControl.ApplyLoop)))
+	mux.HandleFunc("POST /eval/loop/revert", s.evalInPerson(s.handleEvalLoopDecide("loop revert", "Change reverted.", "Couldn't revert that change.", LoopControl.RevertLoop)))
+	mux.HandleFunc("POST /eval/loop/keep", s.evalInPerson(s.handleEvalLoopDecide("loop keep", "Change kept.", "Couldn't keep that change.", LoopControl.KeepLoop)))
+	mux.HandleFunc("POST /eval/loop/widen", s.evalInPerson(s.handleEvalLoopDecide("loop widen", "Change applied to your agent.", "Couldn't apply that change to your agent.", LoopControl.WidenLoop)))
 	mux.HandleFunc("POST /eval/loop/dismiss", needConfirm(nil, s.handleEvalLoopDismissForm))
 	mux.HandleFunc("POST /eval/quality-model", s.handleEvalQualityModelForm)
 	mux.HandleFunc("POST /eval/quality-model/clear", s.handleEvalQualityModelClearForm)

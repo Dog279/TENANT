@@ -38,6 +38,8 @@ func (d cronPageData) improveRefused(j CronJobView) string {
 	return ""
 }
 
+func allowRefused(j CronJobView, mode string) bool { return j.AsksFirst && mode == "allow" }
+
 func (d cronPageData) pickSeg(w cronPicks, j CronJobView, now string) cronPicks {
 	w.Job, w.Seen, w.Choices = j.ID, j.Seen, slices.Clone(w.Choices)
 	for i := range w.Choices {
@@ -49,7 +51,11 @@ func (d cronPageData) pickSeg(w cronPicks, j CronJobView, now string) cronPicks 
 }
 
 func (d cronPageData) ImproveSeg(j CronJobView) cronPicks {
-	return d.pickSeg(cronImprovePicks, j, cmp.Or(j.Improve, "off"))
+	w := d.pickSeg(cronImprovePicks, j, cmp.Or(j.Improve, "off"))
+	for i := range w.Choices {
+		w.Choices[i].Off = w.Choices[i].Off || allowRefused(j, w.Choices[i].Mode)
+	}
+	return w
 }
 
 func (d cronPageData) DataSeg(j CronJobView) cronPicks {
@@ -71,6 +77,8 @@ func (s *Server) handleCronPick(set cronPicks) http.HandlerFunc {
 			problem = d.improveRefused(*job)
 		case i < 0:
 			problem = set.Choose
+		case allowRefused(*job, set.Choices[i].Mode):
+			problem = "A change to this job waits for your OK: it makes changes or has a power only you give. Choose Off or Ask."
 		}
 		if problem == "" {
 			if err := pc.SetPermission(job.ID, set.Key, set.Choices[i].Mode, r.FormValue("seen")); err != nil {

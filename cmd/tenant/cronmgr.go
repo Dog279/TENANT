@@ -1077,7 +1077,7 @@ func (a dashCron) Jobs() []dashboard.CronJobView {
 			ID: j.ID, Name: j.Name, Spec: j.Spec, Prompt: j.Prompt, Enabled: j.Enabled,
 			Kind: j.KindOf(), Exec: j.Exec, TZ: j.TZ,
 			NextRun: cronFmtTime(j.NextRun), LastRun: cronFmtTime(j.LastRun), LastStatus: j.LastStatus, LastError: j.LastError,
-			Settings: settings, Fleet: reach, Seen: cronSeenKey(j), Improve: j.Improve, OwnSetup: a.m.setups.has(j.ID),
+			Settings: settings, Fleet: reach, Seen: cronSeenKey(j), Improve: j.ImproveMode(), AsksFirst: j.PersonOnly(), OwnSetup: a.m.setups.has(j.ID),
 			Data: j.Data, Improving: state.said[j.ID], Skipped: state.skipped(j),
 		}
 		if j.Machine != "" {

@@ -25,7 +25,7 @@ func (f *fakeEffectEvalCtl) MeasureSkill(name string) (string, error) {
 }
 
 func qualityWithSkills(ev EvalControl, sk SkillControl) *Server {
-	s := New(Config{}, nil, nil, nil, nil, nil)
+	s := withSession(New(Config{}, nil, nil, nil, nil, nil))
 	s.SetEval(ev)
 	if sk != nil {
 		s.SetSkills(sk)

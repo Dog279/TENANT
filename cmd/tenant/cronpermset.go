@@ -26,6 +26,7 @@ var (
 	errCronNoAsk        = errors.New("a scheduled job runs with nobody to ask, so ask would mean deny: choose allow or deny")
 	errCronShellJob     = errors.New("a shell job runs one command, so it has no execute or fleet setting: deny exec for it, or turn it off")
 	errCronImproveShell = errors.New("a shell job runs no model, so it has no improve and no data setting")
+	errCronImproveAsks  = errors.New("a change to this job waits for you, because it makes changes or has a power only you give: choose off or ask")
 	errCronImproveOff   = errors.New("improvement is switched off for this Tenant")
 )
 
@@ -53,6 +54,9 @@ func (m *cronManager) setPerm(id, setting string, values []string, surface strin
 	}
 	if (c.name == cronPermImprove || c.name == cronPermData) && switchedOff(m.setups.cfgDir, improveConfig.ImprovementOn) {
 		return errCronImproveOff
+	}
+	if c.name == cronPermImprove && c.value == croneng.ImproveAllow && j.PersonOnly() {
+		return errCronImproveAsks
 	}
 	return m.editJob(id, c.state(), surface, c.onJob, checks...)
 }

@@ -1157,14 +1157,15 @@ container/VM. Also: the file tools (`os_read_file`, `os_write`, …) run
 in Tenant's own process, **outside** the sandbox. They are bounded only
 by their own roots, the write approval, and two hard lists built by
 `fileToolGuards`. The roots are `--os-deny-roots`, which by default
-covers system dirs only, and the write roots, which by default are
+covers system dirs only (what it names is also closed to a confined command, and a
+command that names it is refused), and the write roots, which by default are
 Tenant's config and data dirs and the operator's Desktop, Documents,
 Downloads and temp dir. The two lists:
 - `Roots.Protect`: files never written, such as `settings.<agent>.json`,
-  the soul, the spend ledger, the binary and what an update keeps beside it
+  the soul, the spend ledger, the scheduled jobs' history and own setups, the binary and what an update keeps beside it
   (`programFiles`);
 - `Roots.Secret`: files never read or written, such as `config.json`,
-  `credentials.json`, the token and key files, the claude CLI's login
+  `credentials.json`, the token and key files, `eval-checks/` and `eval-artifacts/`, the claude CLI's login
   and the credential stores.
 
 Each path is checked in resolved form. The tools then open exactly that

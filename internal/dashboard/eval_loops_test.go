@@ -116,9 +116,9 @@ func TestEval_LoopForms_ApplyAndDismiss(t *testing.T) {
 	s := qualityWithSkills(ev, nil)
 	wantAll(t, inlineAnswer(t, s, "/eval/loop/apply", url.Values{"when": {"one"}}, "eval-body"), "Change applied.", "(kept · Live)", "Improvement loops: 2 waiting")
 	wantAll(t, inlineAnswer(t, s, "/eval/loop/dismiss", url.Values{"when": {"two"}, "confirm": {"yes"}}, "eval-body"), "Change dismissed.", "(kept · Dismissed)")
-	body := sendForm(s.Handler(), "POST", "/eval/loop/apply", url.Values{"when": {"stale"}}, datastar).Body.String()
+	body := sendForm(s.Handler(), "POST", "/eval/loop/apply", url.Values{"when": {"stale"}}, inPlace).Body.String()
 	wantAll(t, body, `class="toast err"`, "Couldn&#39;t apply that change.", `<div class="risk">not applied: the skill was edited</div>`)
-	wantAll(t, sendForm(s.Handler(), "POST", "/eval/loop/apply", url.Values{"when": {"../x"}}, datastar).Body.String(), `class="toast err"`, "Couldn&#39;t apply that change.")
+	wantAll(t, sendForm(s.Handler(), "POST", "/eval/loop/apply", url.Values{"when": {"../x"}}, inPlace).Body.String(), `class="toast err"`, "Couldn&#39;t apply that change.")
 	inlineError(t, s, "/eval/loop/dismiss", url.Values{"when": {"../x"}, "confirm": {"yes"}}, "eval-body", "Couldn't dismiss that change.")
 	if got := strings.Join(ev.calls, ","); got != "apply one,dismiss two,apply stale,apply ../x,dismiss ../x" {
 		t.Errorf("calls = %q", got)
@@ -164,7 +164,7 @@ func TestEval_LoopForms_RevertKeepAndWiden(t *testing.T) {
 	if strings.Contains(body, `action="/eval/loop/widen"`) {
 		t.Error("the change is offered again")
 	}
-	wantAll(t, sendForm(s.Handler(), "POST", "/eval/loop/revert", url.Values{"when": {"bad"}}, datastar).Body.String(), `class="toast err"`, "Couldn&#39;t revert that change.")
+	wantAll(t, sendForm(s.Handler(), "POST", "/eval/loop/revert", url.Values{"when": {"bad"}}, inPlace).Body.String(), `class="toast err"`, "Couldn&#39;t revert that change.")
 	if got := strings.Join(ev.calls, ","); got != "revert bad,keep meh,widen good,revert bad" {
 		t.Errorf("calls = %q", got)
 	}

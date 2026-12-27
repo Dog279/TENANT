@@ -146,7 +146,7 @@ func TestWorkRun_CommandLine(t *testing.T) {
 	want := []string{"orchestrate", "--config", r.c.cfgDir, "--data", data, "--log-dir", filepath.Join(data, "logs"), "--agent", "main",
 		"--backend=vllm", "--vllm-endpoint=http://x:8000",
 		"--os", "--os-allow-exec", "--os-allow-write", "--os-write-roots", work,
-		"--os-deny-roots", filepath.Join(r.c.dataDir, "eval-checks") + "," + filepath.Join(r.c.dataDir, "eval-artifacts"),
+		"--os-deny-roots", r.c.dataDir + "," + r.c.cfgDir + ",/elsewhere",
 		"--", "read " + work + "/ledger.csv, write to " + work + "/outputs"}
 	if got := strings.Split(r.read("argv"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("argv = %q\nwant   %q", got, want)

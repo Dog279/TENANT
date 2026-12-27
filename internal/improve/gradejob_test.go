@@ -160,6 +160,21 @@ func TestGradeJob_AModelErrorStopsWithoutMovingPastTheTurn(t *testing.T) {
 	}
 }
 
+func TestGradeJob_AWithheldTurnIsNotSent(t *testing.T) {
+	r := newGradeRig(t, nil)
+	r.turn(t, "run my job", "r-job", runtrace.ToolCall{Name: "cron_run_now", Result: "ran job: THE ANSWER", Outcome: "success"})
+	r.turn(t, "clean the folder", "r-clean")
+	r.job.Withhold = func(ep *episodic.Episode, by model.Profile) bool {
+		return by.Model == "grader-m" && ep.Prompt == "run my job"
+	}
+	if _, err := r.job.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.seen) != 1 || strings.Contains(r.seen[0], "THE ANSWER") || r.verdict(t, "r-job") != nil || r.verdict(t, "r-clean") == nil {
+		t.Errorf("sent %q", r.seen)
+	}
+}
+
 func TestGradeJob_AnAnswerItCannotReadIsLeftUngraded(t *testing.T) {
 	ctx := context.Background()
 	r := newGradeRig(t, map[string]string{"task 2": "It went fine, I think."})

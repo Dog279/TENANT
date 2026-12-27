@@ -58,7 +58,7 @@ func (s cronSetups) find(id string) (croneng.JobDef, error) {
 	}
 	for _, j := range lc.Cron.Jobs {
 		if j.ID == id {
-			return croneng.JobDef(j), nil
+			return croneng.JobDef(j).With(cronDefaultsFrom(lc)), nil
 		}
 	}
 	return croneng.JobDef{}, jobEnded("the scheduled job is not there any more")
@@ -333,7 +333,11 @@ func (l *improveLoop) widen(ctx context.Context, when string) error {
 	if err != nil {
 		return err
 	}
-	wide, err := l.forAgent(ctx, rec)
+	err = l.keepsInside(rec)
+	var wide *loopRecord
+	if err == nil {
+		wide, err = l.forAgent(ctx, rec)
+	}
 	if err == nil {
 		err = l.write(ctx, wide)
 	}

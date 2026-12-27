@@ -112,6 +112,7 @@ func TestJobRuns_AreReadFromTheHistoryAndTheTraces(t *testing.T) {
 		{JobID: "a", TraceID: "gone", StartedAt: at, Err: "not run: scheduled jobs may not make changes"},
 		{JobID: "a", TraceID: "pruned", StartedAt: at.Add(time.Hour), Duration: 1_000, Summary: "Old.", OK: true},
 		{JobID: "a", TraceID: "t2", StartedAt: at.Add(2 * time.Hour), Err: "timed out"},
+		{JobID: "a", TraceID: "t2", StartedAt: at.Add(3 * time.Hour), Summary: "What the payload said.", OK: true, Webhook: true},
 	}
 	runs, err := jobRuns(ctx, hist, traces, croneng.JobDef{ID: "a", Prompt: "check it"})
 	if err != nil {

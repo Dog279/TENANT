@@ -164,7 +164,7 @@ func newImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, st *sk
 		dataDir: c.dataDir, cfgDir: c.cfgDir, agentID: c.agent, st: st, runs: skillEffectRuns, out: io.Discard,
 		run: func(sl *soul.Soul) skillEffectRun { return skillEffectRunner(c, pf, sl, nil) },
 	}
-	l.emb, _, _ = router.EmbedderForRole(ctx, model.RoleEmbedder)
+	l.emb, l.embProfile, _ = router.EmbedderForRole(ctx, model.RoleEmbedder)
 	l.models = func() string {
 		planner, _ := router.ForRole(model.RolePlanner)
 		if lc, err := loadLaunchConfig(c.cfgDir); err == nil {

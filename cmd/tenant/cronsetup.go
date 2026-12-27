@@ -141,8 +141,9 @@ func (s cronSetups) toFreeze() (have, fresh []string, err error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("the scheduled jobs could not be frozen: %w", err)
 	}
+	def := cronDefaultsFrom(lc)
 	for _, j := range lc.Cron.Jobs {
-		if !croneng.JobDef(j).Frozen() {
+		if job := croneng.JobDef(j).With(def); !job.Frozen() && !job.PersonOnly() {
 			continue
 		}
 		set, err := s.load(j.ID)

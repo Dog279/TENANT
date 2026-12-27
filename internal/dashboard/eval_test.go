@@ -112,7 +112,7 @@ func TestEval_InlineAnswersEveryForm(t *testing.T) {
 			if on {
 				fc = &fakeEvalCtl{sched: EvalScheduleView{Desc: "off", Live: true}}
 			}
-			rec := sendForm(evalServer(fc).Handler(), http.MethodPost, path, f, datastar)
+			rec := sendForm(withSession(evalServer(fc)).Handler(), http.MethodPost, path, f, inPlace)
 			body := rec.Body.String()
 			if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/event-stream" || rec.Header().Get("Location") != "" {
 				t.Errorf("%s (control %v): %d %q to %q, want 200 text/event-stream", path, on, rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Location"))

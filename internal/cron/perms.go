@@ -55,6 +55,25 @@ func (d JobDef) Frozen() bool { return d.KindOf() == KindPrompt && !d.improves()
 
 func (d JobDef) Improves() bool { return d.KindOf() == KindPrompt && d.improves() }
 
+func (d JobDef) With(def Defaults) JobDef {
+	d, _ = d.resolved(def)
+	return d
+}
+
+func (d JobDef) PersonOnly() bool {
+	return d.KindOf() == KindPrompt && (d.Exec || len(d.Held()) > 0)
+}
+
+func (d JobDef) ImproveMode() string {
+	switch {
+	case !d.Improves():
+		return ImproveOff
+	case d.PersonOnly():
+		return ImproveAsk
+	}
+	return d.Improve
+}
+
 func (d JobDef) Internal() bool { return d.Data != DataExternal }
 
 var (

@@ -1379,7 +1379,7 @@ func execSecretRoots(c *commonFlags, pf *pluginFlags, lc *launchConfig) []string
 	cc.lc = lc
 	logsRoot := cc.logsRoot()
 	_, secret := fileToolGuards(c.cfgDir, c.dataDir, logsRoot, pf, lc)
-	return append(secret, logsRoot)
+	return append(append(secret, logsRoot), splitRoots(osFlagsOf(pf).denyRoots)...)
 }
 
 func loadExecSettings(c *commonFlags, pf *pluginFlags, stg *settings, mu *sync.Mutex, notify func(string)) {

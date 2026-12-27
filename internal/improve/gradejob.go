@@ -41,6 +41,7 @@ type GradeJob struct {
 	AgentID  string
 	Max      int
 	OnGrade  func(prompt string, v runtrace.Verdict)
+	Withhold func(ep *episodic.Episode, from model.Profile) bool
 }
 
 func (j *GradeJob) Name() string { return "grade" }
@@ -78,7 +79,7 @@ func (j *GradeJob) Run(ctx context.Context) (JobResult, error) {
 		if stopped = ctx.Err(); stopped != nil {
 			break
 		}
-		if stopped = j.gradeOne(ctx, llm, prof.Model, ep, &t); stopped != nil {
+		if stopped = j.gradeOne(ctx, llm, prof, ep, &t); stopped != nil {
 			break
 		}
 		t.last = ep.ID
@@ -109,8 +110,8 @@ func (j *GradeJob) pending(ctx context.Context) ([]*episodic.Episode, error) {
 	return eps, nil
 }
 
-func (j *GradeJob) gradeOne(ctx context.Context, llm model.LLM, by string, ep *episodic.Episode, t *gradeTally) error {
-	if ep.SourceRunID == "" {
+func (j *GradeJob) gradeOne(ctx context.Context, llm model.LLM, by model.Profile, ep *episodic.Episode, t *gradeTally) error {
+	if ep.SourceRunID == "" || j.Withhold != nil && j.Withhold(ep, by) {
 		return nil
 	}
 	run, err := j.Runs.Get(ctx, ep.SourceRunID)
@@ -134,7 +135,7 @@ func (j *GradeJob) gradeOne(ctx context.Context, llm model.LLM, by string, ep *e
 		t.unusable++
 		return nil
 	}
-	v.By = by
+	v.By = by.Model
 	if err := j.Runs.SetVerdict(ctx, run.TraceID, v); err != nil {
 		return fmt.Errorf("grade: store the verdict: %w", err)
 	}

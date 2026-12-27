@@ -112,7 +112,7 @@ func improveGrade(ctx context.Context, c *commonFlags, st *stores, limit int) er
 	defer meta.Close()
 	job := &improve.GradeJob{
 		Episodic: st.episodic, Runs: st.runs, Meta: meta, AgentID: c.agent, Max: limit,
-		Model:   func() (*model.Router, model.Role, string) { return gradeModel(c, own, log) },
+		Model: func() (*model.Router, model.Role, string) { return gradeModel(c, own, log) }, Withhold: toldByInternalJob(c.cfgDir),
 		OnGrade: func(prompt string, v runtrace.Verdict) { fmt.Println(gradeLine(prompt, v)) },
 	}
 	res, err := job.Run(ctx)
@@ -149,7 +149,7 @@ func (e evidenceJobs) register(sched *improve.Scheduler) time.Duration {
 	if grade > 0 {
 		sched.Register(&improve.GradeJob{
 			Episodic: e.stores.episodic, Runs: e.stores.runs, Meta: e.meta, AgentID: e.c.agent,
-			Model: func() (*model.Router, model.Role, string) { return gradeModel(e.c, e.router, e.log) },
+			Model: func() (*model.Router, model.Role, string) { return gradeModel(e.c, e.router, e.log) }, Withhold: toldByInternalJob(e.c.cfgDir),
 		}, grade)
 	}
 	if every := resolveEvalCadence(false, 0, e.cfg.IntakeEvery, e.log); every > 0 {

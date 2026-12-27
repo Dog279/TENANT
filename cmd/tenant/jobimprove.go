@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	croneng "tenant/internal/cron"
 	"tenant/internal/datalock"
 	"tenant/internal/improve"
+	"tenant/internal/memory/episodic"
 	"tenant/internal/memory/skills"
 	"tenant/internal/model"
 	"tenant/internal/runtrace"
@@ -56,7 +58,7 @@ func jobRuns(ctx context.Context, hist []croneng.RunRecord, traces *runtrace.Sto
 		if len(out) == jobRunsRead {
 			break
 		}
-		if rec.JobID != job.ID || rec.Missed > 0 {
+		if rec.JobID != job.ID || rec.Missed > 0 || rec.Webhook {
 			continue
 		}
 		run := jobRun{Trace: rec.TraceID, Started: rec.StartedAt, Seconds: float64(rec.Duration) / 1000, Asked: job.Prompt, Answer: rec.Summary}
@@ -85,9 +87,32 @@ func internalModel(lc *launchConfig) model.ProfileFilter {
 	return func(p model.Profile) bool { return lc.ScopeOf(p.ProviderKind, p.Endpoint) == config.ScopeInternal }
 }
 
+func (l *improveLoop) embedsOutside() bool {
+	if l.emb == nil {
+		return false
+	}
+	lc, err := loadLaunchConfig(l.cfgDir)
+	return err != nil || !internalModel(lc)(l.embProfile)
+}
+
+func (l *improveLoop) keepsInside(rec *loopRecord) error {
+	if len(rec.Change.Skills) == 0 || !l.embedsOutside() {
+		return nil
+	}
+	job, err := l.setups().find(rec.Job)
+	var gone jobEnded
+	if errors.As(err, &gone) || err == nil && job.Internal() {
+		return errModelOutside
+	}
+	return err
+}
+
 func improvesOutside(c *commonFlags, own *model.Router) bool {
 	lc, err := loadLaunchConfig(c.cfgDir)
 	if err != nil {
+		return true
+	}
+	if p, err := own.ForRole(model.RoleEmbedder); err == nil && !internalModel(lc)(p) {
 		return true
 	}
 	if q := applyQualityConfig(qualityOpts{}, lc); q.model != "" && savedEgressAllowed(c.cfgDir, c.agent) {
@@ -98,6 +123,28 @@ func improvesOutside(c *commonFlags, own *model.Router) bool {
 	}
 	p, err := own.ForRole(model.RolePlanner)
 	return err != nil || !internalModel(lc)(p)
+}
+
+func toldByInternalJob(cfgDir string) func(*episodic.Episode, model.Profile) bool {
+	return func(ep *episodic.Episode, to model.Profile) bool {
+		return slices.ContainsFunc(ep.ToolCalls, func(call episodic.ToolCallRef) bool {
+			if call.Name != "cron_run_now" {
+				return false
+			}
+			var a struct {
+				ID string `json:"id"`
+			}
+			lc, err := loadLaunchConfig(cfgDir)
+			if err != nil || json.Unmarshal([]byte(call.Arguments), &a) != nil {
+				return true
+			}
+			if internalModel(lc)(to) {
+				return false
+			}
+			i := slices.IndexFunc(lc.Cron.Jobs, func(j cronJobConfig) bool { return j.ID == a.ID })
+			return i < 0 || croneng.JobDef(lc.Cron.Jobs[i]).Internal()
+		})
+	}
 }
 
 func (e evidenceJobs) jobs(b *improveBudget) jobsPass {
@@ -220,6 +267,9 @@ func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loop
 	if err != nil || rec.Runs < jobRunsNeeded {
 		return nil, err
 	}
+	if job.Internal() && p.embedsOutside() {
+		return nil, errModelOutside
+	}
 	llm, err := p.model(ctx, job.Internal())
 	if err != nil {
 		return nil, err
@@ -240,7 +290,7 @@ func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loop
 		return rec, err
 	}
 	now, err := p.setups().improving(job.ID)
-	if err != nil || now.Improve != croneng.ImproveAllow || !p.accept(ctx) {
+	if err != nil || now.ImproveMode() != croneng.ImproveAllow || !p.accept(ctx) {
 		return rec, err
 	}
 	return rec, p.apply(ctx, rec)
@@ -322,7 +372,11 @@ func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
 		return err
 	}
 	setups := l.setups()
-	if _, err := setups.improving(rec.Job); err != nil {
+	job, err := setups.improving(rec.Job)
+	if err != nil {
+		return err
+	}
+	if err := l.keepsInside(rec); err != nil {
 		return err
 	}
 	list, err := l.changedSkills(ctx, rec)
@@ -346,6 +400,14 @@ func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
 		return err
 	}
 	now := sl.Instructions.Items
+	if job.PersonOnly() && (set == nil || !set.Replaces) {
+		if err := setups.freezeJob(ctx, rec.Job, now, now); err != nil {
+			return err
+		}
+		if set, err = setups.load(rec.Job); err != nil {
+			return err
+		}
+	}
 	next := cronSetup{Replaces: set != nil && set.Replaces, Instructions: set.list(now), Agent: now, Since: time.Now().UTC()}
 	if want := rec.Change.Instructions; want != nil {
 		next.Instructions = cronSetup{Instructions: want, Agent: rec.Instructions}.with(next.Instructions)

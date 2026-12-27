@@ -557,7 +557,7 @@ func (m *cronManager) perms(id string) (cronPermsView, error) {
 }
 
 func cronJobPerms(j croneng.Job) cronPermsView {
-	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Improve: cmp.Or(j.Improve, croneng.ImproveOff), Data: cmp.Or(j.Data, croneng.DataInternal), Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
+	v := cronPermsView{ID: j.ID, Label: j.Label(), Shell: j.KindOf() == croneng.KindShell, Improve: j.ImproveMode(), Data: cmp.Or(j.Data, croneng.DataInternal), Rows: cronPermRows(j.Exec, j.Fleet, j.Modes)}
 	for i := range v.Rows {
 		r := &v.Rows[i]
 		switch r.Setting {

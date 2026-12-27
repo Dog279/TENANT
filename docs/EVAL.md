@@ -265,8 +265,9 @@ ungraded; a verdict is never guessed.
   model grades a run that includes them only when the saved `egress` permission is allow;
   otherwise the agent's own model does.
 - A file that cannot be used is skipped with a note; the other checks still run.
-- The agent's file tools cannot read `<data>/eval-checks`, in a check run or at any other
-  time, so a check cannot be passed by reading its own points.
+- The agent's file tools cannot open `<data>/eval-checks` or `<data>/eval-artifacts`, in a check run or
+  at any other time. A report there can quote the points, and the loop records hold the change to apply and
+  the setup a revert puts back.
 
 ### Taking in the day's work
 
@@ -407,10 +408,13 @@ the agent's id, the saved config, and the model flags given to `tenant eval`:
   files: `work/skills/<name>/SKILL.md`, and `work/skills/README.md` with a line for each. They do not
   count as delivered. Without skills there is no such folder. The source files may not hold a
   `skills` folder of their own then: the run is refused.
-- The file tools write only in `work/`, and never open `<data>/eval-checks` or
-  `<data>/eval-artifacts` of the real data dir, where the points are. Commands are allowed and follow
-  the same exec rules as `tenant orchestrate` run by you with `--os-allow-exec`: on the `host`
-  sandbox nothing confines them, so accept a check only when you would run its request yourself.
+- The file tools write only in `work/`, and never open your real data, config or log folder
+  (`--os-deny-roots`). Commands are allowed and follow the same exec rules as `tenant orchestrate` run by
+  you with `--os-allow-exec`. In an enforcing `restricted` or `container` sandbox they cannot open those
+  folders either. On the `host` backend, the default on Linux and Windows, and in a dry run, nothing confines them:
+  a command whose text names one of the folders is refused, but one that builds the path as it
+  runs is not. So accept a check only when you would run its request yourself. A run is refused when the path of
+  one of these folders has a comma in it.
 - Work checks run one at a time, whatever `--concurrency` says.
 - When the time limit passes or the run is cancelled, the process is asked to stop and then killed
   with its process group.
@@ -450,7 +454,8 @@ and on the Quality page. A switch that is not set is on.
   so they work with quality off. No new checks are taken in from the day's work then, and turns get no new
   grades for the soul nudge to read.
 - On the Quality page the controls of a group that is off are greyed out, and their forms are refused. Accept,
-  Apply and Dismiss still work. Commands typed in a terminal (`tenant improve ...`, `tenant eval`) do not ask the switches.
+  Apply and Dismiss still work. Apply, Revert, Keep, Apply to the agent, Accept, the two switches and the limits
+  need a signed-in browser: the dashboard's API key alone gets 403. Commands typed in a terminal (`tenant improve ...`, `tenant eval`) do not ask the switches.
 
 The improvement side has three more settings, on the same card:
 
@@ -471,18 +476,26 @@ Scheduled jobs page, or `/cron job <id> improve off|ask|allow`):
 | `"ask"` | The job follows the agent. Improvement reads its past runs and suggests a change for this job, which waits for you |
 | `"allow"` | The same, and the change goes live for this job by itself, unless `improve.approval` is `"ask"` |
 
+**A job that makes changes, or has a power only you give** (Leave the sandbox, Use the computer, Starts outside), changes
+only when a person applies the change. Allow is greyed out for it, a saved Allow works as Ask, and `improve.approval` does
+not matter. A change made by improvement to the agent does not reach it either: it gets a copy of its own first, like a job that is
+Off, before that change goes live or when a suggestion for it is applied. A change that did not prove itself is still taken
+back by itself, because that restores what was there before.
+
 Each also has a `data` setting (`cron.jobs[].data`; the same row, or `/cron job <id> data internal|external`):
 
 | Setting | What it means |
 |---|---|
-| Internal (not set, the default) | The job's runs are never given to an external model by improvement. When the model that would read them is external, the job is skipped and its row says so; an external fallback of an internal model is not used |
+| Internal (not set, the default) | The job's runs are never given to an external model by improvement. When the model that would read them, or the embedder, is external, the job is skipped and its row says so; an external fallback of an internal model is not used. A chat turn that ran the job is not graded by an external model, nor made into a check by one |
 | `"external"` | The job's runs may be read by an external model |
 
-A model is internal when its provider runs on your own machines (`ollama`, `vllm`) or is marked
-`"scope": "internal"`. The setting covers improvement only: the job itself runs on the agent's model.
+A model is internal when its provider is a self-hosted kind (`ollama`, `vllm`, `llamacpp`, `openai-compat`) at an address of your own:
+this machine, a private, link-local or tailnet (100.64.0.0/10) address, a name without a dot, or one that ends in `.local`,
+`.lan`, `.internal`, `.home.arpa` or `.ts.net`. Names are not looked up. Any other address is external unless the provider is marked
+`"scope": "internal"` in `config.json`, and a mark always wins. The setting covers improvement only: the job itself runs on the agent's model.
 
-- **When a job is frozen.** Just before a change made by improvement goes live, every job that is Off and has
-  no setup of its own gets a copy of the agent's standing instructions and skills. That is before the loop
+- **When a job is frozen.** Just before a change made by improvement goes live, every job that is Off, makes changes or has a power, and has
+  no copy yet, gets a copy of the agent's standing instructions and skills. That is before the loop
   applies a change, before an induced or a checked skill is accepted, and before you accept a proposed skill. If the
   copy cannot be made, the change does not go live. A job added later is copied at the next change.
 - **Where the copy is.** The instructions are in `<data>/cron-setup/<job id>.json`, the skills in `skills.db`
@@ -506,7 +519,7 @@ watched and no revert waiting:
 
 - **It reads runs that already happened and never runs a job.** It takes the newest ten at most, from
   `cron-history.json` and their run records: the job's prompt, each answer, and whether the run failed, its seconds, tokens, tool
-  calls and tool errors. A reader lists the real weaknesses the job's owner would see across these runs, twelve at most and
+  calls and tool errors. A run its webhook started is left out, here and in the watch below: its payload is not the job's own. A reader lists the real weaknesses the job's owner would see across these runs, twelve at most and
   often fewer, or says that the runs did what was asked; then nothing is proposed. Otherwise the same writer as in
   [the loop](#the-improvement-loop) makes one change: skills, standing instructions, or both. The writer is told what earlier suggestions for this job were and what became of them.
 - **A suggestion is not tested.** Its verdict is `suggested, not tested`. When the runs did what was asked, there is nothing to change, or the change is

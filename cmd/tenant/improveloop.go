@@ -25,21 +25,22 @@ import (
 )
 
 type improveLoop struct {
-	dataDir string
-	cfgDir  string
-	agentID string
-	only    []string
-	runs    int
-	atOnce  int
-	models  func() string
-	st      *skills.Store
-	live    *soul.Live
-	run     func(*soul.Soul) skillEffectRun
-	llm     func(context.Context) (model.LLM, string, error)
-	emb     model.Embedder
-	accept  func(context.Context) bool
-	stop    func() error
-	out     io.Writer
+	dataDir    string
+	cfgDir     string
+	agentID    string
+	only       []string
+	runs       int
+	atOnce     int
+	models     func() string
+	st         *skills.Store
+	live       *soul.Live
+	run        func(*soul.Soul) skillEffectRun
+	llm        func(context.Context) (model.LLM, string, error)
+	emb        model.Embedder
+	embProfile model.Profile
+	accept     func(context.Context) bool
+	stop       func() error
+	out        io.Writer
 }
 
 type loopSetup struct {

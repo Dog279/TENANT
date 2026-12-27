@@ -5,6 +5,25 @@ Releases page.
 
 ## Unreleased
 
+- **Security: improvement never changes a job that makes changes, or has a power only you give, by itself.** A
+  suggestion for such a job waits for you whatever its setting, Allow is greyed out for it, and a change
+  improvement makes to your agent does not reach it: it keeps a copy of what it had.
+- **Security: the API key alone no longer decides what improvement makes live.** Apply, Revert, Keep, Apply to
+  the agent, accepting a check, the Quality and Improvement switches and the limits on the Quality page need a
+  signed-in browser; a script gets 403 and a Security record.
+- **Security: a self-hosted model counts as internal only at an address of your own.** vLLM, Ollama, llama.cpp and
+  OpenAI-compatible servers were internal at any address, a hosted API included. Now the endpoint must be this
+  machine, a private or tailnet address, a name without a dot, or one ending in `.local`, `.lan`, `.internal`,
+  `.home.arpa` or `.ts.net`. **On upgrade**, mark your own server at a public name with `"scope": "internal"` in
+  `config.json`, or a sub-agent on it asks before it is handed what its parent read.
+- **Security: a work check's run cannot open your real data, config or log folder** with its file tools, nor with
+  commands in a sandbox that enforces. On the `host` backend a command that names one is refused, but nothing confines it.
+  What `--os-deny-roots` names is now closed to sandboxed commands everywhere.
+- **Security: the agent's file tools cannot open `<data>/eval-artifacts`** (improvement's records and the check
+  reports) **or write the scheduled jobs' history.**
+- **An internal job's runs stay inside in two more ways.** The job is skipped when the embedder is external, and a
+  chat turn that ran the job is not graded, or made into a check, by an external model.
+- **Runs a webhook started are not read by improvement**, neither for a suggestion nor to judge a change.
 - **A change to a scheduled job is watched, and taken back when it does not prove itself.** Once the job
   has three runs after the change, they are compared with three from before it: the answers, blind, and
   failures, time and tokens. Better answers at no more than 1.5 times the time and tokens are kept, and so is

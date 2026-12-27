@@ -157,12 +157,13 @@ type checkDrafter struct {
 	agentID  string
 	episodic *episodic.Store
 	model    func() (router *model.Router, role model.Role, note string)
+	withhold func(ep *episodic.Episode, from model.Profile) bool
 	out      io.Writer
 }
 
 func newCheckDrafter(c *commonFlags, es *episodic.Store, router *model.Router, log *slog.Logger, out io.Writer) checkDrafter {
 	return checkDrafter{
-		dataDir: c.dataDir, agentID: c.agent, episodic: es, out: out,
+		dataDir: c.dataDir, agentID: c.agent, episodic: es, out: out, withhold: toldByInternalJob(c.cfgDir),
 		model: func() (*model.Router, model.Role, string) { return gradeModel(c, router, log) },
 	}
 }
@@ -237,27 +238,32 @@ func (d checkDrafter) fromMarked(ctx context.Context, limit int) (draftTally, er
 	return d.draft(ctx, turns)
 }
 
-func (d checkDrafter) llm(ctx context.Context, did string) (model.LLM, error) {
+func (d checkDrafter) llm(ctx context.Context, did string) (model.LLM, model.Profile, error) {
 	router, role, note := d.model()
 	if router == nil {
-		return nil, errors.New("there is no model to read the turns with")
+		return nil, model.Profile{}, errors.New("there is no model to read the turns with")
 	}
 	if note != "" {
 		fmt.Fprintln(d.out, strings.Replace(note, "graded", did, 1))
 	}
-	llm, _, err := router.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
+	llm, prof, err := router.LLMForRole(ctx, cmp.Or(role, model.RolePlanner))
 	if err != nil {
-		return nil, fmt.Errorf("resolve the model: %w", err)
+		return nil, prof, fmt.Errorf("resolve the model: %w", err)
 	}
-	return llm, nil
+	return llm, prof, nil
 }
 
 func (d checkDrafter) draft(ctx context.Context, turns []*episodic.Episode) (tally draftTally, err error) {
-	llm, err := d.llm(ctx, "drafted")
+	llm, prof, err := d.llm(ctx, "drafted")
 	if err != nil {
 		return tally, err
 	}
 	for _, ep := range turns {
+		if d.withhold != nil && d.withhold(ep, prof) {
+			fmt.Fprintf(d.out, "not drafted: %s\n    it holds an internal job's answer, and the model is external\n", checkLine(ep.Prompt, 70))
+			tally.refused++
+			continue
+		}
 		draft, err := improve.DraftCheck(ctx, llm, ep.Prompt, ep.Response)
 		switch {
 		case errors.Is(err, improve.ErrDraftUnreadable):

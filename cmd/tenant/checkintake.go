@@ -119,7 +119,7 @@ func (k checkIntake) run(ctx context.Context, since time.Duration, limit int, ac
 	if err != nil || len(picks) == 0 {
 		return tally, err
 	}
-	llm, err := k.llm(ctx, "checked")
+	llm, _, err := k.llm(ctx, "checked")
 	if err != nil {
 		return tally, err
 	}

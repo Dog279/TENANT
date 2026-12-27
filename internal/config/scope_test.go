@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestScopeOfAProvider(t *testing.T) {
 	ring := "http://192.168.1.229:8000"
@@ -41,6 +44,12 @@ func TestScopeOfAProvider(t *testing.T) {
 		{"a mark nobody defined is external",
 			map[string]*Provider{"typo": {Kind: "vllm", Endpoint: ring, Scope: "intenal"}},
 			"vllm", ring, ScopeExternal},
+		{"a self-hosted kind at a hosted address is external", nil, "openai-compat", "https://api.together.xyz/v1", ScopeExternal},
+		{"unless it is marked", map[string]*Provider{"mine": {Kind: "vllm", Endpoint: "https://llm.corp.example", Scope: ScopeInternal}},
+			"vllm", "https://llm.corp.example/", ScopeInternal},
+		{"a self-hosted kind with no address is external", nil, "vllm", "", ScopeExternal},
+		{"the default address of the kind counts", nil, "ollama", "", ScopeInternal},
+		{"echo sends nothing anywhere", nil, "echo", "", ScopeInternal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			lc := &Launch{Providers: tc.providers}
@@ -56,5 +65,20 @@ func TestScopeOfAProvider(t *testing.T) {
 	var none *Launch
 	if got := none.ScopeOf("ollama", "http://localhost:11434"); got != ScopeInternal {
 		t.Fatalf("with no config a local kind is %q, want internal", got)
+	}
+}
+
+func TestScopeFollowsTheAddressOfASelfHostedModel(t *testing.T) {
+	var lc *Launch
+	inside := "localhost LOCALHOST:8000 localhost. 127.0.0.1 127.9.9.9:80 0.0.0.0:8000 [::1]:8000 10.1.2.3 172.16.0.1 172.31.255.255 192.168.1.229:8000 169.254.1.1 " +
+		"100.64.0.1 100.127.255.254 [fd00::1] [fe80::1%25eth0]:8000 [::ffff:10.0.0.1] spark http://spark:8000/v1 box.local box.lan box.internal box.home.arpa box.tail1234.ts.net https://10.0.0.1/v1"
+	outside := "8.8.8.8 172.32.0.1 172.15.0.1 192.169.0.1 100.63.255.255 100.128.0.1 [2001:4860:4860::8888] [::ffff:8.8.8.8] api.openai.com llm.corp.example localhost.example.com " +
+		"10.0.0.1.example.com ts.net.example.com notlocal.com http://localhost@evil.example/ http://evil.example/#localhost 134744072 0x08080808 http://%zz/"
+	for want, list := range map[string]string{ScopeInternal: inside, ScopeExternal: outside} {
+		for at := range strings.FieldsSeq(list) {
+			if got := lc.ScopeOf("vllm", at); got != want {
+				t.Errorf("%s is %s, want %s", at, got, want)
+			}
+		}
 	}
 }

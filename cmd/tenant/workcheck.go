@@ -255,8 +255,15 @@ func (r workRuns) argv(b workBench, t *eval.Task) ([]string, error) {
 		}
 		argv = append(argv, "--soul-instructions", file)
 	}
-	closed := filepath.Join(dataDir, ownChecksRoot) + "," + filepath.Join(dataDir, "eval-artifacts")
-	return append(argv, "--os", "--os-allow-exec", "--os-allow-write", "--os-write-roots", b.work, "--os-deny-roots", closed,
+	logs, err := filepath.Abs(r.c.logsRoot())
+	if err != nil {
+		return nil, err
+	}
+	closed := []string{dataDir, cfgDir, logs}
+	if slices.ContainsFunc(closed, func(p string) bool { return strings.Contains(p, ",") }) {
+		return nil, fmt.Errorf("a work check cannot be kept out of a folder with a comma in its path: %s", strings.Join(closed, "; "))
+	}
+	return append(argv, "--os", "--os-allow-exec", "--os-allow-write", "--os-write-roots", b.work, "--os-deny-roots", strings.Join(closed, ","),
 		"--", strings.ReplaceAll(t.Prompt, "{work}", b.work)), nil
 }
 

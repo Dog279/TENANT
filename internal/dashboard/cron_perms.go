@@ -427,16 +427,20 @@ func cronRefused(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, cronSignIn, http.StatusForbidden)
 }
 
-func (s *Server) cronInPerson(when func(*http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
+func (s *Server) inPerson(refuse http.HandlerFunc, when func(*http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if when == nil || when(r) {
 			if _, ok := s.signedInBrowser(r); !ok {
-				cronRefused(w, r)
+				refuse(w, r)
 				return
 			}
 		}
 		h(w, r)
 	}
+}
+
+func (s *Server) cronInPerson(when func(*http.Request) bool, h http.HandlerFunc) http.HandlerFunc {
+	return s.inPerson(cronRefused, when, h)
 }
 
 func (s *Server) cronChange(w http.ResponseWriter, r *http.Request) (CronPermControl, cronPageData, *CronJobView, bool) {

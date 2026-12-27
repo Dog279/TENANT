@@ -63,6 +63,7 @@ type CronJobView struct {
 	Settings   []CronSetting
 	Fleet      *CronFleetView
 	Improve    string
+	AsksFirst  bool
 	OwnSetup   bool
 	Data       string
 	Improving  string
