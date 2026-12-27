@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,6 +36,7 @@ type loopRig struct {
 	kept    string
 	score   func(changed bool, run int) (shown, held int)
 	outages int
+	runMu   sync.Mutex // runs of a side can go at the same time
 }
 
 func newLoopRig(t *testing.T) *loopRig {
@@ -82,6 +84,8 @@ func (r *loopRig) fakeRun(sl *soul.Soul) skillEffectRun {
 		if changed {
 			side = "after"
 		}
+		r.runMu.Lock()
+		defer r.runMu.Unlock()
 		n := 0
 		for _, s := range r.sides {
 			if s == side {

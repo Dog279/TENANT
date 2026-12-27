@@ -168,7 +168,7 @@ func cliCommands() []*cliCommand {
 			Summary: "mark the last turn good (the self-improvement success signal)"},
 		{Names: []string{"undo"}, Section: "memory", Run: func(ctx context.Context, args []string) error { return cmdFeedback(ctx, args, "undo") },
 			Summary: "mark the last turn bad (suspends trusted skill auto-accept)"},
-		{Names: []string{"improve"}, Section: "memory", Run: cmdImprove, Sub: []string{"evidence", "grade", "effect", "check", "intake", "loop"}, Flags: []string{"--cases", "--max", "--runs", "--run", "--marked", "--files", "--quality-model", "--json", "--since", "--accept", "--check", "--yes-apply"},
+		{Names: []string{"improve"}, Section: "memory", Run: cmdImprove, Sub: []string{"evidence", "grade", "effect", "check", "intake", "loop"}, Flags: []string{"--cases", "--max", "--runs", "--run", "--marked", "--files", "--quality-model", "--json", "--since", "--accept", "--check", "--yes-apply", "--at-once"},
 			Summary: "grade recent turns, show what the self-improvement jobs see, measure what a skill is worth, make checks from your own work, run the improvement loop on them",
 			Rows: []cmdreg.Row{
 				{Syntax: "improve evidence [--cases N]", Desc: "recent turns as the self-improvement jobs see them, the most troubled first"},

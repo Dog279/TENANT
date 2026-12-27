@@ -449,7 +449,8 @@ Plugins are **read-by-default**. Mutating and destructive operations are gated:
 - **What improvement makes live.** On the Quality page, applying, reverting, keeping or widening a change, accepting a
   check, the Quality and Improvement switches and the limits (which hold whether kept changes wait for you) take a
   signed-in browser. A script with only the dashboard's API key gets 403 and a record in the Security log. The key can
-  still start a run, a loop, a measurement or a draft, set the check schedule and the quality model, and dismiss.
+  still start a run, a loop, a measurement or a draft, set the check schedule and the quality model, and dismiss;
+  and it can still accept or trust a proposed skill (`/skills/accept`, `/skills/trust`), as before.
   A loop it starts goes live by itself only where you left approval on Apply. The agent's file tools cannot open the
   records of these changes (`<data>/eval-artifacts`) or write the job history.
 - **Scheduled jobs on a fleet machine.** A command placed on a machine keeps

@@ -421,7 +421,8 @@ the agent's id, the saved config, and the model flags given to `tenant eval`:
   a command whose text names one of the folders is refused, but one that builds the path as it
   runs is not. So accept a check only when you would run its request yourself. A run is refused when the path of
   one of these folders has a comma in it.
-- Work checks run one at a time, whatever `--concurrency` says.
+- Within one run, work checks go one at a time, whatever `--concurrency` says. A loop that does several runs at
+  once (`improve.at_once`) has one work check going in each of them.
 - When the time limit passes or the run is cancelled, the process is asked to stop and, ten seconds later,
   killed with everything it started. Windows cannot ask, so there it is killed after two seconds.
 - Delivered files are regular files; links, hidden folders and `__pycache__` are left out. Of more
@@ -461,7 +462,8 @@ and on the Quality page. A switch that is not set is on.
   grades for the soul nudge to read.
 - On the Quality page the controls of a group that is off are greyed out, and their forms are refused. Accept,
   Apply and Dismiss still work. Apply, Revert, Keep, Apply to the agent, Accept, the two switches and the limits
-  need a signed-in browser: the dashboard's API key alone gets 403. Commands typed in a terminal (`tenant improve ...`, `tenant eval`) do not ask the switches.
+  need a signed-in browser: the dashboard's API key alone gets 403. (Accept here is a check's; accepting or trusting
+  a proposed skill is on the Skills page's routes, which the key can still use.) Commands typed in a terminal (`tenant improve ...`, `tenant eval`) do not ask the switches.
 
 The improvement side has three more settings, on the same card:
 

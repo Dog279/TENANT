@@ -7,7 +7,8 @@ Releases page.
 
 - **Going back to an older version loses the new settings.** A version without the settings listed below rewrites
   `config.json` without them the first time it saves: each scheduled job's Improvement and Data, and under `improve`
-  the two switches, `at_once`, `time_limit`, `approval`, `jobs_every`, `loop_every`, `intake_*` and `work_checks`.
+  the two switches, `at_once`, `time_limit`, `approval`, `jobs_every`, `loop_every`, `grade_every`,
+  `candidate_every`, `intake_*` and `work_checks`; and the `scope` of a model provider and of `embed`.
   Keep a copy of the file before you go back, or set them again afterwards.
 - **Security: improvement never changes a job that makes changes, or has a power only you give, by itself.** A
   suggestion for such a job waits for you whatever its setting, Allow is greyed out for it, and a change
@@ -15,8 +16,8 @@ Releases page.
 - **Security: the API key alone no longer decides what improvement makes live.** Apply, Revert, Keep, Apply to
   the agent, accepting a check, the Quality and Improvement switches and the limits on the Quality page need a
   signed-in browser; a script gets 403 and a Security record.
-- **Security: a self-hosted model counts as internal only at an address of your own.** vLLM, Ollama, llama.cpp and
-  OpenAI-compatible servers were internal at any address, a hosted API included. Now the endpoint must be this
+- **Security: a self-hosted model counts as internal only at an address of your own.** For vLLM, Ollama, llama.cpp
+  and OpenAI-compatible servers the kind alone does not make a model internal: the endpoint must be this
   machine, a private or tailnet address, a name without a dot, or one ending in `.local`, `.lan`, `.internal`,
   `.home.arpa` or `.ts.net`. **On upgrade**, mark your own server at a public name with `"scope": "internal"` in
   `config.json`, or a sub-agent on it asks before it is handed what its parent read.
