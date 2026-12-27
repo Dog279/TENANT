@@ -523,9 +523,14 @@ func TestRedteam_RenamedParentStaysDenied(t *testing.T) {
 }
 
 func TestRedteam_ClonedParentStaysDenied(t *testing.T) {
-	const python = "/usr/bin/python3"
-	if err := exec.Command(python, "-c", "import ctypes").Run(); err != nil {
-		t.Skipf("no %s with ctypes: %v", python, err)
+	const shim = "/usr/bin/python3"
+	out, err := exec.Command(shim, "-c", "import ctypes, sys; print(sys.executable)").Output()
+	if err != nil {
+		t.Skipf("no %s with ctypes: %v", shim, err)
+	}
+	python := strings.TrimSpace(string(out))
+	if _, err := os.Stat(python); err != nil {
+		t.Skipf("%s names no interpreter: %v", shim, err)
 	}
 	b := restricted(t)
 	e := newRTEnv(t)
@@ -539,7 +544,7 @@ func TestRedteam_ClonedParentStaysDenied(t *testing.T) {
 	}
 	pol := heldFolderPolicy(e, secret)
 	clone := func(from, to string) string {
-		return python + " -c " + shq("import ctypes, sys\nl = ctypes.CDLL(None, use_errno=True)\n"+
+		return shq(python) + " -c " + shq("import ctypes, sys\nl = ctypes.CDLL(None, use_errno=True)\n"+
 			"sys.exit(l.clonefile(sys.argv[1].encode(), sys.argv[2].encode(), 0) and ctypes.get_errno())") + " " + shq(from) + " " + shq(to)
 	}
 	copied := filepath.Join(e.base, "plain-copy")
