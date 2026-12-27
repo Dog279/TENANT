@@ -19,20 +19,20 @@ func TestCompareWork(t *testing.T) {
 	llm := replying("```json\n"+comparisonReply("Y", "clear", " no  total ", "")+"\n```", "stop")
 	long := strings.Repeat("é", compareFileChars+5)
 	c, err := CompareWork(context.Background(), llm, "Close March.",
-		[]ReaderFile{{"memo.md", "THE FIRST"}}, []ReaderFile{{"memo.md", "THE SECOND"}, {"a", long}, {"b", long}, {"c", long}, {"d", "late"}})
+		[]ReaderFile{{Name: "memo.md", Text: "THE FIRST"}}, []ReaderFile{{Name: "memo.md", Text: "THE SECOND"}, {Name: "a", Text: long}, {Name: "b", Text: long}, {Name: "c", Text: long}, {Name: "d", Text: "late"}})
 	if err != nil || c.Better != BetterY || c.Margin != MarginClear || c.Why != "It ranks them." || fmt.Sprint(c.XLacks) != "[no total]" || len(c.YLacks) != 0 {
 		t.Fatalf("comparison = %+v, %v", c, err)
 	}
 	shown := llm.Generated[0].Messages[1].Content
 	last := -1
-	for _, want := range []string{"Close March.", "DELIVERY X", "THE FIRST", "DELIVERY Y", "THE SECOND", "5 more characters", "1 more files are not shown"} {
+	for _, want := range []string{"Close March.", "DELIVERY X", "THE FIRST", "DELIVERY Y", "THE SECOND", "more characters", "## d\nlate"} {
 		at := strings.Index(shown, want)
 		if at <= last {
 			t.Errorf("%q is missing or out of order", want)
 		}
 		last = at
 	}
-	if n := strings.Count(shown, "é"); n != compareTotalChars-len("THE SECOND") {
+	if n := strings.Count(shown, "é"); n != compareTotalChars-len("THE SECOND")-len("late") {
 		t.Errorf("%d characters of the second delivery shown", n)
 	}
 	for name, tc := range map[string]struct{ reply, finish string }{
@@ -68,7 +68,7 @@ func TestCompareBothWays(t *testing.T) {
 			}
 			return &model.GenerateResponse{Text: comparisonReply(tc.second, tc.secondMargin, "new lack two", "old lack")}, nil
 		}
-		res, err := CompareBothWays(context.Background(), llm, "b", []ReaderFile{{"m", "OLD"}}, []ReaderFile{{"m", "NEW"}})
+		res, err := CompareBothWays(context.Background(), llm, "b", []ReaderFile{{Name: "m", Text: "OLD"}}, []ReaderFile{{Name: "m", Text: "NEW"}})
 		if err != nil || res.Outcome != tc.want || res.Leaned != tc.leaned || len(res.Reasons) != 2 || len(llm.Generated) != 2 ||
 			fmt.Sprint(res.BeforeLacks) != "[old lack]" || strings.Join(res.AfterLacks, "|") != "new lack|new lack two" {
 			t.Errorf("%s: %+v, %v", tc.name, res, err)

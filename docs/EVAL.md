@@ -187,10 +187,12 @@ approval is measured as if it were accepted.
 - **Two gains:** when some of the points are held back (see [Points held back](#points-held-back)),
   the checks gained are given twice: on the shown points and every check without points, and on
   the held-back points. The averages and the lists of better and worse checks cover both.
-- **Where it is kept:** one line per measurement in `<data>/eval-artifacts/skill-effects.jsonl`.
+- **Where it is kept:** `<data>/eval-artifacts/skill-effects.jsonl`, the newest measurement of each skill, for at most 400 skills (8 MiB).
 - **It survives a crash:** each finished run is written to
-  `<data>/eval-artifacts/skill-effect-runs.jsonl` as it ends. Measuring the same version of
-  the skill again repeats only the runs that are missing. A run that fails is tried once
+  `<data>/eval-artifacts/skill-effect-runs.jsonl` as it ends, the newest 400 (64 MiB). Measuring the same version of
+  the skill again repeats only the runs that are missing, as long as the rest is the same too: a stored run
+  is found by [the digest the improvement loop uses](#what-a-stored-run-belongs-to). When that changes
+  during a measurement, the measurement stops and the run it changed under is not stored. A run that fails is tried once
   more before the measurement stops. When some checks of a run could not be graded, those are run
   once more; a run that still has one is compared without it and is not stored as finished.
 
@@ -380,7 +382,10 @@ expected:
   `.yaml`, `.yml`, `.py`, `.html`, `.xml` and `.log`. Any other kind (a PDF, slides, a picture) is
   only listed by name. A cell shows its stored value: a formula with no stored value shows as the
   formula, and a date as its number. The grader sees at most 200,000 characters of a file and
-  600,000 in all, in name order, and is told where a file was cut.
+  600,000 in all. Every file gets an equal share, and what a small file does not use goes to the others,
+  so a big export does not push the report out. The grader is told how many characters of a file it
+  does not see, and when a part of a file was too large to read. The reader and the judge of the improvement
+  loop get their files the same way, with limits of their own.
 - Points are optional: without them the check is [judged by comparison](#checks-without-points).
 - It takes up to 60 points, graded twelve at a time against the same files. A reply that also judges a
   point nobody asked about, or judges one point twice the same way, is still used. If a call gives no
@@ -406,8 +411,9 @@ the agent's id, the saved config, and the model flags given to `tenant eval`:
   switched-on, trusted ones, or, when a skill is measured, the ones of that side.
 - An agent is offered only the three skills closest to its task, so the skills are also laid out as
   files: `work/skills/<name>/SKILL.md`, and `work/skills/README.md` with a line for each. They do not
-  count as delivered. Without skills there is no such folder. The source files may not hold a
-  `skills` folder of their own then: the run is refused.
+  count as delivered. Without skills there is no such folder. So a check whose source files
+  hold something named `skills` at the top, or whose `deliver` is `skills`, is refused when it is imported,
+  accepted or loaded.
 - The file tools write only in `work/`, and never open your real data, config or log folder
   (`--os-deny-roots`). Commands are allowed and follow the same exec rules as `tenant orchestrate` run by
   you with `--os-allow-exec`. In an enforcing `restricted` or `container` sandbox they cannot open those
@@ -416,8 +422,8 @@ the agent's id, the saved config, and the model flags given to `tenant eval`:
   runs is not. So accept a check only when you would run its request yourself. A run is refused when the path of
   one of these folders has a comma in it.
 - Work checks run one at a time, whatever `--concurrency` says.
-- When the time limit passes or the run is cancelled, the process is asked to stop and then killed
-  with its process group.
+- When the time limit passes or the run is cancelled, the process is asked to stop and, ten seconds later,
+  killed with everything it started. Windows cannot ask, so there it is killed after two seconds.
 - Delivered files are regular files; links, hidden folders and `__pycache__` are left out. Of more
   than 60, the 60 largest are graded, and the grader is told how many were not listed.
 
@@ -609,7 +615,7 @@ instructions in the agent's soul.
 | `baseline` | The checks run three times (`--runs`) with the agent's trusted, switched-on skills and its standing instructions. |
 | `reading` | For each work check, and each check without points, a model reads the request, the start of each source file and what the newest run delivered, and lists the 12 most important things that are missing or weak. |
 | `proposing` | A model gets those notes, the failed points with how often they failed and why, the skills and the instructions, and writes one change: at most three skills added or rewritten, and a new list of standing instructions if needed. |
-| `measuring` | The checks run with the change. If the first run passes no more shown checks than an average baseline run, or its work loses the comparison with the first baseline run on a shown check without points, the change is dropped at once. Otherwise the rest of the runs follow, and the work of each is compared. |
+| `measuring` | The checks run with the change. If the first run passes no more checks, shown and held back together, than an average baseline run, or its work loses the comparison with the first baseline run on a shown check without points, the change is dropped at once. Otherwise the rest of the runs follow, and the work of each is compared. |
 | `done` | The verdict. |
 
 - **Nothing held back is shown.** The model that writes the change sees only points that are not
@@ -637,7 +643,7 @@ instructions in the agent's soul.
   stop a change, not carry it.
 - **The verdict on points** follows the rule for a [proposed skill](#checking-a-proposed-skill-before-it-goes-live):
   `kept` when at least two more checks pass in an average run, shown and held back together, and neither
-  kind falls by more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, or
+  kind falls by more than one; `worse`; or `no clear gain`. It can also end as `dropped after one run`, `nothing to try`, `could not be measured`, or
   `refused`, when the change repeats a check's id, request or point, or takes the name of a skill that is
   not in use.
 - **Runs of one side can go at the same time.** `--at-once N` (1 to 4; without it `improve.at_once`, 4 unless set) runs that many
@@ -660,14 +666,22 @@ instructions in the agent's soul.
   checks. A change applied there is in use at once. An unfinished loop that no
   process is working on shows as stopped; "Run a loop" goes on with it when it was on the same checks.
 - **It can be stopped.** Run it again with the same checks and it goes on where it was. Finished runs
-  and comparisons are not done again. The runs are in `skill-effect-runs.jsonl`, found by a digest of the checks, the skills, the instructions, the agent's
-  model and the quality model, so the next loop on the same setup starts from the same baseline and a change
+  and comparisons are not done again. The runs are in `skill-effect-runs.jsonl`, found by
+  [a digest of the setup](#what-a-stored-run-belongs-to), so the next loop on the same setup starts from the same baseline and a change
   that was applied brings its runs along. A run of a check without points is done again when its kept files
   are gone (only the newest 20 runs of a check are kept). An edit to a check's source files is not noticed. When the setup
   changed in between, the unfinished loop is closed and a new one starts.
 - **An outage is not a result.** A check that could not be graded is run once more; the second time the loop
-  stops with the error and can be run again later. A check that was skipped (`improve.work_checks` is off, say)
-  stops it too.
+  stops with the error and can be run again later.
+- **A change that cannot be measured ends.** When the runs with the change, or their comparison, fail on two
+  passes in a row and neither pass got further, the loop closes as `could not be measured`, with the reason. The change is
+  dropped, and the next loop is told that it was tried. An outage that lasts for two passes ends a change too.
+- **Every check must be able to run.** Before the first run, the loop looks whether each check can be run and graded
+  as things stand: work checks are switched on, the tools a check needs are there, the quality model has its key.
+  If not, it does not start, and says which check and why.
+- **The setup holds for a whole loop.** The digest is taken again before and after every run. When a check, the
+  configuration, a model or Tenant's version changed, the loop is closed and the run it changed under is not stored, so a
+  baseline never mixes two versions. A check added in the meantime does not stop it.
 - One loop at a time in a data folder. A lock file, `eval-artifacts/loop.lock`, holds the others off; the
   system lets go of it when the process ends, however it ends.
 - **In the background:** `improve.loop_every` (for example `"24h"`; off by default) runs one loop a pass
@@ -675,6 +689,21 @@ instructions in the agent's soul.
   unless `improve.approval` is `"ask"`, and `improve.time_limit` bounds a night. The other self-improvement jobs wait while it runs.
 - The reader, the writer of the change and the judge of the comparisons are the model that grades turns: the agent's own, or the quality
   model when the saved `egress` permission is allow.
+
+### What a stored run belongs to
+
+A finished run is used again only for the very same setup. Its digest covers:
+
+- the checks that ran, whole;
+- the name, description and recipe of each skill the runs had, and the standing instructions;
+- the agent's model with its kind, endpoint and tool format, the embedder, and the step limit;
+- the model that really grades, with its kind and endpoint: the agent's own when the quality model may not
+  see these checks (the saved `egress` permission);
+- the parts of `config.json` a run reads: providers, fallbacks and routing, tools, plugins and MCP servers, helpers and run
+  limits, the container settings and `improve.work_checks`. Schedules, the dashboard, logs and the like are left out;
+- Tenant's version.
+
+It does not cover the rest of the soul, the agent's saved permissions and command rules, or the source files of a work check.
 
 ## Interpreting baseline.json
 

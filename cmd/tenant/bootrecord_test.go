@@ -26,6 +26,10 @@ import (
 var realBuiltinExec func() (backend, why string)
 
 func TestMain(m *testing.M) {
+	if mode, is := os.LookupEnv("TENANT_WORK_CHILD"); is {
+		workChild(mode, os.Getenv("TENANT_WORK_SEEN"))
+		os.Exit(0)
+	}
 	if was, code := runSessionWatcher(); was {
 		os.Exit(code)
 	}

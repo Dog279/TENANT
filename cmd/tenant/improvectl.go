@@ -71,7 +71,7 @@ func improveEffect(ctx context.Context, c *commonFlags, pf *pluginFlags, name st
 	}
 	defer st.Close()
 	dir := filepath.Join(c.dataDir, "eval-artifacts")
-	e, err := measureSkillEffect(ctx, dir, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectRunner(c, pf, nil, nil))
+	e, err := measureSkillEffect(ctx, dir, st, c.agent, name, runs, skillEffectPicker(ctx, c, limit), skillEffectSetup(c), skillEffectRunner(c, pf, nil, nil))
 	if err != nil {
 		return err
 	}

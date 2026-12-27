@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,16 +28,19 @@ type workRig struct {
 	task *eval.Task
 }
 
-func newWorkRig(t *testing.T, script string, args ...string) *workRig {
+func newWorkRig(t *testing.T, child string, args ...string) *workRig {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the stand-in for the run is a shell script")
+	tmp, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	r := &workRig{t: t, tmp: t.TempDir(), seen: t.TempDir()}
-	t.Setenv("TMPDIR", r.tmp)
-	r.exe = filepath.Join(t.TempDir(), "fake-tenant")
-	writeTestFile(t, r.exe, "#!/bin/sh\nSEEN='"+r.seen+"'\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"$SEEN/argv\"\npwd > \"$SEEN/pwd\"\n"+script)
-	if err := os.Chmod(r.exe, 0o700); err != nil {
+	r := &workRig{t: t, tmp: tmp, seen: t.TempDir()}
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(name, tmp)
+	}
+	t.Setenv("TENANT_WORK_CHILD", child)
+	t.Setenv("TENANT_WORK_SEEN", r.seen)
+	if r.exe, err = os.Executable(); err != nil {
 		t.Fatal(err)
 	}
 	fs := flag.NewFlagSet("eval", flag.ContinueOnError)
@@ -91,19 +92,8 @@ func deliveredNames(out eval.WorkOutcome) string {
 	return strings.Join(names, " ")
 }
 
-const workScript = `echo helper > scratch.py
-echo changed > sub/keep.md
-echo new > outputs/memo.md
-mkdir .cache __pycache__ && echo x > .cache/x && echo x > __pycache__/x
-ln -s /etc/passwd outputs/link.txt
-echo progress
-printf '\n=== FINAL ANSWER ===\nnot this\n'
-printf '\n=== FINAL ANSWER ===\nThe memo\nis done.\n'
-echo note >&2
-`
-
 func TestWorkRun_DeliversNewAndChangedFiles(t *testing.T) {
-	r := newWorkRig(t, workScript)
+	r := newWorkRig(t, "deliver")
 	for deliver, want := range map[string]string{"": "outputs/memo.md scratch.py sub/keep.md", "outputs": "outputs/memo.md"} {
 		r.task.Work.Deliver = deliver
 		out, err := r.run(context.Background(), r.task)
@@ -129,7 +119,7 @@ func TestWorkRun_DeliversNewAndChangedFiles(t *testing.T) {
 }
 
 func TestWorkRun_MakesTheDeliverFolderAndNeedsNoSource(t *testing.T) {
-	r := newWorkRig(t, "echo x > out/a.txt\n")
+	r := newWorkRig(t, "out")
 	r.task.Work = &eval.Work{Deliver: "out"}
 	if out, err := r.run(context.Background(), r.task); err != nil || deliveredNames(out) != "out/a.txt" || out.Response != "" {
 		t.Fatalf("%+v, %v", out, err)
@@ -137,7 +127,8 @@ func TestWorkRun_MakesTheDeliverFolderAndNeedsNoSource(t *testing.T) {
 }
 
 func TestWorkRun_CommandLine(t *testing.T) {
-	r := newWorkRig(t, "", "--backend", "vllm", "--vllm-endpoint", "http://x:8000", "--agent", "main", "--log-dir", "/elsewhere")
+	elsewhere := t.TempDir()
+	r := newWorkRig(t, "idle", "--backend", "vllm", "--vllm-endpoint", "http://x:8000", "--agent", "main", "--log-dir", elsewhere)
 	if _, err := r.run(context.Background(), r.task); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +137,7 @@ func TestWorkRun_CommandLine(t *testing.T) {
 	want := []string{"orchestrate", "--config", r.c.cfgDir, "--data", data, "--log-dir", filepath.Join(data, "logs"), "--agent", "main",
 		"--backend=vllm", "--vllm-endpoint=http://x:8000",
 		"--os", "--os-allow-exec", "--os-allow-write", "--os-write-roots", work,
-		"--os-deny-roots", r.c.dataDir + "," + r.c.cfgDir + ",/elsewhere",
+		"--os-deny-roots", r.c.dataDir + "," + r.c.cfgDir + "," + elsewhere,
 		"--", "read " + work + "/ledger.csv, write to " + work + "/outputs"}
 	if got := strings.Split(r.read("argv"), "\n"); !slices.Equal(got, want) {
 		t.Errorf("argv = %q\nwant   %q", got, want)
@@ -168,7 +159,7 @@ func TestWorkRun_CommandLine(t *testing.T) {
 }
 
 func TestWorkRun_SkillsReachTheFreshHome(t *testing.T) {
-	r := newWorkRig(t, `cp "$5"/skills.db* "$SEEN"/`+"\n")
+	r := newWorkRig(t, "skills")
 	r.c.agent = "worker"
 	ctx := context.Background()
 	inStore := func() string {
@@ -228,7 +219,7 @@ func TestWorkRun_SkillsReachTheFreshHome(t *testing.T) {
 }
 
 func TestWorkRun_AFailedRunCarriesTheEndOfStderr(t *testing.T) {
-	r := newWorkRig(t, "for i in $(seq 1 30); do echo \"line $i.\" >&2; done\nexit 3\n")
+	r := newWorkRig(t, "fail")
 	_, err := r.run(context.Background(), r.task)
 	if err == nil || !strings.Contains(err.Error(), "exit status 3") || !strings.Contains(err.Error(), "line 11.") || !strings.Contains(err.Error(), "line 30.") || strings.Contains(err.Error(), "line 10.") {
 		t.Fatalf("err = %v", err)
@@ -237,7 +228,7 @@ func TestWorkRun_AFailedRunCarriesTheEndOfStderr(t *testing.T) {
 }
 
 func TestWorkRun_TheTimeLimitKillsTheGroup(t *testing.T) {
-	r := newWorkRig(t, "sleep 300 &\necho $! > \"$SEEN/child.tmp\"; mv \"$SEEN/child.tmp\" \"$SEEN/child\"\nwait\n")
+	r := newWorkRig(t, "hang")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -263,18 +254,10 @@ func TestWorkRun_TheTimeLimitKillsTheGroup(t *testing.T) {
 	}
 }
 
-func processRuns(pid int) bool {
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if runtime.GOOS == "linux" {
-		return err == nil && !strings.Contains(string(stat), ") Z ")
-	}
-	return exec.Command("kill", "-0", strconv.Itoa(pid)).Run() == nil
-}
-
 func TestWorkRun_ALinkInTheSourceIsRefused(t *testing.T) {
-	r := newWorkRig(t, "")
+	r := newWorkRig(t, "idle")
 	if err := os.Symlink("/etc/passwd", filepath.Join(r.task.WorkDir(), "sub", "link")); err != nil {
-		t.Fatal(err)
+		t.Skipf("no links here: %v", err)
 	}
 	if _, err := r.run(context.Background(), r.task); err == nil || !strings.Contains(err.Error(), "is a link") {
 		t.Fatalf("err = %v", err)
@@ -412,6 +395,7 @@ func TestImproveCheckImport_Refuses(t *testing.T) {
 		"files not named":    {writeCheckFolder(t, "own-w", "", "a.csv"), "does not name it"},
 		"an id from outside": {writeCheckFolder(t, "../own-w", ""), "starts with own-"},
 		"a link":             {linked, "is a link"},
+		"a skills folder":    {writeCheckFolder(t, "own-w", "files: own-w.files", "skills/notes.md"), `hold "skills"`},
 	} {
 		dataDir := t.TempDir()
 		if err := importCheck(io.Discard, dataDir, tc.folder); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -420,6 +404,17 @@ func TestImproveCheckImport_Refuses(t *testing.T) {
 		if left, _ := os.ReadDir(checksDir(dataDir, checksProposed)); len(left) != 0 {
 			t.Errorf("%s: left behind %v", name, left)
 		}
+	}
+}
+
+func TestImproveCheckAccept_RefusesASkillsFolderThatCameLater(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := importCheck(io.Discard, dataDir, writeCheckFolder(t, "own-w", "files: own-w.files", "a.csv")); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(checksDir(dataDir, checksProposed), "own-w.files", "skills", "x.md"), "x")
+	if err := moveCheck(io.Discard, dataDir, "own-w", checksOwn, checksProposed); err == nil || !strings.Contains(err.Error(), `hold "skills"`) {
+		t.Errorf("accept: %v", err)
 	}
 }
 
@@ -456,7 +451,7 @@ func TestCheckDraft_NeverMakesAWorkCheck(t *testing.T) {
 }
 
 func TestWorkRun_AChildThatFailsIsLeftOutOfTheTally(t *testing.T) {
-	r := newWorkRig(t, "echo half > outputs/memo.md\nexit 3\n")
+	r := newWorkRig(t, "half")
 	r.task.Mode, r.task.Subset, r.task.Expected.Points = eval.ModeLive, eval.SubsetOwn, []string{"a", "b"}
 	h := &eval.Harness{Tasks: []*eval.Task{r.task}, WorkRunner: r.run}
 	for name, exe := range map[string]string{"exits 3": r.exe, "cannot start": filepath.Join(t.TempDir(), "gone")} {
@@ -476,10 +471,7 @@ func TestWorkRun_AChildThatFailsIsLeftOutOfTheTally(t *testing.T) {
 }
 
 func TestWorkRun_StandingInstructionsAndSkillFiles(t *testing.T) {
-	r := newWorkRig(t, `cp -R skills "$SEEN"/ 2>/dev/null
-while [ $# -gt 0 ]; do if [ "$1" = --soul-instructions ]; then cp "$2" "$SEEN/soul"; dirname "$2" > "$SEEN/soul-dir"; fi; shift; done
-echo x > outputs/memo.md
-`)
+	r := newWorkRig(t, "soul")
 	if out, err := r.run(context.Background(), r.task); err != nil || strings.Contains(r.read("argv"), "--soul-instructions") || out.Kept != r.kept() {
 		t.Fatalf("without a soul: %v, kept %q", err, out.Kept)
 	}
@@ -505,10 +497,6 @@ echo x > outputs/memo.md
 	}
 	if got := r.read("skills/read-first-2/SKILL.md"); got != "---\nname: read-first-2\ndescription: when read-first fits\n---\n\n1. Do read-first." {
 		t.Errorf("SKILL.md = %q", got)
-	}
-	writeTestFile(t, filepath.Join(r.task.WorkDir(), "skills", "notes.md"), "mine")
-	if _, err := r.run(context.Background(), r.task); err == nil || !strings.Contains(err.Error(), "already hold") {
-		t.Errorf("a source folder named skills: %v", err)
 	}
 }
 

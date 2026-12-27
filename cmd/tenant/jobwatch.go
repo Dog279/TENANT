@@ -198,11 +198,7 @@ func (p jobsPass) applyAgain(ctx context.Context, rec *loopRecord, job croneng.J
 	if failed == nil || rec.Outcome != loopWaiting {
 		return rec, failed
 	}
-	made, err := time.Parse(loopTimeFormat, rec.Time)
-	if err != nil {
-		return rec, errors.Join(failed, err)
-	}
-	runs, err := runsSince(ctx, hist, p.traces, job, made)
+	runs, err := runsSince(ctx, hist, p.traces, job, rec.made())
 	if err == nil && len(runs) >= jobRunsNeeded {
 		rec.Outcome = jobClosed + "it could not be applied"
 		err = rec.save(p.dir())

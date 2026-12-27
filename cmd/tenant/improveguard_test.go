@@ -100,7 +100,7 @@ func TestAWatchedChangeOfSuchAJobOutlivesAChangeForTheAgent(t *testing.T) {
 
 func TestWorkRun_TheRealFoldersAreClosedToTheRun(t *testing.T) {
 	logs := t.TempDir()
-	r := newWorkRig(t, "", "--log-dir", logs)
+	r := newWorkRig(t, "idle", "--log-dir", logs)
 	if _, err := r.run(context.Background(), r.task); err != nil {
 		t.Fatal(err)
 	}

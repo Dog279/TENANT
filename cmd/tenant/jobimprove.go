@@ -274,8 +274,7 @@ func (p jobsPass) suggest(ctx context.Context, id string, loops []*loopRecord, h
 	if err != nil {
 		return nil, err
 	}
-	time.Sleep(time.Millisecond)
-	rec := &loopRecord{Time: time.Now().UTC().Format(loopTimeFormat), Agent: p.agentID, Job: job.ID, JobName: job.Name, Prompt: job.PromptDigest(), State: loopDone, Skills: map[string]string{}}
+	rec := &loopRecord{Began: time.Now().UTC(), Agent: p.agentID, Job: job.ID, JobName: job.Name, Prompt: job.PromptDigest(), State: loopDone, Skills: map[string]string{}}
 	set, err := p.setups().load(job.ID)
 	if err != nil {
 		return nil, err
@@ -304,7 +303,7 @@ func (p jobsPass) suggest(ctx context.Context, id string, loops []*loopRecord, h
 	for i := range rec.Read[keep:] {
 		rec.Read[keep+i].Answer = ""
 	}
-	if err := errors.Join(rec.save(p.dir()), pruneLoops(p.dir())); err != nil || why != "" {
+	if err := errors.Join(rec.saveNew(p.dir()), pruneLoops(p.dir())); err != nil || why != "" {
 		return rec, err
 	}
 	now, err := p.setups().improving(job.ID)
@@ -322,7 +321,7 @@ func lastLook(loops []*loopRecord, agentID, job string, set *cronSetup) (since t
 		if r.Agent != agentID || r.Job != job {
 			continue
 		}
-		if at, err := time.Parse(loopTimeFormat, r.Time); err == nil && at.After(since) {
+		if at := r.made(); at.After(since) {
 			since = at
 		}
 		if r.Ended.After(since) {

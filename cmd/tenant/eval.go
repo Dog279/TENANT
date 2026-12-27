@@ -252,32 +252,64 @@ func runEvalToReport(ctx context.Context, c *commonFlags, pf *pluginFlags, sub e
 }
 
 func runEvalToReportWithSoul(ctx context.Context, c *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event), progress *evalProgress) (*eval.Report, error) {
+	h, done, err := evalHarness(ctx, c, pf, sub, jOpts, soulOverride, events, progress)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	return h.Run(ctx, sub)
+}
+
+func checksCanRun(ctx context.Context, c *commonFlags, pf *pluginFlags, only map[string]bool) error {
+	h, done, err := evalHarness(ctx, c, pf, eval.SubsetFitness, qualityOpts{only: only}, nil, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer done()
+	for _, t := range h.FilterSubset(eval.SubsetFitness) {
+		why := h.SkipReason(t)
+		if t.Work != nil && why == "" {
+			if _, err := closedToWork(c); err != nil {
+				why = err.Error()
+			}
+		}
+		if why != "" {
+			return fmt.Errorf("the check %s cannot be run: %s", t.ID, why)
+		}
+	}
+	return nil
+}
+
+func evalHarness(ctx context.Context, live *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event), progress *evalProgress) (*eval.Harness, func(), error) {
+	own := *live
+	c := &own
 	h, err := loadSubsetHarness(c, sub)
 	if err != nil {
-		return nil, fmt.Errorf("load harness: %w", err)
+		return nil, nil, fmt.Errorf("load harness: %w", err)
 	}
 	h.Concurrency = jOpts.concurrency
 	h.TaskTimeout = jOpts.taskTimeout
 	h.Partial = partialReportWriter(ctx, jOpts.out)
 	h.Only = jOpts.only
 	h.KeepAnswer = answerKeeper(c)
-	if sub != eval.SubsetSmoke {
-		if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
-			jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)
-			h.WorkRunner = workRunnerFor(c, lc, jOpts, soulOverride)
-		}
-		if progress != nil {
-			progress.begin()
-			defer progress.finish()
-			h.Progress = progress.step
-		}
-		cleanup, err := wireLiveHarness(ctx, h, c, pf, sub, jOpts, soulOverride, events)
-		if err != nil {
-			return nil, err
-		}
-		defer cleanup()
+	if sub == eval.SubsetSmoke {
+		return h, func() {}, nil
 	}
-	return h.Run(ctx, sub)
+	if lc, lerr := loadLaunchConfig(c.cfgDir); lerr == nil {
+		jOpts = qualityForChecks(c, h.FilterSubset(sub), jOpts, lc)
+		h.WorkRunner = workRunnerFor(c, lc, jOpts, soulOverride)
+	}
+	finish := func() {}
+	if progress != nil {
+		progress.begin()
+		finish, h.Progress = progress.finish, progress.step
+	}
+	cleanup, err := wireLiveHarness(ctx, h, c, pf.clone(), sub, jOpts, soulOverride, events)
+	if err != nil {
+		finish()
+		return nil, nil, err
+	}
+	return h, func() { cleanup(); finish() }, nil
 }
 
 type qualityOpts struct {
@@ -522,7 +554,7 @@ func (g *browserGate) release() {
 }
 
 func wireLiveHarness(ctx context.Context, h *eval.Harness, c *commonFlags, pf *pluginFlags, sub eval.Subset, jOpts qualityOpts, soulOverride *soul.Soul, events func(agent.Event)) (func(), error) {
-	if err := c.resolve(); err != nil {
+	if err := c.readAgain(); err != nil {
 		return nil, err
 	}
 	if cfg, err := resolveRouteConfig(c.lc); err != nil {

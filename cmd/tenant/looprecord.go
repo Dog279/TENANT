@@ -13,12 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"tenant/internal/datalock"
 	"tenant/internal/fsperm"
 	"tenant/internal/improve"
 )
 
 const (
 	loopsKept      = 200
+	loopPassesMax  = 2
 	loopTimeFormat = "20060102T150405.000Z"
 
 	loopBaseline  = "baseline"
@@ -27,16 +29,17 @@ const (
 	loopMeasuring = "measuring"
 	loopDone      = "done"
 
-	loopKept      = "kept"
-	loopWorse     = "worse"
-	loopNoGain    = "no clear gain"
-	loopDropped   = "dropped after one run"
-	loopRefused   = "refused"
-	loopNothing   = "nothing to try"
-	loopStale     = "stopped: the checks, the skills, the standing instructions or the model changed since it began"
-	loopWaiting   = "waiting for you"
-	loopApplied   = "applied"
-	loopDismissed = "dismissed"
+	loopKept       = "kept"
+	loopWorse      = "worse"
+	loopNoGain     = "no clear gain"
+	loopDropped    = "dropped after one run"
+	loopRefused    = "refused"
+	loopNothing    = "nothing to try"
+	loopStale      = "stopped: the checks, the skills, the standing instructions, the models, the configuration or Tenant changed since it began"
+	loopUnmeasured = "could not be measured"
+	loopWaiting    = "waiting for you"
+	loopApplied    = "applied"
+	loopDismissed  = "dismissed"
 
 	jobSuggested = "suggested, not tested"
 	jobNothing   = "nothing to suggest"
@@ -65,6 +68,7 @@ type loopNote struct {
 
 type loopRecord struct {
 	Time         string             `json:"time"`
+	Began        time.Time          `json:"began,omitzero"`
 	Agent        string             `json:"agent"`
 	State        string             `json:"state"`
 	Checks       []string           `json:"checks"`
@@ -93,6 +97,7 @@ type loopRecord struct {
 	Outcome      string             `json:"outcome,omitempty"`
 	Seconds      map[string]float64 `json:"seconds"`
 	Error        string             `json:"error,omitempty"`
+	FailedPasses int                `json:"failed_passes,omitempty"`
 }
 
 func loopsDir(artifactDir string) string { return filepath.Join(artifactDir, "loops") }
@@ -107,6 +112,31 @@ func (r *loopRecord) save(artifactDir string) error {
 		return err
 	}
 	return fsperm.Replace(filepath.Join(dir, r.Time+".json"), data)
+}
+
+func (r *loopRecord) saveNew(artifactDir string) error {
+	lock, err := datalock.File(filepath.Join(loopsDir(artifactDir), "names"), true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	taken, err := loopFiles(artifactDir)
+	if err != nil {
+		return err
+	}
+	at := r.Began
+	for r.Time = at.Format(loopTimeFormat); slices.Contains(taken, r.Time); r.Time = at.Format(loopTimeFormat) {
+		at = at.Add(time.Millisecond)
+	}
+	return r.save(artifactDir)
+}
+
+func (r *loopRecord) made() time.Time {
+	if r.Began.IsZero() {
+		at, _ := time.Parse(loopTimeFormat, r.Time)
+		return at
+	}
+	return r.Began
 }
 
 func loopFiles(artifactDir string) ([]string, error) {
@@ -207,12 +237,15 @@ func triedChanges(loops []*loopRecord, agentID, job string, checks []string) []i
 	var out []improve.TriedChange
 	for _, r := range loops {
 		refused := strings.HasPrefix(r.Verdict, loopRefused) || r.Verdict == jobNothing
+		unmeasured := strings.HasPrefix(r.Verdict, loopUnmeasured)
 		if r.Agent != agentID || r.Job != job || r.Change == nil || !slices.Equal(r.Checks, checks) ||
-			r.Verdict == jobNothing && r.Change.Empty() || !refused && !r.measured() && r.Verdict != jobSuggested {
+			r.Verdict == jobNothing && r.Change.Empty() || !refused && !unmeasured && !r.measured() && r.Verdict != jobSuggested {
 			continue
 		}
 		t := improve.TriedChange{Why: r.Change.Why, Instructions: len(r.Change.Instructions), Verdict: loopRefused}
-		if !refused {
+		if unmeasured {
+			t.Verdict = loopUnmeasured
+		} else if !refused {
 			t.Verdict, t.Lacked = r.Verdict, r.lostLacks()
 			if r.measured() {
 				t.Result = r.results(false)

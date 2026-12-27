@@ -32,7 +32,7 @@ const (
 	workErrorLines  = 20
 	workRunsKept    = 20
 	workStopGrace   = 10 * time.Second
-	workSkillsDir   = "skills"
+	workKillGrace   = 2 * time.Second
 	finalAnswerLine = "\n=== FINAL ANSWER ===\n"
 )
 
@@ -199,12 +199,7 @@ func writeSkillFiles(work string, list []*skills.Skill, seeded map[string]fileMa
 	if len(list) == 0 {
 		return nil
 	}
-	root := filepath.Join(work, workSkillsDir)
-	if _, err := os.Lstat(root); err == nil {
-		return fmt.Errorf("the source files already hold %q, the folder the skills are written to", workSkillsDir)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
+	root := filepath.Join(work, eval.WorkSkillsDir)
 	index := "# Skills\n\n"
 	files := map[string][]byte{}
 	for _, sk := range list {
@@ -226,21 +221,32 @@ func writeSkillFiles(work string, list []*skills.Skill, seeded map[string]fileMa
 		if err := errors.Join(fsperm.MkdirAll(filepath.Dir(path)), fsperm.WriteFile(path, text)); err != nil {
 			return err
 		}
-		seeded[workSkillsDir+"/"+name] = fileMark{size: int64(len(text)), sum: sha256.Sum256(text)}
+		seeded[eval.WorkSkillsDir+"/"+name] = fileMark{size: int64(len(text)), sum: sha256.Sum256(text)}
 	}
 	return nil
 }
 
+func closedToWork(c *commonFlags) ([]string, error) {
+	var out []string
+	for _, dir := range []string{c.dataDir, c.cfgDir, c.logsRoot()} {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(abs, ",") {
+			return nil, fmt.Errorf("a work check cannot be kept out of a folder with a comma in its path: %s", abs)
+		}
+		out = append(out, abs)
+	}
+	return out, nil
+}
+
 func (r workRuns) argv(b workBench, t *eval.Task) ([]string, error) {
-	cfgDir, err := filepath.Abs(r.c.cfgDir)
+	closed, err := closedToWork(r.c)
 	if err != nil {
 		return nil, err
 	}
-	dataDir, err := filepath.Abs(r.c.dataDir)
-	if err != nil {
-		return nil, err
-	}
-	argv := []string{r.exe, "orchestrate", "--config", cfgDir, "--data", b.data, "--log-dir", filepath.Join(b.data, "logs"), "--agent", r.c.agent}
+	argv := []string{r.exe, "orchestrate", "--config", closed[1], "--data", b.data, "--log-dir", filepath.Join(b.data, "logs"), "--agent", r.c.agent}
 	if r.c.fs != nil {
 		r.c.fs.Visit(func(f *flag.Flag) {
 			if slices.Contains(workModelFlags, f.Name) {
@@ -254,14 +260,6 @@ func (r workRuns) argv(b workBench, t *eval.Task) ([]string, error) {
 			return nil, err
 		}
 		argv = append(argv, "--soul-instructions", file)
-	}
-	logs, err := filepath.Abs(r.c.logsRoot())
-	if err != nil {
-		return nil, err
-	}
-	closed := []string{dataDir, cfgDir, logs}
-	if slices.ContainsFunc(closed, func(p string) bool { return strings.Contains(p, ",") }) {
-		return nil, fmt.Errorf("a work check cannot be kept out of a folder with a comma in its path: %s", strings.Join(closed, "; "))
 	}
 	return append(argv, "--os", "--os-allow-exec", "--os-allow-write", "--os-write-roots", b.work, "--os-deny-roots", strings.Join(closed, ","),
 		"--", strings.ReplaceAll(t.Prompt, "{work}", b.work)), nil
@@ -295,14 +293,15 @@ func runWorkProcess(ctx context.Context, argv []string, dir string, stdout, stde
 		_, err := io.Copy(stdout, p.Stdout())
 		copied <- err
 	}()
+	grace := workStopGrace
 	select {
 	case <-p.Done():
 	case <-ctx.Done():
-		if proc, err := os.FindProcess(p.Pid()); err == nil {
-			_ = proc.Signal(os.Interrupt)
+		if proc, err := os.FindProcess(p.Pid()); err != nil || proc.Signal(os.Interrupt) != nil {
+			grace = workKillGrace
 		}
 	}
-	if err := p.Close(workStopGrace); err != nil {
+	if err := p.Close(grace); err != nil {
 		return err
 	}
 	select {
@@ -402,11 +401,11 @@ func changedSince(path string, mark fileMark, was bool) (changed bool, size int6
 func renderDelivered(work string, files []deliveredFile, left int) ([]eval.RenderedFile, error) {
 	var out []eval.RenderedFile
 	for _, f := range files {
-		text, note, err := docrender.Render(filepath.Join(work, filepath.FromSlash(f.name)), workFileChars)
+		text, more, note, err := docrender.Render(filepath.Join(work, filepath.FromSlash(f.name)), workFileChars)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, eval.RenderedFile{Name: f.name, Text: text, Note: note})
+		out = append(out, eval.RenderedFile{Name: f.name, Text: text, More: more, Note: note})
 	}
 	if left > 0 {
 		last := &out[len(out)-1]

@@ -21,6 +21,7 @@ func TestLoadTask_Work(t *testing.T) {
 		{"a folder and a limit", "work: {files: q3.data_1-a, timeout_minutes: 1440}\n" + points(60), ""},
 		{"a deliver folder", "work: {deliver: outputs}\n" + points(1), ""},
 		{"a deliver path", "work: {deliver: a/b}\n" + points(1), "work.deliver"},
+		{"the skills folder to deliver", "work: {deliver: Skills}\n" + points(1), "a run's skills are written to"},
 		{"the parent to deliver", "work: {deliver: ..}\n" + points(1), "work.deliver"},
 		{"no folder", "work: {}\n" + points(1), ""},
 		{"too many points", "work: {}\n" + points(61), "at most 60"},
@@ -67,6 +68,20 @@ func TestLoadOwnTasks_WorkNeedsItsFolder(t *testing.T) {
 	}
 	if got := (&Task{Work: &Work{}}).WorkDir() + (&Task{}).WorkDir(); got != "" {
 		t.Fatalf("no folder named, got %q", got)
+	}
+}
+
+func TestLoadOwnTasks_SourceFilesMayNotHoldASkillsFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "src", "Skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	body := pointsYAML("own-a", "work: {files: src}\nexpected:\n  points: [x]\n")
+	if err := os.WriteFile(filepath.Join(dir, "a.yaml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tasks, bad := LoadOwnTasks(dir); len(tasks) != 0 || len(bad) != 1 || !strings.Contains(bad[0].Error(), `hold "Skills"`) {
+		t.Errorf("tasks %v, bad %v", tasks, bad)
 	}
 }
 
@@ -232,8 +247,12 @@ func TestRenderFiles_NamesNotesAndCuts(t *testing.T) {
 	}
 	long := strings.Repeat("é", maxWorkFileChars+5)
 	got = renderFiles([]RenderedFile{{Name: "1", Text: long}, {Name: "2", Text: long}, {Name: "3", Text: long}, {Name: "4", Text: "late"}})
-	if strings.Count(got, "é") != maxWorkTotalChars || strings.Count(got, "[… 5 more characters not shown]") != 3 || !strings.HasSuffix(got, "## 4\n[… 4 more characters not shown]") {
-		t.Fatalf("%d characters kept, ends %q", strings.Count(got, "é"), got[len(got)-80:])
+	if n := strings.Count(got, "é"); n > maxWorkTotalChars || n < maxWorkTotalChars-10 || strings.Count(got, "more characters not shown]") != 3 || !strings.HasSuffix(got, "## 4\nlate") {
+		t.Fatalf("%d characters kept, ends %q", n, got[len(got)-80:])
+	}
+	got = renderFiles([]RenderedFile{{Name: "big.csv", Text: long, More: 4_800_000, Note: "part of the file was too large to read"}})
+	if !strings.HasSuffix(got, "é\n[… 4800005 more characters not shown]") || !strings.HasPrefix(got, "## big.csv\n[part of the file was too large to read]\n") {
+		t.Fatalf("starts %q, ends %q", got[:80], got[len(got)-80:])
 	}
 }
 

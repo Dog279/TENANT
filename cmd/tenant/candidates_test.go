@@ -24,16 +24,20 @@ func candidateRun(calls *int, failAt map[int]bool, withScore float64) skillEffec
 	}
 }
 
+func oneSetup(context.Context, map[string]bool, []*skills.Skill) (string, error) {
+	return "setup", nil
+}
+
 func TestMeasureSkillEffect_PicksUpWhereACrashStoppedIt(t *testing.T) {
 	ctx, dir, st := context.Background(), t.TempDir(), effectStore(t)
 	pick := func(*skills.Skill) []string { return []string{"t1"} }
 	calls := 0
-	_, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 3, pick, candidateRun(&calls, map[int]bool{4: true, 5: true}, 100))
+	_, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 3, pick, oneSetup, candidateRun(&calls, map[int]bool{4: true, 5: true}, 100))
 	if err == nil || calls != 5 {
 		t.Fatalf("a run that fails twice in a row should stop the measurement: err=%v after %d calls", err, calls)
 	}
 	calls = 0
-	e, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 3, pick, candidateRun(&calls, nil, 100))
+	e, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 3, pick, oneSetup, candidateRun(&calls, nil, 100))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +52,7 @@ func TestMeasureSkillEffect_PicksUpWhereACrashStoppedIt(t *testing.T) {
 func TestMeasureSkillEffect_OneFailedRunIsTriedAgain(t *testing.T) {
 	calls := 0
 	e, err := measureSkillEffect(context.Background(), "", effectStore(t), "main", "candidate", 1,
-		func(*skills.Skill) []string { return []string{"t1"} }, candidateRun(&calls, map[int]bool{1: true}, 100))
+		func(*skills.Skill) []string { return []string{"t1"} }, oneSetup, candidateRun(&calls, map[int]bool{1: true}, 100))
 	if err != nil || calls != 3 || e.Delta != 50 {
 		t.Fatalf("err=%v calls=%d effect=%+v, want the failed run repeated once and the measurement finished", err, calls, e)
 	}
@@ -61,12 +65,11 @@ func TestMeasureSkillEffect_ARunCutShortIsNotSaved(t *testing.T) {
 		cancel()
 		return effectReport(), nil
 	}
-	_, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 1, func(*skills.Skill) []string { return []string{"t1"} }, cut)
+	_, err := measureSkillEffect(ctx, dir, st, "main", "candidate", 1, func(*skills.Skill) []string { return []string{"t1"} }, oneSetup, cut)
 	if err == nil {
 		t.Fatal("a measurement stopped part-way through a run reported no error")
 	}
-	sk, _ := st.GetByName(context.Background(), "main", "candidate")
-	if saved := readEffectRuns(dir, "candidate", skillDigest(sk)); len(saved) != 0 {
+	if saved := readEffectRuns(dir, "candidate", "setup"); len(saved) != 0 {
 		t.Errorf("the run that was cut short was saved as finished: %d run(s) in the ledger", len(saved))
 	}
 }
@@ -76,6 +79,7 @@ func candidateJobFor(t *testing.T, st *skills.Store, dir string, calls *int, wit
 	return &candidateJob{
 		st: st, agentID: "main", dir: dir, runs: 1,
 		pick:   func(*skills.Skill) []string { return []string{"t1", "t2"} },
+		setup:  oneSetup,
 		run:    candidateRunTwo(calls, withScore),
 		accept: func(context.Context) bool { return accept },
 	}

@@ -28,10 +28,10 @@ block for drift.
 | Measure | Result |
 |---|---:|
 | Go packages | 113 |
-| Go files | 2,050 |
-| Test files | 1,083 |
-| Production Go LOC | 224,557 |
-| Test Go LOC | 248,545 |
+| Go files | 2,057 |
+| Test files | 1,088 |
+| Production Go LOC | 224,958 |
+| Test Go LOC | 249,086 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |
@@ -175,9 +175,9 @@ generated from `internal/archtest/rules.go`, and
 | `internal/config` | `internal/fsperm`, `internal/secrets`, `internal/model`, `internal/route`, `internal/orchestra`, `internal/logs/catalog` | the persisted configuration; knows no runtime; files each change in the Security log |
 | `internal/memory/**` | `internal/memory/**`, `internal/model`, `internal/fsperm` | tiers compose only through assemble, distill and compress |
 | `internal/plugins/*` | `internal/model`, `internal/secrets`, `internal/fsperm`, `internal/datalock`, `internal/httplimits`, `internal/memory/cosine`, `internal/pluginreg` | capabilities never import each other; each declares its events through pluginreg |
-| `internal/eval/**` | `internal/model`, `internal/route`, `internal/memory/working` |  |
-| `internal/improve` | `internal/memory/**`, `internal/model`, `internal/fsperm`, `internal/runtrace` | reads the run records to see how a turn went; writes none |
-| `internal/privacy` | `internal/memory/**`, `internal/fsperm`, `internal/logs`, `internal/logs/store` |  |
+| `internal/eval/**` | `internal/docrender`, `internal/model`, `internal/route`, `internal/memory/working` |  |
+| `internal/improve` | `internal/docrender`, `internal/memory/**`, `internal/model`, `internal/fsperm`, `internal/runtrace` | reads the run records to see how a turn went; writes none |
+| `internal/privacy` | `internal/datalock`, `internal/memory/**`, `internal/fsperm`, `internal/logs`, `internal/logs/store` |  |
 | `internal/logs/alerts` | `internal/logs`, `internal/logs/event`, `internal/logs/query`, `internal/logs/store` | alert rules, evaluated in the housekeeper-lease holder; the composition root sends the actions |
 | `internal/mcpserver` | `internal/mcp/**`, `internal/memory/**`, `internal/model` |  |
 | `internal/agent` | `internal/attach`, `internal/logs`, `internal/memory/**`, `internal/model/**`, `internal/orchestra`, `internal/runtrace` | the turn loop; knows no plugin and no surface |
@@ -242,7 +242,7 @@ agent.Turn(ctx, {UserQuery})
   ├─ embedder.Embed(query) → queryEmbedding
   ├─ tools.Search(embedding, profile.MaxToolsPerCall) → top-K ToolSpec
   │
-  └─ LOOP (≤ profile.PlanLoopCeiling):
+  └─ LOOP (no step limit; ≤ profile.PlanLoopCeiling when one is set):
        ├─ assemble.Assemble(profile, soul, working, episodic, semantic, ...)
        │     → []model.Message  (sandwich placement, budget enforced)
        ├─ planner.Generate(messages, tools) → GenerateResponse
@@ -579,7 +579,8 @@ something.
 - `agent.ToolDispatcher` iface + `DispatcherFunc`
 - Sentinels: `ErrLoopCeilingReached`, `ErrTooManyValidationFailures`
 
-**Invariants:** loop bounded by `Profile.PlanLoopCeiling`; tool fan-out
+**Invariants:** loop bounded by `Profile.PlanLoopCeiling` when it is above 0, and
+otherwise (the default) only by the repeat guard, request timeouts and the turn's context; tool fan-out
 bounded by `Profile.MaxParallelTools` (semaphore); 2 consecutive
 all-invalid tool batches → bail; ceiling → forced synthesis (tool choice none),
 `Truncated=true`; archive best-effort (warn, don't fail turn); episode

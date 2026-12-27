@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"tenant/internal/eval"
 	"tenant/internal/improve"
@@ -193,7 +192,6 @@ func TestImproveLoop_AHeldBackCheckGuardsAndStaysHidden(t *testing.T) {
 		if first.Verdict != want || len(first.Pairs) != 6 || first.Compared.Shown != (loopTally{Won: 2, Tied: 1}) {
 			t.Fatalf("held back %s: %q, %+v", held, first.Verdict, first.Compared)
 		}
-		time.Sleep(2 * time.Millisecond)
 		r.loop()
 		for n := range 2 {
 			if shown := r.improver(n); strings.Contains(shown, "own-held") || !strings.Contains(shown, "BRIEF own-c.") || !strings.Contains(shown, "1. No ranking.") {
@@ -272,7 +270,6 @@ func TestImproveLoop_DeliveriesThatWerePrunedAway(t *testing.T) {
 		t.Fatalf("baseline work pruned while the change was measured: %q after %d runs", rec.Verdict, len(r.sides))
 	}
 	r.atRun, r.reply = nil, `{"instructions":[],"skills":[],"why":"no"}`
-	time.Sleep(2 * time.Millisecond)
 	if r.loop(); len(r.sides) != 9 {
 		t.Errorf("a baseline whose work is gone was used again: %d runs", len(r.sides))
 	}

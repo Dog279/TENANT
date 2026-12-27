@@ -564,3 +564,25 @@ func TestAttachmentsFollowTheArchive(t *testing.T) {
 		t.Fatal("forgetting 2026-09 left its attachments")
 	}
 }
+
+func TestPruneDropsOldMeasurementsAndKeepsTheRest(t *testing.T) {
+	fx := newFixture(t)
+	recent := `{"skill":"b","ts":"` + fx.d.now().UTC().Format(time.RFC3339) + `"}` + "\n"
+	for _, name := range evalLedgers {
+		if err := os.WriteFile(fx.d.path(evalDir, name), []byte(`{"skill":"a","ts":"2026-05-01T00:00:00Z"}`+"\n"+`{"skill":"no time"}`+"\n"+recent), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := Prune(context.Background(), fx.d, Retention{EvalArtifacts: 30})
+	if err != nil || itemCount(p.Items, measurementLines) != 4 {
+		t.Fatalf("preview %+v, %v", p, err)
+	}
+	if _, err := p.Apply(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range evalLedgers {
+		if data, err := os.ReadFile(fx.d.path(evalDir, name)); err != nil || string(data) != recent {
+			t.Errorf("%s holds %q, %v", name, data, err)
+		}
+	}
+}

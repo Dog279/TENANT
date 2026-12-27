@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	types "reflect"
 
 	"tenant/internal/model"
 	"tenant/internal/script"
@@ -34,6 +35,20 @@ func flagsOf[T any](pf *pluginFlags, id string) *T {
 	}
 	pf.of[id] = v
 	return v
+}
+
+func (pf *pluginFlags) clone() *pluginFlags {
+	if pf == nil {
+		return nil
+	}
+	own := *pf
+	own.of = make(map[string]any, len(pf.of))
+	for id, v := range pf.of {
+		flags := types.New(types.TypeOf(v).Elem())
+		flags.Elem().Set(types.ValueOf(v).Elem())
+		own.of[id] = flags.Interface()
+	}
+	return &own
 }
 
 func bindPluginFlags(fs *flag.FlagSet) *pluginFlags {

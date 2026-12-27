@@ -129,7 +129,7 @@ Async via the MCP 2026 Tasks primitive — non-blocking, runs while the agent co
 |---|---|---|---|
 | `MaxToolsPerCall` (top-K tools retrieved per turn) | 3 | 5 | 10 |
 | `MaxParallelTools` | 1 (serialize) | 3 | 5 |
-| `PlanLoopCeiling` | 5 iterations | 10 | 15 |
+| `PlanLoopCeiling` | 0 (no limit) unless set | 0 | 0 |
 | `RequiresGrammarConstraints` | yes (hard) | yes (recommended) | yes (recommended) |
 
 Soul size and working-set tokens stay constant. What varies is how many tools the model
@@ -175,7 +175,7 @@ type Profile struct {
     SupportsGrammar          bool       // vLLM yes, Ollama partial, llama.cpp yes
     MaxToolsPerCall          int        // top-K tools retrieved per turn (3 / 5 / 10)
     MaxParallelTools         int        // 1 (30B serialize) / 3 (70B) / 5 (200B)
-    PlanLoopCeiling          int        // 5 (30B) / 10 (70B) / 15 (200B) ReAct iterations max
+    PlanLoopCeiling          int        // most planner/tool steps in a turn; 0 (the default) = no limit
     Capabilities             map[string]any // advisory metadata: reasoning_depth, code_quality, tool_call_reliability, latency_tier, structured_output_fidelity (per Codex review — used by v1.1 capability-based routing)
 }
 
@@ -216,7 +216,7 @@ Small models hallucinate tool args. Mitigations stack:
 
 Original design implied open-ended ReAct loops. With local models, that drifts. Constraints:
 
-- **Hard ceiling: 5 iterations** for 30B, 10 for 70B+, 15 for 200B+. After the ceiling, bail.
+- **A step ceiling only when you set one** (`plan_loop_ceiling`, `/ceiling <n>`; 0, the default, is none). At the ceiling the model is asked for a final answer from what it has. Without one, the repeat guard ends a loop of identical calls.
 - **Goal re-statement every iteration** — prepend `"You are working on: {original_goal}"` to every loop turn. 30B models forget the goal by step 3 without this.
 - **Plan-then-execute scaffold** for tasks with >2 steps. Force the model to emit a numbered plan first (constrained-decoded), then execute step-by-step. Prevents drift.
 - **Explicit failure escape** — after N tool-call failures, the loop exits to user instead of trying again. No "loop until something works" — local models will literally loop forever.

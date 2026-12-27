@@ -19,6 +19,7 @@ type candidateJob struct {
 	dataDir string
 	runs    int
 	pick    func(*skills.Skill) []string
+	setup   effectSetup
 	run     skillEffectRun
 	accept  func(context.Context) bool
 	setups  cronSetups
@@ -84,7 +85,7 @@ func (j *candidateJob) Run(ctx context.Context) (improve.JobResult, error) {
 		e := skillEffect{Skill: sk.Name, Digest: skillDigest(sk), TS: time.Now().UTC().Format(time.RFC3339), Refused: "it names the quality check " + id}
 		return improve.JobResult{Summary: e.Line(), Changed: true}, appendSkillEffect(j.dir, e)
 	}
-	e, err := measureSkillEffect(ctx, j.dir, j.st, j.agentID, sk.Name, j.runs, j.pick, j.run)
+	e, err := measureSkillEffect(ctx, j.dir, j.st, j.agentID, sk.Name, j.runs, j.pick, j.setup, j.run)
 	if err != nil {
 		return improve.JobResult{}, fmt.Errorf("checking %q: %w", sk.Name, err)
 	}
@@ -132,6 +133,7 @@ func (e evidenceJobs) candidates(b *improveBudget) *candidateJob {
 	return &candidateJob{
 		st: e.skills, agentID: e.c.agent, dir: filepath.Join(e.c.dataDir, "eval-artifacts"), dataDir: e.c.dataDir, runs: skillEffectRuns,
 		pick:   skillEffectPicker(context.Background(), e.c, skillEffectChecks),
+		setup:  skillEffectSetup(e.c),
 		run:    b.bound(skillEffectRunner(e.c, e.pf, nil, nil)),
 		accept: e.autoAccept,
 		setups: newCronSetups(e.c, e.skills),

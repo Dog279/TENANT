@@ -15,6 +15,7 @@ import (
 
 	"tenant/internal/config"
 	"tenant/internal/datalock"
+	"tenant/internal/eval"
 	"tenant/internal/improve"
 	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
@@ -175,13 +176,8 @@ func newImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, st *sk
 		run: func(sl *soul.Soul) skillEffectRun { return skillEffectRunner(c, pf, sl, nil) },
 	}
 	l.emb, l.embProfile, _ = router.EmbedderForRole(ctx, model.RoleEmbedder)
-	l.models = func() string {
-		planner, _ := router.ForRole(model.RolePlanner)
-		if lc, err := loadLaunchConfig(c.cfgDir); err == nil {
-			return planner.Model + "\n" + lc.Improve.QualityModel
-		}
-		return planner.Model
-	}
+	l.models = func(tasks []*eval.Task) (string, error) { return measuredWith(c, tasks) }
+	l.ready = func(ctx context.Context, only map[string]bool) error { return checksCanRun(ctx, c, pf, only) }
 	l.llm = func(ctx context.Context) (model.LLM, string, error) {
 		r, role, note := gradeModel(c, router, log)
 		if note != "" {

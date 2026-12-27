@@ -135,6 +135,21 @@ func (c *commonFlags) resolve() error {
 }
 
 func (c *commonFlags) resolveConfig() error {
+	if err := c.loadConfig(); err != nil {
+		return err
+	}
+	sandbox.SetContainerDefaults(containerOptions(c, false))
+	return nil
+}
+
+func (c *commonFlags) readAgain() error {
+	if c.lc == nil {
+		return c.resolve()
+	}
+	return c.loadConfig()
+}
+
+func (c *commonFlags) loadConfig() error {
 	if err := c.applyLaunchConfig(); err != nil {
 		return err
 	}
@@ -142,7 +157,6 @@ func (c *commonFlags) resolveConfig() error {
 	if c.backend == "vllm" && c.vllmEndpoint != "" {
 		c.autodetectModel()
 	}
-	sandbox.SetContainerDefaults(containerOptions(c, false))
 	return nil
 }
 

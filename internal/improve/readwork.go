@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-	"unicode/utf8"
 
+	"tenant/internal/docrender"
 	"tenant/internal/model"
 )
 
@@ -23,7 +23,10 @@ const (
 
 var ErrNotesUnreadable = errors.New("the reader's notes could not be used")
 
-type ReaderFile struct{ Name, Text string }
+type ReaderFile struct {
+	Name, Text string
+	More       int
+}
 
 var noteItem = regexp.MustCompile(`(?m)^[\s*#]*(\d{1,2})[.):]`)
 
@@ -82,15 +85,15 @@ func readerFiles(files []ReaderFile, each, total int) string {
 	if len(files) == 0 {
 		return "(none)"
 	}
-	var b strings.Builder
-	left := total
+	texts := make([]string, len(files))
 	for i, f := range files {
-		if left == 0 {
-			fmt.Fprintf(&b, "[%d more files are not shown: the limit was reached]\n", len(files)-i)
-			break
-		}
-		text, more := headChars(f.Text, min(each, left))
-		left -= utf8.RuneCountInString(text)
+		texts[i] = f.Text
+	}
+	var b strings.Builder
+	for i, n := range docrender.Shares(texts, each, total) {
+		f := files[i]
+		text, more := docrender.Cut(f.Text, n)
+		more += f.More
 		fmt.Fprintf(&b, "## %s\n%s\n", strings.Join(strings.Fields(f.Name), " "), text)
 		if more > 0 {
 			fmt.Fprintf(&b, "[cut here for you: %d more characters are in the file]\n", more)
@@ -98,14 +101,6 @@ func readerFiles(files []ReaderFile, each, total int) string {
 		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func headChars(s string, n int) (string, int) {
-	total := utf8.RuneCountInString(s)
-	if total <= n {
-		return s, 0
-	}
-	return string([]rune(s)[:n]), total - n
 }
 
 const readSystem = `You are the client's most demanding reader: a senior reviewer who looks at finished work before it goes to the client. You are given the brief, the start of each source file, and the text of what was delivered.

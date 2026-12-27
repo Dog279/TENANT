@@ -210,17 +210,12 @@ func (h *Harness) runOne(ctx context.Context, t *Task) TaskResult {
 	case ModeFixture:
 		res = ScoreFixture(t)
 	case ModeLive:
-		if t.Work != nil {
-			res = h.runWork(ctx, t)
+		if why := h.SkipReason(t); why != "" {
+			res = TaskResult{TaskID: t.ID, Category: t.Category, Skipped: true, SkipReason: why}
 			break
 		}
-		if missing := h.missingTool(t); missing != "" {
-			res = TaskResult{
-				TaskID:     t.ID,
-				Category:   t.Category,
-				Skipped:    true,
-				SkipReason: "tool unavailable: " + missing,
-			}
+		if t.Work != nil {
+			res = h.runWork(ctx, t)
 			break
 		}
 		lctx := ctx
@@ -335,13 +330,16 @@ func aggregateRollouts(t *Task, rollouts []TaskResult) TaskResult {
 	return rep
 }
 
-func (h *Harness) missingTool(t *Task) string {
+func (h *Harness) SkipReason(t *Task) string {
+	if t.Work != nil && h.WorkRunner == nil {
+		return "work checks are switched off"
+	}
 	if h.AvailableTools == nil {
 		return ""
 	}
 	for _, want := range t.Expected.MustCall {
 		if _, ok := h.AvailableTools[want.Tool]; !ok {
-			return want.Tool
+			return "tool unavailable: " + want.Tool
 		}
 	}
 	return ""

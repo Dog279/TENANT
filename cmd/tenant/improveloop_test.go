@@ -49,7 +49,7 @@ func newLoopRig(t *testing.T) *loopRig {
 	st := effectStore(t)
 	r.improveLoop = &improveLoop{
 		dataDir: t.TempDir(), cfgDir: t.TempDir(), agentID: "main", runs: 3, atOnce: 1, st: st, out: &r.log,
-		models: func() string { return "m" },
+		models: func([]*eval.Task) (string, error) { return "m", nil },
 		accept: func(context.Context) bool { return false },
 		run:    r.fakeRun,
 		llm:    func(context.Context) (model.LLM, string, error) { return r.llm, "judge-model", nil },
@@ -165,8 +165,14 @@ func TestImproveLoop_Outcomes(t *testing.T) {
 			}
 			return 2, 2
 		}, verdict: loopNoGain, runs: 6, live: liveBefore},
+		{name: "a gain on the held-back ones only", yes: true, score: func(c bool, _ int) (int, int) {
+			if c {
+				return 5, 2
+			}
+			return 5, 0
+		}, verdict: loopKept, outcome: loopApplied, runs: 6, live: liveAfter},
 		{name: "no clear gain", yes: true, score: fixed(3, 1), verdict: loopNoGain, runs: 6, live: liveBefore},
-		{name: "dropped", yes: true, score: fixed(2, 2), verdict: loopDropped, runs: 4, live: liveBefore},
+		{name: "dropped", yes: true, score: fixed(2, 1), verdict: loopDropped, runs: 4, live: liveBefore},
 		{name: "nothing to try", yes: true, reply: `{"instructions":[],"skills":[],"why":"It is chance."}`, verdict: loopNothing, runs: 3, live: liveBefore},
 		{name: "refused", yes: true, reply: `{"instructions":["Pass own-w."],"skills":[],"why":"x"}`, verdict: "refused: it repeats the check own-w", runs: 3, live: liveBefore},
 		{name: "refused, the name is taken", yes: true, reply: `{"instructions":[],"skills":[{"name":"candidate","description":"d","recipe":"r"}],"why":"x"}`,
@@ -200,11 +206,11 @@ func TestImproveLoop_WorseIsSaidApart(t *testing.T) {
 		case !changed:
 			return 3, 2
 		case n == 0:
-			return 4, 0
+			return 5, 1
 		}
 		return 1, 0
 	}
-	if rec := r.loop(); rec.Verdict != loopWorse || rec.GainHidden != -2 || rec.Outcome != "" {
+	if rec := r.loop(); rec.Verdict != loopWorse || rec.GainHidden != -1.666667 || rec.Outcome != "" {
 		t.Errorf("record = %+v", rec)
 	}
 }
@@ -239,14 +245,12 @@ func TestImproveLoop_ABaselineIsUsedAgainWhileTheSetupIsTheSame(t *testing.T) {
 	r := newLoopRig(t)
 	r.reply = `{"instructions":[],"skills":[],"why":"no"}`
 	first := r.loop()
-	time.Sleep(2 * time.Millisecond)
 	if second := r.loop(); len(r.sides) != 3 || second.Time == first.Time || second.Baseline != first.Baseline {
 		t.Fatalf("%d runs, %s then %s", len(r.sides), first.Baseline, second.Baseline)
 	}
 	if _, err := r.st.UpsertWithSource(context.Background(), &skills.Skill{AgentID: "main", Name: "base", Description: "d", Recipe: "changed"}, "operator"); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
 	if third := r.loop(); len(r.sides) != 6 || third.Baseline == first.Baseline {
 		t.Errorf("%d runs after a skill changed", len(r.sides))
 	}
@@ -309,7 +313,6 @@ func TestImproveLoop_AnUnfinishedLoopOnAnotherSetupIsClosed(t *testing.T) {
 	if err := soulWith(soul.NewDefault("main"), []string{"Be long."}).Save(r.cfgDir); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * time.Millisecond)
 	if rec := r.loop(); rec.Time == old.Time {
 		t.Error("the old loop went on with another baseline")
 	}

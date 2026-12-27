@@ -3,9 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +28,8 @@ type improveLoop struct {
 	only       []string
 	runs       int
 	atOnce     int
-	models     func() string
+	models     func([]*eval.Task) (string, error)
+	ready      func(ctx context.Context, only map[string]bool) error
 	st         *skills.Store
 	live       *soul.Live
 	run        func(*soul.Soul) skillEffectRun
@@ -78,6 +76,11 @@ func (l *improveLoop) once(ctx context.Context) (*loopRecord, error) {
 	if err != nil || len(tasks) == 0 {
 		return nil, err
 	}
+	if l.ready != nil {
+		if err := l.ready(ctx, taskIDs(tasks)); err != nil {
+			return nil, err
+		}
+	}
 	now, err := l.current(ctx, tasks)
 	if err != nil {
 		return nil, err
@@ -86,13 +89,25 @@ func (l *improveLoop) once(ctx context.Context) (*loopRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := l.steps(ctx, rec, tasks, now); err != nil {
+	err = l.steps(ctx, rec, tasks, now)
+	if errors.Is(err, errSetupChanged) {
+		return rec, l.finish(rec, loopStale)
+	}
+	if err != nil {
 		if !errors.Is(err, errImproveStopped) {
 			rec.Error = err.Error()
 		}
 		return rec, errors.Join(err, rec.save(l.dir()))
 	}
 	return rec, nil
+}
+
+func taskIDs(tasks []*eval.Task) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range tasks {
+		out[t.ID] = true
+	}
+	return out
 }
 
 func (l *improveLoop) mayGoOn() error {
@@ -152,17 +167,12 @@ func (l *improveLoop) current(ctx context.Context, tasks []*eval.Task) (loopSetu
 }
 
 func (l *improveLoop) setup(tasks []*eval.Task, list []*skills.Skill, sl *soul.Soul) (loopSetup, error) {
-	var texts [][3]string
-	for _, sk := range list {
-		texts = append(texts, [3]string{sk.Name, sk.Description, sk.Recipe})
-	}
-	slices.SortFunc(texts, func(a, b [3]string) int { return strings.Compare(a[0], b[0]) })
-	data, err := json.Marshal([]any{l.models(), tasks, texts, append([]string{}, sl.Instructions.Items...)})
+	with, err := l.models(tasks)
 	if err != nil {
 		return loopSetup{}, err
 	}
-	sum := sha256.Sum256(data)
-	return loopSetup{skills: list, soul: sl, digest: hex.EncodeToString(sum[:8])}, nil
+	digest, err := setupDigest(with, tasks, list, sl.Instructions.Items)
+	return loopSetup{skills: list, soul: sl, digest: digest}, err
 }
 
 func (l *improveLoop) changed(ctx context.Context, tasks []*eval.Task, from loopSetup, c *improve.Change) (loopSetup, error) {
@@ -217,14 +227,17 @@ func (l *improveLoop) open(tasks []*eval.Task, now loopSetup) (*loopRecord, erro
 		}
 	}
 	r := &loopRecord{
-		Time: time.Now().UTC().Format(loopTimeFormat), Agent: l.agentID, State: loopBaseline, Checks: ids, Runs: l.runs,
+		Began: time.Now().UTC(), Agent: l.agentID, State: loopBaseline, Checks: ids, Runs: l.runs,
 		Baseline: now.digest, Skills: map[string]string{}, Instructions: now.soul.Instructions.Items, Seconds: map[string]float64{},
 	}
 	for _, sk := range now.skills {
 		r.Skills[sk.Name] = skillDigest(sk)
 	}
+	if err := r.saveNew(l.dir()); err != nil {
+		return nil, err
+	}
 	l.say("loop %s on %s, %d runs a side", r.Time, strings.Join(ids, ", "), r.Runs)
-	return r, errors.Join(r.save(l.dir()), pruneLoops(l.dir()))
+	return r, pruneLoops(l.dir())
 }
 
 func (l *improveLoop) stage(rec *loopRecord, state string, do func() error) error {
@@ -275,14 +288,33 @@ func (l *improveLoop) steps(ctx context.Context, rec *loopRecord, tasks []*eval.
 		return err
 	}
 	var after []*eval.Report
+	had := len(rec.After) + len(rec.Pairs)
 	err = l.stage(rec, loopMeasuring, func() (err error) {
 		after, err = l.measure(ctx, rec, tasks, before, next)
 		return err
 	})
 	if err != nil {
-		return err
+		return l.unmeasured(ctx, rec, had, err)
 	}
 	return l.judge(ctx, rec, before, after)
+}
+
+type runFailed struct{ error }
+
+func (e runFailed) Unwrap() error { return e.error }
+
+func (l *improveLoop) unmeasured(ctx context.Context, rec *loopRecord, had int, err error) error {
+	var failed runFailed
+	if ctx.Err() != nil || errors.Is(err, errSetupChanged) || !errors.As(err, &failed) && !errors.Is(err, improve.ErrComparisonUnreadable) {
+		return err
+	}
+	if len(rec.After)+len(rec.Pairs) > had {
+		rec.FailedPasses = 0
+	}
+	if rec.FailedPasses++; rec.FailedPasses < loopPassesMax {
+		return err
+	}
+	return l.finish(rec, loopUnmeasured+": "+cut(oneLineStr(err.Error()), effectWhyChars))
 }
 
 func (l *improveLoop) judge(ctx context.Context, rec *loopRecord, before, after []*eval.Report) error {
@@ -308,10 +340,7 @@ func (l *improveLoop) finish(rec *loopRecord, verdict string) error {
 }
 
 func (l *improveLoop) side(ctx context.Context, name string, tasks []*eval.Task, s loopSetup, runs int, goOn func(first *eval.Report) (bool, error)) ([]*eval.Report, error) {
-	only := map[string]bool{}
-	for _, t := range tasks {
-		only[t.ID] = true
-	}
+	only := taskIDs(tasks)
 	set, err := skills.Open(":memory:")
 	if err != nil {
 		return nil, err
@@ -393,16 +422,7 @@ func (sr *sideRuns) one(ctx context.Context, n int) error {
 			return err
 		}
 		began := time.Now()
-		if rep, err = runEffectOnce(ctx, sr.l.run(sr.s.soul), sr.set, sr.only); err == nil {
-			err = everyCheckGraded(rep, sr.tasks)
-		}
-		if err == nil {
-			var lost string
-			if lost, err = lostWork(rep, sr.tasks); lost != "" {
-				err = fmt.Errorf("what the check %s delivered could not be kept", lost)
-			}
-		}
-		if err != nil {
+		if rep, err = runUnchanged(sr.unchanged, func() (*eval.Report, error) { return sr.graded(ctx) }); err != nil {
 			return fmt.Errorf("%s, run %d: %w", sr.name, n+1, err)
 		}
 		sr.mu.Lock()
@@ -418,6 +438,30 @@ func (sr *sideRuns) one(ctx context.Context, n int) error {
 	sr.out[n] = rep
 	sr.l.say("%s, run %d of %d: %s (%s)", sr.name, n+1, len(sr.out), countRuns([]*eval.Report{rep})[0], note)
 	return nil
+}
+
+func (sr *sideRuns) graded(ctx context.Context) (*eval.Report, error) {
+	rep, err := runEffectOnce(ctx, sr.l.run(sr.s.soul), sr.set, sr.only)
+	if err == nil {
+		err = everyCheckGraded(rep, sr.tasks)
+	}
+	if err != nil {
+		return nil, runFailed{err}
+	}
+	lost, err := lostWork(rep, sr.tasks)
+	if lost != "" {
+		err = fmt.Errorf("what the check %s delivered could not be kept", lost)
+	}
+	return rep, err
+}
+
+func (sr *sideRuns) unchanged() error {
+	live, _ := eval.LoadOwnTasks(checksDir(sr.l.dataDir, checksOwn))
+	now, err := sr.l.setup(onlyTasks(live, sr.only), sr.s.skills, sr.s.soul)
+	if err == nil && now.digest != sr.s.digest {
+		err = errSetupChanged
+	}
+	return err
 }
 
 func everyCheckGraded(rep *eval.Report, tasks []*eval.Task) error {
@@ -454,10 +498,10 @@ func countRuns(runs []*eval.Report) []loopCount {
 func beatsAverage(first *eval.Report, before []*eval.Report) bool {
 	sum := 0
 	for _, c := range countRuns(before) {
-		sum += c.Shown
+		sum += c.Shown + c.HeldBack
 	}
 	c := countRuns([]*eval.Report{first})[0]
-	return c.ShownOf == 0 || c.Shown*len(before) > sum
+	return c.ShownOf == 0 || (c.Shown+c.HeldBack)*len(before) > sum
 }
 
 func (l *improveLoop) read(ctx context.Context, rec *loopRecord, tasks []*eval.Task, before []*eval.Report) error {
@@ -523,7 +567,7 @@ func readerFiles(folder string) ([]improve.ReaderFile, error) {
 		if f.Note != "" {
 			f.Text = "[" + f.Note + "]\n" + f.Text
 		}
-		out = append(out, improve.ReaderFile{Name: f.Name, Text: f.Text})
+		out = append(out, improve.ReaderFile{Name: f.Name, Text: f.Text, More: f.More})
 	}
 	return out, nil
 }

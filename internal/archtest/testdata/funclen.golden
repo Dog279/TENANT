@@ -73,7 +73,7 @@ cmd/tenant/sandboxctl.go:decideSelftest 85
 cmd/tenant/sandboxctl.go:renderProbe 71
 cmd/tenant/sandboxctl.go:sandboxRun 105
 cmd/tenant/sandboxredteam.go:sandboxRedteam 83
-cmd/tenant/securityaudit.go:evaluateSecurityAudit 107
+cmd/tenant/securityaudit.go:evaluateSecurityAudit 106
 cmd/tenant/securityaudit.go:printSecurityAudit 65
 cmd/tenant/securityaudit_logbook.go:scanLogSecrets 67
 cmd/tenant/serve.go:serveOnce 512
@@ -180,13 +180,13 @@ internal/plugins/web/egress.go:parseNumericHost 65
 internal/plugins/wiki/wiki.go:Index.Search 89
 internal/plugins/wiki/wiki.go:Index.reindexLocked 102
 internal/plugins/x/auth.go:loginPKCE 65
-internal/privacy/apply.go:Plan.Apply 161
+internal/privacy/apply.go:Plan.Apply 152
 internal/privacy/archive.go:applyArchiveChange 71
 internal/privacy/cascade.go:factChanges 61
 internal/privacy/export.go:Export 106
 internal/privacy/export.go:exportTableRows 73
 internal/privacy/open.go:ForgetOpen 63
-internal/privacy/preview.go:Plan.preview 199
+internal/privacy/preview.go:Plan.preview 189
 internal/procprotect/console_windows.go:rejoinConsole 85
 internal/route/graduation.go:evaluateGraduation 77
 internal/route/log.go:Engine.Confirm 66

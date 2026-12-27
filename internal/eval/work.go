@@ -11,7 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"tenant/internal/docrender"
 )
 
 const (
@@ -21,6 +22,8 @@ const (
 	workPointsPerCall  = 12
 	maxWorkFileChars   = 200_000
 	maxWorkTotalChars  = 600_000
+
+	WorkSkillsDir = "skills"
 )
 
 type Work struct {
@@ -32,6 +35,7 @@ type Work struct {
 type RenderedFile struct {
 	Name string
 	Text string
+	More int
 	Note string
 }
 
@@ -66,6 +70,8 @@ func (t *Task) validateWork() error {
 		return fmt.Errorf("task: work.files %q must be the plain name of a folder beside the file", files)
 	case !plainFolder(deliver):
 		return fmt.Errorf("task: work.deliver %q must be the plain name of a folder", deliver)
+	case strings.EqualFold(deliver, WorkSkillsDir):
+		return fmt.Errorf("task: work.deliver cannot be %q: a run's skills are written to that folder", deliver)
 	case minutes < 0 || minutes > maxWorkMinutes:
 		return fmt.Errorf("task: work.timeout_minutes must be 0 to %d, got %d", maxWorkMinutes, minutes)
 	}
@@ -98,15 +104,20 @@ func (t *Task) checkWorkDir() error {
 	if !info.IsDir() {
 		return fmt.Errorf("eval: %s: work.files %q is not a folder", t.FilePath, t.Work.Files)
 	}
+	entries, err := os.ReadDir(t.WorkDir())
+	if err != nil {
+		return fmt.Errorf("eval: %s: work.files: %w", t.FilePath, err)
+	}
+	for _, e := range entries {
+		if strings.EqualFold(e.Name(), WorkSkillsDir) {
+			return fmt.Errorf("eval: %s: the source files hold %q, the name of the folder a run's skills are written to: rename it", t.FilePath, e.Name())
+		}
+	}
 	return nil
 }
 
 func (h *Harness) runWork(ctx context.Context, t *Task) TaskResult {
 	res := TaskResult{TaskID: t.ID, Category: t.Category}
-	if h.WorkRunner == nil {
-		res.Skipped, res.SkipReason = true, "work checks are switched off"
-		return res
-	}
 	h.workMu.Lock()
 	defer h.workMu.Unlock()
 	limit := time.Duration(cmp.Or(t.Work.TimeoutMinutes, defaultWorkMinutes)) * time.Minute
@@ -210,11 +221,15 @@ func inHalves(batch []string, ask func([]string) ([]PointResult, error)) ([]Poin
 func renderFiles(files []RenderedFile) string {
 	files = slices.Clone(files)
 	slices.SortStableFunc(files, func(a, b RenderedFile) int { return strings.Compare(a.Name, b.Name) })
+	texts := make([]string, len(files))
+	for i, f := range files {
+		texts[i] = f.Text
+	}
 	var b strings.Builder
-	left := maxWorkTotalChars
-	for _, f := range files {
-		text, more := cutChars(f.Text, min(left, maxWorkFileChars))
-		left -= utf8.RuneCountInString(text)
+	for i, n := range docrender.Shares(texts, maxWorkFileChars, maxWorkTotalChars) {
+		f := files[i]
+		text, more := docrender.Cut(f.Text, n)
+		more += f.More
 		fmt.Fprintf(&b, "## %s\n", strings.Join(strings.Fields(f.Name), " "))
 		if f.Note != "" {
 			fmt.Fprintf(&b, "[%s]\n", f.Note)
@@ -231,19 +246,4 @@ func renderFiles(files []RenderedFile) string {
 		b.WriteString("\n")
 	}
 	return strings.TrimRight(b.String(), "\n")
-}
-
-func cutChars(s string, n int) (string, int) {
-	total := utf8.RuneCountInString(s)
-	if total <= n {
-		return s, 0
-	}
-	seen := 0
-	for i := range s {
-		if seen == n {
-			return s[:i], total - n
-		}
-		seen++
-	}
-	return s, 0
 }

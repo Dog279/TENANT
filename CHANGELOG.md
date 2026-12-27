@@ -5,6 +5,10 @@ Releases page.
 
 ## Unreleased
 
+- **Going back to an older version loses the new settings.** A version without the settings listed below rewrites
+  `config.json` without them the first time it saves: each scheduled job's Improvement and Data, and under `improve`
+  the two switches, `at_once`, `time_limit`, `approval`, `jobs_every`, `loop_every`, `intake_*` and `work_checks`.
+  Keep a copy of the file before you go back, or set them again afterwards.
 - **Security: improvement never changes a job that makes changes, or has a power only you give, by itself.** A
   suggestion for such a job waits for you whatever its setting, Allow is greyed out for it, and a change
   improvement makes to your agent does not reach it: it keeps a copy of what it had.
@@ -499,6 +503,9 @@ Releases page.
   `/ceiling <n>`, the dashboard's Models page, `plan_loop_ceiling` in `config.json` or
   `--plan-loop-ceiling`; `/ceiling off` or 0 removes it. A saved limit keeps working as
   before. Without one, a turn still ends on the repeat guard, a request timeout or a stop.
+  **Scheduled jobs** keep their run limit, 15 minutes unless `cron.per_run_minutes` says otherwise. A run
+  that reaches it during a model call ends without an answer; before, a long run was often made to answer at
+  step 16. Raise the limit for a job that needs longer, or set a step limit.
 - **`tenant orchestrate` no longer ends a run while helpers are still working.** If the
   orchestrator stopped calling tools while a sub-agent was still running (a model sometimes
   ends on a note to itself), the run ended and the helper was cut off mid-work, so files it
@@ -512,9 +519,8 @@ Releases page.
   needs a restart. Next to them: how many runs go at once (`improve.at_once`, 4 unless set, now also
   the default of `tenant improve loop --at-once`), a time limit for a night's improvement work
   (`improve.time_limit`, none unless set; what was cut goes on the next night), and whether a
-  change the loop kept goes live by itself or asks first (`improve.approval`).
-  **Changed:** the background loop and "Run a loop" no longer look at `improve.auto_accept`, which is
-  for proposed skills only: a kept change goes live by itself unless `improve.approval` is `"ask"`.
+  change the loop kept goes live by itself, as it does unless set, or asks first (`improve.approval`:
+  `"ask"`). `improve.auto_accept` stays the setting for proposed skills only.
 - **The day's work becomes checks by itself.** `tenant improve intake` looks at the jobs you gave the
   agent in the last 24 hours and makes checks without points of the ones that can be done again: the
   request stands on its own and the run used only tools a check run has. Turns in trouble go first,
@@ -542,7 +548,9 @@ Releases page.
   loop that was stopped goes on where it was. New setting `improve.loop_every` (off by default)
   runs one loop a pass in the background. A work check's run now has its skills as files in
   `skills/`, `tenant orchestrate` takes `--soul-instructions <file>`, and a check run that could
-  not be graded is run once more and never stored as finished.
+  not be graded is run once more and never stored as finished. A loop refuses to start when a check
+  cannot be run as things stand, stops when the checks, the configuration, the models or Tenant's
+  version change under it, and ends a change whose runs fail on two passes in a row (`could not be measured`).
 - **Improvement loops on the Quality page, and a loop knows what was tried.** The card
   "Improvement loops" lists the newest 20 loops with what each changed, its gains and its
   counts. Apply and Dismiss are in the row of a change that waits, and "Run a loop" starts one on
@@ -566,7 +574,8 @@ Releases page.
   agent's skills and commands allowed, when a skill is measured and with
   `tenant eval --subset own`. What it delivered is kept in `<data>/eval-artifacts/work`.
   `tenant improve check import <folder>` brings such a check in with its source files;
-  accepting or dismissing it moves them along.
+  accepting or dismissing it moves them along. Source files with a `skills` folder of their own are
+  refused, because a run's skills are written there.
 - **Checks from your own work on the Quality page.** A new card under Skills lists the
   proposed and live checks with their points and full requests, with Accept and Dismiss in
   the row. "Draft from good answers" does what `tenant improve check draft --marked` does, in
@@ -596,8 +605,10 @@ Releases page.
   or timed out came back as a short report with no error and was stored as a complete run, so
   a repeat of the measurement kept it. It is an error now, and the run is done again.
 - **Measuring a skill survives a crash.** Each finished run is saved as it ends, a repeat
-  of the measurement does only the missing runs, and one failed run is tried again before
-  the measurement stops.
+  of the measurement does only the missing runs while the checks, the other skills, the
+  instructions, the models and the configuration are the same, and one failed run is tried again before
+  the measurement stops. The two files with measurements keep the newest 400 lines each, and the
+  `eval_artifacts` retention of `tenant privacy` drops their old lines.
 - **Security: the file tools and the wiki recognise a listed folder under any spelling
   the disk accepts.** On macOS a folder name written with a ligature or a sharp s opened
   the same folder but got past the deny, protected and secret lists, so `os_read_file`

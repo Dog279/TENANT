@@ -25,7 +25,7 @@ tenant privacy export --out DIR [--no-archive] [--only-agent ID]
   - `research`
   - `screenshots`
   - `relay_inbox` (default still 30 days; now configurable, and `forever` turns the sweep off)
-  - `eval_artifacts` (baselines and the trend log are never pruned)
+  - `eval_artifacts` (baselines and the trend log are never pruned; of the two files with skill and change measurements, the old lines are)
 
   Every class other than `relay_inbox` is kept forever until you set a period, so
   nothing changes on upgrade. `tenant privacy status` shows every class next to

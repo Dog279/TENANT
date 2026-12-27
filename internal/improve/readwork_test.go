@@ -30,19 +30,22 @@ func numbered(n int) string {
 func TestReadWork(t *testing.T) {
 	llm := replying("\n"+numbered(12), "stop")
 	notes, err := ReadWork(context.Background(), llm, "Close March.",
-		[]ReaderFile{{"ledger.csv", strings.Repeat("s", readSourceChars+7)}},
-		[]ReaderFile{{"memo.md", "the memo"}, {"a.csv", strings.Repeat("é", readDeliveredChars+5)}, {"b.csv", strings.Repeat("b", readDeliveredChars)}, {"c.csv", strings.Repeat("c", readDeliveredChars)}, {"d.csv", "d"}})
+		[]ReaderFile{{Name: "ledger.csv", Text: strings.Repeat("s", readSourceChars+7)}},
+		[]ReaderFile{{Name: "memo.md", Text: "the memo"}, {Name: "a.csv", Text: strings.Repeat("é", readDeliveredChars+5)}, {Name: "b.csv", Text: strings.Repeat("b", readDeliveredChars)}, {Name: "c.csv", Text: strings.Repeat("c", readDeliveredChars)}, {Name: "d.csv", Text: "d"}})
 	if err != nil || notes != strings.TrimSpace(numbered(12)) {
 		t.Fatalf("notes = %q, %v", notes, err)
 	}
 	shown := llm.Generated[0].Messages[1].Content
-	for _, want := range []string{"Close March.", "## ledger.csv\n", "## memo.md\nthe memo", "7 more characters", "5 more characters", "1 more files are not shown"} {
+	for _, want := range []string{"Close March.", "## ledger.csv\n", "## memo.md\nthe memo", "7 more characters", "## d.csv\nd"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the prompt does not hold %q", want)
 		}
 	}
-	if n := strings.Count(shown, "é") + strings.Count(shown, "bb")*2 + strings.Count(shown, "cc")*2; n > readTotalChars {
+	if n := strings.Count(shown, "é") + strings.Count(shown, "bb")*2 + strings.Count(shown, "cc")*2; n > readTotalChars || n < readTotalChars-20 {
 		t.Errorf("%d delivered characters shown", n)
+	}
+	if a, c := strings.Count(shown, "é"), strings.Count(shown, "cc")*2; a < c-2 || a > c+2 {
+		t.Errorf("a.csv has %d characters and c.csv %d: the budget is not shared", a, c)
 	}
 	for name, bad := range map[string]*testllm.Fake{
 		"cut off":        replying(numbered(12), "length"),
@@ -61,7 +64,7 @@ func TestReadWork(t *testing.T) {
 
 func TestReadRuns(t *testing.T) {
 	read := func(text, finish string) (string, bool, error) {
-		return ReadRuns(context.Background(), replying(text, finish), "Restart it.", []ReaderFile{{"run 1 of 1", "Restarted."}})
+		return ReadRuns(context.Background(), replying(text, finish), "Restart it.", []ReaderFile{{Name: "run 1 of 1", Text: "Restarted."}})
 	}
 	for text, fine := range map[string]bool{
 		"The runs did what was asked.":                      true,
@@ -79,7 +82,7 @@ func TestReadRuns(t *testing.T) {
 		}
 	}
 	llm := replying("1. a", "stop")
-	if _, _, err := ReadRuns(context.Background(), llm, "Restart it.", []ReaderFile{{"run 1 of 1", "Restarted."}}); err != nil {
+	if _, _, err := ReadRuns(context.Background(), llm, "Restart it.", []ReaderFile{{Name: "run 1 of 1", Text: "Restarted."}}); err != nil {
 		t.Fatal(err)
 	}
 	system, user := llm.Generated[0].Messages[0].Content, llm.Generated[0].Messages[1].Content

@@ -2,10 +2,12 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -18,6 +20,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/dashboard"
+	"tenant/internal/datalock"
 	"tenant/internal/eval"
 	"tenant/internal/fsperm"
 	"tenant/internal/memory/archive"
@@ -35,6 +38,10 @@ const (
 	skillEffectRunsFile = "skill-effect-runs.jsonl"
 	skillEffectTimeout  = 3 * time.Hour
 	effectLineMax       = 8 << 20
+	effectRunsKept      = 400
+	effectRunsBytes     = 64 << 20
+	effectsKept         = 400
+	effectsBytes        = 8 << 20
 	effectWhyChars      = 300
 )
 
@@ -85,6 +92,7 @@ type skillEffect struct {
 }
 
 type effectRunLine struct {
+	TS     string            `json:"ts"`
 	Skill  string            `json:"skill"`
 	Digest string            `json:"digest"`
 	Side   string            `json:"side"`
@@ -132,6 +140,7 @@ func saveEffectRun(artifactDir string, l effectRunLine, rep *eval.Report) error 
 		}
 		l.Checks = append(l.Checks, eval.TaskResult{TaskID: r.TaskID, Passed: r.Passed, Score: r.Score, Skipped: r.Skipped, Points: points, Kept: r.Kept, Compared: r.Compared})
 	}
+	l.TS = time.Now().UTC().Format(time.RFC3339)
 	return appendArtifactLine(artifactDir, skillEffectRunsFile, l)
 }
 
@@ -364,7 +373,7 @@ func skillEffectTasks(ctx context.Context, dataDir string, emb model.Embedder, s
 
 type skillEffectRun func(ctx context.Context, set *skills.Store, only map[string]bool) (*eval.Report, error)
 
-func measureSkillEffect(ctx context.Context, artifactDir string, st *skills.Store, agentID, name string, runs int, pick func(*skills.Skill) []string, run skillEffectRun) (skillEffect, error) {
+func measureSkillEffect(ctx context.Context, artifactDir string, st *skills.Store, agentID, name string, runs int, pick func(*skills.Skill) []string, setup effectSetup, run skillEffectRun) (skillEffect, error) {
 	without, with, target, err := skillSets(ctx, st, agentID, name)
 	if err != nil {
 		return skillEffect{}, err
@@ -378,7 +387,21 @@ func measureSkillEffect(ctx context.Context, artifactDir string, st *skills.Stor
 	if len(only) == 0 {
 		return skillEffect{}, fmt.Errorf("there are no checks to run")
 	}
-	digest := skillDigest(target)
+	list, err := trustedSkills(ctx, with, evalSkillAgent)
+	if err != nil {
+		return skillEffect{}, err
+	}
+	digest, err := setup(ctx, only, list)
+	if err != nil {
+		return skillEffect{}, err
+	}
+	same := func() error {
+		now, err := setup(ctx, only, list)
+		if err == nil && now != digest {
+			err = errSetupChanged
+		}
+		return err
+	}
 	done := readEffectRuns(artifactDir, target.Name, digest)
 	sides := []struct {
 		name string
@@ -389,7 +412,7 @@ func measureSkillEffect(ctx context.Context, artifactDir string, st *skills.Stor
 		for _, side := range sides {
 			rep := done[effectRunKey(side.name, n)]
 			if rep == nil {
-				if rep, err = runEffectOnce(ctx, run, side.set, only); err != nil {
+				if rep, err = runUnchanged(same, func() (*eval.Report, error) { return runEffectOnce(ctx, run, side.set, only) }); err != nil {
 					return skillEffect{}, fmt.Errorf("the checks %s the skill: %w", side.name, err)
 				}
 				if err := saveEffectRun(artifactDir, effectRunLine{Skill: target.Name, Digest: digest, Side: side.name, N: n}, rep); err != nil {
@@ -400,11 +423,22 @@ func measureSkillEffect(ctx context.Context, artifactDir string, st *skills.Stor
 		}
 	}
 	e := compareSkillRuns(reports["without"], reports["with"])
-	e.Skill, e.Digest, e.TS = target.Name, digest, time.Now().UTC().Format(time.RFC3339)
+	e.Skill, e.Digest, e.TS = target.Name, skillDigest(target), time.Now().UTC().Format(time.RFC3339)
 	if e.Compared+e.ComparedHidden == 0 {
 		return e, fmt.Errorf("no check was graded in both runs, so there is nothing to compare")
 	}
 	return e, nil
+}
+
+func runUnchanged(same func() error, run func() (*eval.Report, error)) (*eval.Report, error) {
+	if err := same(); err != nil {
+		return nil, err
+	}
+	rep, err := run()
+	if changed := same(); err == nil || errors.Is(changed, errSetupChanged) {
+		err = changed
+	}
+	return rep, err
 }
 
 func appendSkillEffect(artifactDir string, e skillEffect) error {
@@ -419,15 +453,63 @@ func appendArtifactLine(artifactDir, file string, v any) error {
 	if err != nil {
 		return err
 	}
-	f, err := fsperm.OpenFile(filepath.Join(artifactDir, file), os.O_APPEND|os.O_CREATE|os.O_WRONLY)
+	path := filepath.Join(artifactDir, file)
+	lock, err := datalock.File(path, true)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = lock.Release() }()
+	f, err := fsperm.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY)
 	if err != nil {
 		return err
 	}
 	_, err = f.Write(append(line, '\n'))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	if err := errors.Join(err, f.Close()); err != nil {
+		return err
 	}
-	return err
+	if file == skillEffectsFile {
+		return trimArtifact(path, effectsKept, effectsBytes)
+	}
+	return trimArtifact(path, effectRunsKept, effectRunsBytes)
+}
+
+func trimArtifact(path string, most, size int) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var kept [][]byte
+	seen, lines := map[string]bool{}, bytes.SplitAfter(data, []byte("\n"))
+	for _, line := range slices.Backward(lines) {
+		key := artifactKey(line)
+		if key == "" || seen[key] {
+			continue
+		}
+		if size -= len(line); size < 0 || len(kept) == most {
+			break
+		}
+		seen[key] = true
+		kept = append(kept, line)
+	}
+	if len(kept) == len(lines)-1 {
+		return nil
+	}
+	slices.Reverse(kept)
+	return fsperm.Replace(path, bytes.Join(kept, nil))
+}
+
+func artifactKey(line []byte) string {
+	var l struct {
+		Skill, Digest, Side string
+		N                   *int
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return ""
+	}
+	if l.N == nil {
+		return l.Skill
+	}
+	return strings.Join([]string{l.Skill, l.Digest, effectRunKey(l.Side, *l.N)}, "\x00")
 }
 
 func readSkillEffects(artifactDir string) map[string]skillEffect {
@@ -539,7 +621,7 @@ func (m *skillEffects) run(name string) {
 	ctx, cancel := context.WithTimeout(m.base, skillEffectTimeout)
 	defer cancel()
 	dir := filepath.Join(m.c.dataDir, "eval-artifacts")
-	e, err := measureSkillEffect(ctx, dir, m.st, m.c.agent, name, skillEffectRuns, skillEffectPicker(ctx, m.c, skillEffectChecks), skillEffectRunner(m.c, m.pf, nil, m.prog))
+	e, err := measureSkillEffect(ctx, dir, m.st, m.c.agent, name, skillEffectRuns, skillEffectPicker(ctx, m.c, skillEffectChecks), skillEffectSetup(m.c), skillEffectRunner(m.c, m.pf, nil, m.prog))
 	if err == nil {
 		err = appendSkillEffect(dir, e)
 	}

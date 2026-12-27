@@ -67,13 +67,20 @@ func loadSubsetHarness(c *commonFlags, sub eval.Subset) (*eval.Harness, error) {
 }
 
 func qualityForChecks(c *commonFlags, tasks []*eval.Task, jOpts qualityOpts, lc *launchConfig) qualityOpts {
+	used, withheld := graderOf(c, tasks, jOpts, lc)
+	if withheld {
+		evalNote("the agent's own model grades: these checks hold real requests, and sending them to the quality model needs the saved egress permission set to allow")
+	}
+	return used
+}
+
+func graderOf(c *commonFlags, tasks []*eval.Task, jOpts qualityOpts, lc *launchConfig) (used qualityOpts, withheld bool) {
 	saved := applyQualityConfig(jOpts, lc)
 	own := slices.ContainsFunc(tasks, func(t *eval.Task) bool { return t.Subset == eval.SubsetOwn })
 	if saved.model == jOpts.model || !own || savedEgressAllowed(c.cfgDir, c.agent) {
-		return saved
+		return saved, false
 	}
-	evalNote("the agent's own model grades: these checks hold real requests, and sending them to the quality model needs the saved egress permission set to allow")
-	return jOpts
+	return jOpts, true
 }
 
 func skillCheckPool(dataDir string) ([]*eval.Task, error) {

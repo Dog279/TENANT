@@ -84,6 +84,14 @@ type pastRun struct {
 	failed  string
 }
 
+func laterThanNow() time.Time {
+	for was := time.Now().UTC(); ; {
+		if now := time.Now().UTC(); now.After(was) {
+			return now
+		}
+	}
+}
+
 func (l *suggestLab) past(job string, runs ...pastRun) {
 	l.t.Helper()
 	def, err := l.m.setups.find(job)
@@ -91,8 +99,7 @@ func (l *suggestLab) past(job string, runs ...pastRun) {
 		l.t.Fatal(err)
 	}
 	for _, r := range runs {
-		time.Sleep(2 * time.Millisecond)
-		rec := croneng.RunRecord{JobID: job, Prompt: def.PromptDigest(), StartedAt: time.Now(), Duration: int64(r.seconds) * 1000, Summary: r.answer, Err: r.failed, OK: r.failed == ""}
+		rec := croneng.RunRecord{JobID: job, Prompt: def.PromptDigest(), StartedAt: laterThanNow(), Duration: int64(r.seconds) * 1000, Summary: r.answer, Err: r.failed, OK: r.failed == ""}
 		if r.failed != "" {
 			rec.TraceID = fmt.Sprint("failed-", rec.StartedAt.UnixNano())
 			if err := l.traces.Start(context.Background(), runtrace.Run{TraceID: rec.TraceID, Source: "cron"}); err != nil {
