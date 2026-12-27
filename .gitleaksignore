@@ -28,3 +28,7 @@ internal/agent/infoflow_internal_test.go:generic-api-key:16
 internal/agent/infoflow_internal_test.go:generic-api-key:101
 internal/dashboard/security_test.go:generic-api-key:677
 internal/fleet/memory_fuzz_test.go:generic-api-key:119
+# False positive: the 2026-12-27 review's audit note quotes a count of commits
+# that GitHub's compare call returned (the field ahead_by and a number). The
+# generic rule reads the word before it as a keyword and the count as a key.
+Tracking/competitive-reviews/2026-12-27/audit.md:generic-api-key:93
