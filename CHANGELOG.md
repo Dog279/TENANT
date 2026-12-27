@@ -27,15 +27,16 @@ Releases page.
 - **A change to a scheduled job is watched, and taken back when it does not prove itself.** Once the job
   has three runs after the change, they are compared with three from before it: the answers, blind, and
   failures, time and tokens. Better answers at no more than 1.5 times the time and tokens are kept, and so is
-  the same quality at a fifth less. Anything else is reverted by itself, or waits for Revert or Keep when
+  the same quality at a fifth less, when that is at least 2 seconds or 200 tokens. Anything else is reverted by itself, or waits for Revert or Keep when
   `improve.approval` is `"ask"`. The job's row shows how far it is. An internal job's answers never go to an
-  external model; time, tokens and failures then decide.
+  external model; time, tokens and failures then decide. Runs that Tenant or an unreachable model cut short do
+  not count, and editing the job's prompt closes the watch, or a suggestion that waits, without a verdict.
 - **A change that was kept for one job can be applied to your agent as a whole**, from the Quality page or
   with `tenant improve loop widen`. Jobs that are Off stay as they are.
 - **A scheduled job that does what was asked is left alone.** Its runs are read for real weaknesses only,
   and when there are none nothing is suggested.
-- **Improvement suggests changes for one scheduled job.** With `improve.jobs_every` set (for example
-  `"24h"`; off by default), a model reads the last runs of each job whose Improvement is Ask or Allow,
+- **Improvement suggests changes for one scheduled job.** Once a day (`improve.jobs_every` sets another
+  pace, or `"off"`), a model reads the last runs of each job whose Improvement is Ask or Allow,
   once it has three new ones, and suggests a change to that job's standing instructions and skills. No
   job is run for it. In Ask the suggestion waits for you: the job's row says so, and Apply and Dismiss
   are on the Quality page and in `tenant improve loop`. In Allow it goes live by itself, unless
@@ -49,7 +50,8 @@ Releases page.
   the job: when improvement changes your agent's standing instructions or skills, the job keeps the
   ones it had. The job's row on the Scheduled jobs page then shows "Own setup", with Reset to make it
   follow the agent again. What you change by hand (standing instructions, also in the soul file, and
-  skills) still reaches every job. A job in Ask or Allow follows the agent, as every job did before.
+  skills) still reaches every job. A job in Ask or Allow follows the agent, as every job did before; a frozen job switched to one of them
+  does so from that moment, and keeps only a change that was made for it alone.
   Set it in the job's row or with `/cron job <id> improve off|ask|allow`.
   A job that runs a command has no such setting. **On upgrade every existing job is Off.**
 - **Every run of a scheduled job starts with a clean conversation.** Prompt jobs shared one

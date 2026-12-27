@@ -923,6 +923,9 @@ func (m *cronManager) EditJob(ctx context.Context, seen cronp.JobView, e cronp.E
 		_ = catalog.ScheduledJobChanged.Audit(ctx, "job", j.Label(), "id", j.ID, "state", "edited ("+strings.Join(what, ", ")+")",
 			"actor", actorAgent, "surface", execSurfaceFrom(ctx))
 	}
+	if err := m.thaw(); err != nil {
+		return cronp.JobView{}, err
+	}
 	v := cronView(j)
 	v.Also = also
 	return v, nil

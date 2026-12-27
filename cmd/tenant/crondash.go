@@ -23,7 +23,7 @@ func (a dashCron) Permissions() dashboard.CronPermsView {
 	}
 	choices, err := dashCronChoices()
 	v := dashboard.CronPermsView{Agent: make(map[string]string, len(perms.May)), Choices: choices, FleetErr: err,
-		ImproveOff: switchedOff(a.m.setups.cfgDir, improveConfig.ImprovementOn)}
+		ImproveOff: switchedOff(a.m.setups.cfgDir, improveConfig.ImprovementOn), JobsOff: switchedOff(a.m.setups.cfgDir, jobsPassOn)}
 	settings, reach := dashCronSettings(perms.Rows, false)
 	v.Settings = settings
 	if reach != nil {

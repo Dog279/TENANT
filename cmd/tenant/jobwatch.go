@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	croneng "tenant/internal/cron"
-	"tenant/internal/datalock"
 	"tenant/internal/improve"
 	"tenant/internal/memory/skills"
 	"tenant/internal/runtrace"
@@ -24,10 +25,16 @@ const (
 	jobKeptByOwner   = "kept by you"
 	jobWidened       = "applied to the agent too"
 	jobClosed        = "closed: "
+	jobTakenBack     = ", and the change was taken back"
 
 	jobWinCostMax   = 1.5
 	jobSavingMax    = 0.8
 	jobSavingAllows = 1.2
+	jobSecondsMin   = 2
+	jobTokensMin    = 200
+
+	jobPromptEdited = jobEnded("the job's prompt was edited")
+	jobImproveOff   = jobEnded("improvement is off for this scheduled job")
 )
 
 type jobEnded string
@@ -67,7 +74,15 @@ func (s cronSetups) find(id string) (croneng.JobDef, error) {
 func (s cronSetups) improving(id string) (croneng.JobDef, error) {
 	job, err := s.find(id)
 	if err == nil && !job.Improves() {
-		err = jobEnded("improvement is off for this scheduled job")
+		err = jobImproveOff
+	}
+	return job, err
+}
+
+func (s cronSetups) suggestedFor(rec *loopRecord) (croneng.JobDef, error) {
+	job, err := s.improving(rec.Job)
+	if err == nil && rec.Prompt != job.PromptDigest() {
+		err = jobPromptEdited
 	}
 	return job, err
 }
@@ -85,11 +100,17 @@ func (s cronSetups) changedBy(rec *loopRecord) (croneng.JobDef, *cronSetup, erro
 }
 
 func (s cronSetups) watching(rec *loopRecord) (croneng.JobDef, error) {
-	job, _, err := s.changedBy(rec)
+	job, err := s.find(rec.Job)
+	if err == nil && rec.Outcome != loopWaiting {
+		job, _, err = s.changedBy(rec)
+	}
 	switch {
-	case err != nil || rec.Outcome != jobWatched:
+	case err != nil || rec.Outcome == jobRevertWaiting:
+	case rec.Prompt != job.PromptDigest():
+		err = jobPromptEdited
+	case rec.Outcome == loopWaiting:
 	case !job.Improves():
-		err = jobEnded("improvement is off for this scheduled job")
+		err = jobImproveOff
 	case !job.Enabled:
 		err = jobEnded("the scheduled job is switched off")
 	}
@@ -103,33 +124,90 @@ func runsSince(ctx context.Context, hist []croneng.RunRecord, traces *runtrace.S
 
 func (p jobsPass) watch(ctx context.Context, rec *loopRecord, hist []croneng.RunRecord) (*loopRecord, error) {
 	job, err := p.setups().watching(rec)
-	if err == nil && rec.Outcome == jobRevertWaiting {
-		return nil, nil
-	}
-	if err == nil {
-		ready, failed := p.compareRuns(ctx, rec, job, hist)
-		if failed != nil || !ready {
-			return nil, failed
+	if err == nil && rec.Outcome == jobWatched {
+		var ready bool
+		if ready, err = p.compareRuns(ctx, rec, job, hist); err == nil && !ready {
+			return nil, nil
 		}
-		_, err = p.setups().watching(rec)
+		if err == nil {
+			_, err = p.setups().watching(rec)
+		}
 	}
 	var ended jobEnded
 	if errors.As(err, &ended) {
-		rec.Outcome, rec.Error, rec.Ended = jobClosed+ended.Error(), "", time.Now().UTC()
-		return rec, rec.save(p.dir())
+		return rec, p.close(ctx, rec, ended)
 	}
 	if err != nil {
 		return nil, err
 	}
-	seconds, tokens := rec.ratios()
-	rec.Verdict, rec.Outcome = watchVerdict(rec.Compared.Shown, seconds, tokens), loopApplied
+	if rec.Outcome == loopWaiting {
+		return p.applyAgain(ctx, rec, job, hist)
+	}
+	var decided *loopRecord
+	if rec.Outcome == jobWatched {
+		if err := p.judgeWatched(rec); err != nil || rec.Outcome == loopApplied {
+			return rec, err
+		}
+		decided = rec
+	}
+	if !p.accept(ctx) {
+		return decided, nil
+	}
+	return rec, p.revert(ctx, rec)
+}
+
+func (p jobsPass) judgeWatched(rec *loopRecord) error {
+	failed := 0
+	for _, run := range rec.Later {
+		if run.Failed != "" {
+			failed++
+		}
+	}
+	rec.Verdict, rec.Outcome = watchVerdict(rec.Compared.Shown, rec.ratio(runSeconds, jobSecondsMin), rec.ratio(runTokens, jobTokensMin), failed), loopApplied
 	if rec.Verdict != loopKept {
 		rec.Outcome = jobRevertWaiting
 	}
-	if err := rec.save(p.dir()); err != nil || rec.Verdict == loopKept || !p.accept(ctx) {
-		return rec, err
+	return rec.save(p.dir())
+}
+
+func (p jobsPass) close(ctx context.Context, rec *loopRecord, why jobEnded) error {
+	if why == jobImproveOff {
+		return p.decide(rec, jobWatched, "not reverted: ", func() error {
+			if err := p.setups().undo(ctx, rec); err != nil {
+				return err
+			}
+			rec.end(jobClosed + why.Error() + jobTakenBack)
+			return nil
+		})
 	}
-	return rec, p.revert(ctx, rec)
+	return p.decide(rec, rec.Outcome, "", func() error {
+		if rec.Outcome = jobClosed + why.Error(); why != jobPromptEdited {
+			rec.Ended = time.Now().UTC()
+		}
+		return nil
+	})
+}
+
+func (r *loopRecord) end(outcome string) { r.Outcome, r.Error, r.Ended = outcome, "", time.Now().UTC() }
+
+func (p jobsPass) applyAgain(ctx context.Context, rec *loopRecord, job croneng.JobDef, hist []croneng.RunRecord) (*loopRecord, error) {
+	if job.ImproveMode() != croneng.ImproveAllow || !p.accept(ctx) {
+		return nil, nil
+	}
+	failed := p.apply(ctx, rec)
+	if failed == nil || rec.Outcome != loopWaiting {
+		return rec, failed
+	}
+	made, err := time.Parse(loopTimeFormat, rec.Time)
+	if err != nil {
+		return rec, errors.Join(failed, err)
+	}
+	runs, err := runsSince(ctx, hist, p.traces, job, made)
+	if err == nil && len(runs) >= jobRunsNeeded {
+		rec.Outcome = jobClosed + "it could not be applied"
+		err = rec.save(p.dir())
+	}
+	return rec, errors.Join(failed, err)
 }
 
 func (p jobsPass) compareRuns(ctx context.Context, rec *loopRecord, job croneng.JobDef, hist []croneng.RunRecord) (ready bool, err error) {
@@ -145,7 +223,7 @@ func (p jobsPass) compareRuns(ctx context.Context, rec *loopRecord, job croneng.
 	}
 	rec.Unjudged = false
 	for i, after := range rec.Later {
-		if slices.ContainsFunc(rec.Pairs, func(p loopPair) bool { return p.Run == i+1 }) {
+		if slices.ContainsFunc(rec.Pairs, func(p loopPair) bool { return p.Run == i+1 }) || rec.Read[i].Failed != "" && after.Failed != "" {
 			continue
 		}
 		pair, err := p.comparePair(ctx, job, rec.Read[i], after)
@@ -168,8 +246,6 @@ func (p jobsPass) compareRuns(ctx context.Context, rec *loopRecord, job croneng.
 
 func (p jobsPass) comparePair(ctx context.Context, job croneng.JobDef, before, after jobRun) (loopPair, error) {
 	switch {
-	case before.Failed != "" && after.Failed != "":
-		return loopPair{Outcome: improve.PairTie}, nil
 	case before.Failed != "":
 		return loopPair{Outcome: improve.PairAfter}, nil
 	case after.Failed != "":
@@ -178,7 +254,7 @@ func (p jobsPass) comparePair(ctx context.Context, job croneng.JobDef, before, a
 	if err := p.mayGoOn(); err != nil {
 		return loopPair{}, err
 	}
-	llm, err := p.model(ctx, job.Internal())
+	llm, err := p.modelFor(ctx, job.ID)
 	if err != nil {
 		return loopPair{}, err
 	}
@@ -190,14 +266,14 @@ func (r jobRun) delivery() []improve.ReaderFile {
 	return []improve.ReaderFile{{Name: "answer", Text: cmp.Or(r.Answer, "(no answer)")}}
 }
 
-func watchVerdict(t loopTally, seconds, tokens float64) string {
+func watchVerdict(t loopTally, seconds, tokens float64, failed int) string {
 	most, least := max(seconds, tokens), min(seconds, tokens)
 	switch {
-	case t.Lost > t.Won:
+	case t.Lost > t.Won, failed == jobRunsNeeded:
 		return loopWorse
 	case t.Lost > 0:
 		return loopNoGain
-	case t.Won >= comparisonWinsMin && most <= jobWinCostMax, least <= jobSavingMax && most <= jobSavingAllows:
+	case t.Won >= comparisonWinsMin && most <= jobWinCostMax, failed == 0 && least <= jobSavingMax && most <= jobSavingAllows:
 		return loopKept
 	}
 	return loopNoGain
@@ -209,7 +285,7 @@ func runTokens(r jobRun) float64  { return float64(r.Tokens) }
 func medianRun(runs []jobRun, of func(jobRun) float64) float64 {
 	var known []float64
 	for _, r := range runs {
-		if v := of(r); v > 0 {
+		if v := of(r); v > 0 && r.Failed == "" {
 			known = append(known, v)
 		}
 	}
@@ -224,14 +300,12 @@ func (r *loopRecord) medians(of func(jobRun) float64) (before, after float64) {
 	return medianRun(r.Read[:min(len(r.Read), jobRunsNeeded)], of), medianRun(r.Later, of)
 }
 
-func (r *loopRecord) ratios() (seconds, tokens float64) {
-	ratio := func(before, after float64) float64 {
-		if before == 0 || after == 0 {
-			return 1
-		}
-		return after / before
+func (r *loopRecord) ratio(of func(jobRun) float64, least float64) float64 {
+	before, after := r.medians(of)
+	if before == 0 || after == 0 || math.Abs(after-before) < least {
+		return 1
 	}
-	return ratio(r.medians(runSeconds)), ratio(r.medians(runTokens))
+	return after / before
 }
 
 func (r *loopRecord) figures(sep string) string {
@@ -260,55 +334,87 @@ func (r *loopRecord) figures(sep string) string {
 }
 
 func (l *improveLoop) revert(ctx context.Context, rec *loopRecord) error {
-	if err := l.undo(ctx, rec); err != nil {
-		rec.Error = "not reverted: " + err.Error()
-		return errors.Join(err, rec.save(l.dir()))
-	}
-	rec.Outcome, rec.Error, rec.Ended = jobReverted, "", time.Now().UTC()
-	return rec.save(l.dir())
+	return l.decide(rec, jobRevertWaiting, "not reverted: ", func() error {
+		if err := rec.madeFor(l.agentID); err != nil {
+			return err
+		}
+		if err := l.setups().undo(ctx, rec); err != nil {
+			return err
+		}
+		rec.end(jobReverted)
+		return nil
+	})
 }
 
-func (l *improveLoop) undo(ctx context.Context, rec *loopRecord) error {
-	if err := rec.madeFor(l.agentID); err != nil {
-		return err
-	}
-	setups := l.setups()
-	lock, err := datalock.File(setups.dir(), true)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = lock.Release() }()
-	_, set, err := setups.changedBy(rec)
+func (s cronSetups) undo(ctx context.Context, rec *loopRecord) error {
+	_, set, err := s.changedBy(rec)
 	if err != nil {
 		return err
 	}
 	was := rec.Undo
 	if was.Setup == nil {
-		return setups.remove(ctx, rec.Job)
+		return s.remove(ctx, rec.Job)
 	}
 	for _, ch := range rec.Change.Skills {
-		if err := l.undoSkill(ctx, cronSetupAgent+rec.Job, ch, was.Skills[ch.Name]); err != nil {
+		old := was.Skills[ch.Name]
+		if old != nil && was.Setup.Replaces && !set.Replaces && was.Setup.Own[ch.Name] != skillDigest(old) {
+			old = nil
+		}
+		if err := s.undoSkill(ctx, cronSetupAgent+rec.Job, ch, old); err != nil {
 			return err
 		}
 	}
 	edited := cronSetup{Instructions: was.Instructions, Agent: was.Written}.with(set.Instructions)
-	return setups.save(rec.Job, cronSetup{Replaces: set.Replaces, Instructions: edited, Agent: set.Agent, Since: time.Now().UTC()})
+	return s.settle(ctx, rec.Job, cronSetup{Replaces: set.Replaces, Instructions: edited, Agent: set.Agent, Base: set.Base, Own: was.Setup.Own, Since: time.Now().UTC()})
 }
 
-func (l *improveLoop) undoSkill(ctx context.Context, own string, ch improve.ChangedSkill, was *skills.Skill) error {
-	cur, err := l.st.GetByName(ctx, own, ch.Name)
+func (s cronSetups) undoSkill(ctx context.Context, own string, ch improve.ChangedSkill, was *skills.Skill) error {
+	cur, err := s.st.GetByName(ctx, own, ch.Name)
 	if err != nil || cur == nil || skillDigest(cur) != skillDigest(&skills.Skill{Name: ch.Name, Description: ch.Description, Recipe: ch.Recipe}) {
 		return err
 	}
 	if was == nil {
-		return l.st.DropAgent(ctx, own, ch.Name)
+		return s.st.DropAgent(ctx, own, ch.Name)
 	}
 	back := *was
 	if cur.Trust != skills.TrustTrusted {
 		back.Trust = cur.Trust
 	}
-	_, err = l.st.UpsertWithSource(ctx, &back, "revert")
+	_, err = s.st.UpsertWithSource(ctx, &back, "revert")
 	return err
+}
+
+func (s cronSetups) takeOut(ctx context.Context, job string) error {
+	dir := filepath.Join(s.dataDir, "eval-artifacts")
+	loops, _ := readLoops(dir)
+	for _, rec := range loops {
+		if rec.Agent != s.agentID || rec.Job != job || !rec.underWatch() {
+			continue
+		}
+		now, _, err := s.changedBy(rec)
+		var gone jobEnded
+		if errors.As(err, &gone) {
+			continue
+		}
+		switch {
+		case err != nil:
+		case rec.Outcome == jobWatched && rec.Prompt != now.PromptDigest():
+			rec.Outcome = jobClosed + jobPromptEdited.Error()
+		default:
+			if err = s.undo(ctx, rec); err == nil && rec.Outcome == jobWatched {
+				rec.end(jobClosed + "the job was frozen" + jobTakenBack)
+			} else if err == nil {
+				rec.end(jobReverted)
+			}
+		}
+		if err == nil {
+			err = rec.save(dir)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (l *improveLoop) revertWaiting(ctx context.Context, when string) error {
@@ -320,12 +426,7 @@ func (l *improveLoop) revertWaiting(ctx context.Context, when string) error {
 }
 
 func keepLoop(dir, when string) (*loopRecord, error) {
-	r, err := loopThat(dir, when, "waiting for a revert", func(r *loopRecord) bool { return r.Outcome == jobRevertWaiting })
-	if err != nil {
-		return nil, err
-	}
-	r.Outcome, r.Error = jobKeptByOwner, ""
-	return r, r.save(dir)
+	return endLoop(dir, when, "waiting for a revert", jobRevertWaiting, jobKeptByOwner)
 }
 
 func (l *improveLoop) widen(ctx context.Context, when string) error {
@@ -372,12 +473,12 @@ func (l *improveLoop) forAgent(ctx context.Context, rec *loopRecord) (*loopRecor
 }
 
 func (m *cronManager) improveSaid(ctx context.Context, rec *loopRecord) string {
-	if rec.Outcome == loopWaiting {
-		return "Suggestion waiting"
-	}
 	job, err := m.setups.watching(rec)
 	if err != nil {
 		return ""
+	}
+	if rec.Outcome == loopWaiting {
+		return "Suggestion waiting"
 	}
 	if rec.Outcome == jobRevertWaiting {
 		return "Revert waiting"

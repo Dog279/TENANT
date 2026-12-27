@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -52,13 +53,18 @@ func (r jobRun) facts() string {
 	return strings.Join(parts, " · ")
 }
 
+func stoppedFromOutside(why string) bool {
+	return why == croneng.Interrupted || slices.ContainsFunc([]error{model.ErrEndpointDown, model.ErrRateLimited, model.ErrInsufficientBalance},
+		func(outage error) bool { return strings.Contains(why, outage.Error()) })
+}
+
 func jobRuns(ctx context.Context, hist []croneng.RunRecord, traces *runtrace.Store, job croneng.JobDef) ([]jobRun, error) {
 	var out []jobRun
 	for _, rec := range slices.Backward(hist) {
 		if len(out) == jobRunsRead {
 			break
 		}
-		if rec.JobID != job.ID || rec.Missed > 0 || rec.Webhook {
+		if rec.JobID != job.ID || rec.Missed > 0 || rec.Webhook || rec.Prompt != job.PromptDigest() || stoppedFromOutside(rec.Err) {
 			continue
 		}
 		run := jobRun{Trace: rec.TraceID, Started: rec.StartedAt, Seconds: float64(rec.Duration) / 1000, Asked: job.Prompt, Answer: rec.Summary}
@@ -239,21 +245,37 @@ func (p jobsPass) steps(ctx context.Context, lc *launchConfig, loops []*loopReco
 	var out []jobStep
 	hist := loadCronHistory(p.dataDir)
 	for _, rec := range loops {
-		if rec.Agent == p.agentID && rec.underWatch() {
+		if rec.Agent == p.agentID && rec.Job != "" && rec.open() {
 			out = append(out, jobStep{rec.jobLabel(), func() (*loopRecord, error) { return p.watch(ctx, rec, hist) }})
 		}
 	}
 	for _, j := range lc.Cron.Jobs {
 		if job := croneng.JobDef(j); job.Improves() {
-			out = append(out, jobStep{job.Label(), func() (*loopRecord, error) { return p.suggest(ctx, job, loops, hist) }})
+			out = append(out, jobStep{job.Label(), func() (*loopRecord, error) { return p.suggest(ctx, job.ID, loops, hist) }})
 		}
 	}
 	return out
 }
 
-func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loopRecord, hist []croneng.RunRecord) (*loopRecord, error) {
+func (p jobsPass) modelFor(ctx context.Context, id string) (model.LLM, error) {
+	job, err := p.setups().find(id)
+	if err != nil {
+		return nil, err
+	}
+	return p.model(ctx, job.Internal())
+}
+
+func (p jobsPass) suggest(ctx context.Context, id string, loops []*loopRecord, hist []croneng.RunRecord) (*loopRecord, error) {
+	job, err := p.setups().improving(id)
+	var ended jobEnded
+	if errors.As(err, &ended) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	time.Sleep(time.Millisecond)
-	rec := &loopRecord{Time: time.Now().UTC().Format(loopTimeFormat), Agent: p.agentID, Job: job.ID, JobName: job.Name, State: loopDone, Skills: map[string]string{}}
+	rec := &loopRecord{Time: time.Now().UTC().Format(loopTimeFormat), Agent: p.agentID, Job: job.ID, JobName: job.Name, Prompt: job.PromptDigest(), State: loopDone, Skills: map[string]string{}}
 	set, err := p.setups().load(job.ID)
 	if err != nil {
 		return nil, err
@@ -270,11 +292,7 @@ func (p jobsPass) suggest(ctx context.Context, job croneng.JobDef, loops []*loop
 	if job.Internal() && p.embedsOutside() {
 		return nil, errModelOutside
 	}
-	llm, err := p.model(ctx, job.Internal())
-	if err != nil {
-		return nil, err
-	}
-	why, err := p.compose(ctx, llm, rec, set, triedChanges(loops, p.agentID, job.ID, nil))
+	why, err := p.compose(ctx, rec, set, triedChanges(loops, p.agentID, job.ID, nil))
 	if err != nil {
 		return nil, err
 	}
@@ -315,7 +333,7 @@ func lastLook(loops []*loopRecord, agentID, job string, set *cronSetup) (since t
 	return since, waiting
 }
 
-func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, set *cronSetup, tried []improve.TriedChange) (refused string, err error) {
+func (p jobsPass) compose(ctx context.Context, rec *loopRecord, set *cronSetup, tried []improve.TriedChange) (refused string, err error) {
 	sl, err := agentSoul(p.cfgDir, p.agentID)
 	if err != nil {
 		return "", err
@@ -337,6 +355,10 @@ func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, s
 		delivered = append(delivered, improve.ReaderFile{Name: fmt.Sprintf("run %d of %d, newest first", i+1, rec.Runs), Text: run.facts() + "\n\n" + cmp.Or(run.Answer, "(no answer)")})
 	}
 	asked := rec.Read[0].Asked
+	llm, err := p.modelFor(ctx, rec.Job)
+	if err != nil {
+		return "", err
+	}
 	notes, fine, err := improve.ReadRuns(ctx, llm, asked, delivered)
 	if errors.Is(err, improve.ErrNotesUnreadable) {
 		return err.Error(), nil
@@ -349,6 +371,9 @@ func (p jobsPass) compose(ctx context.Context, llm model.LLM, rec *loopRecord, s
 		return loopNothing, nil
 	}
 	in.Work = []improve.CheckEvidence{{Brief: asked, Notes: "The runs read:\n" + strings.Join(facts, "\n") + "\n\n" + notes}}
+	if llm, err = p.modelFor(ctx, rec.Job); err != nil {
+		return "", err
+	}
 	change, err := improve.ProposeChange(ctx, llm, in)
 	if errors.Is(err, improve.ErrChangeUnreadable) {
 		return err.Error(), nil
@@ -367,27 +392,65 @@ type jobUndo struct {
 	Written      []string                 `json:"written_instructions"`
 }
 
-func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
-	if err := rec.madeFor(l.agentID); err != nil {
-		return err
-	}
-	setups := l.setups()
-	job, err := setups.improving(rec.Job)
-	if err != nil {
-		return err
-	}
-	if err := l.keepsInside(rec); err != nil {
-		return err
-	}
-	list, err := l.changedSkills(ctx, rec)
-	if err != nil {
-		return err
-	}
-	lock, err := datalock.File(setups.dir(), true)
+func (l *improveLoop) decide(rec *loopRecord, was, failed string, do func() error) error {
+	lock, err := datalock.File(l.setups().dir(), true)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = lock.Release() }()
+	now, err := readLoop(l.dir(), rec.Time)
+	if err != nil {
+		return err
+	}
+	*rec = *now
+	if rec.Outcome != was {
+		return fmt.Errorf("the loop %s is not %s: %s", rec.Time, was, rec.line())
+	}
+	if err := do(); err != nil {
+		rec.Error = failed + err.Error()
+		return errors.Join(err, rec.save(l.dir()))
+	}
+	rec.Error = ""
+	return rec.save(l.dir())
+}
+
+func (l *improveLoop) applyToJob(ctx context.Context, rec *loopRecord) error {
+	list, refused := l.skillsForJob(ctx, rec)
+	err := l.decide(rec, loopWaiting, "not applied: ", func() error {
+		if refused != nil {
+			return refused
+		}
+		if err := l.writeJob(ctx, rec, list); err != nil {
+			return err
+		}
+		rec.Outcome = jobWatched
+		return nil
+	})
+	if err == nil {
+		l.say("applied: %s", rec.changedNames())
+	}
+	return err
+}
+
+func (l *improveLoop) skillsForJob(ctx context.Context, rec *loopRecord) ([]*skills.Skill, error) {
+	if err := rec.madeFor(l.agentID); err != nil {
+		return nil, err
+	}
+	if _, err := l.setups().suggestedFor(rec); err != nil {
+		return nil, err
+	}
+	if err := l.keepsInside(rec); err != nil {
+		return nil, err
+	}
+	return l.changedSkills(ctx, rec)
+}
+
+func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord, list []*skills.Skill) error {
+	setups := l.setups()
+	job, err := setups.suggestedFor(rec)
+	if err != nil {
+		return err
+	}
 	if err := l.conflict(ctx, rec); err != nil {
 		return err
 	}
@@ -408,7 +471,16 @@ func (l *improveLoop) writeJob(ctx context.Context, rec *loopRecord) error {
 			return err
 		}
 	}
-	next := cronSetup{Replaces: set != nil && set.Replaces, Instructions: set.list(now), Agent: now, Since: time.Now().UTC()}
+	next := cronSetup{Instructions: set.list(now), Agent: now, Since: time.Now().UTC()}
+	if set != nil && set.Replaces {
+		next.Replaces, next.Base, next.Own = true, set.base(now), maps.Clone(set.Own)
+		if next.Own == nil {
+			next.Own = map[string]string{}
+		}
+		for _, sk := range list {
+			next.Own[sk.Name] = skillDigest(sk)
+		}
+	}
 	if want := rec.Change.Instructions; want != nil {
 		next.Instructions = cronSetup{Instructions: want, Agent: rec.Instructions}.with(next.Instructions)
 	}
@@ -432,12 +504,13 @@ func (l *improveLoop) jobSkills(ctx context.Context, rec *loopRecord, set *cronS
 		if err != nil {
 			return err
 		}
+		if rec.Undo != nil && was != nil && skillDigest(was) == skillDigest(sk) {
+			was = rec.Undo.Skills[sk.Name]
+		}
 		undo.Skills[sk.Name] = was
 	}
-	if rec.Undo == nil {
-		rec.Undo = undo
-	}
-	rec.Undo.Written, rec.Live = next.Instructions, next.Since
+	undo.Written = next.Instructions
+	rec.Undo, rec.Live = undo, next.Since
 	if err := rec.save(l.dir()); err != nil {
 		return err
 	}

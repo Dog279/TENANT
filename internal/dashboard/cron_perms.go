@@ -82,7 +82,7 @@ type CronPermsView struct {
 	FleetErr error
 	Err      error
 
-	ImproveOff bool
+	ImproveOff, JobsOff bool
 }
 
 type cronAgentRule struct{ Key, Title, What string }

@@ -656,20 +656,15 @@ func (l *improveLoop) conflict(ctx context.Context, rec *loopRecord) error {
 }
 
 func (l *improveLoop) apply(ctx context.Context, rec *loopRecord) error {
-	write := l.write
 	if rec.Job != "" {
-		write = l.writeJob
+		return l.applyToJob(ctx, rec)
 	}
-	err := write(ctx, rec)
-	if err != nil {
+	if err := l.write(ctx, rec); err != nil {
 		rec.Error = "not applied: " + err.Error()
 		l.say("%s", rec.Error)
 		return errors.Join(err, rec.save(l.dir()))
 	}
 	rec.Outcome, rec.Error = loopApplied, ""
-	if rec.Job != "" {
-		rec.Outcome = jobWatched
-	}
 	l.say("applied: %s", rec.changedNames())
 	return rec.save(l.dir())
 }

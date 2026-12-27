@@ -52,6 +52,11 @@ func TestCronImprove_SetFromTheRow(t *testing.T) {
 	}
 	wantAll(t, postCron(t, s, "/cron/improve", url.Values{"job": {"j1"}, "mode": {"allow"}}), "Improvement is switched off.")
 	wantAll(t, postCron(t, s, "/cron/data", url.Values{"job": {"j1"}, "mode": {"internal"}}), "Improvement is switched off.")
+	f.view.ImproveOff, f.view.JobsOff = false, true
+	if card := cronCard(get(t, s, "/cron").Body.String(), "j1"); strings.Contains(card, `action="/cron/improve"`) || !strings.Contains(card, `action="/cron/data"`) {
+		t.Errorf("with the pass off, Improvement still works or Data does not:\n%s", card)
+	}
+	wantAll(t, postCron(t, s, "/cron/improve", url.Values{"job": {"j1"}, "mode": {"allow"}}), "Suggestions for scheduled jobs are switched off.")
 	if got := f.said(); got != "set \"j1\" improve=ask; set \"j1\" data=external" {
 		t.Errorf("calls %q", got)
 	}

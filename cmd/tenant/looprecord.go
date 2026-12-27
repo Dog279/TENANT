@@ -70,6 +70,7 @@ type loopRecord struct {
 	Checks       []string           `json:"checks"`
 	Job          string             `json:"job,omitempty"`
 	JobName      string             `json:"job_name,omitempty"`
+	Prompt       string             `json:"prompt_digest,omitempty"`
 	Read         []jobRun           `json:"read,omitempty"`
 	Undo         *jobUndo           `json:"undo,omitempty"`
 	Live         time.Time          `json:"live,omitzero"`
@@ -174,7 +175,7 @@ func pruneLoops(artifactDir string) error {
 	}
 	var errs []error
 	for _, name := range names[min(len(names), loopsKept):] {
-		if r, err := readLoop(artifactDir, name); err == nil && r.underWatch() {
+		if r, err := readLoop(artifactDir, name); err == nil && r.open() {
 			continue
 		}
 		errs = append(errs, os.Remove(filepath.Join(loopsDir(artifactDir), name+".json")))

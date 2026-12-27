@@ -105,6 +105,7 @@ func TestJobRuns_AreReadFromTheHistoryAndTheTraces(t *testing.T) {
 	trace("t1", 100, 20, "success", "error", "denied")
 	trace("t2", 5, 5)
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.Local)
+	asked := croneng.JobDef{ID: "a", Prompt: "check it"}
 	hist := []croneng.RunRecord{
 		{JobID: "a", TraceID: "t1", StartedAt: at, Duration: 12_000, Summary: "All fine.", OK: true},
 		{JobID: "b", TraceID: "tb", StartedAt: at, Summary: "other", OK: true},
@@ -113,8 +114,15 @@ func TestJobRuns_AreReadFromTheHistoryAndTheTraces(t *testing.T) {
 		{JobID: "a", TraceID: "pruned", StartedAt: at.Add(time.Hour), Duration: 1_000, Summary: "Old.", OK: true},
 		{JobID: "a", TraceID: "t2", StartedAt: at.Add(2 * time.Hour), Err: "timed out"},
 		{JobID: "a", TraceID: "t2", StartedAt: at.Add(3 * time.Hour), Summary: "What the payload said.", OK: true, Webhook: true},
+		{JobID: "a", TraceID: "t2", StartedAt: at.Add(3 * time.Hour), Err: croneng.Interrupted},
+		{JobID: "a", TraceID: "t2", StartedAt: at.Add(3 * time.Hour), Err: "agent: " + model.ErrEndpointDown.Error() + ": refused"},
 	}
-	runs, err := jobRuns(ctx, hist, traces, croneng.JobDef{ID: "a", Prompt: "check it"})
+	for i := range hist {
+		hist[i].Prompt = asked.PromptDigest()
+	}
+	hist = append(hist, croneng.RunRecord{JobID: "a", Summary: "From before digests.", OK: true},
+		croneng.RunRecord{JobID: "a", Summary: "Of another prompt.", OK: true, Prompt: croneng.JobDef{Prompt: "x"}.PromptDigest()})
+	runs, err := jobRuns(ctx, hist, traces, asked)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,9 +135,9 @@ func TestJobRuns_AreReadFromTheHistoryAndTheTraces(t *testing.T) {
 		"check it | 2026-12-01 10:00 · ok · 1 s | Old.",
 		"check it | 2026-12-01 09:00 · ok · 12 s · 120 tokens · 3 tool calls · 2 tool errors | All fine.")
 	for i := range 2 * jobRunsRead {
-		hist = append(hist, croneng.RunRecord{JobID: "a", Summary: fmt.Sprint(i), OK: true})
+		hist = append(hist, croneng.RunRecord{JobID: "a", Summary: fmt.Sprint(i), OK: true, Prompt: asked.PromptDigest()})
 	}
-	if runs, err = jobRuns(ctx, hist, traces, croneng.JobDef{ID: "a"}); err != nil || len(runs) != jobRunsRead || runs[0].Answer != "19" {
+	if runs, err = jobRuns(ctx, hist, traces, asked); err != nil || len(runs) != jobRunsRead || runs[0].Answer != "19" {
 		t.Errorf("%d runs, %v, newest %+v", len(runs), err, runs[0])
 	}
 }
@@ -163,7 +171,7 @@ func TestJobsPass_SuggestsOnceForAJobThatAsks(t *testing.T) {
 	if l.night(); len(l.records()) != 1 {
 		t.Error("a second suggestion was made while the first waits")
 	}
-	if len(l.internal) != 1 || !l.internal[0] {
+	if len(l.internal) != 2 || !l.internal[0] || !l.internal[1] {
 		t.Errorf("the model was asked for with internal = %v", l.internal)
 	}
 }
@@ -317,6 +325,13 @@ func TestSwitchingImprovementOffOnFreezesWhatTheJobHas(t *testing.T) {
 	putSkill(t, l.st, "main", "plain", skills.StatusLive, skills.TrustTrusted, true)
 	l.runs("job", 3)
 	l.night()
+	l.prefers("none", "none")
+	saveImprove(t, l.cfgDir, func(ic *improveConfig) { ic.Approval = "ask" })
+	l.runs("job", 3)
+	l.night()
+	if _, err := keepLoop(l.dir(), l.records()[0].Time); err != nil {
+		t.Fatal(err)
+	}
 	before, _ := l.turn("job", "base")
 	l.wants("the job", before, []string{loopRule})
 	l.mode("job", "improve", "off")
@@ -334,18 +349,10 @@ func TestSwitchingImprovementOffOnFreezesWhatTheJobHas(t *testing.T) {
 	l.wants("the frozen job reads", base+plain+cite, []string{newBase, "Do plain.", "There is no skill named"})
 
 	l.mode("job", "improve", "ask")
-	if l.night(); l.records()[0].Outcome != jobClosed+"the job's own setup was reset or replaced" {
-		t.Errorf("%+v", l.records()[0])
-	}
-	l.reply = `{"instructions":["Be brief.","` + loopRule + `","Say it first."],"skills":[],"why":"x"}`
-	l.runs("job", 3)
-	l.night()
-	if err := l.applyWaiting(ctx, l.records()[0].Time); err != nil {
-		t.Fatal(err)
-	}
 	system, _ := l.turn("job", "base")
+	_, base = l.turn("job", "base")
 	_, cite = l.turn("job", "cite")
-	l.wants("a frozen setup switched to ask", system+cite, []string{loopRule, "Say it first.", "There is no skill named"}, "Be long.")
+	l.wants("switched to ask", system+base+cite, []string{loopRule, "Be long.", newBase, "Name the page."}, "Be brief.")
 }
 
 func TestASuggestionIsRefusedOnceTheJobIsOffGoneOrItsSkillChanged(t *testing.T) {

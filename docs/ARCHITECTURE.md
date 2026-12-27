@@ -24,14 +24,14 @@ includes comments and blank lines. “Plugin capability packages” counts immed
 with `go run ./scripts/docfacts -write docs/ARCHITECTURE.md`; CI checks this
 block for drift.
 
-<!-- docfacts:generated:start; date=2026-12-26; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
+<!-- docfacts:generated:start; date=2026-12-27; command=go run ./scripts/docfacts -write docs/ARCHITECTURE.md -->
 | Measure | Result |
 |---|---:|
 | Go packages | 113 |
-| Go files | 2,048 |
-| Test files | 1,081 |
-| Production Go LOC | 224,096 |
-| Test Go LOC | 247,743 |
+| Go files | 2,050 |
+| Test files | 1,083 |
+| Production Go LOC | 224,557 |
+| Test Go LOC | 248,545 |
 | Go modules | 1 |
 | Plugin capability packages | 16 |
 | Version | `0.0.1` |

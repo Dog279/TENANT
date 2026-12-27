@@ -506,25 +506,42 @@ this machine, a private, link-local or tailnet (100.64.0.0/10) address, a name w
   Memory page, with an import or in the file itself: the job gets the same lines added and removed. An edited line
   moves to the end of the job's list. Skills you add, import, seed, revert, trust, switch or forget are changed for the
   frozen jobs in the same step. A skill that improvement wrote does not reach them that way.
+- **One thing you change by hand does not reach a frozen job: a line that improvement had rewritten.** The job keeps the
+  line it had from before. When you later remove or reword improvement's version, the job still has its own line, beside your
+  new one when you reworded it. Reset brings the job in step.
 - **Reset** on the job's row removes the job's own setup, a copy or an applied suggestion, and the job follows the
-  agent until the next change. Setting a job to Ask or Allow does not remove a copy it already has: suggestions are
-  then written for the copy and applied to it. Deleting the job does.
-- Both settings are refused for a job that runs a command, and while `improve.improvement` is off.
+  agent until the next change. Deleting the job removes it too.
+- **Ask or Allow after Off**: the job follows the agent again from that moment, and its frozen copy is removed. A change that
+  was applied to that job alone stays, on top of the agent as it is now. The same happens when a job in Ask or Allow no longer makes changes or
+  has a power. A job that still does keeps its copy, and suggestions are written for the copy. Back at Off, the job is frozen again at improvement's next change.
+- **An unproven change is not frozen in.** When a job is frozen while a change to it is being watched, or while a revert waits, the change is
+  taken back out first, whatever `improve.approval` says: the record then says `closed: the job was frozen, and the change was taken back`, or `reverted`.
+- Both settings are refused for a job that runs a command, and while `improve.improvement` is off. While `improve.jobs_every`
+  is `"off"`, Improvement is greyed out and refused; Data is not, because it also covers chat turns that ran the job.
 
 ### Suggestions for a scheduled job
 
-`improve.jobs_every` (for example `"24h"`; off by default) runs the job `improve-jobs`. It looks at each scheduled job
+The job `improve-jobs` runs once a day while improvement is switched on. `improve.jobs_every` sets another pace (for example `"12h"`)
+or `"off"`; it is read when Tenant starts, and a value that is not a length switches the pass off too. With every job at Off, the default, a pass reads nothing. It looks at each scheduled job
 in Ask or Allow that has at least three runs since its last suggestion or change, and no suggestion waiting, no change being
 watched and no revert waiting:
 
 - **It reads runs that already happened and never runs a job.** It takes the newest ten at most, from
   `cron-history.json` and their run records: the job's prompt, each answer, and whether the run failed, its seconds, tokens, tool
-  calls and tool errors. A run its webhook started is left out, here and in the watch below: its payload is not the job's own. A reader lists the real weaknesses the job's owner would see across these runs, twelve at most and
+  calls and tool errors. A run its webhook started is left out, here and in the watch below: its payload is not the job's own. So is a run that ended because Tenant stopped, or because the model could not be
+  reached, was rate limited or had no balance left; a run that timed out or failed by itself counts. And so is a run made with another prompt than the job has now: the history keeps a
+  short digest of the prompt with each run (`prompt_digest`), and a run from before that was kept is not used. A reader lists the real weaknesses the job's owner would see across these runs, twelve at most and
   often fewer, or says that the runs did what was asked; then nothing is proposed. Otherwise the same writer as in
   [the loop](#the-improvement-loop) makes one change: skills, standing instructions, or both. The writer is told what earlier suggestions for this job were and what became of them.
 - **A suggestion is not tested.** Its verdict is `suggested, not tested`. When the runs did what was asked, there is nothing to change, or the change is
   refused, the verdict is `nothing to suggest`, and those runs are not read again. When the model cannot be reached
   nothing is recorded, and the next pass reads the same runs.
+- **Editing the job's prompt closes a suggestion that waits** (`closed: the job's prompt was edited`) at the next pass; until then Apply is refused.
+- **An apply that failed is tried again.** In Allow the next pass applies a suggestion that still waits; the record says why the last try
+  failed. When it fails again and the job has three new runs, the record is closed (`closed: it could not be applied`) and those runs are read for a new one.
+  It also means that a suggestion made while everything waited for you goes live at the next pass once the job is in Allow and `improve.approval` is `"allow"`.
+- **It is not applied twice.** Whether a suggestion still waits is read again under the lock that guards the job's setup.
+- **The data setting is read** each time runs, or notes on them, are about to go to a model, not once at the start of a pass.
 - **It is a loop record** with the job's name in it, so `tenant improve loop list|show|apply|dismiss|revert|keep|widen` and the card
   "Improvement loops" work on it. The job's row on the Scheduled jobs page shows "Suggestion waiting".
 - **Applied, it is for that job only.** The job gets a setup of its own on top of the agent's (`"replaces": false` in its
@@ -532,9 +549,9 @@ watched and no revert waiting:
   name. Every later change to the agent's instructions, yours or improvement's, still reaches the job, and so does every
   change to a skill the suggestion did not touch. When you change a skill by hand that the suggestion rewrote, yours replaces it.
   The job's next run uses it, without a restart.
-- **It is not applied** when the job is Off or gone, or when a skill it rewrites was changed since. Instructions changed
+- **It is not applied** when the job is Off or gone, when its prompt was edited since, or when a skill it rewrites was changed since. Instructions changed
   in between are kept and merged in.
-- Switching such a job to Off freezes it at the next change made by improvement, with what it has then.
+- Switching such a job to Off freezes it at the next change made by improvement, with the changes that were kept.
 - The record keeps the setup and the skills the job had before the change (`undo`), the figures of the runs that were read,
   and the answers of the newest three.
 
@@ -546,24 +563,26 @@ three are in, and the job gets no new suggestion until the change is decided.
 
 - **What is compared.** The three newest runs that were read before the change, with the first three after it, one pair each.
   The judge of [the loop's comparisons](#the-improvement-loop) gets the job's prompt and both answers, blind and in both orders.
-  A run that failed loses its pair when the other did not, without asking the judge; two failed runs are a tie.
-- **Time and tokens** are the medians of each three. A run with no figure is left out, and when a side has none at all,
-  that figure has no say.
+  A run that failed loses its pair when the other did not, without asking the judge; a pair of two failed runs says nothing and is not counted.
+- **Time and tokens** are the medians of each three. A run that failed or has no figure is left out, and when a side has none at all,
+  that figure has no say. A difference under 2 seconds or under 200 tokens counts as none.
 - **An internal job is never compared by an external model.** Failures, time and tokens then decide alone, and the record says so.
 
 | Verdict | When |
 |---|---|
-| `kept` | At least two pairs won, none lost, and neither the median time nor the median tokens over 1.5 times what it was. Or: no pair lost, the median time or tokens at most 0.8 times what it was, and neither over 1.2 times |
-| `worse` | More pairs lost than won |
+| `kept` | At least two pairs won, none lost, and neither the median time nor the median tokens over 1.5 times what it was. Or: no pair lost, no run after the change failed, the median time or tokens at most 0.8 times what it was, and neither over 1.2 times |
+| `worse` | More pairs lost than won, or all three runs after the change failed |
 | `no clear gain` | Anything else |
 
 Why these limits (`cmd/tenant/jobwatch.go`): a better answer is worth some more time or money, but not double, so 1.5 lies between
 (`jobWinCostMax`). Three runs vary by chance, so a saving counts from a fifth on (`jobSavingMax`), and only while the other figure
-grows by no more than that (`jobSavingAllows`): a job that got faster by spending far more tokens saved nothing. Two pairs won and
+grows by no more than that (`jobSavingAllows`): a job that got faster by spending far more tokens saved nothing. A fast or small job varies by more than
+that for no reason, so a difference must also be at least 2 seconds (`jobSecondsMin`) or 200 tokens (`jobTokensMin`). Two pairs won and
 none lost is the loop's own rule.
 
 - **`worse` and `no clear gain` are taken back.** With `improve.approval` at `"allow"` that happens in the same pass (`reverted`).
   With `"ask"` it waits for Revert or Keep, on the Quality page or with `tenant improve loop revert|keep <time>`.
+  A revert that should happen by itself and fails is tried again at each pass; the record says why the last try failed.
 - **A revert** gives the job the instructions and skills from before the change. What you changed by hand in between stays: lines
   added to or removed from the instructions, and a skill you rewrote. A job that had no setup of its own follows the agent again.
   Runs made with the change are not read for the next suggestion.
@@ -571,8 +590,9 @@ none lost is the loop's own rule.
   once. It makes the same change to the agent's own instructions and skills, so every job that is not frozen gets it; jobs that
   are Off are frozen first, as before any change by improvement. It is refused when the agent's version of a skill
   is not the one the change was written for.
-- **Closed without a verdict**: when the job was deleted, its setup was reset or replaced (Off and frozen in between), or, while
-  the change is being watched, Improvement was set to Off or the job switched off. A change closed because of Off stays in the job's setup.
+- **Closed without a verdict**: when the job was deleted, its setup was reset or replaced, or, while
+  the change is being watched, its prompt was edited, Improvement was set to Off or the job switched off. With Off the change is taken back out.
+  With an edited prompt it stays live: Reset removes it, and the runs of the new prompt are read for the next suggestion.
 - When the model cannot be reached or the time limit is used up, the pairs already judged are kept and the next pass goes on.
 
 A loop goes on only while the live checks, skills, instructions and models are the ones it began with; with
@@ -633,8 +653,8 @@ instructions in the agent's soul.
 - **The record** of each loop is `<data>/eval-artifacts/loops/<UTC time>.json`, the newest 200:
   the pass counts of each run, the notes, the change and why, the two gains, each pair with its outcome and the
   judge's reasons, the tallies, the verdict and how long
-  each stage took. `tenant improve loop list` and `show <time>` print them. A record of a job's change that is still being
-  watched, or whose revert waits, is not counted out.
+  each stage took. `tenant improve loop list` and `show <time>` print them. A record that waits for you, or of a job's change that is still being
+  watched, is never removed.
 - **On the Quality page** the card "Improvement loops" lists the newest 20, and any older one that waits, with their state, the change and the
   counts of each run. A waiting change has Apply and Dismiss there, and "Run a loop" starts one on all your live
   checks. A change applied there is in use at once. An unfinished loop that no

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -30,6 +31,18 @@ var improveJobSwitch = map[string]func(improveConfig) bool{
 	"improve-loop":    improveConfig.ImprovementOn,
 	"improve-jobs":    improveConfig.ImprovementOn,
 }
+
+func jobsCadence(ic improveConfig, log *slog.Logger) time.Duration {
+	switch strings.TrimSpace(ic.JobsEvery) {
+	case "":
+		return improveNight
+	case "off":
+		return 0
+	}
+	return resolveEvalCadence(false, 0, ic.JobsEvery, log)
+}
+
+func jobsPassOn(ic improveConfig) bool { return jobsCadence(ic, nil) > 0 }
 
 func savedImprove(cfgDir string) (improveConfig, error) {
 	lc, err := loadLaunchConfig(cfgDir)

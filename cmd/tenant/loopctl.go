@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"tenant/internal/config"
+	"tenant/internal/datalock"
 	"tenant/internal/improve"
 	"tenant/internal/memory/skills"
 	"tenant/internal/memory/soul"
@@ -110,13 +111,22 @@ func waitingLoop(dir, when string) (*loopRecord, error) {
 	return loopThat(dir, when, loopWaiting, func(r *loopRecord) bool { return r.Outcome == loopWaiting })
 }
 
-func dismissLoop(dir, when string) (*loopRecord, error) {
-	r, err := waitingLoop(dir, when)
+func endLoop(dir, when, is, was, end string) (*loopRecord, error) {
+	lock, err := datalock.File(cronSetups{dataDir: filepath.Dir(dir)}.dir(), true)
 	if err != nil {
 		return nil, err
 	}
-	r.Outcome, r.Error = loopDismissed, ""
+	defer func() { _ = lock.Release() }()
+	r, err := loopThat(dir, when, is, func(r *loopRecord) bool { return r.Outcome == was })
+	if err != nil {
+		return nil, err
+	}
+	r.Outcome, r.Error = end, ""
 	return r, r.save(dir)
+}
+
+func dismissLoop(dir, when string) (*loopRecord, error) {
+	return endLoop(dir, when, loopWaiting, loopWaiting, loopDismissed)
 }
 
 func runImproveLoop(ctx context.Context, c *commonFlags, pf *pluginFlags, when string, decide func(*improveLoop, context.Context, string) error, only []string, runs, atOnce int, yes bool) error {

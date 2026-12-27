@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,25 +20,31 @@ func TestWatchVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		won, lost       int
 		seconds, tokens float64
+		failed          int
 		want            string
 	}{
-		{2, 0, 1, 1, loopKept},
-		{3, 0, 1.5, 1.5, loopKept},
-		{3, 0, 1.51, 1, loopNoGain},
-		{3, 0, 1, 2, loopNoGain},
-		{1, 0, 1, 1, loopNoGain},
-		{0, 0, 1, 1, loopNoGain},
-		{0, 0, 0.8, 1.2, loopKept},
-		{1, 0, 1.2, 0.5, loopKept},
-		{0, 0, 0.81, 0.9, loopNoGain},
-		{0, 0, 0.5, 1.21, loopNoGain},
-		{2, 0, 0.5, 1.4, loopKept},
-		{2, 1, 0.5, 0.5, loopNoGain},
-		{1, 1, 0.5, 0.5, loopNoGain},
-		{0, 1, 0.5, 0.5, loopWorse},
-		{1, 2, 0.5, 0.5, loopWorse},
+		{2, 0, 1, 1, 0, loopKept},
+		{3, 0, 1.5, 1.5, 0, loopKept},
+		{3, 0, 1.51, 1, 0, loopNoGain},
+		{3, 0, 1, 2, 0, loopNoGain},
+		{1, 0, 1, 1, 0, loopNoGain},
+		{0, 0, 1, 1, 0, loopNoGain},
+		{0, 0, 0.8, 1.2, 0, loopKept},
+		{1, 0, 1.2, 0.5, 0, loopKept},
+		{0, 0, 0.81, 0.9, 0, loopNoGain},
+		{0, 0, 0.5, 1.21, 0, loopNoGain},
+		{2, 0, 0.5, 1.4, 0, loopKept},
+		{2, 1, 0.5, 0.5, 0, loopNoGain},
+		{1, 1, 0.5, 0.5, 0, loopNoGain},
+		{0, 1, 0.5, 0.5, 0, loopWorse},
+		{1, 2, 0.5, 0.5, 0, loopWorse},
+		{0, 0, 0.5, 0.5, 1, loopNoGain},
+		{0, 0, 0.5, 0.5, 2, loopNoGain},
+		{2, 0, 1, 1, 1, loopKept},
+		{0, 0, 1, 1, 3, loopWorse},
+		{0, 0, 0.5, 0.5, 3, loopWorse},
 	} {
-		if got := watchVerdict(loopTally{Won: tc.won, Lost: tc.lost, Tied: 3 - tc.won - tc.lost}, tc.seconds, tc.tokens); got != tc.want {
+		if got := watchVerdict(loopTally{Won: tc.won, Lost: tc.lost, Tied: 3 - tc.won - tc.lost - tc.failed}, tc.seconds, tc.tokens, tc.failed); got != tc.want {
 			t.Errorf("%+v: %s", tc, got)
 		}
 	}
@@ -61,13 +65,16 @@ func TestMedianRun_LeavesOutWhatIsNotKnown(t *testing.T) {
 			t.Errorf("%v: %v", tc.tokens, got)
 		}
 	}
-	rec := &loopRecord{Read: runs(5, 5, 5, 900, 900), Later: runs(0, 0, 0)}
-	if s, tok := rec.ratios(); s != 1 || tok != 1 {
-		t.Errorf("figures that are not known count: %v, %v", s, tok)
-	}
-	rec.Later = runs(10, 10, 10)
-	if _, tok := rec.ratios(); tok != 2 {
-		t.Errorf("runs read beyond the three closest to the change count: %v", tok)
+	rec := &loopRecord{Read: runs(500, 500, 500, 9000, 9000)}
+	for _, tc := range []struct {
+		later []jobRun
+		want  float64
+	}{{runs(0, 0, 0), 1}, {runs(1000, 1000, 1000), 2}, {runs(300, 300, 300), 0.6}, {runs(301, 301, 301), 1}, {runs(699, 699, 699), 1},
+		{[]jobRun{{Tokens: 9000, Failed: "x"}, {Tokens: 9000, Failed: "x"}, {Tokens: 1000}}, 2}} {
+		rec.Later = tc.later
+		if got := rec.ratio(runTokens, jobTokensMin); got != tc.want {
+			t.Errorf("%+v: %v, want %v", tc.later, got, tc.want)
+		}
 	}
 }
 
@@ -79,9 +86,13 @@ type pastRun struct {
 
 func (l *suggestLab) past(job string, runs ...pastRun) {
 	l.t.Helper()
+	def, err := l.m.setups.find(job)
+	if err != nil {
+		l.t.Fatal(err)
+	}
 	for _, r := range runs {
 		time.Sleep(2 * time.Millisecond)
-		rec := croneng.RunRecord{JobID: job, StartedAt: time.Now(), Duration: int64(r.seconds) * 1000, Summary: r.answer, Err: r.failed, OK: r.failed == ""}
+		rec := croneng.RunRecord{JobID: job, Prompt: def.PromptDigest(), StartedAt: time.Now(), Duration: int64(r.seconds) * 1000, Summary: r.answer, Err: r.failed, OK: r.failed == ""}
 		if r.failed != "" {
 			rec.TraceID = fmt.Sprint("failed-", rec.StartedAt.UnixNano())
 			if err := l.traces.Start(context.Background(), runtrace.Run{TraceID: rec.TraceID, Source: "cron"}); err != nil {
@@ -158,7 +169,11 @@ func TestAWatchedChangeIsJudgedOnTheJobsNextThreeRuns(t *testing.T) {
 		{"worse though faster", same("OLD", 10), same("NEW", 5), "OLD", "clear", false, "worse, reverted  0 won, 3 lost, 0 tied, 10.0 to 5.0 s"},
 		{"one new failure", same("OLD", 10), []pastRun{better, broke, better}, "NEW", "clear", false, "no clear gain, reverted  2 won, 1 lost, 0 tied, 10.0 to 10.0 s"},
 		{"failures mended", []pastRun{broke, broke, old}, same("NEW", 10), "none", "none", false, "kept, applied  2 won, 0 lost, 1 tied, 10.0 to 10.0 s"},
-		{"both fail", []pastRun{broke, broke, broke}, []pastRun{broke, broke, broke}, "none", "none", false, "no clear gain, reverted  0 won, 0 lost, 3 tied, 10.0 to 10.0 s"},
+		{"both fail", []pastRun{broke, broke, broke}, []pastRun{broke, broke, broke}, "none", "none", false, "worse, reverted  0 won, 0 lost, 0 tied"},
+		{"both fail once, faster", []pastRun{broke, old, old}, []pastRun{better, better, broke}, "none", "none", false, "no clear gain, reverted  1 won, 1 lost, 1 tied, 10.0 to 10.0 s"},
+		{"faster while one still fails", []pastRun{broke, broke, broke}, []pastRun{broke, {answer: "NEW", seconds: 5}, {answer: "NEW", seconds: 5}}, "none", "none", false, "kept, applied  2 won, 0 lost, 0 tied"},
+		{"a fast job a little faster", same("OLD", 2), same("NEW", 1), "none", "none", false, "no clear gain, reverted  0 won, 0 lost, 3 tied, 2.0 to 1.0 s"},
+		{"a fast job a little slower but better", same("OLD", 1), same("NEW", 2), "NEW", "clear", false, "kept, applied  3 won, 0 lost, 0 tied, 1.0 to 2.0 s"},
 		{"internal data, faster", same("OLD", 10), same("NEW", 5), "OLD", "clear", true, "kept, applied  0 won, 0 lost, 0 tied, answers not compared (internal data, external model), 10.0 to 5.0 s"},
 		{"internal data, no faster", same("OLD", 10), same("NEW", 10), "NEW", "clear", true, "no clear gain, reverted  0 won, 0 lost, 0 tied, answers not compared (internal data, external model), 10.0 to 10.0 s"},
 		{"internal data, a new failure", same("OLD", 10), []pastRun{broke, better, better}, "NEW", "clear", true, "worse, reverted  0 won, 1 lost, 0 tied, answers not compared (internal data, external model), 10.0 to 10.0 s"},
@@ -197,14 +212,10 @@ func TestARevertPutsTheJobBackAndKeepsWhatTheOwnerChanged(t *testing.T) {
 	for _, approval := range []string{"", "ask"} {
 		for _, frozen := range []bool{false, true} {
 			t.Run(fmt.Sprintf("approval %q, own setup %v", approval, frozen), func(t *testing.T) {
-				l := newSuggestLab(t, croneng.JobDef{ID: "j", Improve: "ask"})
+				l := newSuggestLab(t, croneng.JobDef{ID: "j", Improve: "ask", Outside: frozen})
 				saveImprove(t, l.cfgDir, func(ic *improveConfig) { ic.Approval = approval })
-				if frozen {
-					l.mode("j", "improve", "off")
-					if err := l.m.setups.freeze(ctx, nil); err != nil {
-						t.Fatal(err)
-					}
-					l.mode("j", "improve", "ask")
+				if err := l.m.setups.freeze(ctx, nil); err != nil {
+					t.Fatal(err)
 				}
 				look := func() string {
 					system, base := l.turn("j", "base")
@@ -248,14 +259,10 @@ func TestARevertPutsTheJobBackAndKeepsWhatTheOwnerChanged(t *testing.T) {
 func TestARevertLeavesWhatTheOwnerEditedMeanwhile(t *testing.T) {
 	ctx := context.Background()
 	for _, frozen := range []bool{false, true} {
-		l := newSuggestLab(t, croneng.JobDef{ID: "j", Improve: "ask"})
+		l := newSuggestLab(t, croneng.JobDef{ID: "j", Improve: "ask", Outside: frozen})
 		saveImprove(t, l.cfgDir, func(ic *improveConfig) { ic.Approval = "ask" })
-		if frozen {
-			l.mode("j", "improve", "off")
-			if err := l.m.setups.freeze(ctx, nil); err != nil {
-				t.Fatal(err)
-			}
-			l.mode("j", "improve", "ask")
+		if err := l.m.setups.freeze(ctx, nil); err != nil {
+			t.Fatal(err)
 		}
 		when := l.applied("j", same("OLD", 10))
 		l.edit(dashboard.SoulEditOp{Action: dashboard.SoulActionAdd, Text: "Sign every report."})
@@ -367,7 +374,7 @@ func TestAWatchedChangeIsClosedWhenItsJobIsGoneOffOrReset(t *testing.T) {
 	}{
 		"deleted":         {func(l *suggestLab) error { _, err := l.m.removeJob(ctx, "j", actorOperator, surfaceTUI); return err }, "the scheduled job is not there any more", true},
 		"reset":           {func(l *suggestLab) error { return l.m.resetSetup("j", surfaceTUI) }, "the job's own setup was reset or replaced", true},
-		"improvement off": {func(l *suggestLab) error { return l.m.setPerm("j", "improve", []string{"off"}, surfaceTUI) }, "improvement is off for this scheduled job", false},
+		"improvement off": {func(l *suggestLab) error { return l.m.setPerm("j", "improve", []string{"off"}, surfaceTUI) }, "improvement is off for this scheduled job, and the change was taken back", false},
 		"switched off": {func(l *suggestLab) error {
 			_, _, err := l.m.setJobEnabled(ctx, "j", false, actorOperator, surfaceTUI)
 			return err
@@ -443,29 +450,5 @@ func TestAJobThatDoesWhatWasAskedGetsNoSuggestion(t *testing.T) {
 	}
 	if l.night(); len(l.records()) != 1 {
 		t.Error("the same runs were read again")
-	}
-}
-
-func TestPruneLoops_KeepsAChangeThatIsStillWatched(t *testing.T) {
-	dir := t.TempDir()
-	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	for i := range loopsKept + 2 {
-		rec := &loopRecord{Time: at.Add(time.Duration(i) * time.Hour).Format(loopTimeFormat), State: loopDone, Outcome: loopApplied}
-		if i == 0 {
-			rec.Job, rec.Outcome = "j", jobWatched
-		}
-		if err := rec.save(dir); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := pruneLoops(dir); err != nil {
-		t.Fatal(err)
-	}
-	names, err := loopFiles(dir)
-	if err != nil || len(names) != loopsKept+1 {
-		t.Fatalf("%d records, %v", len(names), err)
-	}
-	if _, err := os.Stat(filepath.Join(loopsDir(dir), at.Format(loopTimeFormat)+".json")); err != nil {
-		t.Error(err)
 	}
 }

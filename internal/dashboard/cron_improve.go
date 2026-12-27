@@ -28,12 +28,14 @@ var (
 		Choices: []cronChoice{{Mode: "internal", Label: "Internal"}, {Mode: "external", Label: "External"}}}
 )
 
-func (d cronPageData) improveRefused(j CronJobView) string {
+func (d cronPageData) improveRefused(key string, j CronJobView) string {
 	switch {
 	case j.Kind == "shell":
 		return "A job that runs a command has no improvement. Nothing changed."
 	case d.Perms.ImproveOff:
 		return "Improvement is switched off."
+	case d.Perms.JobsOff && key == CronKeyImprove:
+		return "Suggestions for scheduled jobs are switched off."
 	}
 	return ""
 }
@@ -45,7 +47,7 @@ func (d cronPageData) pickSeg(w cronPicks, j CronJobView, now string) cronPicks 
 	for i := range w.Choices {
 		c := &w.Choices[i]
 		c.On = c.Mode == now && j.Kind != "shell"
-		c.Off = c.On || d.improveRefused(j) != ""
+		c.Off = c.On || d.improveRefused(w.Key, j) != ""
 	}
 	return w
 }
@@ -73,8 +75,8 @@ func (s *Server) handleCronPick(set cronPicks) http.HandlerFunc {
 		switch {
 		case job == nil:
 			problem = cronGone
-		case d.improveRefused(*job) != "":
-			problem = d.improveRefused(*job)
+		case d.improveRefused(set.Key, *job) != "":
+			problem = d.improveRefused(set.Key, *job)
 		case i < 0:
 			problem = set.Choose
 		case allowRefused(*job, set.Choices[i].Mode):

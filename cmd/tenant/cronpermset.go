@@ -28,6 +28,7 @@ var (
 	errCronImproveShell = errors.New("a shell job runs no model, so it has no improve and no data setting")
 	errCronImproveAsks  = errors.New("a change to this job waits for you, because it makes changes or has a power only you give: choose off or ask")
 	errCronImproveOff   = errors.New("improvement is switched off for this Tenant")
+	errCronJobsOff      = errors.New("suggestions for scheduled jobs are switched off (improve.jobs_every)")
 )
 
 func (m *cronManager) setPerm(id, setting string, values []string, surface string, checks ...func(croneng.Job) error) error {
@@ -54,6 +55,9 @@ func (m *cronManager) setPerm(id, setting string, values []string, surface strin
 	}
 	if (c.name == cronPermImprove || c.name == cronPermData) && switchedOff(m.setups.cfgDir, improveConfig.ImprovementOn) {
 		return errCronImproveOff
+	}
+	if c.name == cronPermImprove && switchedOff(m.setups.cfgDir, jobsPassOn) {
+		return errCronJobsOff
 	}
 	if c.name == cronPermImprove && c.value == croneng.ImproveAllow && j.PersonOnly() {
 		return errCronImproveAsks
@@ -92,7 +96,7 @@ func (m *cronManager) editJob(id, state, surface string, edit func(*croneng.JobD
 	_ = catalog.ScheduledJobChanged.Audit(context.Background(), "job", j.Label(), "id", j.ID, "state", state,
 		"actor", actorOperator, "surface", surface)
 	m.jobs.kick()
-	return nil
+	return m.thaw()
 }
 
 func (m *cronManager) setDefault(c cronPermChange, surface string) error {
@@ -113,7 +117,7 @@ func (m *cronManager) setDefault(c cronPermChange, surface string) error {
 	_ = catalog.ScheduledJobDefaultChanged.Audit(context.Background(), "setting", c.name, "value", value, "was", was,
 		"actor", actorOperator, "surface", surface)
 	m.jobs.kick()
-	return nil
+	return m.thaw()
 }
 
 func cronDefaultValue(c config.Cron, name string) string {

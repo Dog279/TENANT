@@ -244,7 +244,7 @@ func TestNothingGoesLiveWhenTheJobsCannotBeFrozen(t *testing.T) {
 	}
 }
 
-func TestOwnersInstructionEditsReachAFrozenJob(t *testing.T) {
+func TestOwnersInstructionEditsReachAFrozenJobButNotALineImprovementHadRewritten(t *testing.T) {
 	l := newSetupLab(t, croneng.JobDef{ID: "off"})
 	l.loop()
 	brief := soul.DeriveItemID(soul.SectionInstruction, "Be brief.")
@@ -279,6 +279,29 @@ func TestOwnersInstructionEditsReachAFrozenJob(t *testing.T) {
 	}
 	system, _ = l.turn("off", "base")
 	l.wants("after an edit of the soul file", system, []string{"Written in the file.", "Be very brief."}, "metric units")
+
+	rewritten := func(rule string) {
+		t.Helper()
+		if err := l.m.setups.freeze(context.Background(), []string{rule}); err != nil {
+			t.Fatal(err)
+		}
+		if err := soulWith(next, []string{rule}).Save(l.cfgDir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rewritten("Written in the file, better.")
+	for _, owner := range [][]string{{"Reworded by the owner."}, nil} {
+		if err := soulWith(next, owner).Save(l.cfgDir); err != nil {
+			t.Fatal(err)
+		}
+		system, _ = l.turn("off", "base")
+		l.wants("the line improvement had rewritten is reworded or removed: the job keeps the one it had", system, append([]string{"Written in the file."}, owner...), "better.")
+	}
+	if err := l.m.resetSetup("off", surfaceTUI); err != nil {
+		t.Fatal(err)
+	}
+	system, _ = l.turn("off", "base")
+	l.wants("after Reset", system, nil, "Written in the file.", "Be very brief.")
 }
 
 func TestOwnersSkillEditsReachAFrozenJob(t *testing.T) {
