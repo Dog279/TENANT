@@ -68,7 +68,7 @@ var saveChord, superKey = func() (string, string) {
 }()
 
 func schema(props string, required ...string) json.RawMessage {
-	req, _ := json.Marshal(required)
+	req, _ := json.Marshal(append([]string{}, required...))
 	return json.RawMessage(`{"type":"object","properties":{` + props + `},"required":` + string(req) + `}`)
 }
 
