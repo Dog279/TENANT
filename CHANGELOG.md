@@ -10,6 +10,9 @@ Releases page.
   the two switches, `at_once`, `time_limit`, `approval`, `jobs_every`, `loop_every`, `grade_every`,
   `candidate_every`, `intake_*` and `work_checks`; and the `scope` of a model provider and of `embed`.
   Keep a copy of the file before you go back, or set them again afterwards.
+- **A scheduled job writes its whole answer out.** A job was offered `ui_render`, the tool that draws a table, steps,
+  choices or a form on screen, though nobody is there to see it. What it drew was lost: the job's history, its
+  notification and improvement got only the sentence after it. A job is no longer offered that tool.
 - **Security: improvement never changes a job that makes changes, or has a power only you give, by itself.** A
   suggestion for such a job waits for you whatever its setting, Allow is greyed out for it, and a change
   improvement makes to your agent does not reach it: it keeps a copy of what it had.

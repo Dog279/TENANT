@@ -26,7 +26,24 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/plugins/discord"
 	"tenant/internal/runtrace"
+	"tenant/internal/uicomp"
 )
+
+func TestAScheduledJobIsNotOfferedTheScreenTool(t *testing.T) {
+	mux := newToolMux()
+	mux.Add("ui", uicomp.Dispatcher{})
+	if _, ok := mux.Get(uicomp.ToolName); !ok {
+		t.Fatal("the screen tool is not in the full set")
+	}
+	safe, _ := restrictReadComms(mux, mux, "t", notCron)
+	hook, _ := restrictSurface(mux, mux, "t", payloadSafe, notForPayload)
+	exec, _ := restrictExec(mux, mux, "t", notCron)
+	for name, reg := range map[string]agent.ToolRegistry{"job": safe, "webhook job": hook, "exec job": exec} {
+		if _, ok := reg.Get(uicomp.ToolName); ok {
+			t.Errorf("a %s is offered %s, and nobody is there to see what it shows", name, uicomp.ToolName)
+		}
+	}
+}
 
 func TestCronExecApprover(t *testing.T) {
 	ap := cronExecApprover("/cfgdir", "/datadir")
