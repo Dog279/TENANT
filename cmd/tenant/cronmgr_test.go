@@ -898,6 +898,9 @@ func TestAJobWhoseActionWasRefusedFails(t *testing.T) {
 			logSandboxRun(ctx, surfaceCronExec, "seatbelt", true, sandbox.Command{Shell: "touch /etc/x"}, violation)
 			logSandboxRun(ctx, surfaceCronExec, "seatbelt", true, sandbox.Command{Shell: "touch /etc/y"}, violation)
 		}, refusedBySandbox},
+		"a command that succeeded printed a refusal": {func(ctx context.Context) {
+			logSandboxRun(ctx, surfaceCronExec, "seatbelt", true, sandbox.Command{Shell: "cat app.log"}, sandbox.Result{Violations: violation.Violations})
+		}, ""},
 		"a dry run would have refused": {func(ctx context.Context) {
 			logSandboxRun(ctx, surfaceCronExec, "seatbelt", false, sandbox.Command{Shell: "touch /etc/x"}, dryRun)
 		}, ""},

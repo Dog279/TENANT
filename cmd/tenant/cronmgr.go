@@ -1045,7 +1045,7 @@ func (m *cronManager) RunJobNow(ctx context.Context, seen cronp.JobView) (string
 		return "", err
 	}
 	if !rec.OK {
-		return "", fmt.Errorf("%s", rec.Err)
+		return "", errors.New(strings.TrimSpace(rec.Err + "\n\n" + rec.Summary))
 	}
 	return rec.Summary, nil
 }
