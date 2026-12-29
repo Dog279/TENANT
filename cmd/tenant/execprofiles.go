@@ -1308,6 +1308,7 @@ func logSandboxRun(ctx context.Context, surface, backend string, enforce bool, c
 		sandbox.Escalated.Log(ctx, kv...)
 	default:
 		sandbox.Refused.Log(ctx, kv...)
+		noteRunRefusal(ctx, refusedBySandbox)
 	}
 }
 

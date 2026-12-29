@@ -18,6 +18,7 @@ import (
 
 	"tenant/internal/agent"
 	"tenant/internal/approval"
+	"tenant/internal/config"
 	"tenant/internal/control"
 	croneng "tenant/internal/cron"
 	"tenant/internal/dashboard"
@@ -26,6 +27,7 @@ import (
 	"tenant/internal/model"
 	"tenant/internal/plugins/discord"
 	"tenant/internal/runtrace"
+	"tenant/internal/sandbox"
 	"tenant/internal/uicomp"
 )
 
@@ -880,5 +882,52 @@ func TestAJobThatReachesAMachineIsToldWhenToUseIt(t *testing.T) {
 	}
 	if got, _ := cronPrompt(context.Background(), croneng.Job{JobDef: croneng.JobDef{Prompt: "p"}}); got != "p" {
 		t.Errorf("a job with no machine: %q", got)
+	}
+}
+
+func TestAJobWhoseActionWasRefusedFails(t *testing.T) {
+	violation := sandbox.Result{ExitCode: 1, Violations: []sandbox.Violation{{Kind: "filesystem", Detail: "write /etc/x"}}}
+	dryRun := violation
+	dryRun.Escalated = true
+	cases := map[string]struct {
+		during func(context.Context)
+		want   string
+	}{
+		"nothing refused": {func(context.Context) {}, ""},
+		"the sandbox refused a command": {func(ctx context.Context) {
+			logSandboxRun(ctx, surfaceCronExec, "seatbelt", true, sandbox.Command{Shell: "touch /etc/x"}, violation)
+			logSandboxRun(ctx, surfaceCronExec, "seatbelt", true, sandbox.Command{Shell: "touch /etc/y"}, violation)
+		}, refusedBySandbox},
+		"a dry run would have refused": {func(ctx context.Context) {
+			logSandboxRun(ctx, surfaceCronExec, "seatbelt", false, sandbox.Command{Shell: "touch /etc/x"}, dryRun)
+		}, ""},
+		"the command left the sandbox": {func(ctx context.Context) {
+			logSandboxRun(ctx, surfaceCronExec, "seatbelt", true, sandbox.Command{Shell: "touch /etc/x"}, dryRun)
+		}, ""},
+		"the screen tools were refused": {func(ctx context.Context) { screenTurn(ctx) }, refusedScreen},
+	}
+	for name, c := range cases {
+		l := newCronRunLab(t, croneng.JobDef{ID: "j", Exec: true, Permissions: map[string]string{catWrite: croneng.ModeAllow}})
+		l.defaults(config.CronDefaults{Exec: true})
+		l.called = c.during
+		rec, err := l.engine.RunNow(context.Background(), "j")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(l.answers) != 1 || rec.Summary != "done" {
+			t.Fatalf("%s: the job made %d calls and answered %q, want one call and its answer kept", name, len(l.answers), rec.Summary)
+		}
+		if c.want == "" {
+			if !rec.OK {
+				t.Errorf("%s: the run failed: %s", name, rec.Err)
+			}
+			continue
+		}
+		if rec.OK || rec.Status() != "error" || strings.Count(rec.Err, c.want) != 1 {
+			t.Errorf("%s: ok %v, err %q, want a failed run that names it once", name, rec.OK, rec.Err)
+		}
+	}
+	if noteRunRefusal(context.Background(), refusedBySandbox); screenTurn(agent.ByOperator(context.Background())) != true {
+		t.Error("the terminal app's own turn was refused the screen")
 	}
 }
