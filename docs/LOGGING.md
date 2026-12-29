@@ -1284,7 +1284,7 @@ disables them:
 | Rule | Filter |
 |---|---|
 | `unexpected-exit` | `provider:system id:3,4`: a crash or a kill, found at the next start |
-| `sandbox-unattended` | `provider:sandbox id:2001,2002 data.surface:cron-*`: a refusal, or in a dry run an unconfined run, on a cron surface, where nobody could be asked (TEN-347) |
+| `sandbox-unattended` | `provider:sandbox id:2001,2002 surface:cron-*`: a refusal, or in a dry run an unconfined run, on a cron surface, where nobody could be asked (TEN-347) |
 | `audit-failures` | `tag:audit.failure`, 5 within 10 minutes |
 | `logbook-full` | `provider:logbook id:2004 data.percent>=95` |
 | `embedder-silent` | `provider:system id:3110`: the embedder has given no embedding for five minutes, so memory recall and wiki search are failing (TEN-555). Tenant asks it for one every five minutes while it runs |

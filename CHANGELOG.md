@@ -10,6 +10,20 @@ Releases page.
   the two switches, `at_once`, `time_limit`, `approval`, `jobs_every`, `loop_every`, `grade_every`,
   `candidate_every`, `intake_*` and `work_checks`; and the `scope` of a model provider and of `embed`.
   Keep a copy of the file before you go back, or set them again afterwards.
+- **A scheduled job whose step was refused is recorded as failed.** When the sandbox refused a command of a job that
+  asks your agent, or the job tried the screen tools without Use the computer, the run was recorded as ok and the
+  card said `last ok`; only the agent's answer said otherwise. Such a run now fails, as a shell job's already did:
+  the card and the history show the error, the notification says the job failed, and `cron/1001` ends with
+  `opcode=fail`. The agent's answer is kept as the run's summary, and an agent that started the run with
+  `cron_run_now` gets it after the error. Not counted: a refused command that still exited 0, a command refused in
+  the background or inside `os_python`, and a step refused inside a sub-agent the job started.
+- **The `sandbox-unattended` alert fires.** The built-in rule filtered on `data.surface`, where the surface is never
+  stored, so a sandbox refusal in a scheduled job raised no alert in any version. The rule now reads `surface`. A
+  rule of your own that copied the old filter needs the same change.
+- **A data folder whose path holds `#`, `?` or `%` keeps its databases where they belong.** Tenant handed SQLite
+  each database's path unescaped, and SQLite cut it at `#` or `?`: the database was written to a file named by the
+  path up to that character, outside the data folder. Every database path is now escaped. An install with such a
+  path starts with empty databases at the real paths; its earlier data is still in that other file.
 - **A scheduled job writes its whole answer out.** A job was offered `ui_render`, the tool that draws a table, steps,
   choices or a form on screen, though nobody is there to see it. What it drew was lost: the job's history, its
   notification and improvement got only the sentence after it. A job is no longer offered that tool.

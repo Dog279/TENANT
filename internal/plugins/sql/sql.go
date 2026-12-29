@@ -41,7 +41,7 @@ func Open(cfg Config) (*Store, error) {
 		if err := fsperm.PrepareFile(cfg.DSN); err != nil {
 			return nil, fmt.Errorf("sql: prepare private database: %w", err)
 		}
-		dsn = fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", cfg.DSN)
+		dsn = fmt.Sprintf("file:%s?_pragma=busy_timeout(5000)", fsperm.SQLiteURIPath(cfg.DSN))
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

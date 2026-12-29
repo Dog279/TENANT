@@ -1308,6 +1308,9 @@ func logSandboxRun(ctx context.Context, surface, backend string, enforce bool, c
 		sandbox.Escalated.Log(ctx, kv...)
 	default:
 		sandbox.Refused.Log(ctx, kv...)
+		if res.ExitCode != 0 || res.TimedOut {
+			noteRunRefusal(ctx, refusedBySandbox)
+		}
 	}
 }
 

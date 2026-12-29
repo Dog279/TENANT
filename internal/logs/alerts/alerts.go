@@ -46,7 +46,7 @@ type Spec struct {
 
 var Builtin = []Spec{
 	{Name: "unexpected-exit", Filter: "provider:system id:3,4"},
-	{Name: "sandbox-unattended", Filter: "provider:sandbox id:2001,2002 data.surface:cron-*"},
+	{Name: "sandbox-unattended", Filter: "provider:sandbox id:2001,2002 surface:cron-*"},
 	{Name: "audit-failures", Filter: "tag:audit.failure", Count: 5, Window: "10m"},
 	{Name: "logbook-full", Filter: "provider:logbook id:2004 data.percent>=95"},
 	{Name: "embedder-silent", Filter: "provider:system id:3110"},

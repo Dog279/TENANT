@@ -101,7 +101,11 @@ func operatorTurn(ctx context.Context) bool { return screenAllowed(originOf(ctx)
 func screenTurn(ctx context.Context) bool {
 	o := originOf(ctx)
 	o.jobScreen = cronModesFrom(ctx)[catComputer] == croneng.ModeAllow
-	return screenAllowed(o)
+	if !screenAllowed(o) {
+		noteRunRefusal(ctx, refusedScreen)
+		return false
+	}
+	return true
 }
 
 func ownDashboard(title string) bool {

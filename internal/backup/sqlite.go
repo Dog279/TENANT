@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"modernc.org/sqlite"
+
+	"tenant/internal/fsperm"
 )
 
 const sqliteMagic = "SQLite format 3\x00"
@@ -33,7 +35,7 @@ func isSQLite(path string) (bool, error) {
 }
 
 func openReadOnly(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(10000)")
+	db, err := sql.Open("sqlite", "file:"+fsperm.SQLiteURIPath(path)+"?mode=ro&_pragma=busy_timeout(10000)")
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +56,7 @@ func snapshotSQLite(ctx context.Context, src, dst string) error {
 }
 
 func vacuumInto(ctx context.Context, src, dst, mode string) error {
-	db, err := sql.Open("sqlite", "file:"+src+"?mode="+mode+"&_pragma=busy_timeout(10000)")
+	db, err := sql.Open("sqlite", "file:"+fsperm.SQLiteURIPath(src)+"?mode="+mode+"&_pragma=busy_timeout(10000)")
 	if err != nil {
 		return err
 	}

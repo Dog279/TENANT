@@ -206,7 +206,8 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 		if err != nil {
 			return "", "", err
 		}
-		res, err := ag.Turn(d.runCtx(ctx, job), agent.TurnRequest{
+		runCtx, refused := withRunRefusals(d.runCtx(ctx, job))
+		res, err := ag.Turn(runCtx, agent.TurnRequest{
 			UserQuery: prompt, RouteSurface: agent.RouteSurfaceCron, RouteOverride: override,
 			TraceID: trace, ParentTraceID: parent, Soul: own, Skills: ownSkills,
 		})
@@ -214,11 +215,52 @@ func buildCronRunner(d cronAgentDeps) (croneng.Runner, error) {
 			return strings.TrimSpace(warn), trace, err
 		}
 		if res == nil {
-			return strings.TrimSpace(warn), trace, nil
+			return strings.TrimSpace(warn), trace, refused.err()
 		}
-		return warn + d.withBanners(job, res.Response), trace, res.Error
+		if res.Error != nil {
+			return warn + d.withBanners(job, res.Response), trace, res.Error
+		}
+		return warn + d.withBanners(job, res.Response), trace, refused.err()
 	}, nil
 }
+
+type runRefusalsKey struct{}
+
+type runRefusals struct {
+	mu   sync.Mutex
+	what []string
+}
+
+func withRunRefusals(ctx context.Context) (context.Context, *runRefusals) {
+	r := &runRefusals{}
+	return context.WithValue(ctx, runRefusalsKey{}, r), r
+}
+
+func noteRunRefusal(ctx context.Context, what string) {
+	r, _ := ctx.Value(runRefusalsKey{}).(*runRefusals)
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !slices.Contains(r.what, what) {
+		r.what = append(r.what, what)
+	}
+}
+
+func (r *runRefusals) err() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.what) == 0 {
+		return nil
+	}
+	return fmt.Errorf("refused during the run, with nobody there to ask: %s", strings.Join(r.what, "; "))
+}
+
+const (
+	refusedBySandbox = "the sandbox refused a command"
+	refusedScreen    = "the screen tools were refused, since this job may not use the computer"
+)
 
 func (d cronAgentDeps) runFields(ctx context.Context, job croneng.Job) []any {
 	exec := cronp.CommandJob(job.KindOf(), job.Exec)
@@ -1003,7 +1045,7 @@ func (m *cronManager) RunJobNow(ctx context.Context, seen cronp.JobView) (string
 		return "", err
 	}
 	if !rec.OK {
-		return "", fmt.Errorf("%s", rec.Err)
+		return "", errors.New(strings.TrimSpace(rec.Err + "\n\n" + rec.Summary))
 	}
 	return rec.Summary, nil
 }

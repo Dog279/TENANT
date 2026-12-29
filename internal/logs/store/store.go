@@ -169,7 +169,7 @@ func openDB(path string, opts Options) (*Store, error) {
 	} else if err := fsperm.PrepareFile(path); err != nil {
 		return nil, fmt.Errorf("store: %w", err)
 	}
-	dsn := "file:" + path + "?_txlock=immediate"
+	dsn := "file:" + fsperm.SQLiteURIPath(path) + "?_txlock=immediate"
 	for _, p := range pragmas {
 		dsn += "&_pragma=" + p
 	}
@@ -178,7 +178,7 @@ func openDB(path string, opts Options) (*Store, error) {
 		return nil, fmt.Errorf("store: open: %w", err)
 	}
 	w.SetMaxOpenConns(1)
-	r, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	r, err := sql.Open("sqlite", "file:"+fsperm.SQLiteURIPath(path)+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
 		_ = w.Close()
 		return nil, fmt.Errorf("store: open: %w", err)

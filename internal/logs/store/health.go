@@ -15,6 +15,7 @@ import (
 	sqlite3 "modernc.org/sqlite/lib"
 
 	"tenant/internal/datalock"
+	"tenant/internal/fsperm"
 )
 
 var ErrCorrupt = errors.New("store: logbook.db is corrupt")
@@ -67,7 +68,7 @@ const (
 )
 
 func Salvage(ctx context.Context, from string, to *Store) (n int, err error) {
-	db, err := sql.Open("sqlite", "file:"+from+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	db, err := sql.Open("sqlite", "file:"+fsperm.SQLiteURIPath(from)+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
 	if err != nil {
 		return 0, fmt.Errorf("store: salvage: %w", err)
 	}
