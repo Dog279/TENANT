@@ -14,6 +14,7 @@ import (
 	"tenant/internal/logs"
 	"tenant/internal/logs/event"
 	"tenant/internal/logs/store"
+	"tenant/internal/sandbox"
 )
 
 var t0 = time.Date(2026, 9, 27, 12, 0, 0, 0, time.UTC)
@@ -110,9 +111,10 @@ func run(t *testing.T, e *Evaluator) {
 }
 
 func TestBuiltinRules(t *testing.T) {
-	sandbox := func(surface string) event.Event {
-		return event.Event{Provider: "sandbox", ID: 2001, Level: event.Warning, Msg: "The sandbox refused a command",
-			Data: []event.Field{{Key: "surface", Value: surface}, {Key: "backend", Value: "restricted"}}}
+	boxed := func(def *event.Def, surface string) event.Event {
+		e := *def.Build(context.Background(), "surface", surface, "backend", "restricted", "command", "touch /etc/x", "exit", 1, "violations", "filesystem: write /etc/x")
+		e.Time = time.Time{}
+		return e
 	}
 	denied := event.Event{Provider: "security", ID: 4103, Level: event.Warning, Keywords: []string{"audit.failure"}, Msg: "Approval denied"}
 	full := func(pct int64) event.Event {
@@ -123,13 +125,14 @@ func TestBuiltinRules(t *testing.T) {
 		return event.Event{Provider: "security", ID: 4401, Level: event.Warning, Msg: "os_exec was refused a file on the secret list",
 			Data: []event.Field{{Key: "tool", Value: "os_exec"}, {Key: "attempt", Value: attempt}}}
 	}
-	for _, c := range []struct {
+	for i, c := range []struct {
 		rule      string
 		hit, miss []event.Event
 	}{
 		{"unexpected-exit", []event.Event{{Provider: "system", ID: 3, Level: event.Critical, Msg: "The previous run ended unexpectedly"}},
 			[]event.Event{{Provider: "system", ID: 2, Level: event.Info, Msg: "Tenant stopped cleanly"}}},
-		{"sandbox-unattended", []event.Event{sandbox("cron-shell")}, []event.Event{sandbox("discord")}},
+		{"sandbox-unattended", []event.Event{boxed(sandbox.Refused, "cron-shell")}, []event.Event{boxed(sandbox.Refused, "discord"), boxed(sandbox.Escalated, "cron-exec")}},
+		{"sandbox-unattended", []event.Event{boxed(sandbox.WouldRefuse, "cron-exec")}, []event.Event{boxed(sandbox.WouldRefuse, "discord")}},
 		{"audit-failures", slices.Repeat([]event.Event{denied}, 5), slices.Repeat([]event.Event{denied}, 4)},
 		{"logbook-full", []event.Event{full(96)}, []event.Event{full(80)}},
 		{"embedder-silent", []event.Event{{Provider: "system", ID: 3110, Level: event.Error, Msg: "The embedder has not answered for 5m30s"}},
@@ -142,7 +145,7 @@ func TestBuiltinRules(t *testing.T) {
 		{"critical", []event.Event{{Provider: "discord", ID: 3001, Level: event.Critical, Msg: "boom"}},
 			[]event.Event{{Provider: "discord", ID: 3001, Level: event.Error, Msg: "boom"}}},
 	} {
-		t.Run(c.rule, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%d-%s", i, c.rule), func(t *testing.T) {
 			s := install(t)
 			e, st, _ := evaluator(t)
 			commit(t, st, c.miss...)
@@ -367,5 +370,15 @@ func TestOnlyTheLeaseHolderEvaluates(t *testing.T) {
 	}
 	if runs[0].Load() > 0 && runs[1].Load() > 0 {
 		t.Fatalf("both processes evaluated the rules: %d and %d times", runs[0].Load(), runs[1].Load())
+	}
+}
+
+func TestBuiltinRulesReadAttributionWhereItIsStored(t *testing.T) {
+	for _, s := range Builtin {
+		for _, moved := range []string{"data.surface", "data.actor"} {
+			if strings.Contains(s.Filter, moved) {
+				t.Errorf("rule %s filters on %s, which is never stored: the field is moved out of an event's data when it is written", s.Name, moved)
+			}
+		}
 	}
 }
