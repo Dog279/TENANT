@@ -20,6 +20,10 @@ Releases page.
 - **The `sandbox-unattended` alert fires.** The built-in rule filtered on `data.surface`, where the surface is never
   stored, so a sandbox refusal in a scheduled job raised no alert in any version. The rule now reads `surface`. A
   rule of your own that copied the old filter needs the same change.
+- **A data folder whose path holds `#`, `?` or `%` keeps its databases where they belong.** Tenant handed SQLite
+  each database's path unescaped, and SQLite cut it at `#` or `?`: the database was written to a file named by the
+  path up to that character, outside the data folder. Every database path is now escaped. An install with such a
+  path starts with empty databases at the real paths; its earlier data is still in that other file.
 - **A scheduled job writes its whole answer out.** A job was offered `ui_render`, the tool that draws a table, steps,
   choices or a form on screen, though nobody is there to see it. What it drew was lost: the job's history, its
   notification and improvement got only the sentence after it. A job is no longer offered that tool.

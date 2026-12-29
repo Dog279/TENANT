@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"tenant/internal/fsperm"
 	"tenant/internal/logs/capture"
 
 	_ "modernc.org/sqlite"
@@ -38,7 +39,7 @@ func OpenNative(cfg NativeConfig) (Backend, error) {
 		return nil, mapOpenError(path, err)
 	}
 
-	dsn := "file:" + path + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"
+	dsn := "file:" + fsperm.SQLiteURIPath(path) + "?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(5000)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("imessage: open chat.db: %w", err)
@@ -63,7 +64,7 @@ func loadAddressBooks() map[string]string {
 	root := filepath.Join(home, "Library", "Application Support", "AddressBook")
 	paths, _ := filepath.Glob(filepath.Join(root, "Sources", "*", "AddressBook-v22.abcddb"))
 	for _, p := range append(paths, filepath.Join(root, "AddressBook-v22.abcddb")) {
-		db, err := sql.Open("sqlite", "file:"+p+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)")
+		db, err := sql.Open("sqlite", "file:"+fsperm.SQLiteURIPath(p)+"?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(2000)")
 		if err != nil {
 			continue
 		}

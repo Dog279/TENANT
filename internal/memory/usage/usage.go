@@ -30,7 +30,7 @@ func Open(path string) (*Store, error) {
 		if err := fsperm.PrepareFile(path); err != nil {
 			return nil, fmt.Errorf("usage: prepare private database: %w", err)
 		}
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", path)
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", fsperm.SQLiteURIPath(path))
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

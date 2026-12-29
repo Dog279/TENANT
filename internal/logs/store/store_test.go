@@ -394,3 +394,23 @@ func TestReidentifyRestartsCursors(t *testing.T) {
 		t.Errorf("a restored boot row would read as a dead process: %+v", open)
 	}
 }
+
+func TestAPathWithURICharactersOpensThatFile(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "data#1 100%41")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "logbook.db")
+	st := open(t, path, bootA)
+	if err := st.Commit(context.Background(), []event.Event{{Log: "system", Provider: "system", ID: 1, Time: time.Now(), Msg: "started"}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.Close()
+	if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
+		t.Fatalf("the database is not at the path that was asked for: %v", err)
+	}
+	if names, _ := os.ReadDir(root); len(names) != 1 {
+		t.Errorf("the store wrote beside its folder: %v", names)
+	}
+}

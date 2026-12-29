@@ -114,7 +114,7 @@ func open(path string, prepare bool) (*Store, error) {
 				return nil, fmt.Errorf("semantic: prepare private database: %w", err)
 			}
 		}
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", path)
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)", fsperm.SQLiteURIPath(path))
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

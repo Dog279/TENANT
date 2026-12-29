@@ -41,7 +41,7 @@ func openMeta(path string, prepare bool) (*Meta, error) {
 				return nil, fmt.Errorf("improve: prepare private meta database: %w", err)
 			}
 		}
-		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", path)
+		dsn = fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", fsperm.SQLiteURIPath(path))
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
