@@ -40,6 +40,7 @@ import (
 	"tenant/internal/runtrace"
 	"tenant/internal/sandbox"
 	"tenant/internal/tui"
+	"tenant/internal/uicomp"
 )
 
 const cronShellOutputCap = 4000
@@ -88,7 +89,7 @@ type cronAgentDeps struct {
 }
 
 func notCron(name string) bool {
-	return strings.HasPrefix(name, "cron_") || strings.HasPrefix(name, "mcp_")
+	return strings.HasPrefix(name, "cron_") || strings.HasPrefix(name, "mcp_") || name == uicomp.ToolName
 }
 
 func mirrorObserver(events func(agent.Event), id, source string) func(agent.Event) {
