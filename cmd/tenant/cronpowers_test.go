@@ -397,7 +397,7 @@ func TestAJobStartsOutsideTheSandboxAlone(t *testing.T) {
 				t.Errorf("%s: %+v", id, rec)
 			}
 		} else {
-			if !rec.OK || strings.Contains(direct, "S3CRET-VALUE") != out || strings.Contains(helper, "S3CRET-VALUE") != out || (runDir == "") != out {
+			if rec.OK != out || strings.Contains(rec.Err, refusedBySandbox) == out || strings.Contains(direct, "S3CRET-VALUE") != out || strings.Contains(helper, "S3CRET-VALUE") != out || (runDir == "") != out {
 				t.Errorf("%s: %+v, its command %q, its helper's %q, run folder %q", id, rec, direct, helper, runDir)
 			}
 			profiles[python] = true
